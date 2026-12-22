@@ -9,7 +9,6 @@ dlmkit.training`` works without the extra ``lightning``.
 import contextlib
 import math
 import os
-import sys
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Literal
@@ -67,11 +66,8 @@ class _SeededModule(L.LightningModule):
     and swapped (its entries are ``model.<name>`` in the module's
     checkpoint); ``_swapped_out_weights``, the training weights while the
     average is swapped in, which :meth:`on_save_checkpoint` writes back into
-    a checkpoint; and, for evaluation, a child module ``method``, the
-    :class:`~dlmkit._methods.method.DiffusionMethod` that the model is
-    trained with, when there is one: the evaluation then runs on
-    ``method.bind(model)``. A module without such a child is evaluated as
-    its ``model``.
+    a checkpoint; and :meth:`_evaluation_method`, the only way a diffusion
+    method reaches the evaluation.
     """
 
     model: nn.Module
@@ -82,6 +78,13 @@ class _SeededModule(L.LightningModule):
         # training weights, keyed like the model's state_dict.
         self._swapped_out_weights: dict[str, Tensor] | None = None
 
+    def _evaluation_method(self) -> "DiffusionMethod | None":
+        """The diffusion method that ``model`` is trained with, which the
+        evaluation binds the model to; ``None`` (the default) evaluates
+        ``model`` as it is. A module that trains a plain model with a method
+        overrides it; the children a module registers play no part."""
+        return None
+
     def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
         """Save the training weights while EMACallback has swapped in the
         average (Lightning skips the callbacks' hooks for weights-only
@@ -91,18 +94,6 @@ class _SeededModule(L.LightningModule):
         state_dict = checkpoint["state_dict"]
         for name, value in self._swapped_out_weights.items():
             state_dict[f"model.{name}"] = value
-
-
-def _evaluated_method(module: _SeededModule) -> "DiffusionMethod | None":
-    """The module's child ``method`` when it is a diffusion method, else
-    ``None``."""
-    # A diffusion method exists only once its module is imported; nothing is
-    # imported here.
-    methods = sys.modules.get("dlmkit._methods.method")
-    method = module._modules.get("method")
-    if methods is not None and isinstance(method, methods.DiffusionMethod):
-        return method
-    return None
 
 
 class DiffusionLanguageModule(_SeededModule):
@@ -904,7 +895,7 @@ class EvaluationCallback(L.Callback):
                 step,
                 optimizers=trainer.optimizers,
                 training=training,
-                method=_evaluated_method(module),
+                method=module._evaluation_method(),
             )
         for logger in trainer.loggers:
             logger.log_metrics(metrics, step=step)

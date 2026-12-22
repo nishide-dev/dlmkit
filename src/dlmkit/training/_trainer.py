@@ -285,6 +285,13 @@ class EvaluationTrainerCallback(TrainerCallback):
     unless its last step is scheduled; evaluate its final weights with
     ``evaluate`` afterwards.
 
+    The trained model is evaluated as ``Trainer`` hands it to the callback.
+    A trainer that trains a plain model with a diffusion method sets the
+    callback's private attribute ``_method`` to that method, on every
+    evaluation callback it is given, when it is built and when a callback
+    is added; the tasks then evaluate the model bound to the method. Without
+    it, the model is evaluated as given, which a plain model cannot do.
+
     **Weights and precision.** With ``ema``, the
     :class:`~dlmkit.training.EMATrainerCallback` (listed before this
     callback), the average is evaluated (rounded to the model's dtype);
@@ -444,9 +451,9 @@ class EvaluationTrainerCallback(TrainerCallback):
             weights_sha256=weights_sha256,
         )
         self.ema = ema
-        # The diffusion method that the trained plain model is trained with,
-        # set by the trainer that holds it: the evaluation then runs on the
-        # model bound to it. Without one, the model is evaluated as given.
+        # The diffusion method that the trained plain model is trained with
+        # (see the class): set by the trainer on every evaluation callback it
+        # is given, at construction and when callbacks are added.
         self._method: DiffusionMethod | None = None
 
     @property

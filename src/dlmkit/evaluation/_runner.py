@@ -98,8 +98,11 @@ class EvaluationResult:
               elements of each dtype. For a plain model bound to a
               diffusion method, ``class``, the configuration and
               ``weights_sha256`` are those of the plain model (without its
-              training wrappers) and ``components`` the method's; the
-              counts cover both. These are aids for comparing records,
+              training wrappers), ``components`` the method's, the
+              counts cover both, and ``method`` has the method's
+              ``time_input`` and, with ``weights_sha256=True``, the
+              SHA-256 of its own state dict (``state_sha256``; ``None``
+              for a method without tensors). These are aids for comparing records,
               not a proof that two records are comparable: the network's
               configuration, user code and changes made during the run are
               not covered by them.
@@ -216,15 +219,15 @@ def _dtypes(tensors: Any) -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
-def _model_inside(model: object) -> object:
-    """The model that a model bound to a diffusion method holds, inside its
-    wrappers; any other model itself."""
+def _bound_parts(model: object) -> tuple[object, Any]:
+    """For a model bound to a diffusion method, the model it holds (inside
+    its wrappers) and the method; for any other model, itself and ``None``."""
     # A bound model exists only once its module is imported; nothing is
     # imported here.
     methods = sys.modules.get("dlmkit._methods.method")
     if methods is not None and isinstance(model, methods.BoundMethod):
-        return model.network
-    return model
+        return model.network, model.method
+    return model, None
 
 
 def model_identity(model: object, *, hash_weights: bool = False) -> dict[str, Any]:
@@ -234,9 +237,14 @@ def model_identity(model: object, *, hash_weights: bool = False) -> dict[str, An
 
     For a model bound to a diffusion method, the class, the configuration
     and the weights are those of the model inside (without its training
-    wrappers), the components are the method's, and the parameters and
-    buffers counted are those of both."""
-    inside = _model_inside(model)
+    wrappers), the components are the method's, the parameters and buffers
+    counted are those of both, and ``method`` holds what identifies the
+    method beyond its components: its ``time_input`` and, with
+    ``hash_weights``, the SHA-256 of its own state dict (``state_sha256``,
+    in the format of ``weights_sha256``; ``None`` without ``hash_weights``
+    or when the method holds no tensor). Other models' records have no
+    ``method``."""
+    inside, method = _bound_parts(model)
     identity: dict[str, Any] = {"class": _qualified(type(inside))}
     config = getattr(inside, "config", None)
     to_json_string = getattr(config, "to_json_string", None)
@@ -256,6 +264,12 @@ def model_identity(model: object, *, hash_weights: bool = False) -> dict[str, An
         )
     elif hash_weights:
         raise TypeError("weights_sha256=True needs a torch.nn.Module")
+    if method is not None:
+        hashed = hash_weights and bool(method.state_dict())
+        identity["method"] = {
+            "time_input": method.time_input,
+            "state_sha256": weights_sha256(method) if hashed else None,
+        }
     return identity
 
 
