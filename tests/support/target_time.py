@@ -81,10 +81,13 @@ def check_target_time_rule(
        a call that writes every position to an empty cache, nor the keys and
        values it writes.
     2. On the state cut to its first ``prefix`` positions (every time 0),
-       ``target_time=None`` gives the same raw outputs, keys and values as
-       the field in every form (``[B, prefix]``, ``[B]``, ``[1]`` and
-       ``[]``), each with random values, NaN, ``+inf`` and ``-inf`` (and the
-       state's own values in the form ``[B, prefix]``).
+       with the time in every form (per position ``[B, prefix]``, per row
+       ``[B]``, single ``[1]`` and ``[]``, all 0), ``target_time=None``
+       gives the same raw outputs, keys and values as the field in every
+       form (``[B, prefix]``, ``[B]``, ``[1]`` and ``[]``), each with random
+       values, NaN, ``+inf`` and ``-inf`` (and the state's own values in the
+       form ``[B, prefix]``): neither the presence of the field nor its form
+       may change how a state without a positive time is computed.
     3. For a network with ``"prefix_cache"``: writing the prefix with
        ``target_time=None`` and then reading the whole state with any values
        of ``target_time`` at the prefix gives the same raw outputs, keys and
@@ -144,9 +147,15 @@ def check_target_time_rule(
         actual = _calls(model, dataclasses.replace(state, target_time=changed), cached)
         _same(actual, expected, f"target_time set to {name} at the positions of time 0")
 
-    # 2. None or a tensor, in a state whose times are all 0.
-    clean = _cut(base, prefix)
-    expected = _calls(model, dataclasses.replace(clean, target_time=None), cached)
+    # 2. None or a tensor, in a state whose times are all 0, in every form.
+    cut = _cut(base, prefix)
+    zeros = cut.t.new_zeros
+    times = {
+        "per position": cut.t,
+        "per row [B]": zeros(batch),
+        "single [1]": zeros(1),
+        "single []": zeros(()),
+    }
     every_form = {
         "a value per position": lambda value: value[:, :prefix].clone(),
         "a value per row [B]": lambda value: value[:, 0].clone(),
@@ -157,9 +166,18 @@ def check_target_time_rule(
     for form, make in every_form.items():
         for name, value in replacements.items():
             tensors[f"{form} set to {name}"] = make(value)
-    for name, value in tensors.items():
-        actual = _calls(model, dataclasses.replace(clean, target_time=value), cached)
-        _same(actual, expected, f"target_time None or {name} at time 0 only")
+    for time_form, time in times.items():
+        clean = dataclasses.replace(cut, t=time)
+        expected = _calls(model, dataclasses.replace(clean, target_time=None), cached)
+        for name, value in tensors.items():
+            actual = _calls(
+                model, dataclasses.replace(clean, target_time=value), cached
+            )
+            _same(
+                actual,
+                expected,
+                f"target_time None or {name} at time 0 only, the time {time_form}",
+            )
 
     # 4. A value per row that stands at positions of time 0 only.
     if batch > 1:

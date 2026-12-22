@@ -73,7 +73,10 @@ class _TargetTimeDDiT(DDiTModel):
     some position's time is positive; ``"per_row_all_zero"`` selects for
     every form but one per row, whose term it adds at every position when
     every time is 0; ``"single_non_finite"`` selects for every form but adds
-    a constant at every position when a single value is not finite."""
+    a constant at every position when a single value is not finite;
+    ``"mixed_forms"`` selects for every form but adds a constant at every
+    position when the target time is per position and the time is not, even
+    when every time is 0 (the form of the field changes the computation)."""
 
     mode: str
     direction: Tensor
@@ -121,10 +124,15 @@ class _TargetTimeDDiT(DDiTModel):
                 term = term * (t > 0)
             elif mode != "everywhere" and not leaks:
                 term = torch.where(t > 0, term, torch.zeros_like(term))
-            if mode == "presence" or (
-                mode == "single_non_finite"
-                and target.numel() == 1
-                and not bool(target.isfinite().all())
+            mixed = mode == "mixed_forms" and target.dim() == 2 and time.dim() < 2
+            if (
+                mixed
+                or mode == "presence"
+                or (
+                    mode == "single_non_finite"
+                    and target.numel() == 1
+                    and not bool(target.isfinite().all())
+                )
             ):
                 term = term + direction.to(output.dtype)
             return output + term
@@ -510,6 +518,7 @@ def test_a_network_that_selects_per_position_follows_the_rule() -> None:
         ("single_mixed", "as a single value"),
         ("per_row_all_zero", r"None or a value per row \[B\] set to random"),
         ("single_non_finite", r"None or a single value \[1\] set to NaN"),
+        ("mixed_forms", r"None or a value per position.*the time per row"),
     ],
 )
 def test_the_check_finds_a_network_that_breaks_the_rule(mode: str, broken: str) -> None:
