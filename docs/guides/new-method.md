@@ -775,6 +775,14 @@ the estimate, and the sampler keeps the previous call's estimate in its own
 run state (within the call of a loop, or in a step form's state that
 `set_timesteps` resets). ELF works this way.
 
+A network that takes a second time (a flow map, which jumps from the
+state's time to a target time) reads it from the field `target_time` in the
+same way: `predict` passes it as the keyword `target_time` to a network that
+declares the capability `"target_time"`. The field has a meaning only at the
+positions whose time is positive, and the declaring network must depend on
+nothing of it at the positions of time 0
+([The target time](../concepts/attention-structure.md#the-target-time)).
+
 ### Extension points
 
 The names that declarations use are closed sets: the fields of

@@ -80,6 +80,17 @@ class DiffusionState:
             a first pass without gradient). Only a network that declares
             ``"self_condition"`` receives it, as the keyword
             ``self_condition``.
+        target_time: The target time of a network that takes two times (a
+            flow map, which jumps from the state's time ``t`` to this one), in
+            ``[0, 1]``: a tensor read by the same rule as ``t`` (a single
+            time, one per row or one per position), independently of the
+            form of ``t``. It has a meaning only at the positions whose time
+            ``t`` is positive; a network that declares ``"target_time"``
+            depends on nothing of it at the positions of time 0 (see
+            :data:`dlmkit.protocols.NETWORK_CAPABILITIES`), so any value may
+            stand there. ``None`` means that there is none. Only a network
+            that declares ``"target_time"`` receives it, as the keyword
+            ``target_time``.
 
     What is checked, when the state is built (also by
     ``dataclasses.replace``) and again by the model's ``predict``: ``t`` is a
@@ -92,7 +103,9 @@ class DiffusionState:
     (``TypeError`` for any other) and one of the two shapes above
     (``ValueError``); ``self_condition`` must be a tensor (``TypeError``)
     whose first two dimensions are the batch and length of ``x``
-    (``ValueError``). Only shapes and dtypes are read, no values.
+    (``ValueError``); ``target_time`` must be a tensor (``TypeError``) that
+    follows the rule of ``t`` (``ValueError``), its dtype not checked. Only
+    shapes and dtypes are read, no values.
 
     The fields after ``total_noise`` are keyword-only, so the four positional
     arguments (``x``, ``t``, ``attention_mask``, ``total_noise``) and the
@@ -110,24 +123,26 @@ class DiffusionState:
     attention_structure: Tensor | None = field(default=None, kw_only=True)
     position_ids: Tensor | None = field(default=None, kw_only=True)
     self_condition: Tensor | None = field(default=None, kw_only=True)
+    target_time: Tensor | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         _check_layout(self)
 
 
 def _check_layout(state: DiffusionState) -> None:
-    """Check the time (by the time-shape rule), the structure and the position
-    ids against the batch and length of ``state.x`` (shapes and dtypes only;
-    no value is read). The state calls it when it is built, and the model's
+    """Check the time and the target time (by the time-shape rule), the
+    structure, the position ids and the self-conditioning input against the
+    batch and length of ``state.x`` (shapes and dtypes only; no value is
+    read). The state calls it when it is built, and the model's
     ``predict`` calls it again (a subclass whose ``__post_init__`` does not
     call the base's skips the first check).
 
     Raises:
-        TypeError: For a time that is not a tensor, a structure that is not
-            ``torch.bool`` or position ids of another dtype than the ordinary
-            integer ones.
-        ValueError: For a time, structure or position ids whose shape does
-            not fit ``x``.
+        TypeError: For a time, target time or self-conditioning input that is
+            not a tensor, a structure that is not ``torch.bool`` or position
+            ids of another dtype than the ordinary integer ones.
+        ValueError: For a time, target time, structure, position ids or
+            self-conditioning input whose shape does not fit ``x``.
     """
     t, structure, positions = state.t, state.attention_structure, state.position_ids
     batch, length = layout_of(state.x)
@@ -185,6 +200,15 @@ def _check_layout(state: DiffusionState) -> None:
                 f"self_condition has shape {tuple(condition.shape)}; it must be "
                 f"[B, L, ...] with B = {batch}, L = {length}"
             )
+    target = state.target_time
+    if target is not None:
+        if not isinstance(target, Tensor):
+            raise TypeError(
+                "target_time must be a torch.Tensor read as a time (a single "
+                "time, one per row or one per position), got "
+                f"{type(target).__name__}"
+            )
+        classify_time("target_time", target, batch, length)
 
 
 @dataclass

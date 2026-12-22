@@ -97,12 +97,15 @@ class DiffusionNetwork(OwnNamesOnSave):
       (:data:`dlmkit.protocols.NETWORK_CAPABILITIES` gives what it
       promises); ``"self_condition"``: a keyword ``self_condition``, the
       state's previous estimate of the clean data per position
-      (``[B, L, ...]``). An objective or sampler that needs
+      (``[B, L, ...]``); ``"target_time"``: a keyword ``target_time``, the
+      state's target time (a single time, one per row or one per position),
+      on which nothing the network computes depends at the positions of
+      time 0. An objective or sampler that needs
       one lists it in ``requires_network``, and the model refuses a network
       that does not declare it when it is assembled (or sampling starts).
-      The model passes a structure, position ids and a self-conditioning
-      input only to a network that declares them, and only when the state
-      has them.
+      The model passes a structure, position ids, a self-conditioning input
+      and a target time only to a network that declares them, and only when
+      the state has them.
 
     Initialisation: ``_init_weights(module)`` calls the module's
     ``reset_parameters`` when it has a callable one, and does nothing else.
