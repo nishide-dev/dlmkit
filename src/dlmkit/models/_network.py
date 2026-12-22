@@ -13,7 +13,13 @@ from transformers.cache_utils import DynamicLayer
 from transformers.utils import ModelOutput
 
 from dlmkit.models._backbone_ends import BackboneEnds
-from dlmkit.models._layers import input_dtype, reset_module
+from dlmkit.models._layers import (
+    SelfConditionProjection,
+    TokenEmbedding,
+    ZeroLinear,
+    input_dtype,
+    reset_module,
+)
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.types import DiffusionState
 
@@ -252,8 +258,15 @@ class BackboneNetwork(BackboneEnds, DiffusionNetwork):
     ``self_conditioned``, the embedding accessors and the refusals) are
     defined on a private mixin that this class puts before
     :class:`DiffusionNetwork`; a subclass reaches and overrides them as
-    before.
+    before. The layers are also declared here, on the public class.
     """
+
+    backbone: nn.Module
+    embedding: TokenEmbedding
+    head: ZeroLinear
+    in_proj: nn.Linear
+    out_proj: nn.Linear
+    self_condition_proj: SelfConditionProjection
 
 
 RESIZING_GUIDANCE = (
