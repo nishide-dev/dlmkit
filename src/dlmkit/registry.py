@@ -190,6 +190,7 @@ _BUILTIN_NAMES = {
     (_SAMPLER, "gaussian_ode"): "dlmkit.samplers",
     (_SAMPLER, "elf"): "dlmkit.samplers",
     (_SAMPLER, "flung"): "dlmkit.samplers",
+    (_SAMPLER, "flung_block"): "dlmkit.samplers",
     (_SAMPLER, "llada"): "dlmkit.samplers",
     (_SAMPLER, "dream"): "dlmkit.samplers",
     (_SAMPLER, "block_diffusion"): "dlmkit.samplers",

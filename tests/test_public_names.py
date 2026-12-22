@@ -202,6 +202,7 @@ PUBLIC = {
         "DreamScheduler",
         "ELFSampler",
         "ELFScheduler",
+        "FLUNGBlockSampler",
         "FLUNGSampler",
         "FLUNGScheduler",
         "GaussianAncestralSampler",
