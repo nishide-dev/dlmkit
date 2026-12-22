@@ -75,6 +75,9 @@ print(dlmkit.__version__)
   only, in bfloat16 on two GPUs); the FLUNG 8B port and its generation
   routine against the publisher's code on the published weights (in
   bfloat16 on one GPU, bit for bit; [Validation](validation/published-ports.md#flung-8b-against-the-publishers-code-on-the-published-weights));
+  the Nemotron-Labs-Sigma port and its generation against the publisher's
+  code on the published weights of 8B Instruct and the distilled 8B `nfe4`
+  (in bfloat16 on one GPU, bit for bit; [Validation](validation/published-ports.md#nemotron-labs-sigma-8b-against-the-publishers-code-on-the-published-weights));
   the pinned GPT-2 Large scorer; and
   manual GPU checks of bitsandbytes loading and of a 4-bit LoRA step on both
   Instruct ports, and QLoRA training and adapter reloading of

@@ -1,0 +1,63 @@
+{
+ "code_commit": "3a27e421b15cd20e0628ea19f587e9e0b74983bd",
+ "description": "The records of the comparison of the Nemotron-Labs-Sigma port (NemotronSigmaModel and NemotronSigmaSampler) with the publisher's code (its modeling_nemotron_labs_sigma.py and configuration_nemotron_labs_sigma.py) on the published weights of nemotron-labs-sigma-8b-instruct and nemotron-labs-sigma-distill-8b-nfe4, written on one GPU by tests/models/ports/generate_sigma_8b_references.py (reference, the publisher's side) and compare_sigma_8b.py compare (port, the port's side, and comparison, the judgement), and never committed to this repository: each file's path relative to the repository root as the commands wrote it under outputs/, its role, its SHA-256 and its size in bytes. code_commit is the commit whose clean tree wrote the three records (each records it). checkpoints names the known checkpoints the comparison covers. summary is the comparison's summary, the judgement that makes the two checkpoints output-validated. The commands' standard output is not kept. The files are kept in the maintainers' records outside the repository.",
+ "checkpoints": [
+  "nemotron-labs-sigma-8b-instruct",
+  "nemotron-labs-sigma-distill-8b-nfe4"
+ ],
+ "summary": {
+  "checks": {
+   "judged": 22,
+   "passed": 22,
+   "failed": 0,
+   "inconclusive": 0,
+   "observations": 0,
+   "verdict": "pass"
+  },
+  "network": {
+   "judged": 11,
+   "passed": 11,
+   "failed": 0,
+   "inconclusive": 0,
+   "observations": 1,
+   "verdict": "pass"
+  },
+  "generation": {
+   "judged": 6,
+   "passed": 6,
+   "failed": 0,
+   "inconclusive": 0,
+   "observations": 0,
+   "verdict": "pass"
+  },
+  "overall": {
+   "judged": 39,
+   "passed": 39,
+   "failed": 0,
+   "inconclusive": 0,
+   "observations": 1,
+   "verdict": "pass",
+   "registered": 39
+  }
+ },
+ "files": [
+  {
+   "path": "outputs/nemotron-labs-sigma-8b/reference/reference.json",
+   "role": "reference",
+   "sha256": "af470b635872013a40aa9f67216e625cfb770c8e6f66da699f5dcfec2332f35e",
+   "size": 2913571
+  },
+  {
+   "path": "outputs/nemotron-labs-sigma-8b/comparison/port.json",
+   "role": "port",
+   "sha256": "ebec5d37549c2d7194f2415428fcbbabc444faf5cfd4bfbea249a0bec2a2326a",
+   "size": 2913586
+  },
+  {
+   "path": "outputs/nemotron-labs-sigma-8b/comparison/comparison.json",
+   "role": "comparison",
+   "sha256": "d5ed02aabf656ef3aef1da40e1551fe2ee4fa574d5e56d496b7e1f9a31398ed6",
+   "size": 20376
+  }
+ ]
+}
