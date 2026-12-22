@@ -37,6 +37,8 @@ from dlmkit.models.embedding.configuration_embedding import (
     EmbeddingRepresentationConfig,
 )
 from dlmkit.models.embedding.modeling_embedding import EmbeddingRepresentation
+from dlmkit.models.flung.configuration_flung import FLUNGConfig
+from dlmkit.models.flung.modeling_flung import FLUNGModel
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.models.llada.modeling_llada import LLaDAModel
 from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
@@ -81,6 +83,8 @@ __all__ = [
     "ELFRepresentationConfig",
     "EmbeddingRepresentation",
     "EmbeddingRepresentationConfig",
+    "FLUNGConfig",
+    "FLUNGModel",
     "KnownCheckpoint",
     "LLaDAConfig",
     "LLaDAModel",
@@ -115,6 +119,7 @@ _MODELS = (
     (DreamConfig, DreamModel),
     (NemotronDiffusionConfig, NemotronDiffusionModel),
     (DiffusionGemmaConfig, DiffusionGemmaModel),
+    (FLUNGConfig, FLUNGModel),
     (DiffusionLanguageModelConfig, DiffusionLanguageModel),
 )
 

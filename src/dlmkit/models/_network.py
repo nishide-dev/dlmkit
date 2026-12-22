@@ -156,6 +156,12 @@ class DiffusionNetwork(OwnNamesOnSave):
 
     ``save_pretrained`` writes the network's own parameter names, also after
     loading with ``key_mapping``, as the composed model does.
+
+    This class holds only what every network shares. The input and output
+    layers, ``get_output_embeddings`` and the refusal of resizing are each
+    network's own: DDiT and Transformer take theirs from
+    :class:`BackboneNetwork`, the ports from their transformers family, and
+    ELF and FLUNG 8B define the ones they have.
     """
 
     reads_tokens: bool = True
@@ -225,7 +231,10 @@ def check_inputs(
 
 
 class BackboneNetwork(DiffusionNetwork):
-    """A network around an ``H``-wide backbone (DDiT, Transformer).
+    """A network around an ``H``-wide backbone (DDiT, Transformer): the ends
+    those networks share. A network whose input and output layers have
+    another form (ELF, the ports, FLUNG 8B) subclasses
+    :class:`DiffusionNetwork` directly.
 
     The backbone maps hidden states ``[B, L, H]``, the time input ``[B]`` and
     a bool validity mask to ``[B, L, H]``. Around it, the input is a token
@@ -294,15 +303,8 @@ class BackboneNetwork(DiffusionNetwork):
         return getattr(self, "head", None)
 
     def set_output_embeddings(self, new_embeddings: nn.Module) -> None:
-        """Refused: the output layer is not replaced.
-
-        Raises:
-            NotImplementedError: Always.
-        """
-        raise NotImplementedError(
-            f"{type(self).__name__} does not replace its output layer: "
-            f"{RESIZING_GUIDANCE}"
-        )
+        """Refused (:func:`refuse_output_replacement`)."""
+        refuse_output_replacement(self)
 
     def resize_token_embeddings(self, *args: Any, **kwargs: Any) -> nn.Embedding:
         """Refused (:func:`refuse_resizing`)."""
@@ -320,24 +322,14 @@ class BackboneNetwork(DiffusionNetwork):
             ValueError: If ``self_condition`` is given to a network without
                 ``self_condition_proj``, or its shape is not the state's.
         """
-        name = type(self).__name__
         if not hasattr(self, "self_condition_proj"):
             if self_condition is not None:
                 raise ValueError(
-                    f"{name} does not read self_condition; build it with "
-                    "self_condition=True in its configuration"
+                    f"{type(self).__name__} does not read self_condition; build "
+                    "it with self_condition=True in its configuration"
                 )
             return state
-        if self_condition is None:
-            self_condition = torch.zeros_like(state)
-        elif self_condition.shape != state.shape:
-            raise ValueError(
-                f"self_condition must have the shape of the state "
-                f"{list(state.shape)}, got {list(self_condition.shape)}"
-            )
-        joined = torch.cat([state, self_condition.to(state.dtype)], dim=-1)
-        projection = self.self_condition_proj
-        return projection(joined.to(input_dtype(projection)))
+        return self_conditioned(self.self_condition_proj, state, self_condition)
 
     def run_ends(
         self,
@@ -376,6 +368,38 @@ RESIZING_GUIDANCE = (
     "carry over; then rebuild the composed model, since the process's "
     "vocab_size and mask_token_id must change together with the network"
 )
+
+
+def self_conditioned(
+    projection: nn.Module, state: Tensor, self_condition: Tensor | None
+) -> Tensor:
+    """``[state, self_condition]`` through ``projection`` (zeros for a
+    missing ``self_condition``), the joined input given in the projection's
+    dtype.
+
+    Raises:
+        ValueError: If the shape of ``self_condition`` is not the state's.
+    """
+    if self_condition is None:
+        self_condition = torch.zeros_like(state)
+    elif self_condition.shape != state.shape:
+        raise ValueError(
+            f"self_condition must have the shape of the state "
+            f"{list(state.shape)}, got {list(self_condition.shape)}"
+        )
+    joined = torch.cat([state, self_condition.to(state.dtype)], dim=-1)
+    return projection(joined.to(input_dtype(projection)))
+
+
+def refuse_output_replacement(model: nn.Module) -> NoReturn:
+    """Refuse ``set_output_embeddings`` for a network DLMKit writes.
+
+    Raises:
+        NotImplementedError: Always.
+    """
+    raise NotImplementedError(
+        f"{type(model).__name__} does not replace its output layer: {RESIZING_GUIDANCE}"
+    )
 
 
 def refuse_resizing(model: nn.Module) -> NoReturn:
