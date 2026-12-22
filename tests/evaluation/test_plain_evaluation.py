@@ -25,11 +25,13 @@ baseline does.
 import copy
 import hashlib
 import json
+from collections.abc import Callable
 from typing import Any, cast
 
 import pytest
 import torch
 from torch import Tensor, nn
+from transformers import PreTrainedModel
 
 from dlmkit._methods.method import BoundMethod
 from dlmkit._methods.presets import mdlm_method
@@ -127,15 +129,15 @@ def assert_identity_of_the_model_inside(
     identity: dict[str, Any],
     inner: nn.Module,
     composed: DiffusionLanguageModel,
-    composed_name: Any = lambda name: name,
+    composed_name: Callable[[str], str] = lambda name: name,
 ) -> None:
     """The three identity fields name the model inside, computed here
-    directly, and its tensors are the composed network's, one by one under
-    the mapped names."""
+    directly (the weights' hash when the record has one), and its tensors
+    are the composed network's, one by one under the mapped names."""
     cls = type(inner)
     assert identity["class"] == f"{cls.__module__}.{cls.__qualname__}"
-    config = inner.config
-    text = config.to_json_string(use_diff=False)
+    assert isinstance(inner, PreTrainedModel)
+    text = inner.config.to_json_string(use_diff=False)
     assert identity["config_sha256"] == hashlib.sha256(text.encode()).hexdigest()
     if identity.get("weights_sha256") is not None:
         assert identity["weights_sha256"] == state_dict_sha256(inner)

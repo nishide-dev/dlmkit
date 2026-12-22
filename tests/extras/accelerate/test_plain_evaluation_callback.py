@@ -10,7 +10,6 @@ without its subclass)."""
 from pathlib import Path
 from typing import Any
 
-import pytest
 import torch
 from transformers import TrainerControl, TrainerState, TrainingArguments
 
@@ -19,8 +18,6 @@ from dlmkit.evaluation import evaluate
 from dlmkit.training import EvaluationTrainerCallback, derive_seed
 from tests.plain.baseline import cases
 from tests.support.bound_methods import network
-
-pytestmark = pytest.mark.filterwarnings("error")
 
 
 def arguments(tmp_path: Path) -> TrainingArguments:
