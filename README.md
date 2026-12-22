@@ -22,9 +22,9 @@ language model with reproducible sampling.
   method, and `model.swap(...)` replaces one component while the saved
   configuration follows. [Model structure](docs/concepts/model.md)
 - **Published models without remote code.** LLaDA, Dream, DiffuCoder,
-  Nemotron-Labs-Diffusion, DiffusionGemma (text only), BD3-LMs, MDLM, SEDD,
-  ELF, UDLM and Duo weights are read into DLMKit's own networks, without
-  running the publisher's remote code.
+  Nemotron-Labs-Diffusion, DiffusionGemma (text only), FLUNG 8B, BD3-LMs,
+  MDLM, SEDD, ELF, UDLM and Duo weights are read into DLMKit's own networks,
+  without running the publisher's remote code.
   [Ports of published models](docs/models/index.md)
 - **Samplers outside the model.** Each sampler owns its loop and draws every
   random number from the generator it is given.
@@ -188,6 +188,12 @@ Planned directions:
   cached run was numerically explained, 3 cached and 2 uncached runs were
   unexplained, tokens differed in one run, and no teacher-forced or paired
   call's logits were bit for bit equal.
+- Verifying the FLUNG 8B port on its published weights: the network and
+  its generation routine (`FLUNGBlockSampler`) were compared with the
+  publisher's code bit for bit on small configurations on the CPU only. The
+  comparison on the published weights on one GPU is registered, with its
+  cases and its rule, and has not been run; the checkpoint is not
+  output-validated ([Validation](docs/validation/published-ports.md#flung-8b-against-the-publishers-code-on-the-published-weights)).
 - Exploring further public building blocks for user-written structured
   methods, such as methods without a diffusion time (the general two-stream
   structure and state are public since 0.3.0).

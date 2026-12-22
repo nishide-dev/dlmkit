@@ -470,3 +470,61 @@ The GPU kernels were not made deterministic, so a rerun on other hardware, or wi
 - Prefixes longer than 2048 tokens, canvases of other lengths than 256, generation beyond the 7 runs and their seeds, and batches of more than two rows.
 - Training: the preset is for inference only, and no loss of the publisher's is implemented.
 - The Diffusers bridge and the lm-evaluation-harness bridge with this model.
+
+## FLUNG 8B against the publisher's code on the published weights
+
+Status: **registered, not run.** The cases, the rule and the conditions below were fixed before any run on the published weights; the results are pending, and the known checkpoint `flung-8b` stays **not output-validated** (`KnownCheckpoint.validated` is false) until the comparison is run and passes. The port (`FLUNGModel` through `DiffusionLanguageModel.from_pretrained` and `model.predict`, and `FLUNGBlockSampler`) is judged against the publisher's code of `black-forest-labs/flung-8b` at the pinned revision `38e2406e4850e04e78f2032a7ad4c07e57ce81fe`: its `modeling_flung.py` and `generation_flung.py`, loaded by transformers' remote-code loading in a separate, offline, disposable environment that has the same Python, torch, transformers, safetensors and tokenizers releases as this repository's lock file and no DLMKit. DLMKit does not contain or run that code (CC BY-NC 4.0); the reference script calls it as the publisher's own `generate` and `generate_chat` do. The scripts are in `tests/models/ports/`: `generate_flung_8b_references.py` (the publisher's side), `compare_flung_8b.py` (the port's side and the judgement) and `flung_validation.py` (the cases, the recording, the guards and the judgement). Their pure parts, and the comparison on a tiny seeded checkpoint on the CPU against a record made by the publisher's code, are tests (`test_flung_8b_validation.py`); the comparison on the published weights is not run by the test suite.
+
+**Conditions.**
+
+- The weights: `model.safetensors` of the pinned revision, 18,064,204,440 bytes with the SHA-256 `44328d161fb477538c790425e42eaafe9329225683609fed791f6752a396a43e` (the Hub's LFS record; the downloaded file's content was hashed once and matched it). Before loading, both scripts check that the file in the local Hub cache links to the blob named by that SHA-256 and has that size; the reference script also checks the SHA-256 of the publisher's code, configuration and tokenizer files.
+- One GPU, bfloat16 weights, both sides under the bf16 autocast of the publisher's routine; the publisher's side and the port's side run one after the other in separate processes, never both models on the device at once. TF32 is off, one intra-op CPU thread, torch's defaults otherwise, no deterministic algorithms requested; the GPU kernels are not made deterministic, so the rule compares the two sides of one run.
+- The port's side refuses a reference of another schema or mode, another environment (Python, torch, transformers, safetensors and tokenizers releases, the GPU's model, CUDA, cuDNN, the CPU capability), other torch settings, code that differs from the reference's commit, or parameters off the device. Both sides refuse to run online, with a Hub token in the environment, on a changed tree, or with more than one visible GPU.
+- Expected memory: on each side, the weights (16.8 GiB), the cache of the longest case (about 7.9 GiB at 16,296 positions), the float32 table of the estimate (2.0 GiB) and the call's temporaries, about 28 GiB, under the 48 GiB of one device; the publisher's side loads the weights in host memory first. The largest memory allocated is recorded per case on each side.
+
+**What is compared.** Every case below is fixed in `flung_validation.py`. The prompts are user messages built from the fixed texts of the DiffusionGemma comparison: three questions, `sky` (19 tokens with the chat formatting), `bread` (18) and `rivers` (28); `harbour-summary`, two passages and a request for a summary (251 tokens); `library-256`, passages cut to exactly 256 tokens (two blocks, so the grid is not shifted); and `long-context`, passages cut to 16,100 tokens (the reply's positions reach the top of the routine's context). The publisher's side makes the prompts with the publisher's tokenizer (`AutoTokenizer`, as its model card reads it) and its `render`, the port's side with `Qwen2Tokenizer` and `apply_chat_template`.
+
+- **Tokenizer**: the prompt ids of all six prompts, the ids of the four passages written as blocks, and the id of `<|im_end|>`, from the two sides' tokenizers.
+- **Loading**: the SHA-256 of every tensor the port loaded, by its published name, against the publisher's loaded model; that every parameter is on the device; the first draw of a generator on the device seeded with 1973; the autocast in effect (bf16 on CUDA on both sides); the port's default sampler against the publisher's generation settings (64 steps, early stop after 4, temperature 0.3, top-p 0.9, 2048 new tokens) and end and padding tokens (151645, 151643).
+- **Network calls**, on `sky`, `harbour-summary`, `library-256` and `long-context`, in the publisher's generation forms: the prompt written chunk by chunk on the shifted grid (the publisher's `prefill`; the first chunk attends to its own keys and values only); three denoising steps of the first block, at the grid steps 0, 1 and 62 of 64, with the target time, a fixed seeded float32 state at the backtracked time, and as self-conditioning input zeros at the first step and the estimate of the previous step's logits (the publisher's `clean_estimate`; the port's own) at the others; the first block written with 128 tokens of a passage (the publisher's `run_clean`); and two steps of a second block of 40 positions (grid steps 0 and 31, zeros then the estimate). Each call is judged by its kind and positions, its inputs (the state, the time, the target time and the self-conditioning input, which the port presents in float32 and must round exactly to the publisher's tensor), its logits, the keys and values it computed in every layer, the shapes, strides and dtypes of the attention's queries, keys, values and output and of the output projection's input in every layer, and the estimate made from its logits. 155 calls.
+- **Generation**: the publisher's `generate_chat` (its `generate` on its own chat prompt) against `FLUNGBlockSampler` with a generator on the device seeded with 1973, on `sky`, `bread`, `rivers` and `harbour-summary`, each with two settings: the defaults (64 steps, early stop after 4 unchanged steps) and 32 steps without the early stop; the other settings at their defaults (2048 new tokens). Each run is judged by its tokens and length (the publisher's `ids` and `reply_ids` mapped to the port's tokens, padded after the end token), its calls by kind and block, its number of calls, and every call's kind, positions, inputs and logits in order, every estimate and every table of normalised embeddings. Where a run ends at the end token or a block ends at the early stop is reported as it occurs; the prompts are not changed after a run.
+- **Determinism probe**, judged on each side: the `sky` network case and the `sky` run with the defaults are made twice in the same process and must give the same record.
+
+The items that only a run on a GPU can settle, and the checks that settle them: the sampler's CUDA autocast branch (the autocast check and every generation call); the dtypes the CUDA autocast gives the layer norms, the softmaxes and the normalisations, against the port (every call's logits, keys and values, the estimates and the tables; the output dtypes of these operations, of the rotary einsum and of the attention are also recorded on both sides as an observation); the publisher's rotary einsum against the port's elementwise rotation on CUDA (the keys of every layer); the SDPA kernel chosen for the matched layouts (the layouts are judged; the kernel torch's dispatch chooses is recorded as an observation); the first write, which attends to the call's own keys and values (the first chunk of each case); the float32 presentation of the states and self-conditioning inputs (every call's inputs); and the generator on the device (its first draw and every generation run).
+
+**The rule (registered).** Every judged item is judged by equality, with no tolerance: tensors by their shape, dtype and the SHA-256 of their bytes, ids, counts and layouts exactly. An item missing on either side (a call, a case or a run) fails; nothing is skipped. The comparison **passes** when every one of its 186 judged items passes (19 checks, 159 network items: one per call and one for each case's number of calls, and 8 generation runs), and fails otherwise; the checkpoint becomes output-validated only with a pass. Observations have no verdict: the kernels torch's dispatch chooses for the attention, the output dtypes inside the network calls, how each run ended (end token or budget), how many blocks the early stop ended, and the largest memory allocated.
+
+A pass would show that, on this GPU model and these releases, the port computes the publisher's network bit for bit in these calls and the publisher's routine bit for bit in these runs. It would not show agreement under other conditions (below), and it says nothing about the quality of the outputs.
+
+**Result.** Pending: not run.
+
+| | Judged | Passed | Failed | Observations |
+|---|---|---|---|---|
+| Checks | pending | pending | pending | pending |
+| Network calls | pending | pending | pending | pending |
+| Generation runs | pending | pending | pending | pending |
+| Overall | pending | pending | pending | pending |
+
+**Environment.** Pending (the GPU's model, CUDA, cuDNN and the library versions are taken from the records).
+
+**Records.** To be kept outside the repository: `reference.json` (the publisher's side), `port.json` (the port's side) and `comparison.json` (the judgement). `tests/models/ports/references/flung-8b.records-manifest.json` will list each with its SHA-256 and size and hold the comparison's summary.
+
+**Reproducing.** From the repository root, at a commit with a clean tree, with the published files in the local Hub cache, on one GPU of 48 GiB. The publisher's side needs an environment with the releases of this repository's lock file and without DLMKit, and a new directory for transformers' copy of the publisher's code:
+
+```bash
+CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 \
+    HF_MODULES_CACHE=<a new temporary directory> \
+    <environment>/bin/python -I tests/models/ports/generate_flung_8b_references.py \
+    --publisher <the snapshot directory of the pinned revision> \
+    --output outputs/flung-8b/reference
+CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \
+    tests/models/ports/compare_flung_8b.py compare \
+    --reference outputs/flung-8b/reference --output outputs/flung-8b/comparison
+```
+
+**Not verified**, whatever the result:
+
+- Other GPU types, more than one GPU, other torch, CUDA or transformers releases, float32 or float16 weights, and the CPU with the published weights.
+- Several rows, padded prompts, conversations of several turns or with a system message, other prompts, seeds and settings than the registered ones (temperature, top-p and the budget at their defaults only), and prompts longer than 16,100 tokens.
+- The publisher's update past the last noisy level (the velocity head's output), which its fixed grid never reaches, and self-conditioning guidance, which its fixed settings turn off.
+- `torch.compile`, quantised weights, attention implementations other than SDPA, and training (the preset is for inference only).
