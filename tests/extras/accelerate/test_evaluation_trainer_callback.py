@@ -11,17 +11,13 @@ resumed run with an EMA, an EMA callback after it, duplicate names and
 labels).
 """
 
-import contextlib
 import gc
 import json
 import math
 import os
 import random
 import shutil
-import signal
-import subprocess
 import sys
-import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -56,6 +52,7 @@ from dlmkit.training import (
     derive_seed,
 )
 from dlmkit.training._trainer import _RUNS
+from tests.support.sessions import run_sessions
 from tests.support.training_evaluation import (
     NonFiniteTask,
     all_tasks,
@@ -878,63 +875,34 @@ def test_a_logged_step_refers_to_the_weights_after_that_many_updates(
 # --- 6. several processes ------------------------------------------------------------
 
 
-def _kill_group(group: int) -> None:
-    # The group may have ended in the meantime.
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(group, signal.SIGKILL)
-
-
-def _group_alive(group: int) -> bool:
-    try:
-        os.killpg(group, 0)
-    except ProcessLookupError:
-        return False
-    return True
-
-
 @pytest.mark.ddp
 def test_every_process_of_a_distributed_run_refuses(tmp_path: Path) -> None:
     environment = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
     for name in ("MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK", "RANK", "WORLD_SIZE"):
         environment.pop(name, None)
     # torch's launcher starts two processes on a free port; in a session of
-    # their own, all are killed together if the run hangs or fails. The
-    # refusal takes about ten seconds on an idle machine; two minutes leave
-    # room for a loaded one.
-    launcher = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "torch.distributed.run",
-            "--standalone",
-            "--nproc_per_node",
-            "2",
-            str(SCRIPT),
-            str(tmp_path),
-        ],
-        env=environment,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-    )
-    group = launcher.pid
-    try:
-        try:
-            _, stderr = launcher.communicate(timeout=120)
-        except subprocess.TimeoutExpired:
-            _kill_group(group)
-            launcher.communicate()
-            pytest.fail("the distributed run did not end within 120 seconds")
-        deadline = time.monotonic() + 10
-        while _group_alive(group) and time.monotonic() < deadline:
-            time.sleep(0.1)
-    finally:
-        _kill_group(group)
-    assert launcher.returncode != 0, stderr[-4000:]
+    # their own, all are stopped together whatever happens (bounded, not
+    # guaranteed: see tests/support/sessions.py). The refusal takes about
+    # ten seconds on an idle machine; two minutes leave room for a loaded
+    # one.
+    command = [
+        sys.executable,
+        "-m",
+        "torch.distributed.run",
+        "--standalone",
+        "--nproc_per_node",
+        "2",
+        str(SCRIPT),
+        str(tmp_path),
+    ]
+    result = run_sessions(
+        {"launcher": command}, output=tmp_path, seconds=120, env=environment
+    )["launcher"]
+    output = result.output
+    assert result.returncode != 0, output[-4000:]
     for rank in (0, 1):
         path = tmp_path / f"refused-rank{rank}.txt"
-        assert path.exists(), f"rank {rank} did not refuse: {stderr[-4000:]}"
+        assert path.exists(), f"rank {rank} did not refuse: {output[-4000:]}"
         assert "world size 2" in path.read_text(), path
 
 
