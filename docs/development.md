@@ -42,12 +42,29 @@ extras tests (`test_plain_*.py`, the DDP tests and the plain-model pages'
 blocks of the extras included) and the examples of the two plain-model pages.
 `tests/test_installed_package.py` checks that `dlmkit` is imported from that
 environment, not from `src/`, in the test process and in a process it starts
-(the run removes `PYTHONPATH` and the like from the environment). The tests
-marked `recorded_environment` compare with outputs recorded in one
-environment (the baseline of `tests/plain/baseline`, the goldens, the recorded
-LLaDA samples) and are deselected; a skipped test, none selected, or a listed
-test file or directory none of whose tests ran fails the check (read from
-pytest's JUnit report). CI runs it after the import checks.
+(the run removes `PYTHONPATH` and the like from the environment). A skipped
+test, none selected, or a listed test file or directory none of whose tests
+ran fails the check (read from pytest's JUnit report). CI runs it after the
+import checks.
+
+Each test that compares with recorded outputs carries one of two markers, and
+`tests/plain/test_recorded_environment.py` checks that it does:
+
+- `recorded_environment`: the comparisons with the baseline of
+  `tests/plain/baseline`. They are bit for bit, and they run only when every
+  item of the record's environment (library versions, torch's build, the BLAS
+  and parallel libraries, the CPU capability) is the one here, and skip
+  otherwise; bitwise equality is not expected across torch versions. The
+  lower-bound check deselects them.
+- `recorded_across_versions`: the comparisons with the goldens of
+  `tests/golden` (bit for bit under the recorded torch release, and within the
+  tolerance measured across torch releases under another, see
+  `tests/golden/README.md`) and with the recorded LLaDA samples (integer
+  tokens, numbers of model calls and generator draws, compared exactly). The
+  lower-bound check runs them. They pass at the declared lower bounds and at
+  the locked versions; that is not a promise for the versions in between. In
+  particular, the LLaDA records are exact, and floating-point differences
+  between torch versions could change a sampled token.
 
 ## The documentation site
 
