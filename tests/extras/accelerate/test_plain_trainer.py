@@ -902,7 +902,10 @@ def test_a_resumed_run_gives_the_weights_of_an_uninterrupted_one(
         mdlm.assert_same(resumed.state_dict()[name], value, name)
     # The checkpoint holds the plain model and Trainer's own files, nothing
     # of the method: the saved weights are the model's, under its names.
-    assert {p.name for p in checkpoint.iterdir()} == CHECKPOINT_FILES
+    # transformers saves a generation configuration for a model that inherits
+    # its GenerationMixin, here the plain Nemotron-Labs-Diffusion only.
+    generation = {"generation_config.json"} if kind == "nemotron" else set()
+    assert {p.name for p in checkpoint.iterdir()} == CHECKPOINT_FILES | generation
     saved = load_file(checkpoint / "model.safetensors")
     state = halfway.state_dict()
     assert set(saved) <= set(state)
