@@ -11,9 +11,10 @@
 #                     (and, with --tests, of every requirement of the extras
 #                     installed)
 #   --tests           install the extras TEST_EXTRAS and the test tools too,
-#                     and run the tests of the plain models (TESTS) against
-#                     the installed wheel, instead of importing every module
-#                     without extras
+#                     and run the tests of the plain models and of the
+#                     training collator (TESTS) against the installed
+#                     wheel, instead of importing every module without
+#                     extras
 #   --workers N       pytest-xdist workers of the test run (default: 24)
 #
 # The test run deselects the tests marked `recorded_environment`, which
@@ -45,13 +46,17 @@ done
 # The extras that the plain models' tests use, and those tests: the plain
 # models with a method outside them, their evaluation, their integrations
 # with the extras (the DDP tests included) and the examples of their two
-# documents (their blocks of the extras too). tests/test_installed_package.py
+# documents (their blocks of the extras too); and the training collator's
+# tests, with rows of datasets.Dataset among them, which every training path
+# shares. tests/test_installed_package.py
 # checks where dlmkit is imported from, in the test process and in a child.
 # Each entry must run at least one test.
 TEST_EXTRAS="accelerate,datasets,lightning,peft"
 TESTS=(
     tests/test_installed_package.py
     tests/plain
+    tests/data/test_collator.py
+    tests/extras/datasets/test_collator_datasets.py
     tests/evaluation/test_plain_evaluation.py
     tests/extras/accelerate/test_plain_device_map.py
     tests/extras/accelerate/test_plain_documented_examples.py
@@ -67,8 +72,7 @@ TESTS=(
 )
 # The directories of tests/extras that hold some of TESTS: the root
 # conftest.py fails the run if one of their tests is skipped or none ran.
-# (datasets has none: its tests here are in tests/extras/accelerate.)
-GUARDED_EXTRAS="accelerate,lightning,peft"
+GUARDED_EXTRAS="accelerate,datasets,lightning,peft"
 
 parent="${DLMKIT_CHECK_WHEEL_DIR:-${TMPDIR:-/tmp}}"
 work_dir="$(mktemp -d -- "${parent}/dlmkit-check-wheel.XXXXXX")"

@@ -39,7 +39,9 @@ choice; pytest and pytest-xdist at their locked versions), checks that each
 pinned version is the installed one, and runs the tests of the plain models
 against it from the repository's root: `tests/plain`, their evaluation and
 extras tests (`test_plain_*.py`, the DDP tests and the plain-model pages'
-blocks of the extras included) and the examples of the two plain-model pages.
+blocks of the extras included), the examples of the two plain-model pages, and
+the tests of the training collator (`tests/data/test_collator.py` and, with
+rows of a `datasets.Dataset`, `tests/extras/datasets/test_collator_datasets.py`).
 `tests/test_installed_package.py` checks that `dlmkit` is imported from that
 environment, not from `src/`, in the test process and in a process it starts
 (the run removes `PYTHONPATH` and the like from the environment). A skipped

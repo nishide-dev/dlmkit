@@ -21,8 +21,10 @@ Both runs go through ``Trainer``'s loop and the same prediction and loss
 functions, so the same-process comparison does not catch a regression of
 that shared code; the baseline does. The other tests check what is
 ``DiffusionTrainer``'s own: the recorded batches reaching the method (both
-models, from ``datasets.Dataset`` rows and from a list), the columns it
-keeps (run, with a ``datasets.Dataset`` and a list), mixed precision against
+models, from the rows of one ``datasets.Dataset`` of mixed forms and from a
+list; and, for the composed model's ``Trainer`` too, one such dataset
+against a list for each mix of forms), the columns it keeps (run, with a
+``datasets.Dataset`` and a list), mixed precision against
 the composed model's ``Trainer`` (``bf16`` on the CPU), ``evaluate`` and
 ``predict`` against a direct call of ``method.loss``, the checkpoints and
 resuming, the handing of the method to the evaluation callbacks and their
@@ -383,22 +385,18 @@ class Recording(DiffusionTrainer):
 
 
 def recorded_dataset(rows: list[dict[str, list[int]]]) -> Any:
-    """The examples, in their order, as ``datasets.Dataset`` rows: one
-    ``datasets.Dataset`` for each run of examples of one form, joined by
-    torch's ``ConcatDataset``. A single ``datasets.Dataset`` gives every row
-    every column (``None`` where the example has none), and the collator
-    tells the forms apart by the keys an example has."""
+    """The examples, in their order, as the rows of one ``datasets.Dataset``.
+    Arrow gives every row every column, ``None`` where the example has none,
+    and the collator reads a key given as ``None`` as an absent key."""
     datasets = pytest.importorskip("datasets")
-    runs: list[list[dict[str, list[int]]]] = []
-    for row in rows:
-        if runs and sorted(runs[-1][-1]) == sorted(row):
-            runs[-1].append(row)
-        else:
-            runs.append([row])
-    pieces = [datasets.Dataset.from_list(run) for run in runs]
-    joined = torch.utils.data.ConcatDataset(pieces)
-    assert [joined[i] for i in range(len(rows))] == rows
-    return joined
+    names = sorted({name for row in rows for name in row})
+    dataset = datasets.Dataset.from_dict(
+        {name: [row.get(name) for row in rows] for name in names}
+    )
+    stored = [dataset[i] for i in range(len(rows))]
+    assert all(set(row) == set(names) for row in stored)
+    assert [{k: v for k, v in row.items() if v is not None} for row in stored] == rows
+    return dataset
 
 
 @pytest.mark.recorded_environment
@@ -445,6 +443,74 @@ def test_the_batches_reach_the_method_as_recorded(
         )
         for key, value in recorded.items():
             mdlm.assert_same(batch[key], value, key)
+
+
+class RecordingComposed(Trainer):
+    """``Trainer`` of the composed model, keeping a copy of every batch that
+    reaches ``compute_loss``."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.batches: list[dict[str, Tensor]] = []
+
+    def compute_loss(self, model: nn.Module, inputs: Any, *args: Any, **kwargs: Any):
+        self.batches.append({k: v.detach().clone() for k, v in inputs.items()})
+        return super().compute_loss(model, inputs, *args, **kwargs)
+
+
+MIXED_FORMS = {
+    # Indices into the baseline's examples: plain sequences 0, 1, 4, 6, 7;
+    # labels with context 2; prompt and completion 3, 5.
+    "ids+labelled": [0, 2, 1, 4],
+    "ids+prompt": [0, 3, 1, 5],
+    "labelled+prompt": [2, 3, 2, 5],
+    "ids+labelled+prompt": list(range(8)),
+}
+
+
+@pytest.mark.parametrize("trainer_kind", ["composed", "plain"])
+@pytest.mark.parametrize("mix", sorted(MIXED_FORMS))
+def test_one_dataset_of_mixed_forms_trains_as_the_list(
+    trainer_kind: str, mix: str, tmp_path: Path
+) -> None:
+    # One datasets.Dataset holding examples of several forms (None in the
+    # columns an example lacks) gives the loss the batches that the same
+    # examples give as a list, for the composed model's Trainer and for
+    # DiffusionTrainer.
+    examples = cases.examples()
+    rows = [examples[i] for i in MIXED_FORMS[mix]]
+    received = {}
+    for data in ("dataset", "list"):
+        arguments = record_arguments(
+            tmp_path / data,
+            1,
+            max_steps=len(rows) // 4,
+            train_sampling_strategy="sequential",
+        )
+        dataset = recorded_dataset(rows) if data == "dataset" else rows
+        if trainer_kind == "composed":
+            trainer: RecordingComposed | Recording = RecordingComposed(
+                model=mdlm.pair(seed=4, dropout=0.1)[0],
+                args=arguments,
+                train_dataset=dataset,
+                data_collator=cases.collator(),
+            )
+        else:
+            trainer = Recording(
+                *transformer(),
+                arguments,
+                train_dataset=dataset,
+                data_collator=cases.collator(),
+            )
+        trainer.train()
+        received[data] = trainer.batches
+    expected = [cases.collator()(rows[i : i + 4]) for i in range(0, len(rows), 4)]
+    for data, batches in received.items():
+        assert len(batches) == len(expected), data
+        for index, (batch, wanted) in enumerate(zip(batches, expected, strict=True)):
+            assert sorted(batch) == sorted(wanted), (data, index)
+            for key, value in wanted.items():
+                mdlm.assert_same(batch[key], value, f"{data}/{index}/{key}")
 
 
 class KeyRecorder(DiffusionLanguageModelCollator):
