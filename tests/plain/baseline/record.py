@@ -82,6 +82,7 @@ import torch
 from safetensors.torch import save_file
 from torch import Tensor, nn
 from transformers import DynamicCache
+from transformers.cache_utils import DynamicLayer
 
 import dlmkit
 from dlmkit.evaluation import (
@@ -683,6 +684,8 @@ def add_cache(outputs: Outputs, prefix: str, cache: DynamicCache) -> None:
     """The keys and values that each layer of a cache holds, and the length
     the cache reports."""
     for index, layer in enumerate(cache.layers):
+        assert isinstance(layer, DynamicLayer)
+        assert layer.keys is not None and layer.values is not None
         outputs.tensors[f"{prefix}/{index}/keys"] = layer.keys
         outputs.tensors[f"{prefix}/{index}/values"] = layer.values
     outputs.values[f"{prefix}/length"] = cache.get_seq_length()

@@ -561,7 +561,6 @@ def diffusion_gemma_network() -> DiffusionGemmaConfig:
             "eos_token_id": EOS,
         },
         canvas_length=CANVAS,
-        eos_token_id=[EOS],
     )
 
 
