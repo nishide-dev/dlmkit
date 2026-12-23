@@ -223,8 +223,10 @@ def test_a_mask_left_before_the_eos_gives_the_routines_output(
     row and goes on to the full length. ``generate`` returns the routine's
     ids and count."""
     network = networks()
+    # The mask token is chosen with less confidence than the EOS, so that it
+    # does not take every reveal of the block.
     rules = (
-        Rule(causal=False, position=PROMPT + 1, token=MASK),
+        Rule(causal=False, position=PROMPT + 1, token=MASK, strength=10.0),
         Rule(causal=False, position=PROMPT + eos_offset, token=BASE_EOS),
     )
     bias = bias_of(*rules)
@@ -250,7 +252,7 @@ def test_a_mask_left_before_the_eos_gives_the_routines_output(
     finally:
         handle.remove()
     assert out.lengths is not None and out.lengths.tolist() == [PROMPT + 4 * BLOCK]
-    assert out.nfe > expected.nfe
+    assert out.nfe is not None and out.nfe > expected.nfe
 
 
 @dataclass(frozen=True)
@@ -695,6 +697,9 @@ def test_a_model_built_in_code_takes_the_configurations_ids() -> None:
         "bos_token_id": 1,
         "eos_token_id": INSTRUCT_EOS,
         "use_cache": False,
+        # Fields of the model configuration that transformers copies.
+        "output_attentions": False,
+        "output_hidden_states": False,
     }
 
 
