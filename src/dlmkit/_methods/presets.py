@@ -1,19 +1,25 @@
-"""The methods and samplers of MDLM and LLaDA, without a network.
+"""The methods and samplers of MDLM, LLaDA and DiffusionGemma, without a
+network.
 
 Each method has the components of the composed model's preset
 (:func:`dlmkit.models.mdlm_config`, :func:`dlmkit.models.llada_config`), and
-each sampler is the one those presets store as ``config.sampler``. The
+each sampler is the one those presets store as ``config.sampler``; the
+docstrings of DiffusionGemma's say where they differ. The
 network is chosen apart from the method: the mask token of MDLM, which the
 composed preset took from the network's vocabulary, is an argument without
 a default.
 """
 
 from dlmkit._methods.method import DiffusionMethod
-from dlmkit.objectives import MDLMObjective
+from dlmkit.objectives import InferenceOnlyObjective, MDLMObjective
 from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations import SoftmaxParameterization, SUBSParameterization
-from dlmkit.processes import MaskedDiffusion
-from dlmkit.samplers import LLaDASampler, MaskedAncestralSampler
+from dlmkit.processes import MaskedDiffusion, UniformDiffusion
+from dlmkit.samplers import (
+    DiffusionGemmaSampler,
+    LLaDASampler,
+    MaskedAncestralSampler,
+)
 from dlmkit.schedules import (
     InterpolatingSchedule,
     LinearTimeGrid,
@@ -23,6 +29,9 @@ from dlmkit.schedules import (
 
 LLADA_MASK_TOKEN_ID = 126336
 """The mask token of the published LLaDA-8B models."""
+
+DIFFUSION_GEMMA_VOCAB_SIZE = 262144
+"""The number of token ids of the published DiffusionGemma model."""
 
 
 def mdlm_method(
@@ -104,3 +113,52 @@ def llada_sampler() -> LLaDASampler:
     ``LLaDASampler()``, the defaults of LLaDA's published routine (128
     steps, one block, temperature 0, low-confidence remasking)."""
     return LLaDASampler()
+
+
+def diffusion_gemma_method(
+    *, vocab_size: int = DIFFUSION_GEMMA_VOCAB_SIZE
+) -> DiffusionMethod:
+    """DiffusionGemma (arXiv:2608.00146), for inference only: uniform
+    diffusion with the network's logits.
+
+    The process and the parameterization of
+    :func:`dlmkit.models.diffusion_gemma_config`:
+    ``UniformDiffusion(LogLinearInterpolatingSchedule(eps=0.0),
+    vocab_size)`` (``alpha(t) = 1 - t``: each token is replaced by a
+    uniformly drawn one with probability ``t``) and
+    ``SoftmaxParameterization()``. The objective is
+    ``InferenceOnlyObjective()``, which refuses the loss with its own
+    message; the composed preset has ``D3PMObjective()``, whose state the
+    network refuses.
+
+    The network computes one form of state only, whose capabilities the
+    objective of this method requires, so that ``bind`` refuses a network
+    that does not declare them: transformers' own model, for instance, which
+    is bound inside
+    ``dlmkit.models.diffusion_gemma._plain_modeling.DiffusionGemmaWrapper``.
+
+    Args:
+        vocab_size: The number of token ids of the network; by default that
+            of the published model, 262144.
+    """
+    objective = InferenceOnlyObjective()
+    # The class requires nothing, since it computes nothing; set on this
+    # instance, the requirement of the method is checked at bind.
+    objective.requires_network = (
+        "attention_structure",
+        "position_ids",
+        "positionwise_time",
+        "self_condition",
+    )
+    return DiffusionMethod(
+        UniformDiffusion(LogLinearInterpolatingSchedule(eps=0.0), vocab_size),
+        SoftmaxParameterization(),
+        objective,
+    )
+
+
+def diffusion_gemma_sampler() -> DiffusionGemmaSampler:
+    """DiffusionGemma's generation routine with the publisher's settings:
+    ``DiffusionGemmaSampler()`` (at most 48 steps for each canvas of 256
+    positions, with the cache). The composed preset stores no sampler."""
+    return DiffusionGemmaSampler()
