@@ -24,7 +24,7 @@ import subprocess
 import sys
 from collections import Counter
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -431,6 +431,79 @@ def test_the_draws_are_those_of_the_sampler_from_the_default_generator() -> None
         assert torch.equal(torch.get_rng_state(), explicit.get_state())
         outputs.append(tuple(ids[0].tolist()))
     assert len(set(outputs)) > 1
+
+
+@dataclass(frozen=True)
+class _Kinds(Bias):
+    """A bias that keeps, for each call, whether it is causal."""
+
+    causal: list[bool] = field(default_factory=list)
+
+    def __call__(
+        self, logits: Tensor, first_tokens: Tensor, offset: int, causal: bool
+    ) -> Tensor:
+        self.causal.append(causal)
+        return super().__call__(logits, first_tokens, offset, causal)
+
+
+def _state_after(causal_calls: list[bool], seed: int) -> Tensor:
+    """The default generator's state after the draws of these calls: a token
+    after a causal call, a uniform per block position and token after a block
+    call."""
+    torch.manual_seed(seed)
+    for causal in causal_calls:
+        if causal:
+            torch.multinomial(torch.ones(1, routine.VOCAB, dtype=torch.float64), 1)
+        else:
+            torch.rand((1, BLOCK, routine.VOCAB), dtype=torch.float64)
+    return torch.get_rng_state()
+
+
+@pytest.mark.parametrize("temperature", [0.0, 0.8])
+@pytest.mark.parametrize("ending", ["no-eos", "mask-before-the-eos"])
+def test_the_draws_that_differ_from_the_routines(
+    ending: str, temperature: float
+) -> None:
+    """The ids and the count are the routine's, but above temperature 0 the
+    default generator ends in another state. Without an EOS the reference
+    drew one more token, after its last block. With a mask left before the
+    EOS, ``generate`` drew more than the reference: it went on to the full
+    length. At temperature 0 neither draws."""
+    seed = 1
+    (port, network), prompt = networks(), prompt_of()
+    rules = (
+        Rule(causal=False, position=PROMPT + 1, token=MASK, strength=20.0),
+        Rule(causal=False, position=PROMPT + 2, token=BASE_EOS),
+    )
+    given = rules if ending == "mask-before-the-eos" else ()
+    theirs, mine = (_Kinds(given, suppressed=(BASE_EOS, MASK)) for _ in range(2))
+    arguments = (prompt, 3 * BLOCK, BLOCK)
+    torch.manual_seed(seed)
+    expected = routine.reference(
+        port, *arguments, temperature=temperature, eos_token_id=BASE_EOS, bias=theirs
+    )
+    routine_state = torch.get_rng_state()
+    handle = routine.install(network, mine)
+    torch.manual_seed(seed)
+    ids, nfe = network.generate(*arguments, temperature=temperature)
+    state = torch.get_rng_state()
+    handle.remove()
+    assert_same(ids, expected.tokens, "ids")
+    assert nfe == expected.nfe
+    if ending == "no-eos":
+        assert theirs.causal == [*mine.causal, True]
+    else:
+        assert MASK in ids[0].tolist() and int(ids[0, -1]) == BASE_EOS
+        # The same calls up to the routine's last one, then more.
+        shared = len(theirs.causal)
+        assert mine.causal[:shared] == theirs.causal
+        assert len(mine.causal) > shared
+    if temperature == 0:
+        assert torch.equal(state, routine_state)
+        return
+    assert not torch.equal(state, routine_state)
+    assert torch.equal(state, _state_after(mine.causal, seed))
+    assert torch.equal(routine_state, _state_after(theirs.causal, seed))
 
 
 def test_temperature_0_is_the_default_and_draws_nothing() -> None:

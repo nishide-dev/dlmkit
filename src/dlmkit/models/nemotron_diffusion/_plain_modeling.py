@@ -206,13 +206,19 @@ class NemotronLabsDiffusionModel(
         token chosen again and again at a position), the routine stops after
         the EOS's block and returns the mask token among the ids; so does this
         method, but the sampler has then run on to the full length, so more
-        calls were made, and more numbers drawn, than ``nfe`` tells.
+        calls were made than ``nfe`` tells, and above temperature 0 more
+        numbers were drawn.
 
         Every draw comes from torch's default generator, in the routine's
-        order (``torch.manual_seed`` fixes the output). The routine draws
-        again after its last block, so the generator's state afterwards is
-        not the routine's. The model runs in eval mode without gradients, and
-        its modules' modes are restored.
+        order (``torch.manual_seed`` fixes the output). The generator's
+        state afterwards is not guaranteed to be the routine's: above
+        temperature 0 the routine also draws after its last block, and the
+        sampler may have run on as above. At temperature 0 nothing is drawn.
+
+        The model runs in eval mode without gradients. Its modules' modes are
+        restored after the run, and after an error raised while the model
+        computes; an error raised while the modes are being switched can
+        leave some of them switched.
 
         Not reproduced, and refused: several rows (the routine ends the block
         of every row when one row's ends, the sampler does not),
