@@ -43,8 +43,7 @@ from transformers.cache_utils import DynamicLayer
 from dlmkit.models import DiffusionLanguageModel
 from dlmkit.protocols import _effective_capabilities
 from dlmkit.types import DiffusionState
-
-_INTEGERS = {1: torch.uint8, 2: torch.int16, 4: torch.int32, 8: torch.int64}
+from tests.support.bits import assert_same_bits
 
 FORMS = ("per position", "per row", "single")
 """The forms of a time-like field: one value per position (``[B, L]``), one
@@ -543,29 +542,19 @@ def _raw(
     return outputs, prediction
 
 
-def _bits(value: Tensor) -> Tensor:
-    return value.contiguous().view(_INTEGERS[value.element_size()])
-
-
-def _same_bits(actual: Tensor, expected: Tensor, what: str) -> None:
-    assert actual.dtype == expected.dtype, f"{what}: dtype"
-    assert actual.shape == expected.shape, f"{what}: shape"
-    assert torch.equal(_bits(actual), _bits(expected)), f"{what}: the bits differ"
-
-
 def _same(actual: _Call, expected: _Call, what: str) -> None:
-    _same_bits(actual.outputs, expected.outputs, f"{what}, raw outputs")
+    assert_same_bits(actual.outputs, expected.outputs, f"{what}, raw outputs")
     assert (actual.written is None) == (expected.written is None), what
     if actual.written is not None and expected.written is not None:
-        _same_bits(
+        assert_same_bits(
             actual.written, expected.written, f"{what}, raw outputs of the write"
         )
     assert len(actual.keys) == len(expected.keys), f"{what}: cache layers"
     for index, (keys, values, expected_keys, expected_values) in enumerate(
         zip(actual.keys, actual.values, expected.keys, expected.values, strict=True)
     ):
-        _same_bits(keys, expected_keys, f"{what}, keys of layer {index}")
-        _same_bits(values, expected_values, f"{what}, values of layer {index}")
+        assert_same_bits(keys, expected_keys, f"{what}, keys of layer {index}")
+        assert_same_bits(values, expected_values, f"{what}, values of layer {index}")
 
 
 def check_log_snr_rule(

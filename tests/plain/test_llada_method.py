@@ -63,6 +63,7 @@ from tests.plain.baseline import cases, record
 from tests.plain.test_transformer_mdlm import _compare_with_baseline
 from tests.samplers import test_published_samplers as published_samplers
 from tests.samplers.test_llada_recorded import SAMPLES
+from tests.support.bits import assert_same_bits
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -149,8 +150,12 @@ def assert_same(actual: Tensor | None, expected: Tensor | None, what: str) -> No
         assert actual is None, what
         return
     assert actual is not None, what
-    assert actual.dtype == expected.dtype and actual.shape == expected.shape, what
-    assert torch.equal(actual, expected), what
+    assert_same_bits(actual, expected, what)
+    # Equal bits let a NaN match a NaN with the same payload; none of these
+    # comparisons expects a NaN, and the composed and the plain path share
+    # the prediction and loss code, so a NaN on both sides must still fail.
+    if expected.is_floating_point() or expected.is_complex():
+        assert not bool(expected.isnan().any()), f"{what}: NaN"
 
 
 def assert_same_prediction(actual: Prediction, expected: Prediction) -> None:
@@ -981,7 +986,6 @@ def test_the_sampler_gives_the_composed_models_samples(call: str, form: str) -> 
 # --- the samples recorded before the confidence threshold ------------------------
 
 
-@pytest.mark.recorded_environment
 @pytest.mark.parametrize("form", ["loop", "step"])
 @pytest.mark.parametrize("label", list(SAMPLES))
 def test_the_recorded_samples(label: str, form: str) -> None:
