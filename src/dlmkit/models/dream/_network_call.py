@@ -6,7 +6,9 @@ classes share one copy of the computation. The class
 that takes them holds transformers' ``Qwen2Model`` as ``model`` and the
 output layer as ``lm_head``, and a configuration with Dream's fields
 (``shift_logits`` among them). The conventions the call follows are listed in
-the module docstring of ``dlmkit.models.dream.modeling_dream``.
+the module docstring of ``dlmkit.models.dream.modeling_dream``. The call reads
+the backbone's output by name, so it asks for one (``return_dict=True``)
+whatever the configuration's ``return_dict`` says.
 """
 
 from typing import Any
@@ -136,6 +138,7 @@ class DreamNetworkCall(PreTrainedModel):
             hidden = self.model(
                 input_ids=tokens,
                 position_ids=positions,
+                return_dict=True,
                 **structured_backbone_arguments(self, mask, positions),
             ).last_hidden_state
             return NetworkOutput(logits=self.lm_head(hidden))
@@ -167,7 +170,10 @@ class DreamNetworkCall(PreTrainedModel):
                 )
                 mask = structured_attention_bias(self, mask | diagonal)
         hidden = self.model(
-            input_ids=tokens, attention_mask=mask, position_ids=positions
+            input_ids=tokens,
+            attention_mask=mask,
+            position_ids=positions,
+            return_dict=True,
         ).last_hidden_state
         logits = self.lm_head(hidden)
         if shift:
@@ -202,6 +208,11 @@ class DreamNetworkCall(PreTrainedModel):
         elif mask is not None and bool(mask.all()):
             arguments = {"attention_mask": None}
         hidden = call_backbone(
-            self.model, cache, input_ids=tokens, position_ids=positions, **arguments
+            self.model,
+            cache,
+            input_ids=tokens,
+            position_ids=positions,
+            return_dict=True,
+            **arguments,
         ).last_hidden_state
         return NetworkOutput(logits=self.lm_head(hidden))

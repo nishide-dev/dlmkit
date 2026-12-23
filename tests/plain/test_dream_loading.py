@@ -20,7 +20,7 @@ import pytest
 import torch
 from safetensors.torch import load_file
 from torch import Tensor
-from transformers import AutoConfig, AutoModel, PreTrainedConfig
+from transformers import AutoConfig, AutoModel, DynamicCache, PreTrainedConfig
 from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 from transformers.models.qwen2.modeling_qwen2 import Qwen2Model, Qwen2PreTrainedModel
 
@@ -171,6 +171,32 @@ def test_the_outputs_are_the_ports_bit_for_bit(
         expected = port(input_ids=tokens, attention_mask=mask).logits
     assert bool(expected.isfinite().all())
     assert_same_bits(actual, expected, "logits")
+
+
+@pytest.mark.parametrize("call", ["shifted", "structured", "cached"])
+@pytest.mark.parametrize("kind", ["plain", "ported"])
+def test_the_call_does_not_depend_on_return_dict(
+    tmp_path: Path, kind: str, call: str
+) -> None:
+    """transformers' backbone returns a tuple under ``return_dict=False``;
+    each of the call's three paths asks it for an output with names."""
+    _, port = _write_published(tmp_path, "dream")
+    model: Any = port
+    if kind == "plain":
+        model = DreamModel.from_pretrained(tmp_path, dtype=torch.float32).eval()
+    model.config.shift_logits = call == "shifted"
+    structure = torch.ones(12, 12, dtype=torch.bool).tril(3).expand(2, 1, 12, 12)
+    logits = []
+    for return_dict in (True, False):
+        model.config.return_dict = return_dict
+        arguments: dict[str, Any] = {
+            "shifted": {},
+            "structured": {"attention_mask": structure},
+            "cached": {"cache": DynamicCache()},
+        }[call]
+        with torch.no_grad():
+            logits.append(model(input_ids=_tokens(), **arguments).logits)
+    assert_same_bits(logits[1], logits[0], "logits")
 
 
 def test_the_backbone_creates_no_cache_though_the_file_asks_for_one(
