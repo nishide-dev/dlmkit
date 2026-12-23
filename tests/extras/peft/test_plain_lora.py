@@ -18,11 +18,16 @@ process, float32:
   adapters (copied by name), batches and seeds.
 
 Reloading, for both models: the base model saved with ``save_pretrained``
-and seeded random adapters (so that they change the prediction) with
-``PeftModel.save_pretrained``, read back with
-``PeftModel.from_pretrained(AutoModel.from_pretrained(...), ...)``, give the
-same adapters and, in eval mode, every field of the bound prediction bit for
-bit; LLaDA's adapters are saved under the publishers' names.
+and the adapters with ``PeftModel.save_pretrained`` (seeded random adapters,
+and adapters trained for three steps with ``DiffusionTrainer``), read back
+with ``PeftModel.from_pretrained(AutoModel.from_pretrained(...), ...)``,
+give the same adapters and, in eval mode, every field of the bound
+prediction bit for bit, each call given its own copy of the state;
+LLaDA's adapters are saved under the publishers' names.
+
+Warnings are errors in every test but those that run Lightning (see
+``ERRORS``). The module needs Lightning and Accelerate, so all of it,
+reloading included, is skipped where either is missing.
 """
 
 from collections.abc import Callable
@@ -251,8 +256,15 @@ def trainer_run(
 
 ENTRANCES = {"lightning": lightning_run, "trainer": trainer_run}
 
+ERRORS = pytest.mark.filterwarnings("error")
+"""Warnings as errors, for the tests that do not run Lightning: a mark on a
+Lightning test would replace the root configuration's ignores of Lightning's
+machine-dependent hints (the SLURM hint where ``srun`` is installed)."""
 
-@pytest.mark.parametrize("entrance", sorted(ENTRANCES))
+
+@pytest.mark.parametrize(
+    "entrance", ["lightning", pytest.param("trainer", marks=ERRORS)]
+)
 @pytest.mark.parametrize("kind", sorted(TARGETS))
 def test_lora_trains_the_adapters_as_on_the_composed_model(
     kind: str, entrance: str, tmp_path: Path
@@ -313,22 +325,56 @@ def published_adapter_names(layers: int) -> set[str]:
     }
 
 
+def train_alone(work: Path, model: PeftModel, method: DiffusionMethod) -> None:
+    """Three steps of ``record._trainer``'s procedure with
+    ``DiffusionTrainer`` on the plain model alone."""
+    with record.one_thread():
+        run = DiffusionTrainer(
+            model,
+            method,
+            record_arguments(work, 1),
+            train_dataset=record._Examples(cases.examples()),
+            data_collator=cases.collator(),
+            callbacks=[StepSeedCallback()],
+        )
+        run.train()
+    assert run.state.global_step == record.TRAINING_STEPS
+
+
+def set_adapters(
+    how: str, work: Path, model: PeftModel, method: DiffusionMethod
+) -> None:
+    """Give the adapters values that change the prediction (``lora_B``
+    starts at zero): seeded random values, or three training steps."""
+    if how == "trained":
+        initial = adapters(model)
+        train_alone(work, model, method)
+        assert all(
+            not torch.equal(value, initial[name])
+            for name, value in adapters(model).items()
+            if ".lora_B." in name
+        )
+        return
+    generator = torch.Generator().manual_seed(8)
+    with torch.no_grad():
+        for name, parameter in model.named_parameters():
+            if "lora_" in name:
+                parameter.copy_(0.2 * torch.randn(parameter.shape, generator=generator))
+
+
+@ERRORS
+@pytest.mark.parametrize("how", ["random", "trained"])
 @pytest.mark.parametrize("kind", sorted(TARGETS))
 def test_saved_adapters_reload_to_the_same_predictions(
-    kind: str, tmp_path: Path, plain_auto: Register
+    kind: str, how: str, tmp_path: Path, plain_auto: Register
 ) -> None:
     if kind == "llada":
         plain_auto(register_plain_models)
     _, model, method = pair(kind)
     model.save_pretrained(tmp_path / "base")
     peft_model = get_peft_model(model, lora(TARGETS[kind]))
-    # Seeded adapters, so that they change the prediction (lora_B starts at
-    # zero).
-    generator = torch.Generator().manual_seed(8)
-    with torch.no_grad():
-        for name, parameter in peft_model.named_parameters():
-            if "lora_" in name:
-                parameter.copy_(0.2 * torch.randn(parameter.shape, generator=generator))
+    assert isinstance(peft_model, PeftModel)
+    set_adapters(how, tmp_path / "training", peft_model, method)
     peft_model.eval()
     peft_model.save_pretrained(str(tmp_path / "adapter"))
     saved = load_file(tmp_path / "adapter" / "adapter_model.safetensors")
@@ -349,10 +395,17 @@ def test_saved_adapters_reload_to_the_same_predictions(
 
     bound, before = method.bind(reloaded), method.bind(peft_model)
     base = method.bind(AutoModel.from_pretrained(tmp_path / "base").eval())
-    for name, state in reload_states(kind).items():
+    # Each call is given its own copy of the state.
+    copies = zip(
+        reload_states(kind).items(),
+        reload_states(kind).values(),
+        reload_states(kind).values(),
+        strict=True,
+    )
+    for (name, state), again, once_more in copies:
         with torch.no_grad():
-            actual, wanted = bound.predict(state), before.predict(state)
-            without = base.predict(state)
+            actual, wanted = bound.predict(state), before.predict(again)
+            without = base.predict(once_more)
         for field in mdlm.FIELDS:
             mdlm.assert_same(
                 getattr(actual, field), getattr(wanted, field), f"{name}: {field}"

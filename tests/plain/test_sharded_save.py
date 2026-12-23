@@ -30,6 +30,8 @@ from tests.support.bound_methods import network
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
 INDEX = "model.safetensors.index.json"
 
+pytestmark = pytest.mark.filterwarnings("error")
+
 
 def transformer() -> tuple[PreTrainedModel, DiffusionMethod]:
     return network(dropout=0.0).eval(), mdlm_method(mask_token_id=cases.MASK)
@@ -91,9 +93,12 @@ def test_a_sharded_save_reads_back_whole(kind: str, tmp_path: Path) -> None:
         mdlm.assert_same(stored[name], value, name)
 
     bound, reference = method.bind(again), method.bind(model)
-    for name, state in STATES[kind]().items():
+    # Each call is given its own copy of the state.
+    for (name, state), again in zip(
+        STATES[kind]().items(), STATES[kind]().values(), strict=True
+    ):
         with torch.no_grad():
-            actual, wanted = bound.predict(state), reference.predict(state)
+            actual, wanted = bound.predict(state), reference.predict(again)
         for field in mdlm.FIELDS:
             mdlm.assert_same(
                 getattr(actual, field), getattr(wanted, field), f"{name}: {field}"
