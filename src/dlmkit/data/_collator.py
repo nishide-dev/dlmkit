@@ -18,9 +18,10 @@ def _ids(example: Mapping[str, Any], name: str, index: int) -> list[int]:
         value = value.tolist()
     try:
         return [int(token) for token in value]
-    except (TypeError, ValueError) as error:
+    except (TypeError, ValueError, OverflowError) as error:
         # A None inside a sequence (a NaN under datasets' torch format) is
         # not an absent key: name the key rather than fail inside int().
+        # Only what int() refuses is caught; a finite float is truncated.
         raise type(error)(
             f"{name} of example {index} must hold token ids: {error}"
         ) from error
@@ -42,7 +43,10 @@ class DiffusionLanguageModelCollator:
     A key whose value is ``None`` counts as absent. A ``datasets.Dataset``
     that holds examples of several forms gives every row every column, with
     ``None`` where the example has none: its rows collate as the examples
-    without those keys.
+    without those keys. An example that was refused, or failed, only because
+    of a key given as ``None`` is read by its other keys; in particular,
+    ``labels`` given as ``None`` do not restrict the loss: the example
+    trains on all of its own tokens.
 
     The batch holds ``input_ids`` padded on the right with ``pad_token_id``,
     ``attention_mask`` (1 at the example's positions, 0 at padding, as
@@ -71,11 +75,14 @@ class DiffusionLanguageModelCollator:
         ValueError: For an empty list of examples, an example with neither
             ``input_ids`` nor both ``prompt_ids`` and ``completion_ids`` (one
             of the two alone, also beside ``input_ids``), or labels of
-            another length than the input ids. The message names the keys
-            given as ``None``.
-        TypeError: For a sequence that holds something other than token
-            ids, such as a ``None`` inside it (``ValueError`` for a NaN, as
-            datasets' torch format reads such a sequence).
+            another length than the input ids. The message of an example
+            without token ids also names the keys given as ``None``.
+        TypeError: For a value of a used key whose elements ``int()``
+            refuses, such as a ``None`` inside a sequence (``ValueError``
+            for a NaN, as datasets' torch format reads such a sequence, or
+            for a string; ``OverflowError`` for an infinity). The message
+            names the key and the example. Nothing else is validated: a
+            finite float is truncated by ``int()``.
     """
 
     def __init__(self, pad_token_id: int) -> None:

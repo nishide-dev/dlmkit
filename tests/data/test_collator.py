@@ -220,3 +220,47 @@ def test_a_none_inside_a_sequence_is_refused_by_name(
     # not a missing key: no form has a sequence with holes.
     with pytest.raises(error, match=f"{name} of example 1 must hold token ids"):
         DiffusionLanguageModelCollator(pad_token_id=0)([{"input_ids": [3]}, example])
+
+
+@pytest.mark.parametrize(
+    ("example", "error"),
+    [
+        ({"input_ids": ["bad"]}, ValueError),
+        ({"input_ids": torch.tensor([1.0, float("inf")])}, OverflowError),
+        ({"input_ids": [1], "labels": [object()]}, TypeError),
+    ],
+)
+def test_what_int_refuses_is_named_with_its_type_kept(
+    example: dict, error: type[Exception]
+) -> None:
+    # Without None too, a conversion failure names the key and the example
+    # and keeps the type that int() raised.
+    with pytest.raises(error, match="of example 0 must hold token ids"):
+        DiffusionLanguageModelCollator(pad_token_id=0)([example])
+
+
+@pytest.mark.parametrize(
+    ("refused_before", "read_as"),
+    [
+        # An incomplete prompt form beside input_ids: was refused.
+        ({"input_ids": [1, 2], "prompt_ids": None}, {"input_ids": [1, 2]}),
+        ({"input_ids": [1, 2], "completion_ids": None}, {"input_ids": [1, 2]}),
+        # Labels given as None: was a TypeError.
+        ({"input_ids": [1, 2], "labels": None}, {"input_ids": [1, 2]}),
+        # Labels with an incomplete prompt form given as None: was refused.
+        (
+            {"input_ids": [1, 2], "labels": [-100, 2], "completion_ids": None},
+            {"input_ids": [1, 2], "labels": [-100, 2]},
+        ),
+    ],
+)
+def test_examples_refused_only_for_a_none_key_are_read_by_their_other_keys(
+    refused_before: dict, read_as: dict
+) -> None:
+    # The rule's consequence for plain mappings: what was refused or failed
+    # only because of a key given as None is now read by its other keys. In
+    # particular labels given as None do not restrict the loss.
+    collate = DiffusionLanguageModelCollator(pad_token_id=0)
+    actual, expected = collate([refused_before]), collate([read_as])
+    for key, value in expected.items():
+        assert_same_bits(actual[key], value, key)
