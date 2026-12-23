@@ -121,7 +121,8 @@ def plain_network(composed: DiffusionLanguageModel) -> DreamModel:
     attention implementation and mode."""
     port = port_of(composed)
     # Converted before loading, so that weights of a wider dtype are kept.
-    network = DreamModel(plain_config(port.config)).to(next(port.parameters()).dtype)
+    config = plain_config(cast(PortConfig, port.config))
+    network = DreamModel(config).to(next(port.parameters()).dtype)
     network.set_attn_implementation(cast(str, port.config._attn_implementation))
     weights = port.state_dict()
     network.load_state_dict(weights, strict=True)
@@ -350,7 +351,6 @@ def test_a_causal_structure_with_padding_and_the_cache_is_the_composed_models(
     valid[0, :3] = False
     t = torch.zeros(2, 12)
     t[:, 8:] = 0.5
-    calls: list[Call] = []
     for mask in (None, valid):
         state = DiffusionState(
             x=torch.cat([clean[:, :8], torch.full((2, 4), cases.MASK)], dim=1),
@@ -359,8 +359,13 @@ def test_a_causal_structure_with_padding_and_the_cache_is_the_composed_models(
             attention_structure=block_causal_structure(12, 1),
             position_ids=torch.arange(12)[None],
         )
-        calls = [(state, False, None), (state, True, 4), (state, True, 8)]
-        _run_alike(composed, bound, [*calls, (state, True, None)])
+        calls: list[Call] = [
+            (state, False, None),
+            (state, True, 4),
+            (state, True, 8),
+            (state, True, None),
+        ]
+        _run_alike(composed, bound, calls)
 
 
 # --- the loss, the metrics and the gradients ---------------------------------------
