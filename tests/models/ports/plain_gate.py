@@ -30,7 +30,15 @@ the device to use::
 own state (it can synchronise the environment and its cache).
 
 ``--model`` is a repository id, read from the local Hub cache, or a
-directory that is (or links to) the revision's snapshot in a Hub cache.
+directory that is (or links to) the revision's snapshot in a Hub cache; the
+result records which (``model_argument``: ``repository_id`` or
+``directory``). A repository id is looked up with the Hub's library
+(``snapshot_download`` with ``local_files_only=True``) restricted to the
+files the gate reads (``GATE_FILES``: the configuration, the weights and
+their index, the tokenizer's files), so the published files it never reads
+(``.gitattributes``, ``README.md``, ``generation_config.json``, the
+publisher's code) need not be cached. Either form must hold
+``REQUIRED_FILES``.
 ``HF_HUB_OFFLINE`` is set to ``1`` when it is unset and any other value is
 refused; every ``from_pretrained`` (both entrances, models and tokenizers)
 is given ``local_files_only=True`` and ``trust_remote_code=False``. It
@@ -60,6 +68,8 @@ intra-op thread, and the tokenizer. In order:
 1. the references: the exact, ordered lists of cases and runs of the
    existing tests, no duplicate key, no extra entry; else nothing runs;
 2. the revision asked for is the references' and the known checkpoint's;
+   then ``--model`` resolved to the files the gate reads (else nothing runs,
+   ``weights_unavailable``);
 3. the cache's integrity (``weights_identity.check_cache_integrity``): the
    directory is laid out as the revision's snapshot and every file is the
    blob it links to; the SHA-256 of every file is recorded. This is not the
@@ -94,6 +104,7 @@ is ``inconclusive``, and so is a prediction or loss when either entrance's
 repeat of the same call differs from its first result (whether the first
 results agree or not). A comparison that did not run is ``not_run`` with a structured
 reason (``details.reason``): ``reference_invalid``, ``revision``,
+``weights_unavailable`` (a fixed explanation, never the library's message),
 ``cache_integrity``, ``conditions``, ``attention_conditions``,
 ``execution_error`` (an entrance raised, out of memory included: the
 exception's type and a fixed description are recorded, never its message)
@@ -143,6 +154,7 @@ import huggingface_hub
 import torch
 import torch.nn.functional as F
 from huggingface_hub import constants as hub_constants
+from huggingface_hub.errors import LocalEntryNotFoundError
 from safetensors import safe_open
 from torch import Tensor
 from transformers import AutoModel, AutoTokenizer, PreTrainedTokenizerFast
@@ -202,6 +214,24 @@ CPU_CONDITIONS = ("threads", "cpu_capability", "deterministic_algorithms", *SDP_
 DTYPES = {"bfloat16": torch.bfloat16, "float32": torch.float32}
 VERDICTS = ("fail", "inconclusive", "not_run")
 INTERRUPTED = 130
+# The files the gate reads from a checkpoint (the configuration, the weights
+# in one file or as an index with its shards, the tokenizer's files), as
+# patterns of the Hub's library; other published files (the publisher's
+# code, the generation configuration, the README) are never read.
+GATE_FILES = (
+    "config.json",
+    "model.safetensors",
+    "model.safetensors.index.json",
+    "model-*-of-*.safetensors",
+    "tokenizer.json",
+    "tokenizer_config.json",
+    "special_tokens_map.json",
+    "added_tokens.json",
+    "chat_template.jinja",
+    "chat_template.json",
+)
+# Those of them every checkpoint of the gate has.
+REQUIRED_FILES = ("config.json", "tokenizer.json", "tokenizer_config.json")
 
 ERROR_DESCRIPTIONS = {
     "out_of_memory": "the device ran out of memory",
@@ -1132,8 +1162,9 @@ def judge(
 
 
 def run_gate(
-    weights: Path,
+    weights: Path | None,
     *,
+    model_argument: str | None = None,
     name: str = NAME,
     revision: str,
     device: str,
@@ -1146,7 +1177,10 @@ def run_gate(
     (the content of the result file).
 
     Args:
-        weights: The snapshot directory (or a link to it).
+        weights: The snapshot directory (or a link to it); ``None`` when
+            ``--model`` could not be resolved to the files the gate reads.
+        model_argument: The form ``--model`` had: ``repository_id`` or
+            ``directory`` (``None`` when not run as the command).
         name: The known checkpoint the references are named after.
         revision: The revision asked for; it must be the references'.
         device: ``cpu`` or ``cuda`` (the one visible CUDA device).
@@ -1186,6 +1220,7 @@ def run_gate(
     result: dict[str, Any] = {
         "schema": SCHEMA,
         "model": name,
+        "model_argument": model_argument,
         "repository": known.repository if known is not None else None,
         "revision": revision,
         "mode": mode,
@@ -1243,7 +1278,7 @@ def run_gate(
 
 
 def _run(
-    weights: Path,
+    weights: Path | None,
     name: str,
     revision: str,
     device: str,
@@ -1271,6 +1306,13 @@ def _run(
             "reason": "revision",
             "explanation": "the revision or repository differs from "
             + ", ".join(mismatch),
+        }
+        return None
+    if weights is None:
+        result["skipped"] = {
+            "reason": "weights_unavailable",
+            "explanation": "--model could not be resolved to the files the gate "
+            "reads in the local Hub cache",
         }
         return None
     integrity = weights_identity.check_cache_integrity(weights, repository, revision)
@@ -1323,18 +1365,49 @@ def _run(
 # --- the command ---------------------------------------------------------------------
 
 
+class WeightsUnavailable(Exception):
+    """``--model`` does not resolve to a directory with the files the gate
+    reads."""
+
+
+def model_argument(model: str) -> str:
+    """The form of ``--model``: ``directory`` or ``repository_id``."""
+    return "directory" if Path(model).expanduser().is_dir() else "repository_id"
+
+
 def resolve_weights(model: str, revision: str, cache: Path | None = None) -> Path:
     """The directory of ``model``: itself when it is a directory, else the
     snapshot of the repository ``model`` at ``revision`` in the local Hub
-    cache (``cache``, or the default one), never downloaded."""
+    cache (``cache``, or the default one), never downloaded.
+
+    The lookup is restricted to the files the gate reads (``GATE_FILES``):
+    with ``local_files_only``, the Hub's library checks the snapshot against
+    the tree listing it cached, when it cached one, for the files the
+    patterns select, so a published file the gate never reads may be absent.
+    ``REQUIRED_FILES`` must be in the directory either way; the weight
+    files of the index are checked with the cache's integrity.
+
+    Raises:
+        WeightsUnavailable: The snapshot is not in the cache, misses a file
+            the gate reads, or ``model`` is not a valid repository id.
+    """
     path = Path(model).expanduser()
-    if path.is_dir():
-        return path
-    return Path(
-        huggingface_hub.snapshot_download(
-            model, revision=revision, cache_dir=cache, local_files_only=True
-        )
-    )
+    if not path.is_dir():
+        try:
+            path = Path(
+                huggingface_hub.snapshot_download(
+                    model,
+                    revision=revision,
+                    cache_dir=cache,
+                    local_files_only=True,
+                    allow_patterns=list(GATE_FILES),
+                )
+            )
+        except (LocalEntryNotFoundError, ValueError, OSError) as error:
+            raise WeightsUnavailable from error
+    if not all((path / name).is_file() for name in REQUIRED_FILES):
+        raise WeightsUnavailable
+    return path
 
 
 def partial_path(path: Path) -> Path:
@@ -1419,9 +1492,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     for path in existing:
         path.unlink()
     try:
-        weights = resolve_weights(args.model, args.revision)
+        try:
+            weights: Path | None = resolve_weights(args.model, args.revision)
+        except WeightsUnavailable:
+            weights = None
         result = run_gate(
             weights,
+            model_argument=model_argument(args.model),
             revision=args.revision,
             device=args.device,
             dtype=DTYPES[args.dtype],
