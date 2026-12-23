@@ -32,7 +32,9 @@ empirical ``WEIGHT_RTOL`` of ``W + scaling * (B @ A)`` computed in the test,
 and every other tensor is unchanged; every field of the prediction and the
 loss under a seeded generator are within the empirical ``MERGE_RTOL`` of the
 adapted model's (a global check per output), with the same non-finite
-entries, and the adapters move each of them by more than ten times that.
+entries, and the adapters move each field of the prediction by more than
+ten times that. The adapters' initial values are drawn from a seeded
+generator.
 The merged model saved with ``save_pretrained`` reads back with
 ``AutoModel.from_pretrained`` with no missing, unexpected or mismatched
 key, and its weights and prediction are exactly equal (``torch.equal``) to
@@ -445,28 +447,40 @@ Merging adds ``scaling * (B @ A)`` into each adapted weight, where the
 adapted model adds ``scaling * B(A(x))`` to ``W x``: the same sum in another
 order, which is why the outputs differ at all (no output was equal). How
 far that rounding travels through the layers, the normalisation and the
-log-softmax is not derived; the threshold rests on a measurement, made by
-the author with an uncommitted script: both models, the adapters trained
-for three steps and six seeded random ones, the reloading tests' states and
-six more masked states, and the losses of both batches under three
-generator seeds. The largest difference, in units of ``eps`` times the
-magnitude above, was 2.80 (LLaDA's logits; its log-probabilities 1.05, its
-losses 1.61; the Transformer's log-probabilities 2.12, its losses 1.83),
-the same at the locked versions (torch 2.15.0, transformers 5.26.0, peft
-0.22.0) and at the declared lower bounds (torch 2.7.0, transformers 5.24.0,
-peft 0.22.0); the non-finite entries were the same. 16 ``eps`` leaves a
-margin of more than five times. This is no evidence for other models,
-inputs, CPUs or matrix-product kernels."""
+log-softmax is not derived; the threshold rests on measurements made by
+the author with uncommitted scripts, at the locked versions (torch 2.15.0,
+transformers 5.26.0, peft 0.22.0) and at the declared lower bounds (torch
+2.7.0, transformers 5.24.0, peft 0.22.0). First, both models with the
+adapters trained for three steps and six seeded random ones, the reloading
+tests' states and six more masked states, and the losses of both batches
+under three generator seeds: the largest difference, in units of ``eps``
+times the magnitude above, was 2.80 (LLaDA's logits; its log-probabilities
+1.05, its losses 1.61; the Transformer's log-probabilities 2.12, its losses
+1.83). Second, 100 initial adapters for each model and each kind of
+adapters (the states here, the loss under this file's generator seed): 3.31
+for a prediction field (LLaDA, random adapters) and 1.63 for a loss. Both
+the same in the two environments; the non-finite entries were the same. 16
+``eps`` leaves a margin of more than four times over 3.31. This is no
+evidence for other models, inputs, CPUs or matrix-product kernels."""
 
 EFFECT_FACTOR = 10
-"""An empirical sanity check of the fixtures: in each prediction field and
-each loss, some finite entry of the adapted model must differ from the base
+"""An empirical sanity check of the fixtures: in each prediction field of
+each state, some finite entry of the adapted model must differ from the base
 model's by more than ``EFFECT_FACTOR`` times the threshold above, so that
 the comparison after merging could see the adapters. It does not show that
-every entry or every adapter contributes. In the same measurement the
-smallest such difference was 55,000 ``eps`` for a prediction field (3,400
-times the threshold) and 220 ``eps`` for a loss (13 times the threshold),
-relative to the same magnitudes."""
+every entry or every adapter contributes. Over the 100 initial adapters for
+each model and each kind of adapters of the second measurement above, in
+both environments, the smallest such difference was 43,600 ``eps`` (LLaDA,
+trained adapters), 2,700 times the threshold; with this file's seeded
+adapters it is 46,900 ``eps``, the same in every one of 50 runs per case,
+with one thread and with the default threads, in both environments.
+
+The check is not made on the losses. A loss is a mean over the masked
+positions, in which the adapters' changes can cancel: for LLaDA with
+adapters trained for three steps, the change of the first batch's loss went
+down to 29.5 ``eps`` times the loss (below the factor times the threshold,
+160) in 3 of 100 initial adapters. The losses after merging are still
+compared with the threshold."""
 
 
 def finite_max(tensor: Tensor) -> float:
@@ -503,9 +517,10 @@ author's measurement with an uncommitted script (both models, the adapters
 trained for three steps and six seeded random ones, every adapted weight)
 the largest difference was 0.89 ``eps`` times that magnitude (the
 Transformer's ``qkv``; LLaDA's 0.85), the same at the locked versions and at
-the declared lower bounds above, and no weight was equal. 4 ``eps`` leaves a
-margin of more than four times. This is no evidence for other models or
-kernels."""
+the declared lower bounds above, and no weight was equal; over the 100
+initial adapters for each model and each kind of adapters it was 1.19 (the
+Transformer, random adapters). 4 ``eps`` leaves a margin of more than three
+times over 1.19. This is no evidence for other models or kernels."""
 
 
 def assert_within_weight_threshold(actual: Tensor, expected: Tensor, what: str) -> None:
@@ -523,6 +538,23 @@ def assert_moved(adapted: Tensor, base: Tensor, what: str) -> None:
     finite = torch.isfinite(adapted) & torch.isfinite(base)
     moved = (adapted[finite] - base[finite]).abs().max().item()
     assert moved > EFFECT_FACTOR * MERGE_RTOL * finite_max(adapted), what
+
+
+ADAPTER_SEED = 0
+"""The seed of the adapters' initial values in the merging tests."""
+
+
+def seeded_peft_model(model: PreTrainedModel, kind: str) -> PeftModel:
+    """``get_peft_model`` with the initial adapters drawn from torch's global
+    generator seeded with ``ADAPTER_SEED``; the generator's state is
+    restored afterwards. PEFT draws ``lora_A`` from the global generator, so
+    without the seed the adapters, and the effect of three training steps,
+    depend on what ran before in the process."""
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(ADAPTER_SEED)
+        peft_model = get_peft_model(model, lora(TARGETS[kind]))
+    assert isinstance(peft_model, PeftModel)
+    return peft_model
 
 
 def predictions(kind: str, model: nn.Module, method: DiffusionMethod) -> dict[str, Any]:
@@ -579,15 +611,14 @@ def test_merged_adapters_match_the_adapted_model_within_thresholds(
         plain_auto(register_plain_models)
     _, model, method = pair(kind)
     base = copy.deepcopy(model).eval()
-    peft_model = get_peft_model(model, lora(TARGETS[kind]))
-    assert isinstance(peft_model, PeftModel)
+    peft_model = seeded_peft_model(model, kind)
     set_adapters(how, tmp_path / "training", peft_model, method)
     peft_model.eval()
     adapted, adapted_losses = (
         predictions(kind, peft_model, method),
         losses(peft_model, method),
     )
-    without, base_losses = predictions(kind, base, method), losses(base, method)
+    without = predictions(kind, base, method)
     merges = expected_merges(peft_model)
     # Every target of every block (two blocks) is adapted.
     config = peft_model.peft_config["default"]
@@ -596,16 +627,12 @@ def test_merged_adapters_match_the_adapted_model_within_thresholds(
     assert len(merges) == len(targets) * 2
     assert {name.split(".")[-2] for name in merges} == set(targets)
 
-    # The adapters change every field and the losses.
+    # The adapters change every field of the prediction.
     for name, prediction in adapted.items():
         for field in mdlm.FIELDS:
             value = getattr(prediction, field)
             if value is not None:
                 assert_moved(value, getattr(without[name], field), f"{name}: {field}")
-    for index, (value, plain) in enumerate(
-        zip(adapted_losses, base_losses, strict=True)
-    ):
-        assert_moved(value, plain, f"loss {index}")
 
     merged = peft_model.merge_and_unload()
     assert type(merged) is type(base)
