@@ -17,6 +17,7 @@ MANIFEST = manifest.load(BASELINE)
 
 BOUND_MDLM = "tests/plain/test_transformer_mdlm.py::"
 BOUND_LLADA = "tests/plain/test_llada_method.py::"
+BOUND_DREAM = "tests/plain/test_dream_method.py::"
 BOUND_EVALUATION = "tests/evaluation/test_plain_evaluation.py::"
 PLAIN_TRAINER = "tests/extras/accelerate/test_plain_trainer.py::"
 PLAIN_MODULE = "tests/extras/lightning/test_plain_module.py::"
@@ -48,6 +49,19 @@ BOUND_LLADA_COMPARISONS = {
         + "test_the_bound_samples_with_the_defaults_and_guidance_match_the_baseline"
         + f"[{form}]"
         for form in ("loop", "step")
+    ],
+}
+BOUND_DREAM_COMPARISONS = {
+    "dream": [
+        BOUND_DREAM + "test_the_bound_predictions_loss_and_gradients_match_the_baseline"
+    ],
+    "dream_unshifted": [
+        BOUND_DREAM
+        + "test_the_bound_unshifted_predictions_and_cache_match_the_baseline"
+    ],
+    "dream_sampler": [BOUND_DREAM + "test_the_bound_samples_match_the_baseline[loop]"],
+    "dream_sampler_step": [
+        BOUND_DREAM + "test_the_bound_samples_match_the_baseline[step]"
     ],
 }
 
@@ -100,6 +114,7 @@ def test_the_bound_comparisons_are_listed() -> None:
     assert MANIFEST["comparisons"] == (
         BOUND_MDLM_COMPARISONS
         | BOUND_LLADA_COMPARISONS
+        | BOUND_DREAM_COMPARISONS
         | BOUND_EVALUATION_COMPARISONS
         | PLAIN_TRAINER_COMPARISONS
         | PLAIN_MODULE_COMPARISONS
