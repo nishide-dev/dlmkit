@@ -90,10 +90,15 @@ jobs:
 
       # DLMKIT_TEST_EXTRAS names the extras installed above: the root
       # conftest.py fails the run if one of their tests is skipped or none ran.
+      # DLMKIT_BASELINE_STRICT=1 fails it, likewise, unless every comparison
+      # with the baseline recorded at the pinned commit (tests/plain) ran and
+      # passed: the runner's environment is the recorded one, so a skip there
+      # (a changed environment) is a failure to look at, not a pass.
       - name: Pytest
         env:
           BASETEMP: ${{ steps.temp-dir.outputs.dir }}/pytest
           DLMKIT_TEST_EXTRAS: accelerate,datasets,diffusers,lightning,lm-eval,mauve,peft
+          DLMKIT_BASELINE_STRICT: "1"
         run: uv run --locked --all-extras pytest -n "${TEST_WORKERS}" --basetemp="${BASETEMP}"
 
       # Quantized loading with torchao, in its own dependency group: installed
@@ -127,6 +132,17 @@ jobs:
         env:
           DLMKIT_CHECK_WHEEL_DIR: ${{ steps.temp-dir.outputs.dir }}
         run: bash scripts/check_wheel.sh --lowest
+
+      # The tests of the plain models, against the wheel installed with the
+      # extras they use, every requirement at its lowest declared bound. The
+      # comparisons with outputs recorded in one environment (the marker
+      # recorded_environment) are deselected; a skipped test, or none
+      # selected, fails the step.
+      - name: Wheel, lowest declared dependencies, tests of the plain models
+        if: ${{ !cancelled() && steps.temp-dir.outcome == 'success' }}
+        env:
+          DLMKIT_CHECK_WHEEL_DIR: ${{ steps.temp-dir.outputs.dir }}
+        run: bash scripts/check_wheel.sh --lowest --tests --workers "${TEST_WORKERS}"
 
       - name: Remove the temporary directory
         if: ${{ always() && steps.temp-dir.outcome == 'success' }}

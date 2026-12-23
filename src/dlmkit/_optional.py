@@ -48,6 +48,7 @@ installations still resolve."""
 
 MODULES_WITH_EXTRAS = {
     "dlmkit.training._lightning": "lightning",
+    "dlmkit.training._plain_trainer": "accelerate",
     "dlmkit.integrations.diffusers._scheduler": "diffusers",
     "dlmkit.integrations.lm_eval._harness": "lm-eval",
 }

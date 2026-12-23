@@ -42,6 +42,7 @@ nav = [
     { "Integrations" = "concepts/integrations.md" },
     { "Dtypes and dependencies" = "concepts/rules.md" },
     { "Correspondence with the ecosystem" = "concepts/ecosystem.md" },
+    { "Plain models and methods" = "concepts/plain-models.md" },
     { "Design notes" = "concepts/internals.md" },
   ] },
   { "Guides" = [
@@ -50,6 +51,7 @@ nav = [
     { "Fine-tune on chat data" = "guides/sft.md" },
     { "Start from an autoregressive checkpoint" = "guides/from-causal-lm.md" },
     { "Swap one component" = "guides/swap-a-component.md" },
+    { "Train and sample a plain model" = "guides/plain-models.md" },
   ] },
   { "Models" = [
     "models/index.md",

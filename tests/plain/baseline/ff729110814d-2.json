@@ -1,0 +1,533 @@
+{
+ "cases": {
+  "llada_evaluation": {
+   "procedure_sha256": "6a8a476f3a336ed736825c93e9f553f40a49d817322f52e599d24d251551b357",
+   "tensors": [],
+   "values": {
+    "evaluate": {
+     "prompted": {
+      "conditions": {
+       "batch_size": 2,
+       "device": "cpu",
+       "environment": {
+        "dlmkit": "0.3.0",
+        "python": "3.11.17",
+        "torch": "2.15.0+cu132",
+        "transformers": "5.26.0"
+       },
+       "examples_per_batch": [
+        1,
+        1
+       ],
+       "generator": {
+        "device": "cpu",
+        "initial_seed": 95,
+        "state_sha256": "0fa5e3fa86d2afc9db1559f766720db4eee9defd436cf571866fa77da6c99269"
+       },
+       "model": {
+        "buffer_dtypes": {},
+        "class": "dlmkit.models.diffusion_language_model.modeling_diffusion_language_model.DiffusionLanguageModel",
+        "commit_hash": null,
+        "components": {
+         "objective": {
+          "class": "dlmkit.objectives.mdlm.MDLMObjective",
+          "config": {
+           "normalization": "token",
+           "time_sampler": {
+            "eps": 0.001,
+            "independent_strata": false,
+            "low_discrepancy": false,
+            "type": "uniform"
+           },
+           "type": "mdlm"
+          }
+         },
+         "parameterization": {
+          "class": "dlmkit.parameterizations.softmax.SoftmaxParameterization",
+          "config": {
+           "type": "softmax"
+          }
+         },
+         "process": {
+          "class": "dlmkit.processes.masked.MaskedDiffusion",
+          "config": {
+           "mask_token_id": 31,
+           "schedule": {
+            "eps": 0.0,
+            "type": "log_linear"
+           },
+           "type": "masked"
+          }
+         }
+        },
+        "config_sha256": "47a02b65002e16b1515904caeeb4f45ab3b3d38e8521c55c7b7af99d460e86aa",
+        "name_or_path": null,
+        "num_parameters": 4944,
+        "parameter_dtypes": {
+         "float32": 4944
+        },
+        "weights_sha256": "1bd9e5a107460e50f6f34e6354160d399cac33efb7617835fab4ca173068b0a2"
+       },
+       "nfe": 8,
+       "nfe_per_batch": [
+        4,
+        4
+       ],
+       "nfe_per_example": 4.0,
+       "num_examples": 2,
+       "padding": {
+        "pad_token_id": null,
+        "runner_padded_examples": 0,
+        "task_padded_examples": 0
+       },
+       "sampler": {
+        "class": "dlmkit.samplers.llada.LLaDASampler",
+        "config": {
+         "block_length": 4,
+         "cfg_scale": 0.0,
+         "num_steps": 4,
+         "remasking": "low_confidence",
+         "temperature": 0.0,
+         "type": "llada"
+        }
+       },
+       "task": {
+        "arguments": {
+         "decoding": "tokenizer.decode(free positions, skip_special_tokens=False)",
+         "gen_length": 8,
+         "num_problems": 2,
+         "prefill": "<reasoning>",
+         "system_prompt_sha256": "dfb155c736094663a5830bf2f35adf2df52448234914414c4742c4c197a3cf1a",
+         "tokenizer": {
+          "chat_template_sha256": "6ab107e4ff4b9b510fd3e9e29dce3f9fecca4c5482c9b841866123f7e47ef036",
+          "class": "tests.plain.baseline.cases.CharacterTokenizer",
+          "name_or_path": "plain-baseline-characters"
+         }
+        },
+        "data": {
+         "examples_sha256": "8e60f4af4090281bfafd3066b6b437c9096d3d1d6071a4861e7342d3795c732f",
+         "num_examples": 2
+        },
+        "kind": "generation",
+        "name": "countdown_prompted"
+       }
+      },
+      "metrics": {
+       "correct": 0.0,
+       "uses_numbers": 0.0
+      },
+      "per_example": [
+       {
+        "correct": 0.0,
+        "uses_numbers": 0.0
+       },
+       {
+        "correct": 0.0,
+        "uses_numbers": 0.0
+       }
+      ],
+      "task": "countdown_prompted",
+      "tokens": [
+       [
+        29,
+        24,
+        0,
+        21,
+        18,
+        15,
+        25,
+        8,
+        15,
+        10,
+        10,
+        16,
+        24,
+        16,
+        5,
+        8,
+        21,
+        22,
+        27,
+        1,
+        29,
+        20,
+        13,
+        1,
+        22,
+        13,
+        1,
+        24,
+        0,
+        10,
+        22,
+        4,
+        21,
+        10,
+        8,
+        23,
+        27,
+        1,
+        25,
+        29,
+        4,
+        0,
+        29,
+        21,
+        8,
+        4,
+        22,
+        18,
+        17,
+        12,
+        17,
+        10,
+        0,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20
+       ],
+       [
+        29,
+        24,
+        0,
+        21,
+        18,
+        15,
+        25,
+        8,
+        15,
+        10,
+        10,
+        16,
+        24,
+        16,
+        5,
+        8,
+        21,
+        22,
+        27,
+        1,
+        29,
+        19,
+        13,
+        1,
+        21,
+        13,
+        1,
+        23,
+        0,
+        10,
+        22,
+        4,
+        21,
+        10,
+        8,
+        23,
+        27,
+        1,
+        18,
+        19,
+        29,
+        4,
+        0,
+        29,
+        21,
+        8,
+        4,
+        22,
+        18,
+        17,
+        12,
+        17,
+        10,
+        0,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20,
+        20
+       ]
+      ]
+     }
+    }
+   }
+  },
+  "llada_lightning": {
+   "procedure_sha256": "8ac259d14b82f7b0911490d059b4f25433086c5ad5a8c1626063639b5954f45f",
+   "tensors": [
+    "losses",
+    "weights/network.lm_head.weight",
+    "weights/network.model.embed_tokens.weight",
+    "weights/network.model.layers.0.input_layernorm.weight",
+    "weights/network.model.layers.0.mlp.down_proj.weight",
+    "weights/network.model.layers.0.mlp.gate_proj.weight",
+    "weights/network.model.layers.0.mlp.up_proj.weight",
+    "weights/network.model.layers.0.post_attention_layernorm.weight",
+    "weights/network.model.layers.0.self_attn.k_proj.weight",
+    "weights/network.model.layers.0.self_attn.o_proj.weight",
+    "weights/network.model.layers.0.self_attn.q_proj.weight",
+    "weights/network.model.layers.0.self_attn.v_proj.weight",
+    "weights/network.model.layers.1.input_layernorm.weight",
+    "weights/network.model.layers.1.mlp.down_proj.weight",
+    "weights/network.model.layers.1.mlp.gate_proj.weight",
+    "weights/network.model.layers.1.mlp.up_proj.weight",
+    "weights/network.model.layers.1.post_attention_layernorm.weight",
+    "weights/network.model.layers.1.self_attn.k_proj.weight",
+    "weights/network.model.layers.1.self_attn.o_proj.weight",
+    "weights/network.model.layers.1.self_attn.q_proj.weight",
+    "weights/network.model.layers.1.self_attn.v_proj.weight",
+    "weights/network.model.norm.weight"
+   ],
+   "values": {
+    "global_step": 3
+   }
+  },
+  "llada_lightning_muon": {
+   "procedure_sha256": "619e67d35aca2393989a770ecde747b25b52d082eddd7af96c0daba3d7a85aa8",
+   "tensors": [
+    "losses",
+    "weights/network.lm_head.weight",
+    "weights/network.model.embed_tokens.weight",
+    "weights/network.model.layers.0.input_layernorm.weight",
+    "weights/network.model.layers.0.mlp.down_proj.weight",
+    "weights/network.model.layers.0.mlp.gate_proj.weight",
+    "weights/network.model.layers.0.mlp.up_proj.weight",
+    "weights/network.model.layers.0.post_attention_layernorm.weight",
+    "weights/network.model.layers.0.self_attn.k_proj.weight",
+    "weights/network.model.layers.0.self_attn.o_proj.weight",
+    "weights/network.model.layers.0.self_attn.q_proj.weight",
+    "weights/network.model.layers.0.self_attn.v_proj.weight",
+    "weights/network.model.layers.1.input_layernorm.weight",
+    "weights/network.model.layers.1.mlp.down_proj.weight",
+    "weights/network.model.layers.1.mlp.gate_proj.weight",
+    "weights/network.model.layers.1.mlp.up_proj.weight",
+    "weights/network.model.layers.1.post_attention_layernorm.weight",
+    "weights/network.model.layers.1.self_attn.k_proj.weight",
+    "weights/network.model.layers.1.self_attn.o_proj.weight",
+    "weights/network.model.layers.1.self_attn.q_proj.weight",
+    "weights/network.model.layers.1.self_attn.v_proj.weight",
+    "weights/network.model.norm.weight"
+   ],
+   "values": {
+    "global_step": 3
+   }
+  },
+  "llada_muon": {
+   "procedure_sha256": "3449bcab7079c8c920792840e413f983242b173fc1ef88451461487941fb64b6",
+   "tensors": [
+    "losses",
+    "weights/network.lm_head.weight",
+    "weights/network.model.embed_tokens.weight",
+    "weights/network.model.layers.0.input_layernorm.weight",
+    "weights/network.model.layers.0.mlp.down_proj.weight",
+    "weights/network.model.layers.0.mlp.gate_proj.weight",
+    "weights/network.model.layers.0.mlp.up_proj.weight",
+    "weights/network.model.layers.0.post_attention_layernorm.weight",
+    "weights/network.model.layers.0.self_attn.k_proj.weight",
+    "weights/network.model.layers.0.self_attn.o_proj.weight",
+    "weights/network.model.layers.0.self_attn.q_proj.weight",
+    "weights/network.model.layers.0.self_attn.v_proj.weight",
+    "weights/network.model.layers.1.input_layernorm.weight",
+    "weights/network.model.layers.1.mlp.down_proj.weight",
+    "weights/network.model.layers.1.mlp.gate_proj.weight",
+    "weights/network.model.layers.1.mlp.up_proj.weight",
+    "weights/network.model.layers.1.post_attention_layernorm.weight",
+    "weights/network.model.layers.1.self_attn.k_proj.weight",
+    "weights/network.model.layers.1.self_attn.o_proj.weight",
+    "weights/network.model.layers.1.self_attn.q_proj.weight",
+    "weights/network.model.layers.1.self_attn.v_proj.weight",
+    "weights/network.model.norm.weight"
+   ],
+   "values": {
+    "groups": [
+     {
+      "orientation": "out_in",
+      "params": [
+       "network.model.layers.0.self_attn.q_proj.weight",
+       "network.model.layers.0.self_attn.k_proj.weight",
+       "network.model.layers.0.self_attn.v_proj.weight",
+       "network.model.layers.0.self_attn.o_proj.weight",
+       "network.model.layers.0.mlp.gate_proj.weight",
+       "network.model.layers.0.mlp.up_proj.weight",
+       "network.model.layers.0.mlp.down_proj.weight",
+       "network.model.layers.1.self_attn.q_proj.weight",
+       "network.model.layers.1.self_attn.k_proj.weight",
+       "network.model.layers.1.self_attn.v_proj.weight",
+       "network.model.layers.1.self_attn.o_proj.weight",
+       "network.model.layers.1.mlp.gate_proj.weight",
+       "network.model.layers.1.mlp.up_proj.weight",
+       "network.model.layers.1.mlp.down_proj.weight",
+       "network.lm_head.weight"
+      ],
+      "rule": "muon"
+     },
+     {
+      "params": [
+       "network.model.layers.0.input_layernorm.weight",
+       "network.model.layers.0.post_attention_layernorm.weight",
+       "network.model.layers.1.input_layernorm.weight",
+       "network.model.layers.1.post_attention_layernorm.weight",
+       "network.model.norm.weight"
+      ],
+      "rule": "adam"
+     }
+    ]
+   }
+  },
+  "llada_sampler_more": {
+   "procedure_sha256": "4380e12489def9e0825930d3bc24796e90caac570dc9cb989967e51e70ce576f",
+   "tensors": [
+    "cfg/generator_state",
+    "cfg/num_masked",
+    "cfg/tokens",
+    "default/generator_state",
+    "default/num_masked",
+    "default/tokens"
+   ],
+   "values": {
+    "cfg/nfe": 4,
+    "default/nfe": 128
+   }
+  },
+  "llada_trainer": {
+   "procedure_sha256": "711e5f9c3b68e211bce729242116c289b6d7c507ec25d09ff58863dedcc59c24",
+   "tensors": [
+    "losses",
+    "weights/network.lm_head.weight",
+    "weights/network.model.embed_tokens.weight",
+    "weights/network.model.layers.0.input_layernorm.weight",
+    "weights/network.model.layers.0.mlp.down_proj.weight",
+    "weights/network.model.layers.0.mlp.gate_proj.weight",
+    "weights/network.model.layers.0.mlp.up_proj.weight",
+    "weights/network.model.layers.0.post_attention_layernorm.weight",
+    "weights/network.model.layers.0.self_attn.k_proj.weight",
+    "weights/network.model.layers.0.self_attn.o_proj.weight",
+    "weights/network.model.layers.0.self_attn.q_proj.weight",
+    "weights/network.model.layers.0.self_attn.v_proj.weight",
+    "weights/network.model.layers.1.input_layernorm.weight",
+    "weights/network.model.layers.1.mlp.down_proj.weight",
+    "weights/network.model.layers.1.mlp.gate_proj.weight",
+    "weights/network.model.layers.1.mlp.up_proj.weight",
+    "weights/network.model.layers.1.post_attention_layernorm.weight",
+    "weights/network.model.layers.1.self_attn.k_proj.weight",
+    "weights/network.model.layers.1.self_attn.o_proj.weight",
+    "weights/network.model.layers.1.self_attn.q_proj.weight",
+    "weights/network.model.layers.1.self_attn.v_proj.weight",
+    "weights/network.model.norm.weight"
+   ],
+   "values": {
+    "global_step": 3
+   }
+  },
+  "llada_trainer_accumulation": {
+   "procedure_sha256": "6ac65f2f514aea0d40c50b6d29613d13c0c2f0a8ca4977879d4cfaefd4a9f9c2",
+   "tensors": [
+    "losses",
+    "weights/network.lm_head.weight",
+    "weights/network.model.embed_tokens.weight",
+    "weights/network.model.layers.0.input_layernorm.weight",
+    "weights/network.model.layers.0.mlp.down_proj.weight",
+    "weights/network.model.layers.0.mlp.gate_proj.weight",
+    "weights/network.model.layers.0.mlp.up_proj.weight",
+    "weights/network.model.layers.0.post_attention_layernorm.weight",
+    "weights/network.model.layers.0.self_attn.k_proj.weight",
+    "weights/network.model.layers.0.self_attn.o_proj.weight",
+    "weights/network.model.layers.0.self_attn.q_proj.weight",
+    "weights/network.model.layers.0.self_attn.v_proj.weight",
+    "weights/network.model.layers.1.input_layernorm.weight",
+    "weights/network.model.layers.1.mlp.down_proj.weight",
+    "weights/network.model.layers.1.mlp.gate_proj.weight",
+    "weights/network.model.layers.1.mlp.up_proj.weight",
+    "weights/network.model.layers.1.post_attention_layernorm.weight",
+    "weights/network.model.layers.1.self_attn.k_proj.weight",
+    "weights/network.model.layers.1.self_attn.o_proj.weight",
+    "weights/network.model.layers.1.self_attn.q_proj.weight",
+    "weights/network.model.layers.1.self_attn.v_proj.weight",
+    "weights/network.model.norm.weight"
+   ],
+   "values": {
+    "global_step": 3
+   }
+  },
+  "trainer_accumulation": {
+   "procedure_sha256": "140dd4c33da1ffc0d4f4906b8d26edc66f48db877f9c810feca75702e9917f68",
+   "tensors": [
+    "losses",
+    "weights/network.backbone.blocks.0.attn_out.bias",
+    "weights/network.backbone.blocks.0.attn_out.weight",
+    "weights/network.backbone.blocks.0.mlp.0.bias",
+    "weights/network.backbone.blocks.0.mlp.0.weight",
+    "weights/network.backbone.blocks.0.mlp.2.bias",
+    "weights/network.backbone.blocks.0.mlp.2.weight",
+    "weights/network.backbone.blocks.0.modulation.bias",
+    "weights/network.backbone.blocks.0.modulation.weight",
+    "weights/network.backbone.blocks.0.qkv.bias",
+    "weights/network.backbone.blocks.0.qkv.weight",
+    "weights/network.backbone.blocks.1.attn_out.bias",
+    "weights/network.backbone.blocks.1.attn_out.weight",
+    "weights/network.backbone.blocks.1.mlp.0.bias",
+    "weights/network.backbone.blocks.1.mlp.0.weight",
+    "weights/network.backbone.blocks.1.mlp.2.bias",
+    "weights/network.backbone.blocks.1.mlp.2.weight",
+    "weights/network.backbone.blocks.1.modulation.bias",
+    "weights/network.backbone.blocks.1.modulation.weight",
+    "weights/network.backbone.blocks.1.qkv.bias",
+    "weights/network.backbone.blocks.1.qkv.weight",
+    "weights/network.backbone.out_modulation.bias",
+    "weights/network.backbone.out_modulation.weight",
+    "weights/network.backbone.time_mlp.0.bias",
+    "weights/network.backbone.time_mlp.0.weight",
+    "weights/network.backbone.time_mlp.2.bias",
+    "weights/network.backbone.time_mlp.2.weight",
+    "weights/network.embedding.weight",
+    "weights/network.head.bias",
+    "weights/network.head.weight"
+   ],
+   "values": {
+    "global_step": 3
+   }
+  }
+ },
+ "provenance": {
+  "cases_sha256": "838ce93975f63de293269d97ee1ec52deaa074962c85ea78edaaf2885e1ac378",
+  "commit": "ff729110814da539b277cd40b29b34ac7b7a974f",
+  "date": "2026-12-22",
+  "environment": {
+   "accelerate": "1.16.0",
+   "blas": "mkl",
+   "cpu_capability": "AVX512",
+   "datasets": "5.2.0",
+   "default_dtype": "torch.float32",
+   "deterministic_algorithms": false,
+   "float32_matmul_precision": "highest",
+   "lapack": "mkl",
+   "lightning": "2.6.6",
+   "mkl": "Intel(R) oneAPI Math Kernel Library Version 2024.2-Product Build 20240605 for Intel(R) 64 architecture applications",
+   "mkldnn": "Intel(R) MKL-DNN v3.13.3 (Git Hash b38f97eb6f2173513112f15a0481750b8a66e901)",
+   "num_interop_threads": 28,
+   "num_threads": 1,
+   "openmp": "OpenMP 201511 (a.k.a. OpenMP 4.5)",
+   "parallel_backend": "ATen parallel backend: OpenMP",
+   "peft": "0.22.0",
+   "python": "3.11.17",
+   "safetensors": "0.8.0",
+   "sdp_cudnn": true,
+   "sdp_flash": true,
+   "sdp_math": true,
+   "sdp_mem_efficient": true,
+   "torch": "2.15.0+cu132",
+   "torch_commit": "d0f2af8b66b20da4baa50644c0cd3f887a2eae2e",
+   "transformers": "5.26.0"
+  },
+  "record_sha256": "80afeb2686c4db48b8def358d26ed7d8db2787e16c28aeaffacae61308775a42",
+  "tensors_sha256": "335906470ea1ce60b161c5bdf29ba6c19dc1cb73e5d508597a11217159d2c2c8"
+ }
+}

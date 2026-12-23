@@ -1,0 +1,156 @@
+"""The comparisons of other code paths with the baseline, as the manifest
+lists them (``comparisons`` in ``baseline.json``): the strict mode requires
+each listed comparison of a required case to run and pass, so the list must
+name real tests of listed cases."""
+
+import ast
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.plain.baseline import manifest, record
+
+BASELINE = Path(record.__file__).resolve().parent
+ROOT = BASELINE.parents[2]
+MANIFEST = manifest.load(BASELINE)
+
+BOUND_MDLM = "tests/plain/test_transformer_mdlm.py::"
+BOUND_LLADA = "tests/plain/test_llada_method.py::"
+BOUND_EVALUATION = "tests/evaluation/test_plain_evaluation.py::"
+PLAIN_TRAINER = "tests/extras/accelerate/test_plain_trainer.py::"
+PLAIN_MODULE = "tests/extras/lightning/test_plain_module.py::"
+
+
+def test_the_listed_comparisons_are_well_formed() -> None:
+    assert manifest.comparison_problems(MANIFEST) == []
+
+
+BOUND_MDLM_COMPARISONS = {
+    "transformer_mdlm": [
+        BOUND_MDLM + "test_the_bound_prediction_loss_and_gradients_match_the_baseline"
+    ],
+    "transformer_mdlm_sampler": [
+        BOUND_MDLM + "test_the_bound_samples_match_the_baseline[loop]",
+        BOUND_MDLM + "test_the_bound_samples_match_the_baseline[step]",
+    ],
+}
+BOUND_LLADA_COMPARISONS = {
+    "llada": [
+        BOUND_LLADA + "test_the_bound_predictions_loss_and_gradients_match_the_baseline"
+    ],
+    "llada_sampler": [
+        BOUND_LLADA + "test_the_bound_samples_match_the_baseline[loop]",
+        BOUND_LLADA + "test_the_bound_samples_match_the_baseline[step]",
+    ],
+    "llada_sampler_more": [
+        BOUND_LLADA
+        + "test_the_bound_samples_with_the_defaults_and_guidance_match_the_baseline"
+        + f"[{form}]"
+        for form in ("loop", "step")
+    ],
+}
+
+BOUND_EVALUATION_COMPARISONS = {
+    "evaluation": [BOUND_EVALUATION + "test_the_bound_evaluation_matches_the_baseline"],
+    "llada_evaluation": [
+        BOUND_EVALUATION + "test_the_bound_llada_evaluation_matches_the_baseline"
+    ],
+}
+
+PLAIN_MODULE_COMPARISONS = {
+    **{
+        case: [PLAIN_MODULE + f"test_the_plain_module_matches_the_baseline[{case}]"]
+        for case in (
+            "lightning",
+            "lightning_muon",
+            "llada_lightning",
+            "llada_lightning_muon",
+        )
+    },
+    **{
+        case: [
+            PLAIN_MODULE
+            + f"test_the_plain_muon_groups_and_steps_match_the_baseline[{case}-{kind}]"
+        ]
+        for case, kind in (("muon", "transformer"), ("llada_muon", "llada"))
+    },
+}
+
+
+PLAIN_TRAINER_COMPARISONS = {
+    "collator": [
+        PLAIN_TRAINER + f"test_the_batches_reach_the_method_as_recorded[{kind}-{form}]"
+        for kind in ("llada", "transformer")
+        for form in ("dataset", "list")
+    ],
+    **{
+        case: [PLAIN_TRAINER + f"test_the_plain_trainer_matches_the_baseline[{case}]"]
+        for case in (
+            "trainer",
+            "trainer_accumulation",
+            "llada_trainer",
+            "llada_trainer_accumulation",
+        )
+    },
+}
+
+
+def test_the_bound_comparisons_are_listed() -> None:
+    assert MANIFEST["comparisons"] == (
+        BOUND_MDLM_COMPARISONS
+        | BOUND_LLADA_COMPARISONS
+        | BOUND_EVALUATION_COMPARISONS
+        | PLAIN_TRAINER_COMPARISONS
+        | PLAIN_MODULE_COMPARISONS
+    )
+
+
+def _functions(path: Path) -> set[str]:
+    tree = ast.parse(path.read_text())
+    return {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+
+
+def test_each_listed_comparison_is_a_test_function() -> None:
+    for node_ids in MANIFEST["comparisons"].values():
+        for node_id in node_ids:
+            path, _, name = node_id.partition("::")
+            assert name.split("[")[0] in _functions(ROOT / path), node_id
+
+
+def _manifest(comparisons: Any) -> dict[str, Any]:
+    return {
+        "commit": "0" * 40,
+        "parts": [{"name": "p-1", "cases": ["one", "two"]}],
+        "retired": [],
+        "comparisons": comparisons,
+    }
+
+
+@pytest.mark.parametrize(
+    ("comparisons", "problem"),
+    [
+        ([], "must map cases to lists of node ids"),
+        ({"one": "tests/a.py::test_a"}, "must map cases to lists of node ids"),
+        ({"three": ["tests/a.py::test_a"]}, "three: not a listed case"),
+        ({"one": ["a.py::test_a"]}, "not a test under tests/"),
+        ({"one": ["tests/a.py"]}, "not a test under tests/"),
+        (
+            {"one": ["tests/a.py::test_a"], "two": ["tests/a.py::test_a"]},
+            "listed more than once",
+        ),
+        (
+            {"one": ["tests/plain/test_baseline.py::test_x"]},
+            "the baseline's own tests are required already",
+        ),
+    ],
+)
+def test_malformed_comparisons_are_reported(comparisons: Any, problem: str) -> None:
+    problems = manifest.comparison_problems(_manifest(comparisons))
+    assert any(problem in item for item in problems), problems
+
+
+def test_a_manifest_without_comparisons_has_no_problem() -> None:
+    plain = _manifest({})
+    del plain["comparisons"]
+    assert manifest.comparison_problems(plain) == []

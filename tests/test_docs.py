@@ -15,12 +15,17 @@ after the document's earlier ``python`` blocks (:func:`run_extra_examples`),
 so that the guard of the extras' tests covers them.
 """
 
+import importlib
+import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+from tests.support.auto_registry import restored_auto_registry
 
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
@@ -211,11 +216,32 @@ def test_entry_points_keep_their_examples() -> None:
     assert sum(len(PYTHON_BLOCK.findall(_read(name))) for name in DOCUMENTS) > 0
 
 
+def run_blocks(blocks: list[tuple[str, str]]) -> None:
+    """Run the ``(label, code)`` blocks of one document in order in one
+    namespace, restoring the Auto classes' registrations afterwards: a
+    document may register classes (``register_plain_models()``), and the
+    registration tables are process-wide, shared with the later documents
+    and tests of the same worker.
+
+    DLMKit's models are imported first: ``import dlmkit.models`` registers
+    its classes once per process, and a registration made inside the
+    restored region would be undone after the first document that imports
+    them, for the rest of the process."""
+    importlib.import_module("dlmkit.models")
+    namespace: dict[str, object] = {}
+    with restored_auto_registry():
+        for label, block in blocks:
+            exec(compile(block, label, "exec"), namespace)
+
+
+def run_document_examples(name: str, text: str) -> None:
+    """Run the blocks fenced ``python`` of the document ``name`` (``text``)."""
+    run_blocks([(f"{name} example", block) for block in PYTHON_BLOCK.findall(text)])
+
+
 @pytest.mark.parametrize("name", DOCUMENTS)
 def test_documented_examples_run(name: str) -> None:
-    namespace: dict[str, object] = {}
-    for block in PYTHON_BLOCK.findall(_read(name)):
-        exec(compile(block, f"{name} example", "exec"), namespace)
+    run_document_examples(name, _read(name))
 
 
 @pytest.mark.parametrize(
@@ -301,14 +327,89 @@ def run_extra_examples(extra: str) -> int:
     those blocks and the document's earlier ``python`` blocks
     (:func:`extra_examples`), in order, one namespace per document; return
     how many blocks of the extra ran."""
-    count = 0
-    for name in DOCUMENTS:
-        namespace: dict[str, object] = {}
-        for own, block in extra_examples(_read(name), extra):
-            label = f"{name} example ({extra})" if own else f"{name} example"
-            exec(compile(block, label, "exec"), namespace)
-            count += int(own)
-    return count
+    return sum(run_extra_document(name, _read(name), extra) for name in DOCUMENTS)
+
+
+def run_extra_document(name: str, text: str, extra: str) -> int:
+    """Run the blocks of the document ``name`` (``text``) that the tests of
+    ``extra`` run (:func:`extra_examples`); return how many blocks of the
+    extra ran."""
+    blocks = extra_examples(text, extra)
+    run_blocks(
+        [
+            (f"{name} example ({extra})" if own else f"{name} example", block)
+            for own, block in blocks
+        ]
+    )
+    return sum(own for own, _ in blocks)
+
+
+# A document that registers classes with the Auto classes, in a block that
+# every run takes and in a block of an extra.
+REGISTERING_DOCUMENT = (
+    "```python\n"
+    "from dlmkit.models._plain_registry import register_plain_models\n"
+    "register_plain_models()\n"
+    "```\n"
+    "```python extra=lightning\n"
+    "register_plain_models()\n"
+    "```\n"
+)
+
+
+def _plain_registered() -> bool:
+    from transformers import AutoModel
+    from transformers.models.auto.configuration_auto import CONFIG_MAPPING
+
+    from dlmkit.models.llada._plain_configuration import LLaDAConfig
+
+    return (
+        "llada" in CONFIG_MAPPING._extra_content
+        or LLaDAConfig in AutoModel._model_mapping._extra_content
+    )
+
+
+# Run in a new process, where DLMKit's models are first imported by the
+# document: their registrations, made when dlmkit.models is imported, belong
+# to the process and must outlive the document's run.
+IMPORTING_RUN = """
+from transformers import AutoConfig
+
+from tests.test_docs import run_document_examples
+
+run_document_examples("importing.md", "```python\\nimport dlmkit.models\\n```\\n")
+assert type(AutoConfig.for_model("dlmkit_ddit")).__name__ == "DDiTConfig"
+"""
+
+
+def test_the_registrations_of_importing_dlmkit_outlive_a_document() -> None:
+    environment = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
+    run = subprocess.run(
+        [sys.executable, "-c", IMPORTING_RUN],
+        cwd=ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+    )
+    assert run.returncode == 0, run.stderr
+
+
+@pytest.mark.parametrize("runner", ["python", "extra"])
+def test_a_documents_registration_does_not_reach_later_documents(runner: str) -> None:
+    # The documents of a worker run in one process, and the Auto classes'
+    # tables are process-wide: each document's run restores them, so that a
+    # registration in one document reaches no later document or test.
+    assert not _plain_registered()
+    # The outer restore removes a leaked registration from this worker.
+    with restored_auto_registry():
+        if runner == "python":
+            run_document_examples("registering.md", REGISTERING_DOCUMENT)
+        else:
+            assert (
+                run_extra_document("registering.md", REGISTERING_DOCUMENT, "lightning")
+                == 1
+            )
+        assert not _plain_registered()
 
 
 @pytest.mark.parametrize(

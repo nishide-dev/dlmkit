@@ -1,5 +1,5 @@
-"""The Lightning module that trains a composed model, the EMA callback and
-the evaluation callback.
+"""The Lightning modules that train a composed model, or a plain model with a
+diffusion method, the EMA callback and the evaluation callback.
 
 This module imports Lightning when it is imported; ``dlmkit.training``
 imports it only when one of its names is first used, so that ``import
@@ -28,6 +28,7 @@ from lightning.pytorch.utilities.types import (  # noqa: E402
 )
 from torch import Tensor, nn  # noqa: E402
 
+from dlmkit._methods.method import DiffusionMethod  # noqa: E402
 from dlmkit.evaluation._runner import EvaluationResult  # noqa: E402
 from dlmkit.evaluation._tasks import Task  # noqa: E402
 from dlmkit.training._ema import (  # noqa: E402
@@ -55,7 +56,45 @@ def _batch_size(batch: Mapping[str, Any]) -> int:
     raise ValueError("a batch needs input_ids or labels")
 
 
-class DiffusionLanguageModule(L.LightningModule):
+class _SeededModule(L.LightningModule):
+    """The base of DLMKit's Lightning modules, which the callbacks take.
+
+    What :class:`EMACallback` and :class:`EvaluationCallback` read from it:
+    ``model``, the trained ``nn.Module``, whose ``state_dict`` is averaged
+    and swapped (its entries are ``model.<name>`` in the module's
+    checkpoint); ``_swapped_out_weights``, the training weights while the
+    average is swapped in, which :meth:`on_save_checkpoint` writes back into
+    a checkpoint; and :meth:`_evaluation_method`, the only way a diffusion
+    method reaches the evaluation.
+    """
+
+    model: nn.Module
+
+    def __init__(self) -> None:
+        super().__init__()
+        # Set by EMACallback while the average is swapped into the model: the
+        # training weights, keyed like the model's state_dict.
+        self._swapped_out_weights: dict[str, Tensor] | None = None
+
+    def _evaluation_method(self) -> "DiffusionMethod | None":
+        """The diffusion method that ``model`` is trained with, which the
+        evaluation binds the model to; ``None`` (the default) evaluates
+        ``model`` as it is. A module that trains a plain model with a method
+        overrides it; the children a module registers play no part."""
+        return None
+
+    def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        """Save the training weights while EMACallback has swapped in the
+        average (Lightning skips the callbacks' hooks for weights-only
+        checkpoints; this hook covers them)."""
+        if self._swapped_out_weights is None:
+            return
+        state_dict = checkpoint["state_dict"]
+        for name, value in self._swapped_out_weights.items():
+            state_dict[f"model.{name}"] = value
+
+
+class DiffusionLanguageModule(_SeededModule):
     """Train a :class:`~dlmkit.models.DiffusionLanguageModel` (or a PEFT model that
     wraps one) with Lightning.
 
@@ -215,9 +254,6 @@ class DiffusionLanguageModule(L.LightningModule):
         self.warmup_offset = warmup_offset
         self.optimizer = optimizer
         self.max_grad_norm = max_grad_norm
-        # Set by EMACallback while the average is swapped into the model: the
-        # training weights, keyed like the model's state_dict.
-        self._swapped_out_weights: dict[str, Tensor] | None = None
 
     def on_fit_start(self) -> None:
         # from_pretrained returns the model in eval mode, and Lightning keeps
@@ -293,15 +329,273 @@ class DiffusionLanguageModule(L.LightningModule):
             )
         return output.loss
 
-    def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
-        """Save the training weights while EMACallback has swapped in the
-        average (Lightning skips the callbacks' hooks for weights-only
-        checkpoints; this hook covers them)."""
-        if self._swapped_out_weights is None:
-            return
-        state_dict = checkpoint["state_dict"]
-        for name, value in self._swapped_out_weights.items():
-            state_dict[f"model.{name}"] = value
+    def configure_optimizers(self) -> OptimizerLRScheduler:
+        optimizer: torch.optim.Optimizer
+        if self.optimizer == "muon":
+            trainer = self._trainer
+            if trainer is not None and trainer.gradient_clip_val:
+                raise ValueError(
+                    "optimizer='muon' clips inside the optimizer (max_grad_norm); "
+                    "leave the trainer's gradient_clip_val unset"
+                )
+            optimizer = Muon(
+                muon_param_groups(self.model),
+                lr=self.learning_rate,
+                betas=self.betas,
+                eps=self.eps,
+                max_grad_norm=self.max_grad_norm,
+            )
+        else:
+            optimizer = torch.optim.AdamW(
+                [p for p in self.model.parameters() if p.requires_grad],
+                lr=self.learning_rate,
+                betas=self.betas,
+                eps=self.eps,
+                weight_decay=self.weight_decay,
+            )
+        if self.warmup_steps == 0:
+            return optimizer
+        warmup_steps = self.warmup_steps
+        offset = self.warmup_offset
+        scheduler = torch.optim.lr_scheduler.LambdaLR(
+            optimizer, lambda step: min(1.0, (step + offset) / warmup_steps)
+        )
+        return {
+            "optimizer": optimizer,
+            "lr_scheduler": {"scheduler": scheduler, "interval": "step"},
+        }
+
+
+class DiffusionModule(_SeededModule):
+    """Train a plain model (a ``PreTrainedModel`` such as
+    :class:`~dlmkit.models.TransformerModel`) with a diffusion method, with
+    Lightning.
+
+    The module holds the model as its submodule ``model`` and the method as
+    its submodule ``method``. A step computes the loss with
+    ``method.loss(model, batch, generator=...)``, which binds the model to
+    the method (checking them) and calls the model through its ``__call__``,
+    so the distributed strategies, which wrap the module's step, synchronise
+    the gradients. The arguments, their checks and meaning, the batches, the
+    logged loss and metrics, the per-step seeds of the training and
+    validation draws, the optimizers (of the model's trainable parameters
+    only; the method's are never trained) and the warmup are those of
+    :class:`DiffusionLanguageModule`, which has its own copy of the same
+    steps; ``fit`` puts the model and the method in training mode when it
+    starts. :class:`EMACallback` averages the model alone, and
+    :class:`EvaluationCallback` evaluates the model bound to the method.
+
+    What the tests compare with the composed module (same weights, seeds and
+    batches, one CPU process in float32 unless said otherwise), for
+    DLMKit's Transformer with MDLM (T) and LLaDA with its method (L):
+
+    - three steps with AdamW, and three with Muon: the losses and weights
+      (T, L), with the average of ``EMACallback`` and the records of
+      ``EvaluationCallback`` (T only);
+    - Muon's groups and settings (T, L);
+    - the validation metrics (T, L);
+    - four steps with a warmup, uninterrupted and resumed from a checkpoint
+      of step two, with AdamW (T, L);
+    - three steps with AdamW under DDP on two CPU processes: losses,
+      gradients and weights (T, L).
+
+    Other combinations, methods, models and precisions are not compared.
+
+    The method must have no trainable parameter (a method with weights of
+    its own is not trained here). Building the module binds the model to
+    the method, so a model that does not fit is refused then, as is a
+    wrapper whose declarations cannot be read through it (a
+    ``torch.compile`` model, see :meth:`DiffusionMethod.bind`); every step
+    binds again.
+
+    **Checkpoints.** The module's state, so a checkpoint's ``state_dict``,
+    holds the model's tensors under ``model.`` and the method's own tensors
+    (a schedule's buffers, for example; the presets have none) under
+    ``method.``; resuming restores both, strictly (a missing or unexpected
+    entry of the method is an error). Nothing else about the method is
+    saved, and the module saves no hyperparameters: to resume, build the
+    module again with the same model and method, and the same arguments.
+    ``DiffusionModule.load_from_checkpoint(path)`` therefore needs
+    ``model=`` and ``method=`` (without them it raises ``TypeError`` for the
+    missing arguments), and its settings are the defaults unless they are
+    passed too.
+
+    Args:
+        model: The model to train.
+        method: The diffusion method to train it with.
+        seed: Seed of the training draws, or ``None``.
+        val_seed: Seed of the validation draws, or ``None``.
+        learning_rate: Peak learning rate.
+        weight_decay: AdamW's weight decay; must be 0 with Muon.
+        betas: AdamW's (or Muon's Adam group's) coefficients of the running
+            averages, each in ``[0, 1)``.
+        eps: AdamW's (or Muon's Adam group's) denominator term, finite and
+            positive.
+        warmup_steps: Optimizer steps over which the learning rate rises
+            linearly from zero; zero means no warmup.
+        warmup_offset: Steps the warmup counts as taken before the first
+            step; 0 without warmup.
+        optimizer: ``"adamw"`` or ``"muon"``.
+        max_grad_norm: With Muon, the threshold of the global gradient norm,
+            finite and positive, or ``None``. Not taken with AdamW.
+
+    Raises:
+        ValueError: For an invalid setting, or a method with trainable
+            parameters.
+        TypeError: If ``method`` is not a ``DiffusionMethod``, or
+            ``warmup_offset``, ``seed`` or ``val_seed`` is not an integer.
+        IncompatibleComponentsError: If the model does not fit the method.
+    """
+
+    method: DiffusionMethod
+
+    def __init__(
+        self,
+        model: nn.Module,
+        method: DiffusionMethod,
+        *,
+        seed: int | None = 0,
+        val_seed: int | None = 0,
+        learning_rate: float = 3e-4,
+        weight_decay: float = 0.0,
+        betas: tuple[float, float] = (0.9, 0.999),
+        eps: float = 1e-8,
+        warmup_steps: int = 0,
+        warmup_offset: int = 0,
+        optimizer: Literal["adamw", "muon"] = "adamw",
+        max_grad_norm: float | None = None,
+    ) -> None:
+        super().__init__()
+        for name, value in (("seed", seed), ("val_seed", val_seed)):
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int)
+            ):
+                raise TypeError(f"{name} must be an integer or None, got {value!r}")
+        if optimizer not in _OPTIMIZERS:
+            raise ValueError(
+                f"optimizer must be one of {_OPTIMIZERS}, got {optimizer!r}"
+            )
+        if optimizer == "muon" and weight_decay != 0:
+            raise ValueError(
+                f"weight_decay must be 0 with optimizer='muon', got {weight_decay}"
+            )
+        if max_grad_norm is not None:
+            if optimizer != "muon":
+                raise ValueError(
+                    "max_grad_norm is taken only with optimizer='muon'; clip "
+                    "AdamW's gradients with the trainer's gradient_clip_val"
+                )
+            if not (math.isfinite(max_grad_norm) and max_grad_norm > 0):
+                raise ValueError(
+                    f"max_grad_norm must be finite and positive, got {max_grad_norm}"
+                )
+        if warmup_steps < 0:
+            raise ValueError(f"warmup_steps must be non-negative, got {warmup_steps}")
+        if isinstance(warmup_offset, bool) or not isinstance(warmup_offset, int):
+            raise TypeError(f"warmup_offset must be an integer, got {warmup_offset!r}")
+        if warmup_offset < 0:
+            raise ValueError(f"warmup_offset must be non-negative, got {warmup_offset}")
+        if warmup_steps == 0 and warmup_offset != 0:
+            raise ValueError(
+                "warmup_offset must be 0 without warmup (warmup_steps=0), "
+                f"got {warmup_offset}"
+            )
+        if len(betas) != 2 or not all(0.0 <= b < 1.0 for b in betas):
+            raise ValueError(f"betas must be two values in [0, 1), got {betas}")
+        if not (math.isfinite(eps) and eps > 0):
+            raise ValueError(f"eps must be finite and positive, got {eps}")
+        if not isinstance(method, DiffusionMethod):
+            raise TypeError(
+                f"method must be a DiffusionMethod, got {type(method).__name__}"
+            )
+        trainable = [name for name, p in method.named_parameters() if p.requires_grad]
+        if trainable:
+            raise ValueError(
+                "the method has trainable parameters, which this module does "
+                f"not train: {', '.join(trainable)}"
+            )
+        method.bind(model)
+        self.model = model
+        self.method = method
+        self.seed = seed
+        self.val_seed = val_seed
+        self.learning_rate = learning_rate
+        self.weight_decay = weight_decay
+        self.betas = (float(betas[0]), float(betas[1]))
+        self.eps = float(eps)
+        self.warmup_steps = warmup_steps
+        self.warmup_offset = warmup_offset
+        self.optimizer = optimizer
+        self.max_grad_norm = max_grad_norm
+
+    def _evaluation_method(self) -> DiffusionMethod:
+        return self.method
+
+    def on_fit_start(self) -> None:
+        # As DiffusionLanguageModule's; the composed model's components train
+        # with it, so the method's do too.
+        self.model.train()
+        self.method.train()
+
+    def training_step(self, batch: Mapping[str, Any], batch_idx: int) -> Tensor:
+        if self.seed is None:
+            return self._step(batch, "train", None)
+        micro_batch = batch_idx % self.trainer.accumulate_grad_batches
+        parts = ("train", self.seed, self.global_step, self.global_rank, micro_batch)
+        with self._seeded(batch, parts) as generator:
+            return self._step(batch, "train", generator)
+
+    def validation_step(
+        self, batch: Mapping[str, Any], batch_idx: int, dataloader_idx: int = 0
+    ) -> Tensor:
+        if self.val_seed is None:
+            return self._step(batch, "val", None)
+        parts = ("val", self.val_seed, self.global_rank, dataloader_idx, batch_idx)
+        with self._seeded(batch, parts) as generator:
+            return self._step(batch, "val", generator)
+
+    @contextmanager
+    def _seeded(
+        self, batch: Mapping[str, Any], parts: tuple[int | str, ...]
+    ) -> Generator[torch.Generator]:
+        value = batch.get("input_ids", batch.get("labels"))
+        device = value.device if isinstance(value, Tensor) else self.device
+        with seeded_step(parts, device) as generator:
+            yield generator
+
+    def _step(
+        self,
+        batch: Mapping[str, Any],
+        stage: str,
+        generator: torch.Generator | None,
+    ) -> Tensor:
+        if not isinstance(batch, Mapping):
+            raise TypeError(
+                "a batch is a mapping of the model's inputs (input_ids, "
+                f"attention_mask, labels), got {type(batch).__name__}"
+            )
+        output = self.method.loss(self.model, batch, generator=generator)
+        metrics = getattr(output, "metrics", None) or {}
+        if "loss" in metrics:
+            raise ValueError(
+                "the model's metrics must not contain the key 'loss'; it would "
+                f"collide with '{stage}/loss', which logs the loss"
+            )
+        batch_size = _batch_size(batch)
+        # Epoch-level validation metrics are averaged across processes.
+        sync_dist = stage == "val"
+        self.log(
+            f"{stage}/loss",
+            output.loss,
+            prog_bar=True,
+            batch_size=batch_size,
+            sync_dist=sync_dist,
+        )
+        for name, value in metrics.items():
+            self.log(
+                f"{stage}/{name}", value, batch_size=batch_size, sync_dist=sync_dist
+            )
+        return output.loss
 
     def configure_optimizers(self) -> OptimizerLRScheduler:
         optimizer: torch.optim.Optimizer
@@ -344,8 +638,8 @@ EMA_CHECKPOINT_KEY = "ema_state_dict"
 """Checkpoint key under which :class:`EMACallback` saves the averaged weights."""
 
 
-def _diffusion_module(pl_module: L.LightningModule) -> DiffusionLanguageModule:
-    if not isinstance(pl_module, DiffusionLanguageModule):
+def _diffusion_module(pl_module: L.LightningModule) -> _SeededModule:
+    if not isinstance(pl_module, _SeededModule):
         raise TypeError(
             "EMACallback requires a DiffusionLanguageModule, "
             f"got {type(pl_module).__name__}"
@@ -776,7 +1070,7 @@ class EvaluationCallback(L.Callback):
                 f"device; strategy {type(strategy).__name__} with world size "
                 f"{trainer.world_size} on {device} is not supported"
             )
-        if not isinstance(pl_module, DiffusionLanguageModule):
+        if not isinstance(pl_module, _SeededModule):
             raise TypeError(
                 "EvaluationCallback requires a DiffusionLanguageModule, "
                 f"got {type(pl_module).__name__}"
@@ -863,7 +1157,11 @@ class EvaluationCallback(L.Callback):
         )
         with weights:
             metrics = self._evaluation.run(
-                module.model, step, optimizers=trainer.optimizers, training=training
+                module.model,
+                step,
+                optimizers=trainer.optimizers,
+                training=training,
+                method=module._evaluation_method(),
             )
         for logger in trainer.loggers:
             logger.log_metrics(metrics, step=step)

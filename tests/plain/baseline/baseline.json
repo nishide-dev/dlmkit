@@ -1,0 +1,100 @@
+{
+ "commit": "ff729110814da539b277cd40b29b34ac7b7a974f",
+ "parts": [
+  {
+   "name": "ff729110814d-1",
+   "json_sha256": "6ccca83d85d0f78d272c2d31513269f5c82a1b944c9f26adcd3fc9100be7fcf0",
+   "tensors_sha256": "fc950f856f3a56a30fc2e90e4bce96692a1f93e493dc7dda4e674d2485b55aef",
+   "cases": [
+    "collator",
+    "evaluation",
+    "lightning",
+    "lightning_muon",
+    "llada",
+    "llada_sampler",
+    "muon",
+    "trainer",
+    "transformer_mdlm",
+    "transformer_mdlm_sampler"
+   ]
+  },
+  {
+   "name": "ff729110814d-2",
+   "json_sha256": "d325ec3a2887b157708bb44099749c63eced561fef816bb6181de5103b4d866a",
+   "tensors_sha256": "335906470ea1ce60b161c5bdf29ba6c19dc1cb73e5d508597a11217159d2c2c8",
+   "cases": [
+    "llada_evaluation",
+    "llada_lightning",
+    "llada_lightning_muon",
+    "llada_muon",
+    "llada_sampler_more",
+    "llada_trainer",
+    "llada_trainer_accumulation",
+    "trainer_accumulation"
+   ]
+  }
+ ],
+ "retired": [],
+ "comparisons": {
+  "transformer_mdlm": [
+   "tests/plain/test_transformer_mdlm.py::test_the_bound_prediction_loss_and_gradients_match_the_baseline"
+  ],
+  "transformer_mdlm_sampler": [
+   "tests/plain/test_transformer_mdlm.py::test_the_bound_samples_match_the_baseline[loop]",
+   "tests/plain/test_transformer_mdlm.py::test_the_bound_samples_match_the_baseline[step]"
+  ],
+  "llada": [
+   "tests/plain/test_llada_method.py::test_the_bound_predictions_loss_and_gradients_match_the_baseline"
+  ],
+  "llada_sampler": [
+   "tests/plain/test_llada_method.py::test_the_bound_samples_match_the_baseline[loop]",
+   "tests/plain/test_llada_method.py::test_the_bound_samples_match_the_baseline[step]"
+  ],
+  "llada_sampler_more": [
+   "tests/plain/test_llada_method.py::test_the_bound_samples_with_the_defaults_and_guidance_match_the_baseline[loop]",
+   "tests/plain/test_llada_method.py::test_the_bound_samples_with_the_defaults_and_guidance_match_the_baseline[step]"
+  ],
+  "evaluation": [
+   "tests/evaluation/test_plain_evaluation.py::test_the_bound_evaluation_matches_the_baseline"
+  ],
+  "llada_evaluation": [
+   "tests/evaluation/test_plain_evaluation.py::test_the_bound_llada_evaluation_matches_the_baseline"
+  ],
+  "collator": [
+   "tests/extras/accelerate/test_plain_trainer.py::test_the_batches_reach_the_method_as_recorded[llada-dataset]",
+   "tests/extras/accelerate/test_plain_trainer.py::test_the_batches_reach_the_method_as_recorded[llada-list]",
+   "tests/extras/accelerate/test_plain_trainer.py::test_the_batches_reach_the_method_as_recorded[transformer-dataset]",
+   "tests/extras/accelerate/test_plain_trainer.py::test_the_batches_reach_the_method_as_recorded[transformer-list]"
+  ],
+  "trainer": [
+   "tests/extras/accelerate/test_plain_trainer.py::test_the_plain_trainer_matches_the_baseline[trainer]"
+  ],
+  "trainer_accumulation": [
+   "tests/extras/accelerate/test_plain_trainer.py::test_the_plain_trainer_matches_the_baseline[trainer_accumulation]"
+  ],
+  "llada_trainer": [
+   "tests/extras/accelerate/test_plain_trainer.py::test_the_plain_trainer_matches_the_baseline[llada_trainer]"
+  ],
+  "llada_trainer_accumulation": [
+   "tests/extras/accelerate/test_plain_trainer.py::test_the_plain_trainer_matches_the_baseline[llada_trainer_accumulation]"
+  ],
+  "lightning": [
+   "tests/extras/lightning/test_plain_module.py::test_the_plain_module_matches_the_baseline[lightning]"
+  ],
+  "lightning_muon": [
+   "tests/extras/lightning/test_plain_module.py::test_the_plain_module_matches_the_baseline[lightning_muon]"
+  ],
+  "llada_lightning": [
+   "tests/extras/lightning/test_plain_module.py::test_the_plain_module_matches_the_baseline[llada_lightning]"
+  ],
+  "llada_lightning_muon": [
+   "tests/extras/lightning/test_plain_module.py::test_the_plain_module_matches_the_baseline[llada_lightning_muon]"
+  ],
+  "muon": [
+   "tests/extras/lightning/test_plain_module.py::test_the_plain_muon_groups_and_steps_match_the_baseline[muon-transformer]"
+  ],
+  "llada_muon": [
+   "tests/extras/lightning/test_plain_module.py::test_the_plain_muon_groups_and_steps_match_the_baseline[llada_muon-llada]"
+  ]
+ }
+}
