@@ -17,6 +17,7 @@ MANIFEST = manifest.load(BASELINE)
 
 BOUND_MDLM = "tests/plain/test_transformer_mdlm.py::"
 BOUND_LLADA = "tests/plain/test_llada_method.py::"
+BOUND_DIFFUSION_GEMMA = "tests/plain/test_diffusion_gemma_method.py::"
 BOUND_NEMOTRON = "tests/plain/test_nemotron_method.py::"
 BOUND_DREAM = "tests/plain/test_dream_method.py::"
 BOUND_EVALUATION = "tests/evaluation/test_plain_evaluation.py::"
@@ -51,6 +52,12 @@ BOUND_LLADA_COMPARISONS = {
         + f"[{form}]"
         for form in ("loop", "step")
     ],
+}
+BOUND_DIFFUSION_GEMMA_COMPARISONS = {
+    case: [
+        BOUND_DIFFUSION_GEMMA + f"test_the_bound_wrapper_matches_the_baseline[{case}]"
+    ]
+    for case in ("diffusion_gemma", "diffusion_gemma_sampler")
 }
 BOUND_DREAM_COMPARISONS = {
     "dream": [
@@ -123,6 +130,7 @@ def test_the_bound_comparisons_are_listed() -> None:
     assert MANIFEST["comparisons"] == (
         BOUND_MDLM_COMPARISONS
         | BOUND_LLADA_COMPARISONS
+        | BOUND_DIFFUSION_GEMMA_COMPARISONS
         | BOUND_NEMOTRON_COMPARISONS
         | BOUND_DREAM_COMPARISONS
         | BOUND_EVALUATION_COMPARISONS
