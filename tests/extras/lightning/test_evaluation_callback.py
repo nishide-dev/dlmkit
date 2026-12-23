@@ -778,6 +778,9 @@ def test_a_single_process_on_one_device_is_accepted(tmp_path: Path) -> None:
 def test_ddp_with_one_device_is_refused(tmp_path: Path) -> None:
     # The strategy starts a process group in this process before the callback
     # refuses; it is destroyed so that later tests do not run as distributed.
+    # Lightning's launcher also sets these variables in this process.
+    names = ("MASTER_ADDR", "MASTER_PORT", "NODE_RANK", "LOCAL_RANK", "WORLD_SIZE")
+    before = {name: os.environ.get(name) for name in names}
     try:
         with pytest.raises(ValueError, match="DDPStrategy"):
             _one(strategy="ddp")(tmp_path)
@@ -785,6 +788,7 @@ def test_ddp_with_one_device_is_refused(tmp_path: Path) -> None:
         if c10d.is_initialized():
             c10d.destroy_process_group()
     assert not c10d.is_initialized()
+    assert {name: os.environ.get(name) for name in names} == before
 
 
 def test_another_single_device_strategy_is_refused(tmp_path: Path) -> None:
