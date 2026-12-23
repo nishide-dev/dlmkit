@@ -51,7 +51,7 @@ done
 # shares. tests/test_installed_package.py
 # checks where dlmkit is imported from, in the test process and in a child.
 # Each entry must run at least one test.
-TEST_EXTRAS="accelerate,datasets,lightning,peft"
+TEST_EXTRAS="accelerate,datasets,lightning,lm-eval,peft"
 TESTS=(
     tests/test_installed_package.py
     tests/plain
@@ -66,6 +66,7 @@ TESTS=(
     tests/extras/lightning/test_plain_callback_types.py
     tests/extras/lightning/test_plain_documented_examples.py
     tests/extras/lightning/test_plain_module.py
+    tests/extras/lm-eval/test_plain_harness.py
     tests/extras/peft/test_plain_bound.py
     tests/extras/peft/test_plain_diffusion_gemma_adapters.py
     tests/extras/peft/test_plain_lora.py
@@ -74,7 +75,7 @@ TESTS=(
 )
 # The directories of tests/extras that hold some of TESTS: the root
 # conftest.py fails the run if one of their tests is skipped or none ran.
-GUARDED_EXTRAS="accelerate,datasets,lightning,peft"
+GUARDED_EXTRAS="accelerate,datasets,lightning,lm-eval,peft"
 
 parent="${DLMKIT_CHECK_WHEEL_DIR:-${TMPDIR:-/tmp}}"
 work_dir="$(mktemp -d -- "${parent}/dlmkit-check-wheel.XXXXXX")"

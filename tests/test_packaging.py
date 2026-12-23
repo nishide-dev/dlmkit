@@ -89,6 +89,13 @@ def test_the_extras_of_the_tests_at_the_lower_bounds_each_have_one_lower_bound()
             assert re.fullmatch(r"[A-Za-z0-9_.-]+>=[^,;\s]+", requirement), requirement
 
 
+# The plain test files left out of the run at the lower bounds, each with its
+# reason. torchao is a dependency group, not an extra, and is not installed in
+# that run; its declared lowest version (0.18.0) cannot be imported with the
+# lowest torch declared (2.7). CI runs the file in its separate torchao step.
+NOT_AT_THE_LOWER_BOUNDS = {"tests/extras/torchao/test_plain_torchao.py"}
+
+
 def test_the_tests_at_the_lower_bounds_name_every_plain_test_file() -> None:
     script = (ROOT / "scripts" / "check_wheel.sh").read_text()
     match = re.search(r"^TESTS=\(\n(.*?)^\)$", script, re.MULTILINE | re.DOTALL)
@@ -101,7 +108,10 @@ def test_the_tests_at_the_lower_bounds_name_every_plain_test_file() -> None:
             *(ROOT / "tests" / "evaluation").glob("test_plain_*.py"),
         ]
     }
-    assert plain <= named
+    # An exception names a file that exists and that the run leaves out.
+    assert plain >= NOT_AT_THE_LOWER_BOUNDS
+    assert not NOT_AT_THE_LOWER_BOUNDS & named
+    assert plain - NOT_AT_THE_LOWER_BOUNDS <= named
     assert {"tests/test_installed_package.py", "tests/plain"} <= named
     for entry in named:
         assert (ROOT / entry.split("::")[0]).exists(), entry
