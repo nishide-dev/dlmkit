@@ -1,8 +1,9 @@
 """LoRA through the PEFT API on a plain model trained with a diffusion
 method: DLMKit's Transformer with ``mdlm_method`` and the publisher-named
-LLaDA with ``llada_method``, with ``LoraConfig(r=4, lora_alpha=8,
-lora_dropout=0.0)`` on ``qkv`` and ``attn_out`` (Transformer), ``q_proj``,
-``v_proj`` and ``attn_out`` (LLaDA).
+LLaDA, Dream and Nemotron-Labs-Diffusion with their methods, with
+``LoraConfig(r=4, lora_alpha=8, lora_dropout=0.0)`` on ``qkv`` and
+``attn_out`` (Transformer), ``q_proj``, ``v_proj`` and ``attn_out`` (LLaDA),
+``q_proj``, ``v_proj`` and ``o_proj`` (Dream, Nemotron-Labs-Diffusion).
 
 Training, three steps with each entrance (``DiffusionModule`` with
 Lightning, ``DiffusionTrainer`` with transformers' ``Trainer``), one CPU
@@ -17,15 +18,16 @@ process, float32:
   (``DiffusionLanguageModule``, ``Trainer``), with the same weights, initial
   adapters (copied by name), batches and seeds.
 
-Reloading, for both models: the base model saved with ``save_pretrained``
+Reloading, for every model: the base model saved with ``save_pretrained``
 and the adapters with ``PeftModel.save_pretrained`` (seeded random adapters,
 and adapters trained for three steps with ``DiffusionTrainer``), read back
 with ``PeftModel.from_pretrained(AutoModel.from_pretrained(...), ...)``,
 give the same adapters and, in eval mode, every field of the bound
 prediction bit for bit, each call given its own copy of the state;
-LLaDA's adapters are saved under the publishers' names.
+the adapters of the publisher-named models are saved under the publishers'
+names.
 
-Merging, for both models and both kinds of adapters: in eval mode, after
+Merging, for every model and both kinds of adapters: in eval mode, after
 ``merge_and_unload()`` the model is the plain model again (its class, no PEFT
 module) and the method binds it; every adapted weight is within the
 empirical ``WEIGHT_RTOL`` of ``W + scaling * (B @ A)`` computed in the test,
@@ -65,13 +67,19 @@ from transformers import AutoModel, PreTrainedModel, Trainer, TrainerCallback
 from dlmkit._methods.method import DiffusionMethod
 from dlmkit.models import DiffusionLanguageModel
 from dlmkit.models._plain_registry import register_plain_models
+from dlmkit.models.dream._plain_modeling import DreamModel
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
+from dlmkit.models.nemotron_diffusion._plain_modeling import (
+    NemotronLabsDiffusionModel,
+)
 from dlmkit.training import DiffusionLanguageModule, StepSeedCallback
 from dlmkit.training._lightning import DiffusionModule
 from dlmkit.training._plain_trainer import DiffusionTrainer
 from dlmkit.types import DiffusionState
 from tests.extras.accelerate.test_plain_trainer import record_arguments
+from tests.plain import test_dream_method as dream
 from tests.plain import test_llada_method as llada
+from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases, record
 
@@ -81,12 +89,16 @@ Weights = dict[str, Tensor]
 TARGETS = {
     "transformer": ["qkv", "attn_out"],
     "llada": ["q_proj", "v_proj", "attn_out"],
+    "dream": ["q_proj", "v_proj", "o_proj"],
+    "nemotron": ["q_proj", "v_proj", "o_proj"],
 }
 """The adapted layers of each plain model."""
 
 COMPOSED_TARGETS = {
     "transformer": ["qkv", "attn_out"],
     "llada": ["q_proj", "v_proj", "o_proj"],
+    "dream": ["q_proj", "v_proj", "o_proj"],
+    "nemotron": ["q_proj", "v_proj", "o_proj"],
 }
 """The same layers in the composed models (the port names LLaDA's output
 projection ``o_proj``)."""
@@ -105,6 +117,8 @@ def composed_name(kind: str) -> Callable[[str], str]:
         inner = plain.removeprefix(PEFT_PREFIX)
         if kind == "llada":
             inner = llada.port_name(inner)
+        elif kind == "nemotron":
+            inner = nemotron.port_name(inner)
         return f"{PEFT_PREFIX}network.{inner}"
 
     return name
@@ -115,8 +129,12 @@ def pair(kind: str) -> tuple[DiffusionLanguageModel, PreTrainedModel, DiffusionM
     of the plain trainer's tests), and the plain model's method."""
     if kind == "transformer":
         composed, bound = mdlm.pair(seed=4, dropout=0.1)
-    else:
+    elif kind == "llada":
         composed, bound = llada.pair(seed=7)
+    elif kind == "dream":
+        composed, bound = dream.pair(seed=7)
+    else:
+        composed, bound = nemotron.pair(seed=7)
     network = bound.network
     assert isinstance(network, PreTrainedModel)
     return composed, network, bound.method
@@ -325,18 +343,74 @@ def test_lora_trains_the_adapters_as_on_the_composed_model(
         mdlm.assert_same(value, theirs[rename(name)], name)
 
 
+@ERRORS
+@pytest.mark.parametrize("target", ["q_proj", "v_proj", "o_proj", "diffusion_head"])
+def test_an_adapter_on_a_published_module_of_nemotron_takes_effect(target: str) -> None:
+    """The network call reaches the backbone and the output layer through
+    methods; they give the modules PEFT replaced, under the publishers'
+    names: an adapter on one kind of layer changes the prediction in every
+    state (a causal structure among them) and receives a gradient."""
+    _, model, method = pair("nemotron")
+    base = predictions("nemotron", copy.deepcopy(model).eval(), method)
+    peft_model = get_peft_model(model, lora([target]))
+    assert isinstance(peft_model, PeftModel)
+    layers = [
+        name.removeprefix(PEFT_PREFIX)
+        for name, module in peft_model.named_modules()
+        if isinstance(module, LoraLinear)
+    ]
+    assert layers == (
+        [target]
+        if target == "diffusion_head"
+        else [f"encoder.layers.{i}.self_attn.{target}" for i in range(2)]
+    )
+    generator = torch.Generator().manual_seed(8)
+    with torch.no_grad():
+        for name, parameter in peft_model.named_parameters():
+            if "lora_" in name:
+                parameter.copy_(0.2 * torch.randn(parameter.shape, generator=generator))
+    for name, prediction in predictions("nemotron", peft_model.eval(), method).items():
+        assert_moved(prediction.log_probs, base[name].log_probs, name)
+    peft_model.train()
+    batch = cases.batches()[0]
+    method.loss(
+        peft_model, batch, generator=torch.Generator().manual_seed(3)
+    ).loss.backward()
+    for name, gradient in gradients(peft_model).items():
+        assert (gradient is not None) == ("lora_" in name), name
+        assert gradient is None or bool(gradient.ne(0).any()), name
+
+
 # --- saving and reloading -----------------------------------------------------------
 
 
+STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
+    "transformer": mdlm.states,
+    "llada": llada.states,
+    "dream": dream.shifted_states,
+    "nemotron": nemotron.states,
+}
+
+
 def reload_states(kind: str) -> dict[str, DiffusionState]:
-    return mdlm.states() if kind == "transformer" else llada.states()
+    return STATES[kind]()
 
 
-def published_adapter_names(layers: int) -> set[str]:
+PUBLISHED: dict[str, tuple[type[PreTrainedModel], str]] = {
+    "llada": (LLaDAModelLM, "model.transformer.blocks.{}"),
+    "dream": (DreamModel, "model.layers.{}.self_attn"),
+    "nemotron": (NemotronLabsDiffusionModel, "encoder.layers.{}.self_attn"),
+}
+"""The publisher-named models: the class, and the publishers' name of the
+module that holds block ``{}``'s adapted layers."""
+
+
+def published_adapter_names(kind: str, layers: int) -> set[str]:
+    block = PUBLISHED[kind][1]
     return {
-        f"base_model.model.model.transformer.blocks.{i}.{layer}.lora_{part}.weight"
+        f"base_model.model.{block.format(i)}.{layer}.lora_{part}.weight"
         for i in range(layers)
-        for layer in TARGETS["llada"]
+        for layer in TARGETS[kind]
         for part in "AB"
     }
 
@@ -384,7 +458,7 @@ def set_adapters(
 def test_saved_adapters_reload_to_the_same_predictions(
     kind: str, how: str, tmp_path: Path, plain_auto: Register
 ) -> None:
-    if kind == "llada":
+    if kind in PUBLISHED:
         plain_auto(register_plain_models)
     _, model, method = pair(kind)
     model.save_pretrained(tmp_path / "base")
@@ -394,16 +468,16 @@ def test_saved_adapters_reload_to_the_same_predictions(
     peft_model.eval()
     peft_model.save_pretrained(str(tmp_path / "adapter"))
     saved = load_file(tmp_path / "adapter" / "adapter_model.safetensors")
-    if kind == "llada":
-        assert set(saved) == published_adapter_names(2)
+    if kind in PUBLISHED:
+        assert set(saved) == published_adapter_names(kind, 2)
 
     reloaded = PeftModel.from_pretrained(
         AutoModel.from_pretrained(tmp_path / "base"), tmp_path / "adapter"
     ).eval()
     inner = reloaded.get_base_model()
     assert type(inner) is type(model)
-    if kind == "llada":
-        assert isinstance(inner, LLaDAModelLM)
+    if kind in PUBLISHED:
+        assert isinstance(inner, PUBLISHED[kind][0])
     expected = adapters(peft_model)
     assert sorted(adapters(reloaded)) == sorted(expected)
     for name, value in adapters(reloaded).items():
@@ -460,8 +534,16 @@ adapters (the states here, the loss under this file's generator seed): 3.31
 for a prediction field (LLaDA, random adapters) and 1.63 for a loss, these
 two maxima the same in both environments (some smaller values differed in
 the last digits); the non-finite entries were the same. 16
-``eps`` leaves a margin of more than four times over 3.31. This is no
-evidence for other models, inputs, CPUs or matrix-product kernels."""
+``eps`` leaves a margin of more than four times over 3.31.
+
+Dream and Nemotron-Labs-Diffusion were added later under the same threshold.
+At the locked versions only, with this file's fixture and 99 other initial
+adapters for each kind (the random ones with other values each time), the
+largest difference was 5.08 for a prediction field (Dream, random adapters;
+Nemotron-Labs-Diffusion's 3.67) and 2.12 for a loss
+(Nemotron-Labs-Diffusion, random adapters), a margin of about three times.
+This is no evidence for other models, inputs, CPUs or matrix-product
+kernels."""
 
 EFFECT_FACTOR = 10
 """An empirical sanity check of the fixtures: in each prediction field of
@@ -485,7 +567,12 @@ the first batch's loss for LLaDA with trained adapters went down to 29.5
 adapters, and the test failed now and then. With the seeded fixture the
 smallest change of a loss is 789 ``eps`` times the loss (LLaDA, trained
 adapters; 4.9 times the required 160), the same in every run measured, in
-both environments. Changing ``ADAPTER_SEED`` or the training set-up requires
+both environments. Dream's and Nemotron-Labs-Diffusion's smallest changes
+with this fixture, at the locked versions, are 16,918 (random adapters) and
+12,577 (trained adapters) ``eps`` times the loss; with other
+initial values Nemotron-Labs-Diffusion's went down to 62.6, below the
+required 160, so for it too this is a property of the fixture. Changing
+``ADAPTER_SEED`` or the training set-up requires
 measuring this again."""
 
 
@@ -525,8 +612,9 @@ the largest difference was 0.89 ``eps`` times that magnitude (the
 Transformer's ``qkv``; LLaDA's 0.85), the same at the locked versions and at
 the declared lower bounds above, and no weight was equal; over the 100
 initial adapters for each model and each kind of adapters it was 1.19 (the
-Transformer, random adapters). 4 ``eps`` leaves a margin of more than three
-times over 1.19. This is no evidence for other models or kernels."""
+Transformer, random adapters), and 1.18 for Nemotron-Labs-Diffusion and 1.02
+for Dream over their 100 (random adapters, the locked versions). 4 ``eps``
+leaves a margin of more than three times over 1.19. This is no evidence for other models or kernels."""
 
 
 def assert_within_weight_threshold(actual: Tensor, expected: Tensor, what: str) -> None:
@@ -614,7 +702,7 @@ def expected_merges(model: PeftModel) -> dict[str, Tensor]:
 def test_merged_adapters_match_the_adapted_model_within_thresholds(
     kind: str, how: str, tmp_path: Path, plain_auto: Register
 ) -> None:
-    if kind == "llada":
+    if kind in PUBLISHED:
         plain_auto(register_plain_models)
     _, model, method = pair(kind)
     base = copy.deepcopy(model).eval()
@@ -647,8 +735,8 @@ def test_merged_adapters_match_the_adapted_model_within_thresholds(
 
     merged = peft_model.merge_and_unload()
     assert type(merged) is type(base)
-    if kind == "llada":
-        assert isinstance(merged, LLaDAModelLM)
+    if kind in PUBLISHED:
+        assert isinstance(merged, PUBLISHED[kind][0])
     assert not [
         name
         for name, module in merged.named_modules()

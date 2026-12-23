@@ -1,7 +1,7 @@
 """The Lightning module that trains a plain model with a diffusion method
 (``DiffusionModule``) trains as the module of the composed model
 (``DiffusionLanguageModule``) does, for the Transformer with MDLM and for
-LLaDA with its method.
+LLaDA, Dream and Nemotron-Labs-Diffusion with their methods.
 
 The references, and which of them are independent of the code the two
 modules share:
@@ -18,7 +18,9 @@ modules share:
   cases ``lightning``, ``lightning_muon``, ``llada_lightning``,
   ``llada_lightning_muon``, and Muon's groups and steps in ``muon`` and
   ``llada_muon``), compared only where the environment is the recorded one
-  (else skipped as not run): independent of the shared code;
+  (else skipped as not run): independent of the shared code. It has no
+  training case of Dream or Nemotron-Labs-Diffusion, whose training is
+  compared with the composed module's only;
 - for the identity fields of the evaluation records, direct computations
   (the class, configuration and weights hashes of the network);
 - for a resumed run, the uninterrupted one and the composed module's;
@@ -61,7 +63,9 @@ from dlmkit.training import (
 from dlmkit.training._lightning import DiffusionModule, _SeededModule
 from dlmkit.training._seeds import seeded_step
 from tests.evaluation import test_plain_evaluation as plain_evaluation
+from tests.plain import test_dream_method as dream
 from tests.plain import test_llada_method as llada
+from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases, record
 from tests.support.bits import same_values
@@ -95,10 +99,25 @@ def models(
         def names(name: str) -> str:
             return f"network.{llada.port_name(name)}"
 
+    elif kind == "dream":
+        composed, bound = dream.pair(seed=seed)
+
+        # Both networks have transformers' Qwen2 names.
+        def names(name: str) -> str:
+            return f"network.{name}"
+
+    elif kind == "nemotron":
+        composed, bound = nemotron.pair(seed=seed)
+
+        def names(name: str) -> str:
+            return f"network.{nemotron.port_name(name)}"
+
     else:
         raise ValueError(kind)
     plain = bound.network
     assert isinstance(plain, PreTrainedModel)
+    # No configuration object is shared: a network may write to its own.
+    assert plain.config is not composed.get_submodule("network").config
     if frozen:
         record.frozen_embedding(composed)
         plain.get_input_embeddings().weight.requires_grad_(False)
@@ -223,12 +242,22 @@ LIGHTNING_CASES: dict[str, tuple[str, OptimizerName, bool]] = {
 }
 """The recorded Lightning cases: the kind, the optimizer, and whether the
 callbacks run (the Transformer's cases only)."""
-SEEDS = {"transformer": 3, "llada": 6}
-"""The weights' seed of each kind in the recorded Lightning cases."""
+UNRECORDED_CASES: dict[str, tuple[str, OptimizerName, bool]] = {
+    f"{kind}_lightning{suffix}": (kind, optimizer, False)
+    for kind in ("dream", "nemotron")
+    for suffix, optimizer in (("", "adamw"), ("_muon", "muon"))
+}
+"""The same procedure on the models whose training the baseline does not
+hold: compared with the composed module only."""
+COMPOSED_CASES = LIGHTNING_CASES | UNRECORDED_CASES
+KINDS = ["transformer", "llada", "dream", "nemotron"]
+SEEDS = {"transformer": 3, "llada": 6, "dream": 6, "nemotron": 6}
+"""The weights' seed of each kind (in the recorded Lightning cases, for the
+kinds that have one)."""
 
 
 def run_case(case: str, work: Path) -> tuple[record.Outputs, nn.Module]:
-    kind, optimizer, callbacks = LIGHTNING_CASES[case]
+    kind, optimizer, callbacks = COMPOSED_CASES[case]
     _, plain, method, names = models(kind, seed=SEEDS[kind], frozen=optimizer == "muon")
     start = record.state_dict(plain)
     outputs = plain_lightning(
@@ -241,11 +270,11 @@ def run_case(case: str, work: Path) -> tuple[record.Outputs, nn.Module]:
     return outputs, plain
 
 
-@pytest.mark.parametrize("case", list(LIGHTNING_CASES))
+@pytest.mark.parametrize("case", list(COMPOSED_CASES))
 def test_the_plain_module_trains_as_the_composed_module(
     case: str, tmp_path: Path
 ) -> None:
-    kind, optimizer, callbacks = LIGHTNING_CASES[case]
+    kind, optimizer, callbacks = COMPOSED_CASES[case]
     with record.one_thread():
         composed, _, _, _ = models(kind, seed=SEEDS[kind], frozen=optimizer == "muon")
         expected = record.finish(
@@ -351,7 +380,7 @@ def test_the_plain_muon_groups_and_steps_match_the_baseline(
 # --- Muon's groups and settings ----------------------------------------------------
 
 
-@pytest.mark.parametrize("kind", ["transformer", "llada"])
+@pytest.mark.parametrize("kind", KINDS)
 def test_the_muon_groups_and_settings_are_the_composed_modules(kind: str) -> None:
     composed, plain, method, names = models(kind, seed=2, frozen=True)
     options: dict[str, Any] = {
@@ -385,7 +414,7 @@ def test_the_muon_groups_and_settings_are_the_composed_modules(kind: str) -> Non
 # --- validation ---------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("kind", ["transformer", "llada"])
+@pytest.mark.parametrize("kind", KINDS)
 def test_the_validation_metrics_are_the_composed_modules(
     kind: str,
     make_trainer: Callable[..., L.Trainer],
@@ -421,7 +450,7 @@ def fit_shuffled(
     return trainer
 
 
-@pytest.mark.parametrize("kind", ["transformer", "llada"])
+@pytest.mark.parametrize("kind", KINDS)
 def test_a_resumed_run_gives_the_weights_of_an_uninterrupted_one(
     kind: str,
     tmp_path: Path,
@@ -440,12 +469,15 @@ def test_a_resumed_run_gives_the_weights_of_an_uninterrupted_one(
 
     straight, straight_model, names = module("plain")
     fit_shuffled(straight, make_trainer, make_loader, 4)
-    first, _, _ = module("plain")
+    first, first_model, _ = module("plain")
     path = tmp_path / "step-2.ckpt"
     fit_shuffled(first, make_trainer, make_loader, 2).save_checkpoint(path)
     resumed, resumed_model, _ = module("plain")
     trainer = fit_shuffled(resumed, make_trainer, make_loader, 4, ckpt_path=path)
     assert trainer.global_step == 4
+    # Each run had a model, and a configuration, of its own.
+    configs = [m.config for m in (straight_model, first_model, resumed_model)]
+    assert len({id(config) for config in configs}) == 3
     expected = record.state_dict(straight_model)
     actual = record.state_dict(resumed_model)
     assert actual.keys() == expected.keys()
@@ -743,8 +775,22 @@ def _local_gradients(
     return {n: p.grad for n, p in plain.named_parameters() if p.grad is not None}
 
 
+def _check_is_causal(saved: dict[str, Any]) -> None:
+    """Nemotron-Labs-Diffusion sets its configuration's ``is_causal`` while a
+    call with a causal structure runs. The training calls have no structure,
+    so none of them did; the bound prediction with a causal structure,
+    through a DDP wrapper in both processes at once, did, is the bare
+    network's, and left the flag as it was."""
+    assert saved["wrapped"]["is_causal"] == [False] * DDP_STEPS
+    causal = saved["bound"]["causal"]
+    assert causal["during"] == [True] and causal["after"] is False
+    mdlm.assert_same(causal["through"], causal["bare"], "causal prediction")
+    # The structure changes the prediction of the same tokens and times.
+    assert not torch.equal(causal["bare"], saved["bound"]["bare"])
+
+
 @pytest.mark.ddp
-@pytest.mark.parametrize("kind", ["transformer", "llada"])
+@pytest.mark.parametrize("kind", KINDS)
 def test_ddp_synchronises_the_gradients_and_trains_as_the_composed_module(
     kind: str, tmp_path: Path
 ) -> None:
@@ -767,6 +813,8 @@ def test_ddp_synchronises_the_gradients_and_trains_as_the_composed_module(
         assert bound["calls"]["wrapper"] == bound["calls"]["network"] == 1
         assert bound["calls"]["network_inside"] == 1
         mdlm.assert_same(bound["through"], bound["bare"], "prediction")
+        if kind == "nemotron":
+            _check_is_causal(plain[rank])
     mdlm.assert_same(
         plain[0]["bound"]["through"], plain[1]["bound"]["through"], "ranks"
     )
