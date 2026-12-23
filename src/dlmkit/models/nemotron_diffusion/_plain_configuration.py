@@ -141,11 +141,11 @@ class NemotronLabsDiffusionConfig(Ministral3Config):
     network is built with one tensor for the input embedding and the output
     layer, and a save of it reads back so. The flag does not say that a loaded
     network is tied: when a checkpoint holds both tensors with different
-    values, as the published ones do, transformers warns and keeps them
-    separate, and the flag stays True.
+    values, transformers warns and keeps them separate, and the flag stays
+    True.
 
-    The configuration cannot tell whether a serialised form comes
-    from a publisher or from its own save: a publisher's file with a field of
+    The configuration cannot tell whether a serialised form comes from a
+    publisher or from its own save: a publisher's file with a field of
     transformers' or DLMKit's own is accepted.
 
     The checks run when a configuration is built and when a network is built
