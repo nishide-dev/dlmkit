@@ -7,8 +7,9 @@ Nemotron-Labs-Diffusion, and transformers' DiffusionGemma in the private
 wrapper (generation only: it has no loss, and the likelihood bound is of
 masked diffusion). The answers are compared exactly: the generated texts,
 the likelihood bounds as floats, and the harness's metrics and samples. The
-adapter's record is compared too, except for the model's identity, which
-``tests/evaluation/test_plain_evaluation.py`` checks for these models.
+adapter's record is compared too, with the process and the parameterization;
+the rest of the model's identity is checked in
+``tests/evaluation/test_plain_evaluation.py``.
 
 The adapter, the samplers and the bound are the same code on both sides, so
 these comparisons do not catch a regression of that code; ``test_harness.py``
@@ -157,10 +158,13 @@ def _request(kind: str, *arguments: Any) -> Instance:
 
 
 def _record(lm: HarnessLM) -> dict[str, Any]:
-    """The adapter's record without the model's identity."""
+    """The adapter's record; of the model's identity, only the process and
+    the parameterization (the bound DiffusionGemma's objective is another)."""
     info = lm.get_model_info()["dlmkit"]
-    del info["model"]
-    return info
+    components = info.pop("model")["components"]
+    parts = {name: components[name] for name in ("process", "parameterization")}
+    assert all(parts.values())
+    return {**info, **parts}
 
 
 GENERATION = [
