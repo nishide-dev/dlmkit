@@ -1,7 +1,7 @@
 {
  "cases": {
   "diffusion_gemma": {
-   "procedure_sha256": "bacbd8efcc2bab595afc9d2d82e70ab32035314eebaa171dccf04049cb0eb32b",
+   "procedure_sha256": "335e3393b82ed949b10302fdd894e9fc47e5f4d47c4a5123e8a3c18c3dee843b",
    "tensors": [
     "cache/0/keys",
     "cache/0/values",
@@ -60,7 +60,7 @@
    }
   },
   "diffusion_gemma_sampler": {
-   "procedure_sha256": "952ed6239c226f0fe1f1a333871669cf8586e1385e5802bde035054176231776",
+   "procedure_sha256": "417ce8e5a587f4051d64bcfb181c3fd789484322ff4a56993ad283871d18e8e3",
    "tensors": [
     "eos/generator_state",
     "eos/lengths",
@@ -247,7 +247,7 @@
    }
   },
   "dream_unshifted": {
-   "procedure_sha256": "337d1f585f9bff12db9c2d885de6528a3a201bc37a68c962896d125c3afe6269",
+   "procedure_sha256": "599e7c0dd9dc3959e27a9b87f66b518b3fe41f11fed191afc0db2ee6922f2f0c",
    "tensors": [
     "cache/0/keys",
     "cache/0/values",
@@ -275,7 +275,7 @@
    }
   },
   "nemotron": {
-   "procedure_sha256": "11a8c013ae8913723c1819c324b28e1a6f55773264cf62197a9ff0e1de10b5d4",
+   "procedure_sha256": "8f198a34dfaa1a9757adfece8c62ca2a6a1f8cc90c16bd26e8500bba754e3d0c",
    "tensors": [
     "cache/0/keys",
     "cache/0/values",
@@ -389,7 +389,7 @@
   }
  },
  "provenance": {
-  "cases_sha256": "1fce5a93156290d300984090fa36c2407c2e2237bda26b58d25d9ac380efa5ff",
+  "cases_sha256": "0a1109bacbe122d2213e8e57211d866ab93d2dc931d2b349e127f9f08978ac95",
   "commit": "ff729110814da539b277cd40b29b34ac7b7a974f",
   "date": "2026-12-23",
   "environment": {
@@ -419,7 +419,7 @@
    "torch_commit": "d0f2af8b66b20da4baa50644c0cd3f887a2eae2e",
    "transformers": "5.26.0"
   },
-  "record_sha256": "17967d0189f5b366dc3fed8191d5627d2e9301310f67a338405a0cd72c6491b1",
+  "record_sha256": "cc583b896579a4aec973a6ca2bd3dfe98f2f6d68a34941903cd967aedfdd846e",
   "tensors_sha256": "6ed925d5fc99800e6c6ee333272d6dca5df8b298701020fcb571f669cb2cf112"
  }
 }
