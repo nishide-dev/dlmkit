@@ -122,6 +122,18 @@
   ],
   "nemotron_sampler": [
    "tests/plain/test_nemotron_method.py::test_the_bound_samples_match_the_baseline"
+  ],
+  "dream": [
+   "tests/plain/test_dream_method.py::test_the_bound_predictions_loss_and_gradients_match_the_baseline"
+  ],
+  "dream_unshifted": [
+   "tests/plain/test_dream_method.py::test_the_bound_unshifted_predictions_and_cache_match_the_baseline"
+  ],
+  "dream_sampler": [
+   "tests/plain/test_dream_method.py::test_the_bound_samples_match_the_baseline[loop]"
+  ],
+  "dream_sampler_step": [
+   "tests/plain/test_dream_method.py::test_the_bound_samples_match_the_baseline[step]"
   ]
  }
 }
