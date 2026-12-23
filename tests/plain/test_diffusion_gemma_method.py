@@ -41,7 +41,7 @@ from torch import Tensor, nn
 from transformers import PreTrainedModel
 from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
 
-from dlmkit._methods.method import BoundMethod
+from dlmkit._methods.method import BoundMethod, DiffusionMethod
 from dlmkit._methods.presets import (
     DIFFUSION_GEMMA_VOCAB_SIZE,
     diffusion_gemma_method,
@@ -312,6 +312,26 @@ def test_the_method_has_the_composed_presets_process_and_parameterization() -> N
     assert method.time_input == "t"
 
 
+def test_the_method_is_rebuilt_from_its_components_configurations() -> None:
+    """A method built from the configurations of the preset's components is
+    the same method: the same classes, configurations and instance
+    attributes, so nothing of the preset is held outside what a component's
+    configuration describes."""
+    method = diffusion_gemma_method(vocab_size=V)
+    rebuilt = DiffusionMethod(
+        UniformDiffusion.from_config(to_config(method.process)),
+        SoftmaxParameterization.from_config(to_config(method.parameterization)),
+        InferenceOnlyObjective.from_config(to_config(method.objective)),
+        time_input=method.time_input,
+    )
+    for name in ("process", "parameterization", "objective"):
+        mine, theirs = getattr(rebuilt, name), getattr(method, name)
+        assert type(mine) is type(theirs), name
+        assert to_config(mine) == to_config(theirs), name
+        assert vars(mine).keys() == vars(theirs).keys(), name
+    assert vars(rebuilt.objective) == vars(method.objective)
+
+
 def test_the_sampler_is_the_routine_with_its_published_settings() -> None:
     assert to_config(diffusion_gemma_sampler()) == to_config(DiffusionGemmaSampler())
 
@@ -358,44 +378,39 @@ class _PeftModel(nn.Module):
 
 
 @pytest.mark.parametrize("adapted", [False, True], ids=["bare", "peft"])
-def test_binding_the_upstream_model_without_the_wrapper_is_refused(
+def test_the_upstream_model_without_the_wrapper_is_refused_before_it_runs(
     adapted: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """transformers' model declares none of DLMKit's capabilities, and a
-    ``PeftModel`` is seen as the model inside it: ``bind`` refuses both,
-    since the method's objective requires the capabilities of the network's
-    one state. A method with another objective does not, and then the
-    prediction and the sampler refuse, before the model runs."""
+    ``PeftModel`` is seen as the model inside it. ``bind`` accepts both (the
+    objective computes nothing and requires nothing); the prediction of the
+    network's one state, with and without a cache, and the sampler refuse
+    them before the model runs, the sampler before any draw."""
     upstream = port._publisher(port._network())
     calls: list[str] = []
-    upstream.register_forward_pre_hook(lambda *_: calls.append("forward"))
+    for part in (upstream, upstream.model.encoder, upstream.model.decoder):
+        part.register_forward_pre_hook(lambda *_: calls.append("forward"))
     model: nn.Module = upstream
     if adapted:
         monkeypatch.setitem(
             sys.modules, "peft", cast(Any, SimpleNamespace(PeftModel=_PeftModel))
         )
         model = _PeftModel(upstream)
-    method = diffusion_gemma_method(vocab_size=V)
+    bound = diffusion_gemma_method(vocab_size=V).bind(model)
+    state = port._state(port._tokens(2, 5 + C, seed=62), 5)
+    for options in ({}, {"cache": port._publisher_cache(upstream), "commit_until": 5}):
+        with pytest.raises(
+            IncompatibleComponentsError, match=r"DiffusionGemmaForBlockDiffusion"
+        ):
+            bound.predict(state, **cast(Any, options))
+    generator = torch.Generator().manual_seed(0)
+    before = generator.get_state()
     with pytest.raises(
         IncompatibleComponentsError,
         match=r"DiffusionGemmaForBlockDiffusion declares none in its capabilities",
     ):
-        method.bind(model)
-    for copied in (method.swap(), method.swap(process=method.process)):
-        with pytest.raises(IncompatibleComponentsError):
-            copied.bind(model)
-    # The wrapper around the same object is accepted, adapted outside or not.
-    wrapped: nn.Module = DiffusionGemmaWrapper(upstream)
-    method.bind(_PeftModel(wrapped) if adapted else wrapped)
-
-    other = method.swap(objective=InferenceOnlyObjective()).bind(model)
-    with pytest.raises(IncompatibleComponentsError):
-        other.predict(port._state(port._tokens(2, 5 + C, seed=62), 5))
-    generator = torch.Generator().manual_seed(0)
-    before = generator.get_state()
-    with pytest.raises(IncompatibleComponentsError):
         diffusion_gemma_sampler().sample(
-            other,
+            bound,
             prompt_ids=port._tokens(2, 5, seed=62),
             seq_len=5 + 256,
             generator=generator,

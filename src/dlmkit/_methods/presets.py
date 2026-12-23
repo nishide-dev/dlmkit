@@ -131,29 +131,25 @@ def diffusion_gemma_method(
     message; the composed preset has ``D3PMObjective()``, whose state the
     network refuses.
 
-    The network computes one form of state only, whose capabilities the
-    objective of this method requires, so that ``bind`` refuses a network
-    that does not declare them: transformers' own model, for instance, which
-    is bound inside
+    Bind transformers' model inside
     ``dlmkit.models.diffusion_gemma._plain_modeling.DiffusionGemmaWrapper``.
+    ``bind`` also accepts that model bare, or a ``PeftModel`` around it: it
+    compares what the components require, and this objective requires
+    nothing. Such a model declares no capabilities, so ``predict`` refuses
+    the network's one state (it has an attention structure and positions),
+    and the sampler refuses the model at the start, both before the model
+    runs. A state of tokens and times alone needs no capability and is not
+    refused: the bare model then runs its own ``forward``, which is not this
+    method's prediction.
 
     Args:
         vocab_size: The number of token ids of the network; by default that
             of the published model, 262144.
     """
-    objective = InferenceOnlyObjective()
-    # The class requires nothing, since it computes nothing; set on this
-    # instance, the requirement of the method is checked at bind.
-    objective.requires_network = (
-        "attention_structure",
-        "position_ids",
-        "positionwise_time",
-        "self_condition",
-    )
     return DiffusionMethod(
         UniformDiffusion(LogLinearInterpolatingSchedule(eps=0.0), vocab_size),
         SoftmaxParameterization(),
-        objective,
+        InferenceOnlyObjective(),
     )
 
 

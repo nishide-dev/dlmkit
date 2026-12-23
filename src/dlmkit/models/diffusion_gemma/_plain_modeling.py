@@ -57,6 +57,13 @@ class DiffusionGemmaWrapper(DiffusionGemmaNetworkCall):
     write the same weights under other names. Its ``state_dict`` is the
     upstream object's under ``upstream.``.
 
+    Bind the wrapper, not the upstream object. ``bind`` accepts the bare
+    object, and a ``PeftModel`` around it, for a method whose objective
+    requires nothing; the network's one state is then refused at
+    ``predict``, and the sampler refuses at its start, before the model
+    runs. A state of tokens and times alone, which the wrapper refuses, is
+    not refused there: it runs the upstream object's own ``forward``.
+
     What differs from the composed network:
 
     - The vision tower and its projection stay loaded (transformers' class
