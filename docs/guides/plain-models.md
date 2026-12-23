@@ -1,0 +1,243 @@
+# Train and sample a plain model
+
+This guide uses the plain form of a model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, with the diffusion method held outside it. You register the classes, build and save a small network, bind it to LLaDA's method, predict, compute the loss, sample, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. Every code block on this page runs as written, in order, like the cells of a notebook (the test-suite runs them), on the CPU and without downloads.
+
+Status: implemented, not public. The classes and functions used here are in private modules (names starting with an underscore), and the imports below name those modules. They are not part of DLMKit's public API: their public names and places are decided in a later stage of this work, and they may change until then. [Plain models and methods](../concepts/plain-models.md) describes the design and what was checked.
+
+## 1. Register the classes and build a network
+
+Importing DLMKit registers no publisher-named class. One call registers LLaDA's configuration (`model_type` `"llada"`) and network with `AutoConfig` and `AutoModel` for this process. The configuration takes the publishers' field names; transformers' standard names read the same fields.
+
+```python
+import tempfile
+
+import torch
+from transformers import AutoConfig, AutoModel
+
+from dlmkit.models._plain_registry import register_plain_models
+from dlmkit.models.llada._plain_configuration import LLaDAConfig
+from dlmkit.models.llada._plain_modeling import LLaDAModelLM
+
+register_plain_models()
+
+MASK = 63  # the last id of a vocabulary of 64
+config = LLaDAConfig(
+    d_model=32,
+    n_layers=2,
+    n_heads=4,
+    mlp_hidden_size=48,
+    vocab_size=64,
+    max_sequence_length=64,
+    mask_token_id=MASK,
+    pad_token_id=0,
+    eos_token_id=0,
+)
+assert config.hidden_size == config.d_model == 32
+torch.manual_seed(0)
+model = LLaDAModelLM(config)
+# The parameters have the published checkpoint's names.
+assert "model.transformer.blocks.0.q_proj.weight" in model.state_dict()
+
+# save_pretrained writes the network alone; AutoModel reads it back.
+with tempfile.TemporaryDirectory() as directory:
+    model.save_pretrained(directory)
+    assert AutoConfig.from_pretrained(directory).model_type == "llada"
+    reloaded = AutoModel.from_pretrained(directory)
+assert type(reloaded) is LLaDAModelLM
+for name, value in model.state_dict().items():
+    assert torch.equal(reloaded.state_dict()[name], value)
+```
+
+A published LLaDA-8B checkpoint is read the same way, with `AutoModel.from_pretrained(<its directory or repository>)`; this guide does not download one.
+
+## 2. Bind the network to a method and predict
+
+The method is built in code: nothing about it was saved with the network. `llada_method` has the components of the composed preset `llada_config`; here its mask token is the small vocabulary's. `bind` checks the network against the method and returns the bound object, which predicts as a composed model does.
+
+```python
+from dlmkit._methods.presets import llada_method
+from dlmkit.types import DiffusionState
+
+method = llada_method(mask_token_id=MASK)
+bound = method.bind(model)
+# The bound object holds the objects given, not copies.
+assert bound.model is model and bound.method is method
+
+clean = torch.randint(0, MASK, (4, 12), generator=torch.Generator().manual_seed(0))
+noisy = clean.clone()
+noisy[:, 6:] = MASK
+model.eval()
+with torch.no_grad():
+    prediction = bound.predict(DiffusionState(x=noisy, t=torch.full((4,), 0.5)))
+assert prediction.logits is not None
+assert prediction.logits.shape == (4, 12, 64)
+```
+
+## 3. Compute the training loss
+
+`method.loss(model, batch, generator=...)` binds the model (checking it again) and returns the objective's output, as the composed model's training `forward` does. The batch is the composed model's dict of training inputs.
+
+```python
+model.train()
+output = method.loss(
+    model, {"input_ids": clean}, generator=torch.Generator().manual_seed(1)
+)
+output.loss.backward()
+assert model.get_input_embeddings().weight.grad is not None
+model.zero_grad()
+```
+
+## 4. Sample
+
+Samplers take the bound object. `llada_sampler()` returns the sampler the composed preset stores (`LLaDASampler()`, 128 steps); a shorter one is enough here. The network has no `generate`.
+
+```python
+from dlmkit._methods.presets import llada_sampler
+from dlmkit.samplers import LLaDASampler
+
+assert llada_sampler().num_steps == 128
+prompt = clean[:1, :4]
+out = LLaDASampler(num_steps=8).sample(
+    bound,
+    prompt_ids=prompt,
+    seq_len=12,
+    generator=torch.Generator().manual_seed(0),
+)
+assert out.tokens.shape == (1, 12)
+assert torch.equal(out.tokens[:, :4], prompt)
+assert not hasattr(model, "generate")
+```
+
+The sampler puts the model and the method in evaluation mode while it runs and restores their modes afterwards.
+
+## 5. Swap one component
+
+A method's components are read-only. `swap` returns a new method, built from copies and checked when it is built; the original is unchanged. Here the objective normalises the loss per sequence instead of per token.
+
+```python
+from dlmkit.objectives import MDLMObjective
+from dlmkit.schedules import UniformTimeSampler
+
+per_sequence = method.swap(
+    objective=MDLMObjective(
+        UniformTimeSampler(eps=1e-3, low_discrepancy=False), normalization="sequence"
+    )
+)
+assert per_sequence is not method
+assert method.objective.normalization == "token"
+assert per_sequence.objective.normalization == "sequence"
+
+try:
+    method.objective = MDLMObjective()
+except AttributeError as error:
+    print(error)
+```
+
+A network that does not fit a method is refused when it is bound, with the composed model's error. The binding check reads declarations only: it cannot tell which method the weights were trained with.
+
+```python
+from dlmkit._methods.presets import mdlm_method
+from dlmkit.exceptions import IncompatibleComponentsError
+
+try:
+    mdlm_method(mask_token_id=100).bind(model)
+except IncompatibleComponentsError as error:
+    print(error)  # the mask token is outside the network's vocabulary
+```
+
+## 6. Evaluate
+
+`evaluate` takes the bound object. The record names the network (its class, configuration and weights) and the method (its components and time input).
+
+```python
+from dlmkit.evaluation import HeldOutBatchOneLoss, evaluate
+
+result = evaluate(
+    bound,
+    HeldOutBatchOneLoss(clean.tolist(), num_replicates=2),
+    generator=torch.Generator().manual_seed(0),
+)
+identity = result.conditions["model"]
+assert identity["class"].endswith("LLaDAModelLM")
+assert identity["components"]["objective"]["config"]["type"] == "mdlm"
+assert identity["method"]["time_input"] == "t"
+print(result.metrics)
+```
+
+## 7. Train with Lightning (extra `lightning`)
+
+`DiffusionModule(model, method, ...)` takes the arguments of `DiffusionLanguageModule` after the model and the method. A checkpoint holds the model's tensors and the method's own tensors (none here), and no hyperparameters: loading it needs the model and the method again, and the settings are passed again too.
+
+```python extra=lightning
+from pathlib import Path
+
+import lightning as L
+
+from dlmkit.data import DiffusionLanguageModelCollator
+from dlmkit.training._lightning import DiffusionModule
+
+collate = DiffusionLanguageModelCollator(pad_token_id=0)
+batch = collate([{"input_ids": row} for row in clean.tolist()])
+module = DiffusionModule(model, method, seed=0, learning_rate=1e-3)
+with tempfile.TemporaryDirectory() as directory:
+    trainer = L.Trainer(
+        max_steps=2,
+        accelerator="cpu",
+        logger=False,
+        enable_checkpointing=False,
+        enable_progress_bar=False,
+        limit_val_batches=0,
+        default_root_dir=directory,
+    )
+    # Iterators of batches stand in for data loaders: two training batches,
+    # and a validation batch that limit_val_batches=0 leaves unread.
+    trainer.fit(module, iter([batch, batch]), iter([batch]))
+    checkpoint = Path(directory) / "last.ckpt"
+    trainer.save_checkpoint(checkpoint)
+    restored = DiffusionModule.load_from_checkpoint(
+        checkpoint,
+        model=LLaDAModelLM(config),
+        method=llada_method(mask_token_id=MASK),
+        seed=0,
+        learning_rate=1e-3,
+    )
+for name, value in module.model.state_dict().items():
+    assert torch.equal(restored.model.state_dict()[name], value)
+```
+
+## 8. Train with transformers' `Trainer` (extra `accelerate`)
+
+`DiffusionTrainer(model=..., method=..., ...)` is a `Trainer` whose loss is the method's. It keeps the batch's `labels` column, which the plain network's `forward` does not name, and `trainer.evaluate()` gives the method's loss. `StepSeedCallback` seeds the objective's draws at each step.
+
+```python extra=accelerate
+from transformers import TrainingArguments
+
+from dlmkit.data import DiffusionLanguageModelCollator
+from dlmkit.training import StepSeedCallback
+from dlmkit.training._plain_trainer import DiffusionTrainer
+
+examples = [{"input_ids": row} for row in clean.tolist()]
+with tempfile.TemporaryDirectory() as directory:
+    trainer = DiffusionTrainer(
+        model=model,
+        method=method,
+        args=TrainingArguments(
+            directory,
+            max_steps=2,
+            per_device_train_batch_size=2,
+            use_cpu=True,
+            report_to=[],
+            save_strategy="no",
+            disable_tqdm=True,
+        ),
+        train_dataset=examples * 2,
+        eval_dataset=examples,
+        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        callbacks=[StepSeedCallback()],
+    )
+    trainer.train()
+    metrics = trainer.evaluate()
+assert "eval_loss" in metrics
+```
+
+The trainer refuses, when it is built, `compute_metrics`, `TrainingArguments.torch_compile`, and more than one visible GPU in one process without distributed training. It does not move the method to the model's device: on a GPU, call `method.to(device)` before training (not verified on a GPU). Under mixed precision its loss is a known numerical difference from the composed model's ([Training](../concepts/plain-models.md#training)).
