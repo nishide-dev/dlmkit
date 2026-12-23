@@ -151,6 +151,11 @@ def assert_same(actual: Tensor | None, expected: Tensor | None, what: str) -> No
         return
     assert actual is not None, what
     assert_same_bits(actual, expected, what)
+    # Equal bits let a NaN match a NaN with the same payload; none of these
+    # comparisons expects a NaN, and the composed and the plain path share
+    # the prediction and loss code, so a NaN on both sides must still fail.
+    if expected.is_floating_point() or expected.is_complex():
+        assert not bool(expected.isnan().any()), f"{what}: NaN"
 
 
 def assert_same_prediction(actual: Prediction, expected: Prediction) -> None:

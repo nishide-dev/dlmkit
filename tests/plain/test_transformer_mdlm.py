@@ -1,21 +1,30 @@
 """MDLM through ``mdlm_method`` bound to DLMKit's own ``TransformerModel``
-reproduces the composed model, bit for bit, against three references:
+reproduces the composed model, against three references:
 
 - the composed model in the same process
   (``DiffusionLanguageModel(mdlm_config(network=<the same TransformerConfig>))``
-  with the same weights): every field of the prediction, the loss and the
-  metrics, the gradients (by parameter name, without the composed model's
-  ``network.`` prefix), and the sampler's tokens, number of calls and the
-  generator afterwards, in the loop form and the step form;
+  with the same weights), bit for bit (equal dtype, shape and bit patterns,
+  and no NaN): every field of the prediction, the loss and the metrics, the
+  gradients (by parameter name, without the composed model's ``network.``
+  prefix), and the sampler's tokens, number of calls and the generator
+  afterwards, in the loop form and the step form;
 - the baseline recorded at the pinned commit (``tests/plain/baseline``),
-  cases ``transformer_mdlm`` and ``transformer_mdlm_sampler``, compared only
-  where the environment is the recorded one (else skipped as not run);
+  cases ``transformer_mdlm`` and ``transformer_mdlm_sampler``, bit for bit
+  likewise, compared only where the environment is the recorded one (else
+  skipped as not run);
 - the golden outputs of the earlier implementation
   (``tests/golden/tiny/mdlm_transformer``): the predictions of states a, b
   and c, the losses ``model``, ``mdlm`` and ``mdlm_strata`` (the others are
   the D3PM objective, which the case records as refused, and the
   score-entropy objectives, which are not MDLM's) and the recorded
-  samplers, in both forms.
+  samplers, in both forms. These are compared by the goldens' own rule
+  (``golden.assert_matches``), not bit for bit in the sense above: integer
+  tensors exactly; floating-point tensors with NaN at the same positions
+  (their payloads not compared) and, with the torch release the goldens were
+  recorded with and one thread (the losses and samples run only in the
+  recorded environment, so there), every other value with equal bits; with
+  another torch release (the predictions, which also run at the lower
+  bounds) within the goldens' stated tolerance.
 
 Both the composed model and the bound object call the same prediction and
 loss functions, so the same-process comparison does not catch a regression
@@ -81,6 +90,11 @@ def assert_same(actual: Tensor | None, expected: Tensor | None, what: str) -> No
         return
     assert actual is not None, what
     assert_same_bits(actual, expected, what)
+    # Equal bits let a NaN match a NaN with the same payload; none of these
+    # comparisons expects a NaN, and the composed and the plain path share
+    # the prediction and loss code, so a NaN on both sides must still fail.
+    if expected.is_floating_point() or expected.is_complex():
+        assert not bool(expected.isnan().any()), f"{what}: NaN"
 
 
 def assert_same_prediction(actual: Prediction, expected: Prediction) -> None:

@@ -2,9 +2,10 @@
 (``tests/support/bits.py``) compares bit patterns, not values:
 ``torch.equal`` takes ``+0.0`` and ``-0.0`` for equal and never matches a
 NaN, while this comparison tells the zeros apart and matches two NaNs exactly
-when their payloads are the same."""
+when their payloads are the same (on that point more permissive than
+``torch.equal``, which rejects every NaN). Python numbers match only within
+their kind (bool, int, float), floats by their bits."""
 
-import math
 import struct
 
 import pytest
@@ -19,19 +20,21 @@ from tests.support.bits import (
 )
 
 FLOATS = [torch.float16, torch.bfloat16, torch.float32, torch.float64]
-INTEGERS = {
-    torch.float16: torch.int16,
-    torch.bfloat16: torch.int16,
-    torch.float32: torch.int32,
-    torch.float64: torch.int64,
+NAN_BITS = {
+    torch.float16: (torch.int16, 0x7E01, 0x7E02),
+    torch.bfloat16: (torch.int16, 0x7FC1, 0x7FC2),
+    torch.float32: (torch.int32, 0x7FC00001, 0x7FC00002),
+    torch.float64: (torch.int64, 0x7FF8000000000001, 0x7FF8000000000002),
 }
+"""For each float dtype: the integer of its width and the full bit patterns
+of two quiet NaNs that differ only in their payload."""
 
 
-def nan_with_payload(dtype: torch.dtype, payload: int) -> Tensor:
-    """A one-element NaN of ``dtype`` whose lowest mantissa bits are
-    ``payload`` (with the quiet bit set)."""
-    quiet = torch.tensor([math.nan], dtype=dtype).view(INTEGERS[dtype])
-    return (quiet | payload).view(dtype)
+def nan_with_bits(dtype: torch.dtype, which: int) -> Tensor:
+    """A one-element NaN of ``dtype`` built from the full bit pattern
+    ``NAN_BITS[dtype][which]``."""
+    integer, *patterns = NAN_BITS[dtype]
+    return torch.tensor([patterns[which]], dtype=integer).view(dtype)
 
 
 @pytest.mark.parametrize("dtype", FLOATS, ids=str)
@@ -52,7 +55,7 @@ def test_zeros_of_opposite_sign_differ_though_torch_equal_takes_them_for_equal(
 
 @pytest.mark.parametrize("dtype", FLOATS, ids=str)
 def test_nans_match_by_payload(dtype: torch.dtype) -> None:
-    first, second = nan_with_payload(dtype, 1), nan_with_payload(dtype, 2)
+    first, second = nan_with_bits(dtype, 0), nan_with_bits(dtype, 1)
     assert first.isnan().all() and second.isnan().all()
     # Value equality never matches a NaN, so it refuses even identical ones.
     assert not torch.equal(first, first.clone())
@@ -129,15 +132,41 @@ def test_the_dtype_shape_and_device_must_be_the_same() -> None:
 
 def test_python_values_compare_floats_by_bit_pattern() -> None:
     nan = struct.unpack("<d", struct.pack("<Q", 0x7FF8000000000001))[0]
+    same_nan = struct.unpack("<d", struct.pack("<Q", 0x7FF8000000000001))[0]
     other_nan = struct.unpack("<d", struct.pack("<Q", 0x7FF8000000000002))[0]
     assert 0.0 == -0.0
     assert not same_values({"loss": [0.0]}, {"loss": [-0.0]})
-    assert not same_values(0, -0.0)
-    assert same_values({"loss": [nan, 1.5]}, {"loss": [float(nan), 1.5]})
+    assert same_values({"loss": [nan, 1.5]}, {"loss": [same_nan, 1.5]})
     assert not same_values([nan], [other_nan])
+    assert same_values([-2.5, -1e-300], [-2.5, -1e-300])
+    assert not same_values(-2.5, -2.5000000000000004)
     assert same_values({"a": (1, "x", None)}, {"a": (1, "x", None)})
     assert not same_values([1], (1,))
     assert not same_values({"a": 1}, {"b": 1})
-    assert same_values({"a": 1}, {"a": 1.0})
     assert same_values(torch.tensor([0.0]), torch.tensor([0.0]))
     assert not same_values(torch.tensor([0.0]), torch.tensor([-0.0]))
+    assert not same_values(torch.tensor([0.0]), [0.0])
+
+
+@pytest.mark.parametrize(
+    ("actual", "expected", "same"),
+    [
+        (-1, -1, True),
+        (-3, -3, True),
+        (-1, -2, False),
+        (False, False, True),
+        # Numbers of different kinds never match, whatever their values.
+        (-1, -1.0, False),
+        (-1.0, -1, False),
+        (1, 1.0, False),
+        (0, 0.0, False),
+        (0, -0.0, False),
+        (True, 1, False),
+        (False, 0.0, False),
+    ],
+)
+def test_python_numbers_match_only_within_their_kind(
+    actual: object, expected: object, same: bool
+) -> None:
+    assert same_values(actual, expected) is same
+    assert same_values([actual], [expected]) is same

@@ -6,12 +6,20 @@ shape and, element by element, the same bits. Floating-point tensors are
 therefore compared through an integer view of the same width (a complex
 tensor through its real and imaginary parts), so the sign of a zero counts
 and two NaNs match exactly when their payloads (sign included) are the same.
-Integer and boolean tensors are compared by value, which for them is the same
-thing. Python values (as in the records of a run) are compared recursively,
-floats by their IEEE 754 double bit pattern.
+On that one point this is more permissive than ``torch.equal``, which
+rejects every NaN, even against itself: a caller that must also refuse NaNs
+asserts so itself. Integer and boolean tensors are compared by value, which
+for them is the same thing. Python values (as in the records of a run) are
+compared recursively, numbers by kind and floats by their IEEE 754 double
+bit pattern.
+
+Not covered: tensors whose bits cannot be read as they are, such as an
+unresolved conjugate view of a complex tensor (``torch.view_as_real``
+refuses it) and ``meta`` tensors (which hold no data), nor tensor
+subclasses and sparse or quantized layouts; the keys of mappings are
+compared with Python's equality, so float keys ``0.0`` and ``-0.0`` match.
 """
 
-import math
 import struct
 from collections.abc import Mapping
 from typing import Any
@@ -87,12 +95,31 @@ def _float_bits(value: float) -> bytes:
     return struct.pack("<d", value)
 
 
+def _kind(value: Any) -> str | None:
+    """The kind of a Python number (``bool``, ``int`` or ``float``), else
+    ``None``."""
+    if isinstance(value, bool):
+        return "bool"
+    if isinstance(value, int):
+        return "int"
+    if isinstance(value, float):
+        return "float"
+    return None
+
+
 def same_values(actual: Any, expected: Any) -> bool:
-    """Whether two Python values are equal, floats by their bit patterns:
-    mappings with the same keys and lists or tuples of the same type and
-    length are compared element by element, two floats by their IEEE 754
-    double bits (``-0.0`` is not ``0.0``; a NaN matches a NaN with the same
-    payload), and anything else with ``==``."""
+    """Whether two Python values are exactly the same, recursively:
+
+    - mappings: the same keys (by Python's equality) and the same value for
+      each key;
+    - lists and tuples: the same type and length, element by element;
+    - numbers: the same kind (a bool, an int and a float never match one
+      another, so ``1`` is not ``1.0`` and ``True`` is not ``1``); ints and
+      bools by value, floats by their IEEE 754 double bits (``-0.0`` is not
+      ``0.0``; a NaN matches only a NaN with the same payload);
+    - tensors: :func:`same_bits`;
+    - anything else with ``==``.
+    """
     if isinstance(actual, Mapping) and isinstance(expected, Mapping):
         return actual.keys() == expected.keys() and all(
             same_values(actual[key], expected[key]) for key in expected
@@ -103,17 +130,17 @@ def same_values(actual: Any, expected: Any) -> bool:
             and len(actual) == len(expected)
             and all(same_values(a, b) for a, b in zip(actual, expected, strict=True))
         )
-    if isinstance(actual, float) and isinstance(expected, float):
-        return _float_bits(actual) == _float_bits(expected)
     if isinstance(actual, Tensor) or isinstance(expected, Tensor):
         return (
             isinstance(actual, Tensor)
             and isinstance(expected, Tensor)
             and same_bits(actual, expected)
         )
-    if isinstance(actual, float) or isinstance(expected, float):
-        # An int and a float: equal values, and a float that is not -0.0
-        # (an int has no sign of zero).
-        number = actual if isinstance(actual, float) else expected
-        return actual == expected and math.copysign(1.0, number) > 0
+    kind = _kind(actual)
+    if kind is not None or _kind(expected) is not None:
+        if kind != _kind(expected):
+            return False
+        if kind == "float":
+            return _float_bits(actual) == _float_bits(expected)
+        return actual == expected
     return actual == expected
