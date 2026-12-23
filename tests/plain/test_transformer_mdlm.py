@@ -21,10 +21,9 @@ reproduces the composed model, against three references:
   (``golden.assert_matches``), not bit for bit in the sense above: integer
   tensors exactly; floating-point tensors with NaN at the same positions
   (their payloads not compared) and, with the torch release the goldens were
-  recorded with and one thread (the losses and samples run only in the
-  recorded environment, so there), every other value with equal bits; with
-  another torch release (the predictions, which also run at the lower
-  bounds) within the goldens' stated tolerance.
+  recorded with and one thread, every other value with equal bits; with
+  another torch release (the predictions, the losses and the samples all
+  also run at the lower bounds) within the goldens' stated tolerance.
 
 Both the composed model and the bound object call the same prediction and
 loss functions, so the same-process comparison does not catch a regression
