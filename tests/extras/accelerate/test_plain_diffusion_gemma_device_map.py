@@ -20,6 +20,11 @@ The maps on the disk keep to two conditions of transformers' class:
   hook has loaded it, and the predictions with an estimate are then wrong
   without an error, those of transformers' ``generate`` included.
 
+The layers on the disk need Accelerate 1.15.0: earlier releases (1.7.0 to
+1.14.0 were run) mix up the tied weights that are on the disk and give a layer
+the weight of another, in transformers' ``generate`` too. That map is skipped
+with them.
+
 Only the CPU and the disk are exercised, and inference only.
 """
 
@@ -27,10 +32,12 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, cast
 
+import accelerate
 import pytest
 import torch
 from accelerate.utils import OffloadedWeightsLoader
 from accelerate.utils.modeling import get_state_dict_offloaded_model
+from packaging.version import Version
 from torch import Tensor
 from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
 
@@ -108,6 +115,10 @@ def mapped(
 ) -> tuple[str, BoundMethod, BoundMethod]:
     """The name of the map, and the checkpoint read with it and read whole,
     each in a bound wrapper."""
+    if request.param == "layers-on-disk" and Version(accelerate.__version__) < Version(
+        "1.15.0"
+    ):
+        pytest.skip("Accelerate before 1.15.0 mixes up tied weights on the disk")
     _, upstream, _ = pair(torch.float32)
     upstream.save_pretrained(tmp_path / "model")
     placed = MAPS[request.param](upstream)
