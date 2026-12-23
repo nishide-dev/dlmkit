@@ -14,9 +14,10 @@ from typing import Any, cast
 
 import torch
 from torch import Tensor, nn
-from transformers import Cache, DynamicCache, PreTrainedConfig
+from transformers import Cache, DynamicCache
 from transformers.cache_utils import DynamicLayer, DynamicSlidingWindowLayer
 from transformers.models.diffusion_gemma.configuration_diffusion_gemma import (
+    DiffusionGemmaConfig,
     DiffusionGemmaTextConfig,
 )
 from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
@@ -94,7 +95,7 @@ class DiffusionGemmaNetworkCall(nn.Module):
     encoder: DiffusionGemmaEncoderTextModel
     decoder: DiffusionGemmaDecoderModel
     lm_head: nn.Linear
-    config: PreTrainedConfig
+    config: DiffusionGemmaConfig
     dtype: torch.dtype
 
     # The layers of transformers' cache built from the configuration
