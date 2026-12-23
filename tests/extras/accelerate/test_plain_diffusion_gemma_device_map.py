@@ -22,8 +22,9 @@ The maps on the disk keep to two conditions of transformers' class:
 
 The layers on the disk need Accelerate 1.15.0: earlier releases (1.7.0 to
 1.14.0 were run) mix up the tied weights that are on the disk and give a layer
-the weight of another, in transformers' ``generate`` too. That map is skipped
-with them.
+the weight of another. With them the tests of that map show instead that
+transformers' own ``generate`` and the bound prediction both fail with an
+error.
 
 Only the CPU and the disk are exercised, and inference only.
 """
@@ -115,10 +116,6 @@ def mapped(
 ) -> tuple[str, BoundMethod, BoundMethod]:
     """The name of the map, and the checkpoint read with it and read whole,
     each in a bound wrapper."""
-    if request.param == "layers-on-disk" and Version(accelerate.__version__) < Version(
-        "1.15.0"
-    ):
-        pytest.skip("Accelerate before 1.15.0 mixes up tied weights on the disk")
     _, upstream, _ = pair(torch.float32)
     upstream.save_pretrained(tmp_path / "model")
     placed = MAPS[request.param](upstream)
@@ -142,6 +139,20 @@ def loads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(OffloadedWeightsLoader, "__getitem__", recording)
     return names
+
+
+def fails_with_this_accelerate(name: str, bound: BoundMethod) -> bool:
+    """Whether the installed Accelerate mixes up the tied layers that the map
+    puts on the disk; if so, checks that the calls raise."""
+    if name != "layers-on-disk" or Version(accelerate.__version__) >= Version("1.15.0"):
+        return False
+    prompt = port._tokens(2, 5, seed=75)
+    with pytest.raises(RuntimeError, match="is invalid for input of size"):
+        probe._generate(wrapper_of(bound).upstream, prompt)
+    state = states()["inside"]
+    with torch.no_grad(), pytest.raises(RuntimeError, match="is invalid for input"):
+        bound.predict(state)
+    return True
 
 
 def on_disk(upstream: DiffusionGemmaForBlockDiffusion) -> set[str]:
@@ -187,6 +198,8 @@ def test_the_predictions_are_those_of_the_model_read_whole(
     mapped: tuple[str, BoundMethod, BoundMethod], loads: list[str]
 ) -> None:
     name, bound, whole = mapped
+    if fails_with_this_accelerate(name, bound):
+        return
     upstream = wrapper_of(bound).upstream
     before = on_disk(upstream)
     for what, state in states().items():
@@ -211,6 +224,8 @@ def test_the_samples_are_those_of_the_model_read_whole(
     parameter, the token embedding, is."""
     name, bound, whole = mapped
     assert bound.device == torch.device("cpu")
+    if fails_with_this_accelerate(name, bound):
+        return
     outputs = []
     for model in (bound, whole):
         generator = torch.Generator().manual_seed(76)
