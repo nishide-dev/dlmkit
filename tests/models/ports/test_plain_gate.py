@@ -33,6 +33,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import huggingface_hub
 import pytest
 import torch
 import torch.nn.functional as F
@@ -639,11 +640,15 @@ def test_a_relation_passes_only_when_both_repeats_are_stable_and_the_entrances_a
 
 
 def _command(
-    root: Path, output: Path, *extra: str, references: Path | None = None
+    root: Path,
+    output: Path,
+    *extra: str,
+    references: Path | None = None,
+    model: str | None = None,
 ) -> list[str]:
     return [
         "--model",
-        str(_snapshot(root)),
+        model or str(_snapshot(root)),
         "--revision",
         REVISION,
         "--device",
@@ -681,6 +686,7 @@ def test_the_command_writes_the_result_and_exits_with_zero_on_a_pass(
         assert path not in text
     reference = json.loads((checkpoint / "references" / f"{NAME}.cpu.json").read_text())
     assert set(reference["environment"]) <= set(result["environment"])
+    assert result["model_argument"] == "directory"
 
 
 def test_the_command_refuses_an_existing_output(
@@ -804,6 +810,131 @@ def test_writing_replaces_a_link_at_the_output_not_its_target(tmp_path: Path) ->
 def test_a_repository_id_is_read_from_the_cache(checkpoint: Path) -> None:
     weights = plain_gate.resolve_weights(REPOSITORY, REVISION, cache=checkpoint / "hub")
     assert weights.resolve() == _snapshot(checkpoint).resolve()
+
+
+# Files of the published repository that the gate never reads.
+UNUSED = (".gitattributes", "README.md", "generation_config.json", "modeling_llada.py")
+
+
+def _tree(root: Path, names: list[str]) -> None:
+    """The cached tree listing of the revision, as the Hub's library writes
+    it after a download, listing ``names``."""
+    folder = root / "hub" / f"models--{REPOSITORY.replace('/', '--')}" / "trees"
+    folder.mkdir(parents=True, exist_ok=True)
+    files = {name: {"size": 1, "blob_id": "0" * 40} for name in names}
+    (folder / f"{REVISION}.json").write_text(
+        json.dumps({"format_version": 1, "files": files})
+    )
+
+
+def _listed(root: Path) -> list[str]:
+    return sorted(path.name for path in _snapshot(root).iterdir())
+
+
+@pytest.mark.parametrize(
+    ("case", "resolves"),
+    [
+        ("complete", True),
+        ("unused_missing", True),
+        ("shard_missing", False),
+        ("tokenizer_missing", False),
+        ("tokenizer_missing_unlisted", False),
+    ],
+)
+def test_a_repository_id_needs_only_the_files_the_gate_reads(
+    checkpoint: Path, tmp_path: Path, case: str, resolves: bool
+) -> None:
+    """With the tree listing the library caches, a file the gate never
+    reads may be absent; a file it reads may not (also when no listing is
+    cached)."""
+    root = _copy(checkpoint, tmp_path)
+    snapshot = _snapshot(root)
+    names = _listed(root)
+    if case == "unused_missing":
+        names += list(UNUSED)
+    if case != "tokenizer_missing_unlisted":
+        _tree(root, names)
+    if case == "shard_missing":
+        (snapshot / "model-00002-of-00002.safetensors").unlink()
+    elif case.startswith("tokenizer_missing"):
+        (snapshot / "tokenizer.json").unlink()
+    if resolves:
+        weights = plain_gate.resolve_weights(REPOSITORY, REVISION, cache=root / "hub")
+        assert weights.resolve() == snapshot.resolve()
+    else:
+        with pytest.raises(plain_gate.WeightsUnavailable):
+            plain_gate.resolve_weights(REPOSITORY, REVISION, cache=root / "hub")
+
+
+def test_the_gate_reads_files_its_patterns_cover(checkpoint: Path) -> None:
+    """The patterns of the lookup cover every file of the tiny checkpoint
+    (which the gate passes with), the files the cache check requires, and
+    the published single-file name; the unused published files are not
+    covered."""
+    from huggingface_hub.utils import filter_repo_objects
+
+    covered = set(
+        filter_repo_objects(
+            [*_listed(checkpoint), "model.safetensors", *UNUSED],
+            allow_patterns=list(plain_gate.GATE_FILES),
+        )
+    )
+    assert set(_listed(checkpoint)) | {"model.safetensors"} == covered
+    for name in plain_gate.REQUIRED_FILES:
+        assert name in covered
+
+
+def test_the_command_reads_a_repository_id_whose_unused_files_are_missing(
+    checkpoint: Path,
+    plain_auto: Register,
+    tmp_path: Path,
+    offline: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plain_auto(register_plain_models)
+    root = _copy(checkpoint, tmp_path)
+    _tree(root, _listed(root) + list(UNUSED))
+    monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_CACHE", str(root / "hub"))
+    output = tmp_path / "result.json"
+    status = plain_gate.main(_command(root, output, model=REPOSITORY))
+    result = json.loads(output.read_text())
+    assert status == 0
+    assert result["verdict"] == "pass"
+    assert result["model_argument"] == "repository_id"
+
+
+@pytest.mark.parametrize("case", ["not_cached", "shard_missing"])
+def test_weights_that_cannot_be_resolved_give_a_result_of_comparisons_not_run(
+    checkpoint: Path,
+    plain_auto: Register,
+    tmp_path: Path,
+    offline: None,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    plain_auto(register_plain_models)
+    root = _copy(checkpoint, tmp_path)
+    if case == "not_cached":
+        cache = tmp_path / "empty-hub"
+        cache.mkdir()
+    else:
+        _tree(root, _listed(root))
+        (_snapshot(root) / "model-00002-of-00002.safetensors").unlink()
+        cache = root / "hub"
+    monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_CACHE", str(cache))
+    output = tmp_path / "result.json"
+    status = plain_gate.main(_command(root, output, model=REPOSITORY))
+    result = json.loads(output.read_text())
+    assert status == 1
+    assert result["verdict"] == "not_run"
+    assert result["model_argument"] == "repository_id"
+    assert result["skipped"]["reason"] == "weights_unavailable"
+    assert {item["details"]["reason"] for item in result["comparisons"]} == {
+        "weights_unavailable"
+    }
+    text = output.read_text()
+    for part in (str(tmp_path), "model-00002", "IncompleteSnapshot", "LocalEntry"):
+        assert part not in text
 
 
 def _replace_tensor(root: Path, change: Callable[[dict[str, Tensor]], None]) -> None:
