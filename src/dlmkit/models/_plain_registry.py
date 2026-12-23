@@ -10,9 +10,16 @@ from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
 from dlmkit.models.llada._plain_configuration import LLaDAConfig
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
+from dlmkit.models.nemotron_diffusion._plain_configuration import (
+    NemotronLabsDiffusionConfig,
+)
+from dlmkit.models.nemotron_diffusion._plain_modeling import (
+    NemotronLabsDiffusionModel,
+)
 
 PLAIN_MODELS: tuple[tuple[type[PreTrainedConfig], type[PreTrainedModel]], ...] = (
     (LLaDAConfig, LLaDAModelLM),
+    (NemotronLabsDiffusionConfig, NemotronLabsDiffusionModel),
 )
 """The publisher-named configuration and model classes, in pairs."""
 
