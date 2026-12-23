@@ -5,6 +5,7 @@ import torch
 
 from dlmkit.data import DiffusionLanguageModelCollator
 from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from tests.support.bits import assert_same_bits
 
 
 def test_sequences_are_padded_on_the_right() -> None:
@@ -118,3 +119,104 @@ def test_the_training_package_gives_the_same_class() -> None:
     assert (
         dlmkit.training.DiffusionLanguageModelCollator is DiffusionLanguageModelCollator
     )
+
+
+# A datasets.Dataset holding examples of several forms gives every row every
+# column, with None where the example has none; the collator reads a key
+# given as None as a key that is absent.
+
+NONE_FILLED = [
+    (
+        {"input_ids": [1, 2, 3]},
+        {"input_ids": [1, 2, 3], "labels": None, "prompt_ids": None,
+         "completion_ids": None},
+    ),
+    (
+        {"input_ids": [4, 5], "labels": [-100, 5]},
+        {"input_ids": [4, 5], "labels": [-100, 5], "prompt_ids": None,
+         "completion_ids": None},
+    ),
+    (
+        {"prompt_ids": [6], "completion_ids": [7, 8]},
+        {"input_ids": None, "labels": None, "prompt_ids": [6],
+         "completion_ids": [7, 8]},
+    ),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "picked",
+    [[0], [1], [2], [0, 1], [0, 2], [1, 2], [0, 1, 2], [2, 1, 0]],
+    ids=lambda picked: "-".join(map(str, picked)),
+)
+def test_a_key_given_as_none_is_an_absent_key(picked: list[int]) -> None:
+    collate = DiffusionLanguageModelCollator(pad_token_id=9)
+    expected = collate([NONE_FILLED[i][0] for i in picked])
+    actual = collate([NONE_FILLED[i][1] for i in picked])
+    assert actual.keys() == expected.keys()
+    for key, value in expected.items():
+        assert_same_bits(actual[key], value, key)
+
+
+@pytest.mark.parametrize(
+    ("absent", "none_filled"),
+    [
+        ({"labels": [1]}, {"input_ids": None, "labels": [1]}),
+        ({"prompt_ids": [1]}, {"prompt_ids": [1], "completion_ids": None}),
+        ({"completion_ids": [1]}, {"input_ids": None, "completion_ids": [1]}),
+        (
+            {"input_ids": [1], "prompt_ids": [2]},
+            {"input_ids": [1], "prompt_ids": [2], "completion_ids": None},
+        ),
+        (
+            {"input_ids": [1, 2], "labels": [1]},
+            {"input_ids": [1, 2], "labels": [1], "prompt_ids": None},
+        ),
+    ],
+)
+def test_keys_given_as_none_are_refused_as_absent_keys(
+    absent: dict, none_filled: dict
+) -> None:
+    collate = DiffusionLanguageModelCollator(pad_token_id=0)
+    with pytest.raises(ValueError) as without_none:
+        collate([{"input_ids": [3]}, absent])
+    with pytest.raises(ValueError) as with_none:
+        collate([{"input_ids": [3]}, none_filled])
+    # The same refusal; the message also names the keys given as None.
+    assert str(with_none.value).startswith(str(without_none.value))
+
+
+@pytest.mark.parametrize(
+    "example",
+    [
+        {"input_ids": None},
+        {"input_ids": None, "labels": None, "prompt_ids": None,
+         "completion_ids": None},
+        {"prompt_ids": None, "completion_ids": None},
+    ],
+)  # fmt: skip
+def test_a_required_key_given_as_none_is_named(example: dict) -> None:
+    with pytest.raises(ValueError, match="needs input_ids") as refused:
+        DiffusionLanguageModelCollator(pad_token_id=0)([example])
+    message = str(refused.value)
+    assert "got []" in message
+    for key in example:
+        assert repr(key) in message.split("None for", 1)[1]
+
+
+@pytest.mark.parametrize(
+    ("example", "error", "name"),
+    [
+        ({"input_ids": [1, None, 2]}, TypeError, "input_ids"),
+        ({"input_ids": [1, 2], "labels": [None, 2]}, TypeError, "labels"),
+        ({"prompt_ids": [1], "completion_ids": [None]}, TypeError, "completion_ids"),
+        ({"input_ids": torch.tensor([1.0, float("nan")])}, ValueError, "input_ids"),
+    ],
+)
+def test_a_none_inside_a_sequence_is_refused_by_name(
+    example: dict, error: type[Exception], name: str
+) -> None:
+    # A None (or, from datasets' torch format, a NaN) inside a sequence is
+    # not a missing key: no form has a sequence with holes.
+    with pytest.raises(error, match=f"{name} of example 1 must hold token ids"):
+        DiffusionLanguageModelCollator(pad_token_id=0)([{"input_ids": [3]}, example])
