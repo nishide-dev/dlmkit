@@ -168,7 +168,7 @@ def test_the_registry_holds_the_llada_pair_and_registers_only_when_called(
 ) -> None:
     from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
-    assert (LLaDAConfig, LLaDAModelLM) in PLAIN_MODELS
+    assert PLAIN_MODELS.count((LLaDAConfig, LLaDAModelLM)) == 1
     assert "llada" not in CONFIG_MAPPING
     plain_auto(register_plain_models)
     assert CONFIG_MAPPING["llada"] is LLaDAConfig
