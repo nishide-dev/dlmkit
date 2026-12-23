@@ -108,6 +108,42 @@ SUBSTITUTIONS = {
     # call only named for the type checker.
     "dream": (
         ("self.config.shift_logits", "cast(DreamConfig, self.config).shift_logits"),
+        # The backbone is asked for an output with names, also under a
+        # configuration with return_dict=False (it returned a tuple, and the
+        # call failed).
+        (
+            """                position_ids=positions,
+                return_dict=True,
+                **structured_backbone_arguments(self, mask, positions),
+            ).last_hidden_state""",
+            """                position_ids=positions,
+                **structured_backbone_arguments(self, mask, positions),
+            ).last_hidden_state""",
+        ),
+        (
+            """        hidden = self.model(
+            input_ids=tokens,
+            attention_mask=mask,
+            position_ids=positions,
+            return_dict=True,
+        ).last_hidden_state""",
+            """        hidden = self.model(
+            input_ids=tokens, attention_mask=mask, position_ids=positions
+        ).last_hidden_state""",
+        ),
+        (
+            """        hidden = call_backbone(
+            self.model,
+            cache,
+            input_ids=tokens,
+            position_ids=positions,
+            return_dict=True,
+            **arguments,
+        ).last_hidden_state""",
+            """        hidden = call_backbone(
+            self.model, cache, input_ids=tokens, position_ids=positions, **arguments
+        ).last_hidden_state""",
+        ),
     ),
     "nemotron": (
         # The backbone is asked for a model output, whose field the call reads

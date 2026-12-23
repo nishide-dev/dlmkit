@@ -1,14 +1,15 @@
-"""The methods and samplers of MDLM, LLaDA and DiffusionGemma, without a
-network.
+"""The methods and samplers of MDLM, LLaDA, DiffusionGemma and
+Nemotron-Labs-Diffusion, without a network.
 
 Each method has the components of the composed model's preset
 (:func:`dlmkit.models.mdlm_config`, :func:`dlmkit.models.llada_config`), and
 each sampler is the one those presets store as ``config.sampler``; the
-docstrings of DiffusionGemma's say where they differ. The
-network is chosen apart from the method: the mask token of MDLM, which the
-composed preset took from the network's vocabulary, is an argument without
-a default.
+docstrings of the other two models' say where they differ. The network is
+chosen apart from the method: the mask token of MDLM, which the composed
+preset took from the network's vocabulary, is an argument without a default.
 """
+
+from collections.abc import Sequence
 
 from dlmkit._methods.method import DiffusionMethod
 from dlmkit.objectives import InferenceOnlyObjective, MDLMObjective
@@ -19,6 +20,7 @@ from dlmkit.samplers import (
     DiffusionGemmaSampler,
     LLaDASampler,
     MaskedAncestralSampler,
+    NemotronDiffusionSampler,
 )
 from dlmkit.schedules import (
     InterpolatingSchedule,
@@ -158,3 +160,81 @@ def diffusion_gemma_sampler() -> DiffusionGemmaSampler:
     ``DiffusionGemmaSampler()`` (at most 48 steps for each canvas of 256
     positions, with the cache). The composed preset stores no sampler."""
     return DiffusionGemmaSampler()
+
+
+NEMOTRON_DIFFUSION_MASK_TOKEN_ID = 100
+"""The mask token of the published Nemotron-Labs-Diffusion models."""
+
+
+def nemotron_diffusion_method(
+    *,
+    mask_token_id: int = NEMOTRON_DIFFUSION_MASK_TOKEN_ID,
+    objective: Objective | None = None,
+) -> DiffusionMethod:
+    """Nemotron-Labs-Diffusion (NVIDIA, 2026) in its diffusion mode: masked
+    diffusion with the masked-diffusion loss of its bidirectional paradigm.
+
+    The components of :func:`dlmkit.models.nemotron_diffusion_config`, which
+    are those of :func:`llada_method` with another mask token:
+    ``MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0),
+    mask_token_id)``, ``SoftmaxParameterization()`` and
+    ``MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False))``.
+    The network does not read the time. The publishers' joint training loss
+    (with an autoregressive term) is not this default;
+    ``nemotron_diffusion_config`` describes it.
+
+    Args:
+        mask_token_id: The mask token; by default that of the published
+            models, 100.
+        objective: Another objective.
+    """
+    return llada_method(mask_token_id=mask_token_id, objective=objective)
+
+
+def nemotron_diffusion_sampler(
+    *,
+    block_length: int = 32,
+    threshold: float | None = 0.9,
+    eos_token_id: int | Sequence[int] | None = 11,
+    pad_token_id: int | None = 11,
+    use_cache: bool = True,
+) -> NemotronDiffusionSampler:
+    """The publishers' generation routine with the values of the example call
+    on the model card of ``nvidia/Nemotron-Labs-Diffusion-8B``, at
+    temperature 0 (which the example leaves at the routine's default).
+
+    The composed preset stores no sampler, and the routine itself has no
+    default for ``block_length`` and uses no threshold unless given one, so
+    these are the example's values, not the routine's defaults. Two of the
+    values are **not** stated by the model card:
+
+    - ``pad_token_id=11``, the end-of-sequence id again. The sampler returns
+      rows of one length and needs an id to write after each row's end; the
+      routine takes no such id and writes none (it cuts its output one past
+      the latest first end-of-sequence token among the rows). Read
+      ``lengths`` for the ends: an 11 after a row's end is padding.
+    - ``use_cache=True``. The routine always runs on a cache of the clean
+      prefix and has no option for it; the sampler's own default is False.
+
+    For another temperature, build
+    :class:`~dlmkit.samplers.NemotronDiffusionSampler`, which also describes
+    each option and where it differs from the routine.
+
+    Args:
+        block_length: Positions per block (the example's 32).
+        threshold: The confidence threshold (the example's 0.9), or ``None``
+            to reveal by count.
+        eos_token_id: The end-of-sequence id or ids, or ``None`` for no rule.
+            The example passes its tokenizer's id; 11 is the id in the
+            configuration of the published Instruct models (the Base models'
+            is 2).
+        pad_token_id: The id written after each row's end (see above).
+        use_cache: Cache the clean prefix between calls (see above).
+    """
+    return NemotronDiffusionSampler(
+        block_length,
+        threshold=threshold,
+        eos_token_id=eos_token_id,
+        pad_token_id=pad_token_id,
+        use_cache=use_cache,
+    )

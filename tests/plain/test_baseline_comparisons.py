@@ -18,6 +18,7 @@ MANIFEST = manifest.load(BASELINE)
 BOUND_MDLM = "tests/plain/test_transformer_mdlm.py::"
 BOUND_LLADA = "tests/plain/test_llada_method.py::"
 BOUND_DIFFUSION_GEMMA = "tests/plain/test_diffusion_gemma_method.py::"
+BOUND_NEMOTRON = "tests/plain/test_nemotron_method.py::"
 BOUND_EVALUATION = "tests/evaluation/test_plain_evaluation.py::"
 PLAIN_TRAINER = "tests/extras/accelerate/test_plain_trainer.py::"
 PLAIN_MODULE = "tests/extras/lightning/test_plain_module.py::"
@@ -56,6 +57,14 @@ BOUND_DIFFUSION_GEMMA_COMPARISONS = {
         BOUND_DIFFUSION_GEMMA + f"test_the_bound_wrapper_matches_the_baseline[{case}]"
     ]
     for case in ("diffusion_gemma", "diffusion_gemma_sampler")
+}
+
+BOUND_NEMOTRON_COMPARISONS = {
+    "nemotron": [
+        BOUND_NEMOTRON
+        + "test_the_bound_predictions_loss_and_gradients_match_the_baseline"
+    ],
+    "nemotron_sampler": [BOUND_NEMOTRON + "test_the_bound_samples_match_the_baseline"],
 }
 
 BOUND_EVALUATION_COMPARISONS = {
@@ -108,6 +117,7 @@ def test_the_bound_comparisons_are_listed() -> None:
         BOUND_MDLM_COMPARISONS
         | BOUND_LLADA_COMPARISONS
         | BOUND_DIFFUSION_GEMMA_COMPARISONS
+        | BOUND_NEMOTRON_COMPARISONS
         | BOUND_EVALUATION_COMPARISONS
         | PLAIN_TRAINER_COMPARISONS
         | PLAIN_MODULE_COMPARISONS
