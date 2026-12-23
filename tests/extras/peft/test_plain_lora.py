@@ -552,11 +552,13 @@ differ from the base model's by more than ``EFFECT_FACTOR`` times the
 threshold above, so that the comparison after merging could see the
 adapters. It does not show that every entry or every adapter contributes.
 
-For the predictions it holds with a wide margin whatever the adapters'
-initial values: over the 100 initial adapters for each model and each kind
-of adapters of the second measurement above, in both environments, the
-smallest difference was 43,600 ``eps`` (LLaDA, trained adapters), 2,700
-times the threshold.
+For the predictions it held with a wide margin for every initial value of
+the adapters that was sampled. Over the 100 initial adapters of the second
+measurement above, for the Transformer and LLaDA with each kind of adapters,
+in both environments, the smallest difference was 43,600 ``eps`` (LLaDA,
+trained adapters), 2,700 times the threshold; over those of Dream and
+Nemotron-Labs-Diffusion, at the locked versions, it was 33,806 ``eps``
+(Nemotron-Labs-Diffusion, trained adapters), 2,100 times the threshold.
 
 For the losses it is a property of this file's seeded fixture
 (``ADAPTER_SEED``, the training set-up of ``set_adapters``), not of adapters

@@ -41,6 +41,7 @@ from tests.plain.test_diffusion_gemma_method import (
 from tests.samplers import test_diffusion_gemma_sampler as port_sampler
 from tests.support.bits import assert_same_bits
 
+# The suite's configuration does not turn warnings into errors; this does.
 pytestmark = pytest.mark.filterwarnings("error")
 
 V, C = port.V, port.C

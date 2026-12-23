@@ -10,7 +10,8 @@ an offloaded layer are on the layer and the modules inside it: the tests
 record what is loaded from the disk during a call. The vision tower, which the
 text call does not use, stays on the disk.
 
-The maps on the disk keep to two conditions of transformers' class:
+The maps on the disk keep to two conditions of transformers' class. Both come
+from separate runs; no test here places the modules otherwise:
 
 - The encoder's and the decoder's layer of one index share their weights, so
   both go to the disk: with one of the two there, the load or the first call
@@ -20,11 +21,12 @@ The maps on the disk keep to two conditions of transformers' class:
   hook has loaded it, and the predictions with an estimate are then wrong
   without an error, those of transformers' ``generate`` included.
 
-The layers on the disk need Accelerate 1.15.0: earlier releases (1.7.0 to
-1.14.0 were run) mix up the tied weights that are on the disk and give a layer
-the weight of another. With them the tests of that map show instead that
-transformers' own ``generate`` and the bound prediction both fail with an
-error.
+With the layers on the disk, some releases of Accelerate mix up the tied
+weights there and give a layer the weight of another. Of the releases run,
+1.7.0, 1.8.0, 1.10.0, 1.13.0 and 1.14.0 failed, and 1.15.0 and 1.16.0 passed;
+the others were not run. The tests of that map branch at 1.15.0: before it,
+they expect transformers' own ``generate`` and the bound prediction both to
+fail with an error.
 
 Only the CPU and the disk are exercised, and inference only.
 """
@@ -57,6 +59,7 @@ from tests.plain.test_diffusion_gemma_method import (
 from tests.samplers import test_diffusion_gemma_sampler as port_sampler
 from tests.support.bits import assert_same_bits
 
+# The suite's configuration does not turn warnings into errors; this does.
 pytestmark = pytest.mark.filterwarnings("error")
 
 V, C = port.V, port.C
@@ -143,7 +146,8 @@ def loads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 def fails_with_this_accelerate(name: str, bound: BoundMethod) -> bool:
     """Whether the installed Accelerate mixes up the tied layers that the map
-    puts on the disk; if so, checks that the calls raise."""
+    puts on the disk, taken to be so before 1.15.0 (the module's docstring
+    lists the releases run); if so, checks that the calls raise."""
     if name != "layers-on-disk" or Version(accelerate.__version__) >= Version("1.15.0"):
         return False
     prompt = port._tokens(2, 5, seed=75)
