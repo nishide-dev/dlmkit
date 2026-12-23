@@ -25,11 +25,22 @@ give the same adapters and, in eval mode, every field of the bound
 prediction bit for bit, each call given its own copy of the state;
 LLaDA's adapters are saved under the publishers' names.
 
+Merging, for both models and both kinds of adapters: in eval mode, after
+``merge_and_unload()`` the model is the plain model again (its class, no PEFT
+module), the method binds it, and every field of the prediction and the
+loss under a seeded generator are within ``MERGE_RTOL`` of the adapted
+model's, with the same non-finite entries; the adapters move the prediction
+and the loss by far more than that. The merged model saved with
+``save_pretrained`` reads back with ``AutoModel.from_pretrained`` with no
+missing, unexpected or mismatched key, the same values and the same
+prediction bit for bit.
+
 Warnings are errors in every test but those that run Lightning (see
 ``ERRORS``). The module needs Lightning and Accelerate, so all of it,
 reloading included, is skipped where either is missing.
 """
 
+import copy
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -412,3 +423,162 @@ def test_saved_adapters_reload_to_the_same_predictions(
             )
         assert wanted.log_probs is not None and without.log_probs is not None
         assert not torch.equal(wanted.log_probs, without.log_probs), name
+
+
+# --- merging ------------------------------------------------------------------------
+
+
+MERGE_RTOL = 16 * torch.finfo(torch.float32).eps
+"""The bound, relative to the largest finite magnitude of the adapted
+model's tensor, on the difference between the merged and the adapted
+model's outputs (each field of the prediction, and the loss relative to
+itself).
+
+Merging adds ``B @ A * scale`` into each adapted weight, rounded once to
+float32, where the adapted model adds ``scale * B(A(x))`` to ``W x`` after
+rounding each product; the two compute the same sum in another order, so
+they differ by float32 rounding, whose size scales with the magnitude of
+the values (``eps`` = 2**-23 relative). Measured on the CPU in float32 for
+both models with the adapters trained for three steps and six seeded random
+ones, on the reloading tests' states and six more masked states, and on the
+losses of both batches under three generator seeds, the largest difference
+in units of ``eps`` times that magnitude was: LLaDA's logits 2.80, its
+log-probabilities 1.05, its losses 1.61; the Transformer's log-probabilities
+2.12, its losses 1.83. The same at the locked versions (torch 2.15.0,
+transformers 5.26.0, peft 0.22.0) and at the declared lower bounds (torch
+2.7.0, transformers 5.24.0, peft 0.22.0). The non-finite entries were the
+same and no output was bitwise equal. 16 ``eps`` leaves a margin of more
+than five times over the largest."""
+
+EFFECT_FACTOR = 10
+"""How many times the bound the adapters must move each output for the
+comparison after merging to show anything. In the same measurement the
+adapters moved each prediction by at least 55,000 ``eps`` (3,400 times the
+bound) and each loss by at least 220 ``eps`` (13 times the bound), relative
+to the same magnitudes."""
+
+
+def finite_max(tensor: Tensor) -> float:
+    finite = tensor[torch.isfinite(tensor)]
+    assert finite.numel() > 0
+    return finite.abs().max().item()
+
+
+def assert_same_non_finite(actual: Tensor, expected: Tensor, what: str) -> None:
+    for kind in (torch.isnan, torch.isposinf, torch.isneginf):
+        assert torch.equal(kind(actual), kind(expected)), what
+
+
+def assert_within_merge_bound(actual: Tensor, expected: Tensor, what: str) -> None:
+    """Same non-finite entries, finite entries within ``MERGE_RTOL`` of the
+    largest finite magnitude of ``expected``."""
+    assert actual.dtype == expected.dtype and actual.shape == expected.shape, what
+    assert_same_non_finite(actual, expected, what)
+    finite = torch.isfinite(expected)
+    bound = MERGE_RTOL * finite_max(expected)
+    difference = (actual[finite] - expected[finite]).abs().max().item()
+    assert difference <= bound, f"{what}: {difference} > {bound}"
+
+
+def assert_moved(adapted: Tensor, base: Tensor, what: str) -> None:
+    """The adapters move ``adapted`` away from ``base`` by far more than the
+    bound of the comparison after merging."""
+    finite = torch.isfinite(adapted) & torch.isfinite(base)
+    moved = (adapted[finite] - base[finite]).abs().max().item()
+    assert moved > EFFECT_FACTOR * MERGE_RTOL * finite_max(adapted), what
+
+
+def predictions(kind: str, model: nn.Module, method: DiffusionMethod) -> dict[str, Any]:
+    """The bound prediction of every state, each call given its own copy."""
+    bound = method.bind(model)
+    with torch.no_grad():
+        return {
+            name: bound.predict(reload_states(kind)[name])
+            for name in reload_states(kind)
+        }
+
+
+def losses(model: nn.Module, method: DiffusionMethod) -> list[Tensor]:
+    """The loss of each batch under a seeded generator."""
+    with torch.no_grad():
+        return [
+            method.loss(model, batch, generator=torch.Generator().manual_seed(3)).loss
+            for batch in cases.batches()
+        ]
+
+
+@ERRORS
+@pytest.mark.parametrize("how", ["random", "trained"])
+@pytest.mark.parametrize("kind", sorted(TARGETS))
+def test_merged_adapters_predict_within_the_bound(
+    kind: str, how: str, tmp_path: Path, plain_auto: Register
+) -> None:
+    if kind == "llada":
+        plain_auto(register_plain_models)
+    _, model, method = pair(kind)
+    base = copy.deepcopy(model).eval()
+    peft_model = get_peft_model(model, lora(TARGETS[kind]))
+    assert isinstance(peft_model, PeftModel)
+    set_adapters(how, tmp_path / "training", peft_model, method)
+    peft_model.eval()
+    adapted, adapted_losses = (
+        predictions(kind, peft_model, method),
+        losses(peft_model, method),
+    )
+    without, base_losses = predictions(kind, base, method), losses(base, method)
+
+    # The adapters change every field and the losses.
+    for name, prediction in adapted.items():
+        for field in mdlm.FIELDS:
+            value = getattr(prediction, field)
+            if value is not None:
+                assert_moved(value, getattr(without[name], field), f"{name}: {field}")
+    for index, (value, plain) in enumerate(
+        zip(adapted_losses, base_losses, strict=True)
+    ):
+        assert_moved(value, plain, f"loss {index}")
+
+    merged = peft_model.merge_and_unload()
+    assert type(merged) is type(base)
+    if kind == "llada":
+        assert isinstance(merged, LLaDAModelLM)
+    assert not [
+        name
+        for name, module in merged.named_modules()
+        if type(module).__module__.split(".")[0] == "peft"
+    ]
+    assert sorted(merged.state_dict()) == sorted(base.state_dict())
+    merged.eval()
+    assert method.bind(merged).network is merged
+
+    after = predictions(kind, merged, method)
+    for name, prediction in adapted.items():
+        for field in mdlm.FIELDS:
+            expected, actual = getattr(prediction, field), getattr(after[name], field)
+            if expected is None:
+                assert actual is None, f"{name}: {field}"
+                continue
+            assert actual is not None, f"{name}: {field}"
+            assert_within_merge_bound(actual, expected, f"{name}: {field}")
+    for index, (value, expected) in enumerate(
+        zip(losses(merged, method), adapted_losses, strict=True)
+    ):
+        assert_within_merge_bound(value, expected, f"loss {index}")
+
+    # The merged model saves and reads back as a plain model.
+    assert isinstance(merged, PreTrainedModel)
+    merged.save_pretrained(tmp_path / "merged")
+    reloaded, info = AutoModel.from_pretrained(
+        tmp_path / "merged", output_loading_info=True
+    )
+    for key in ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs"):
+        assert not info[key], (key, info[key])
+    assert type(reloaded) is type(merged)
+    reloaded.eval()
+    weights = merged.state_dict()
+    assert sorted(reloaded.state_dict()) == sorted(weights)
+    for name, value in reloaded.state_dict().items():
+        mdlm.assert_same(value, weights[name], name)
+    again = predictions(kind, reloaded, method)
+    for name, prediction in predictions(kind, merged, method).items():
+        mdlm.assert_same_prediction(again[name], prediction)
