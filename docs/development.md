@@ -33,7 +33,7 @@ fresh environment and imports it (`--python 3.15` for another Python, `--lowest`
 for the lower bounds of the required dependencies).
 
 `bash scripts/check_wheel.sh --lowest --tests` installs the wheel with the extras
-`accelerate`, `datasets`, `lightning` and `peft` instead, every requirement at
+`accelerate`, `datasets`, `lightning`, `lm-eval` and `peft` instead, every requirement at
 its lowest declared bound (the transitive dependencies are the resolver's
 choice; pytest and pytest-xdist at their locked versions), checks that each
 pinned version is the installed one, and runs the tests of the plain models

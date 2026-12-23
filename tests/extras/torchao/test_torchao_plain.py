@@ -15,6 +15,12 @@ to give another prediction.
 
 transformers and torchao quantize on both sides, and both networks share one
 network call, so an error of either does not show here.
+
+The run at the lower bounds (``scripts/check_wheel.sh --lowest --tests``)
+takes every ``test_plain_*.py`` and not this file: torchao is a dependency
+group, not an extra, and torchao 0.18.0 cannot be imported with the lowest
+torch declared (2.7: it reads names of ``torch.nn.functional`` that a later
+release added).
 """
 
 from collections.abc import Callable
