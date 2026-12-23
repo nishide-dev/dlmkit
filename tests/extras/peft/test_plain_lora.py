@@ -614,7 +614,8 @@ the declared lower bounds above, and no weight was equal; over the 100
 initial adapters for each model and each kind of adapters it was 1.19 (the
 Transformer, random adapters), and 1.18 for Nemotron-Labs-Diffusion and 1.02
 for Dream over their 100 (random adapters, the locked versions). 4 ``eps``
-leaves a margin of more than three times over 1.19. This is no evidence for other models or kernels."""
+leaves a margin of more than three times over 1.19. This is no evidence for other
+models or kernels."""
 
 
 def assert_within_weight_threshold(actual: Tensor, expected: Tensor, what: str) -> None:
