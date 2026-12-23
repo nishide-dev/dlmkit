@@ -1,28 +1,35 @@
-"""Probes of transformers' own ``DiffusionGemmaForBlockDiffusion`` as the
-model a DiffusionGemma method would bind, at a tiny size with random
-weights, on the CPU.
+"""transformers' own ``DiffusionGemmaForBlockDiffusion`` under a module that
+gives it DLMKit's network call, at a tiny size with random weights, on the
+CPU.
 
-The question is whether transformers' class, loaded as it is, can keep the
-promises of DLMKit's composed DiffusionGemma network (one accepted state,
-``-inf`` rows for no self-conditioning estimate, transformers' own cache from
-``new_cache()``, no cut-back past the window, outputs at every position) when
-a module that holds it routes the calls. Each test states the property it
-probes. The module :class:`_Routed` below is a throwaway for these probes,
-not a design: it holds the upstream object as its only child and reuses the
-composed network's routing unchanged (its ``forward``, ``new_cache``, cache
-check and output path) on the upstream submodules
-(``model.encoder.language_model``, ``model.decoder``, ``lm_head``), so that
-what is compared is exactly the composed routing on transformers' modules.
+The module :class:`_Routed` holds the upstream object as its only child and
+runs the composed DiffusionGemma network's routing (its ``forward``,
+``new_cache``, cache check and output path) on the upstream submodules
+(``model.encoder.language_model``, ``model.decoder``, ``lm_head``). The
+tests state what transformers' class does when it is loaded, and which
+properties of the composed network hold when its routing runs on that class:
+one accepted state, ``-inf`` rows for no self-conditioning estimate,
+transformers' own cache from ``new_cache()``, no cut-back past the window,
+outputs at every position.
+
+Two kinds of comparison. Against the composed network, both sides run the
+same routing code on separate modules and caches: equality shows that the
+routing works on the upstream submodules, not that the routing is right.
+Against transformers' generation calls (``_publisher_call`` of the port's
+tests), transformers' ``generate``, a recorded result or a value written in
+the test, the other side does not use that code. Each test says which it
+makes.
 
 Both sides of every comparison run the same attention and experts
 implementations, named in each test: the port's tests' pair (SDPA attention,
 eager experts, which take float64) unless a test says otherwise, and
 transformers' defaults (SDPA and its default experts implementation) for the
-procedures of the baseline's DiffusionGemma cases. Agreement is asserted bit
-for bit (``tests/support/bits.py``) for these configurations and seeds, with
-one intra-op thread.
+procedures of the baseline's DiffusionGemma cases. Logits and cached keys
+and values are compared bit for bit (``tests/support/bits.py``), for these
+configurations and seeds, with one intra-op thread.
 """
 
+import copy
 import inspect
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -67,6 +74,7 @@ from dlmkit.samplers import DiffusionGemmaSampler
 from dlmkit.schedules import LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState
 from tests.models.ports import test_diffusion_gemma as port
+from tests.models.ports.test_diffusion_gemma_published import PUBLISHED, VISION_PATTERN
 from tests.plain.baseline import cases, record
 from tests.plain.test_transformer_mdlm import _compare_with_baseline
 from tests.samplers import test_diffusion_gemma_sampler as port_sampler
@@ -87,9 +95,18 @@ def _one_thread() -> Iterator[None]:
     torch.set_num_threads(threads)
 
 
+@pytest.fixture(autouse=True)
+def _own_global_generator() -> Iterator[None]:
+    """Restore torch's global CPU generator after each test: transformers'
+    ``generate`` draws from it, and the helpers here and in the port's tests
+    seed it."""
+    with torch.random.fork_rng(devices=[]):
+        yield
+
+
 class _Routed(nn.Module):
-    """A throwaway wrapper: transformers' ``DiffusionGemmaForBlockDiffusion``
-    as its only child (``upstream``), with the composed network's
+    """transformers' ``DiffusionGemmaForBlockDiffusion`` as the only child
+    (``upstream``) of a module with the composed network's
     declarations, ``new_cache()`` and network call, the call being the
     composed network's own ``forward`` run on the upstream submodules. It
     holds no tensor of its own."""
@@ -318,10 +335,11 @@ def test_the_auto_classes_for_the_upstream_checkpoint(tmp_path: Path) -> None:
 
 
 def test_the_upstream_class_always_builds_a_vision_tower() -> None:
-    """There is no text-only form of transformers' class: a configuration
-    given no vision configuration takes transformers' default one (a
-    16-layer tower of width 768), and one whose vision configuration is
-    set to ``None`` afterwards cannot be built."""
+    """transformers' class, built from its configuration, has a vision tower
+    whatever the configuration is given: one given no vision configuration
+    takes transformers' default one (a 16-layer tower of width 768), and one
+    whose vision configuration is set to ``None`` afterwards cannot be
+    built."""
     config = UpstreamConfig(text_config=dict(port.TEXT), vision_config=None)
     vision = cast(Any, config.vision_config)
     assert vision is not None
@@ -329,6 +347,28 @@ def test_the_upstream_class_always_builds_a_vision_tower() -> None:
     config.vision_config = None
     with pytest.raises(ValueError, match=r"Unrecognized configuration class"):
         DiffusionGemmaForBlockDiffusion(config)
+
+
+def test_the_parameters_of_the_vision_part_at_the_published_size() -> None:
+    """The number of parameters of transformers' class at the published
+    configuration (the port's tests' copy of it), built without storage: the
+    vision tower and its projection hold 572,792,112 of 25,823,778,864, each
+    tied parameter counted once. A count, not a measurement of memory."""
+    with torch.device("meta"):
+        model = DiffusionGemmaForBlockDiffusion(
+            UpstreamConfig.from_dict(copy.deepcopy(PUBLISHED))
+        )
+    decoder = dict(model.model.decoder.named_parameters())
+    assert model.lm_head.weight is decoder["embed_tokens.weight"]
+    for name, parameter in model.model.encoder.language_model.named_parameters():
+        assert parameter is decoder[name], name
+    counts = {"vision": 0, "text": 0}
+    # Each parameter object once, whatever its names.
+    for name, parameter in model.named_parameters(remove_duplicate=True):
+        part = "vision" if VISION_PATTERN.search(name) else "text"
+        counts[part] += parameter.numel()
+    assert counts["text"] == sum(value.numel() for value in decoder.values())
+    assert counts == {"vision": 572_792_112, "text": 25_250_986_752}
 
 
 def test_the_ties_hold_after_loading(tmp_path: Path) -> None:
@@ -367,10 +407,9 @@ def test_upstream_initialisation_does_not_set_the_encoder_layer_scalar(
 ) -> None:
     """transformers' initialisation sets the decoder layers' ``layer_scalar``
     to 1 and leaves the encoder layers' alone, which the composed network's
-    encoder subclass sets to 1 too. So a checkpoint without the encoder's
-    buffers reports them missing, and transformers' class leaves them as
-    construction left them (uninitialised memory on the meta-device path of
-    ``from_pretrained``; their values are not asserted)."""
+    encoder subclass sets to 1 too. A checkpoint without the encoder's
+    buffers reports them missing. The values such a load leaves in them are
+    not asserted: no initialisation sets them."""
     torch.manual_seed(0)
     upstream = DiffusionGemmaForBlockDiffusion(_upstream_config())
     layer = upstream.model.encoder.language_model.layers[0]
@@ -410,7 +449,7 @@ def test_the_upstream_class_builds_a_bidirectional_encoder() -> None:
     """transformers' class takes a text configuration whose encoder is not
     causal (``use_bidirectional_attention="all"``), which the composed
     configuration refuses (the cached prefix's keys must not depend on later
-    positions); the wrapper's routing would have to refuse it itself."""
+    positions). ``_Routed`` does not refuse it."""
     config = _upstream_config(use_bidirectional_attention="all")
     assert cast(Any, config.text_config).is_causal is False
     DiffusionGemmaForBlockDiffusion(config)
@@ -437,7 +476,8 @@ def test_the_upstream_class_takes_the_experts_implementations(experts: str) -> N
 def test_the_first_canvas_is_the_composed_networks_bit_for_bit(
     clean: int, dtype: torch.dtype
 ) -> None:
-    """The first canvas (the prefix inside the window of 8, beyond it, and a
+    """Against transformers' generation calls and the composed network. The
+    first canvas (the prefix inside the window of 8, beyond it, and a
     long first prefix): the wrapper's logits at every position (the clean
     ones are ``lm_head`` of the encoder's last hidden state through the soft
     cap in float32) are the composed network's, and the canvas ones are
@@ -462,20 +502,68 @@ def test_a_second_canvas_is_the_composed_networks_bit_for_bit(
     prompt: int, dtype: torch.dtype
 ) -> None:
     """The second canvas, on the cache of ``new_cache()``: the first canvas
-    written after the prompt, the next read (past the window). The caches
-    of the two sides hold the same keys and values."""
+    written after the prompt, the next read (past the window). The logits
+    and the cached keys and values are the composed network's, and those of
+    transformers' generation calls."""
     network = port._network(dtype)
-    _, routed = _routed(network)
+    upstream, routed = _routed(network)
     tokens = port._tokens(2, prompt + 2 * C, seed=2)
+    first, second = tokens[:, : prompt + C], prompt + C
     results = []
     caches = []
     for module in (routed, network):
         cache = cast(DynamicCache, cast(Any, module).new_cache())
-        _direct(module, tokens[:, : prompt + C], prompt, cache=cache)
-        results.append(_direct(module, tokens, prompt + C, cache=cache))
+        _direct(module, first, prompt, cache=cache)
+        results.append(_direct(module, tokens, second, cache=cache))
         caches.append(_snapshot(cache))
     assert_same_bits(results[0], results[1], "second canvas")
     _assert_unchanged_pair(caches[0], caches[1])
+    reference = port._publisher_cache(upstream)
+    port._publisher_call(upstream, reference, first[:, :prompt], first[:, prompt:])
+    encoder, canvas = port._publisher_call(
+        upstream, reference, tokens[:, prompt:second], tokens[:, second:]
+    )
+    assert_same_bits(results[0][:, :C], encoder, "clean positions")
+    assert_same_bits(results[0][:, C:], canvas, "canvas")
+    _assert_unchanged_pair(caches[0], _snapshot(reference))
+
+
+def test_only_the_encoder_writes_and_only_the_clean_positions() -> None:
+    """Asserted against the lengths themselves: a call appends its new clean
+    positions, never the canvas; the decoder changes nothing in the cache it
+    reads; every layer reports the clean prefix, of which a full layer keeps
+    every key and a sliding layer the last ``sliding_window - 1``."""
+    _, routed = _routed(port._network())
+    tokens = port._tokens(2, 5 + 3 * C, seed=36)
+    cache = routed.new_cache()
+    seen: list[list[tuple[int, Tensor, Tensor]]] = []
+    handles = [
+        routed.decoder.register_forward_pre_hook(
+            lambda *_: seen.append(_snapshot(cache))
+        ),
+        routed.decoder.register_forward_hook(lambda *_: seen.append(_snapshot(cache))),
+    ]
+    earlier: list[tuple[int, Tensor, Tensor]] | None = None
+    for clean in (5, 5 + C, 5 + 2 * C):
+        seen.clear()
+        _direct(routed, tokens[:, : clean + C], clean, cache=cache)
+        before_decoder, after_decoder = seen
+        _assert_unchanged_pair(before_decoder, after_decoder)
+        _assert_unchanged(cache, after_decoder)
+        for index, (kind, (length, keys, values)) in enumerate(
+            zip(port.LAYER_TYPES, after_decoder, strict=True)
+        ):
+            full = kind == "full_attention"
+            assert length == clean
+            kept = clean if full else min(clean, W - 1)
+            assert keys.shape[2] == values.shape[2] == kept
+            if full and earlier is not None:
+                past, old_keys, old_values = earlier[index]
+                assert_same_bits(keys[:, :, :past], old_keys, f"layer {index} keys")
+                assert_same_bits(values[:, :, :past], old_values, f"layer {index}")
+        earlier = after_decoder
+    for handle in handles:
+        handle.remove()
 
 
 def _assert_unchanged_pair(
@@ -507,28 +595,44 @@ def test_the_self_conditioning_forms_are_the_composed_networks(
     form: str, dtype: torch.dtype
 ) -> None:
     """The three forms of ``self_condition`` (no estimate as ``-inf`` rows,
-    an estimate in every row, a batch that mixes them), and the wrapper's
-    decoder gets the same arguments as the composed network's: none for no
-    estimate, the logits without a mask for every row, the logits with the
-    rows without an estimate set to 0 and transformers' per-row mask for a
-    mixed batch."""
+    an estimate in every row, a batch that mixes them). What the upstream
+    decoder gets is asserted against the forms written here: no logits and
+    no mask for no estimate, the logits without a mask for every row, the
+    logits with the rows without an estimate set to 0 and transformers'
+    per-row mask for a mixed batch. The logits are those of transformers'
+    generation calls given those arguments, and the composed network's."""
     network = port._network(dtype)
-    _, routed = _routed(network)
+    upstream, routed = _routed(network)
     tokens = port._tokens(2, 5 + C, seed=3)
     condition = _conditions(dtype)[form]
-    recorded: list[list[dict[str, Any]]] = []
-    outputs = []
-    for module in (routed, network):
-        calls = port._decoder_arguments(cast(DiffusionGemmaModel, module))
-        outputs.append(_direct(module, tokens, 5, self_condition=condition))
-        recorded.append(calls)
-    assert_same_bits(outputs[0], outputs[1], form)
-    (mine,), (theirs,) = recorded
-    for name in ("self_conditioning_logits", "self_conditioning_mask"):
-        if theirs[name] is None:
-            assert mine[name] is None, name
+    composed = _direct(network, tokens, 5, self_condition=condition)
+    expected: dict[str, Tensor | None] = {
+        "self_conditioning_logits": None,
+        "self_conditioning_mask": None,
+    }
+    if form != "none":
+        logits = condition[:, 5:].clone()
+        if form == "mixed":
+            logits[0] = 0.0
+            expected["self_conditioning_mask"] = torch.tensor([False, True])
+        expected["self_conditioning_logits"] = logits
+    _, canvas = port._publisher_call(
+        upstream,
+        port._publisher_cache(upstream),
+        tokens[:, :5],
+        tokens[:, 5:],
+        **{name: value for name, value in expected.items() if value is not None},
+    )
+    calls = port._decoder_arguments(cast(DiffusionGemmaModel, routed))
+    ours = _direct(routed, tokens, 5, self_condition=condition)
+    (arguments,) = calls
+    for name, value in expected.items():
+        if value is None:
+            assert arguments[name] is None, name
         else:
-            assert_same_bits(mine[name], theirs[name], name)
+            assert_same_bits(arguments[name], value, name)
+    assert_same_bits(ours[:, 5:], canvas, f"{form}: generation's call")
+    assert_same_bits(ours, composed, f"{form}: composed")
 
 
 def _routed_model(
@@ -604,8 +708,8 @@ def test_canvases_through_predict_are_the_composed_models(
 
 @pytest.mark.parametrize("prompt", [5, 13], ids=["inside", "beyond"])
 def test_a_read_only_call_leaves_the_cache_unchanged(prompt: int) -> None:
-    """A call through the bound wrapper with the cache and no
-    ``commit_until`` (the reads of the sampler's later steps, with an
+    """A call through the bound wrapper with the cache, no new clean
+    position and no ``commit_until`` (the reads of the sampler's later steps, with an
     estimate) leaves every layer's length, keys and values bit for bit as
     they were, inside the window and past it, and predicts as the composed
     model."""
@@ -660,9 +764,7 @@ def test_the_commit_rules_hold_through_the_bound_wrapper() -> None:
     """The composed network's cache rules through the bound wrapper:
     committing the canvas (never written) is refused and the cache is back
     as it was; a failure after writing below the window is cut back; one
-    past the window raises with the note to discard the cache; a commit
-    below what was written past the window raises transformers' crop error
-    with the same note."""
+    past the window raises with the note to discard the cache."""
     _, _, bound = _routed_model(torch.float64)
     routed = cast(_Routed, bound.network)
     tokens = port._tokens(2, 13 + C, seed=33)
@@ -675,12 +777,6 @@ def test_the_commit_rules_hold_through_the_bound_wrapper() -> None:
                 port._state(tokens[:, : 6 + C], 6), cache=cache, commit_until=6 + C
             )
         _assert_unchanged(cache, before)
-
-        crop = routed.new_cache()
-        with pytest.raises(RuntimeError, match=r"crop") as raised:
-            bound.predict(port._state(tokens, 13), cache=crop, commit_until=6)
-        assert any("discard it" in note for note in raised.value.__notes__)
-        assert layer_lengths(crop) == [13] * len(port.LAYER_TYPES)
 
         below = routed.new_cache()
         bound.predict(port._state(tokens[:, : 3 + C], 3), cache=below, commit_until=3)
@@ -699,6 +795,32 @@ def test_the_commit_rules_hold_through_the_bound_wrapper() -> None:
             assert any("discard it" in note for note in raised.value.__notes__)
         finally:
             decoder.forward = original
+
+
+@pytest.mark.parametrize(
+    ("clean", "commit"),
+    [(7, 3), (7, None), (13, 6), (13, None)],
+    ids=["below-window", "below-window-none", "past-window", "past-window-none"],
+)
+def test_writes_that_are_not_committed(clean: int, commit: int | None) -> None:
+    """A call through the bound wrapper that writes clean positions and
+    commits fewer of them (none without ``commit_until``). Below the window
+    the rest is cut back. Once the sliding layers report the window or more,
+    transformers' ``crop`` refuses: ``predict`` raises its ``RuntimeError``
+    with the note to discard the cache, which is left as written."""
+    _, _, bound = _routed_model(torch.float64)
+    cache = cast(_Routed, bound.network).new_cache()
+    state = port._state(port._tokens(2, clean + C, seed=37), clean)
+    layers = len(port.LAYER_TYPES)
+    with torch.no_grad():
+        if clean < W:
+            bound.predict(state, cache=cache, commit_until=commit)
+            assert layer_lengths(cache) == [commit or 0] * layers
+            return
+        with pytest.raises(RuntimeError, match=r"crop") as raised:
+            bound.predict(state, cache=cache, commit_until=commit)
+    assert any("discard it" in note for note in raised.value.__notes__)
+    assert layer_lengths(cache) == [clean] * layers
 
 
 def test_a_cache_of_another_form_and_another_state_are_refused() -> None:
@@ -816,18 +938,48 @@ def _generate(upstream: DiffusionGemmaForBlockDiffusion, prompt: Tensor) -> Tens
     return cast(Any, out).sequences
 
 
+def _attributes(module: nn.Module) -> dict[str, dict[str, Any]]:
+    """The attributes of every submodule, by name (the hooks, parameters and
+    buffers of each as copies of their dictionaries)."""
+    return {
+        name: {
+            key: dict(value) if isinstance(value, dict) else value
+            for key, value in vars(child).items()
+        }
+        for name, child in module.named_modules()
+    }
+
+
+def _same_objects(one: Any, other: Any) -> bool:
+    if isinstance(one, dict) and isinstance(other, dict):
+        return one.keys() == other.keys() and all(
+            _same_objects(value, other[key]) for key, value in one.items()
+        )
+    return one is other
+
+
 def test_wrapping_and_binding_leave_upstream_generate_untouched() -> None:
-    """Wrapping, binding, predicting and sampling through the bound wrapper
-    change nothing on the upstream object: its class's ``forward`` (which
-    its ``generate`` calls as the decoder's forward) with the same
-    signature, its attributes, its modules and its mode; and ``generate``
-    gives the same tokens before and after."""
+    """After wrapping, binding, one cached prediction and one sampling run
+    through the bound wrapper, the upstream object has the same class
+    ``forward`` (which its ``generate`` calls as the decoder's forward) and
+    signature; every submodule has the same attributes, hooks, parameters
+    and buffers, as the same objects, and the same mode; every parameter and
+    buffer has the same bits; the model's and the generation's configuration
+    have the same values; and ``generate`` gives the same tokens for one
+    seed."""
     network = port._network()
     upstream = port._publisher(network)
     prompt = port._tokens(2, 5, seed=41)
     before = _generate(upstream, prompt)
-    attributes = dict(vars(upstream))
+    attributes = _attributes(upstream)
     modules = dict(upstream.named_modules())
+    tensors = {
+        name: tensor.detach().clone()
+        for name, tensor in (*upstream.named_parameters(), *upstream.named_buffers())
+    }
+    settings = copy.deepcopy(
+        (upstream.config.to_dict(), cast(Any, upstream.generation_config).to_dict())
+    )
     signature = inspect.signature(upstream.forward)
     bound = _method().bind(_Routed(upstream))
     tokens = port._tokens(2, 5 + C, seed=42)
@@ -846,10 +998,17 @@ def test_wrapping_and_binding_leave_upstream_generate_untouched() -> None:
     assert "forward" not in vars(upstream)
     assert type(upstream).forward is DiffusionGemmaForBlockDiffusion.forward
     assert inspect.signature(upstream.forward) == signature
-    assert vars(upstream).keys() == attributes.keys()
-    assert all(vars(upstream)[name] is value for name, value in attributes.items())
     assert dict(upstream.named_modules()) == modules
-    assert upstream.training is False
+    assert _same_objects(_attributes(upstream), attributes)
+    assert not any(module.training for module in upstream.modules())
+    after = dict((*upstream.named_parameters(), *upstream.named_buffers()))
+    assert after.keys() == tensors.keys()
+    for name, tensor in tensors.items():
+        assert_same_bits(after[name].detach(), tensor, name)
+    assert settings == (
+        upstream.config.to_dict(),
+        cast(Any, upstream.generation_config).to_dict(),
+    )
     assert torch.equal(_generate(upstream, prompt), before)
 
 
