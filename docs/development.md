@@ -47,24 +47,33 @@ test, none selected, or a listed test file or directory none of whose tests
 ran fails the check (read from pytest's JUnit report). CI runs it after the
 import checks.
 
-Each test that compares with recorded outputs carries one of two markers, and
-`tests/plain/test_recorded_environment.py` checks that it does:
+The marker `recorded_environment` is carried by the plain models' comparisons
+with the baseline of `tests/plain/baseline`: those the baseline's manifest
+lists, and the comparison of the current classes with it. They are bit for
+bit, and they run only when every item of the record's environment (library
+versions, torch's build, the BLAS and parallel libraries, the CPU capability)
+is the one here, and skip otherwise; bitwise equality is not expected across
+torch versions. The lower-bound check deselects them.
 
-- `recorded_environment`: the comparisons with the baseline of
-  `tests/plain/baseline`. They are bit for bit, and they run only when every
-  item of the record's environment (library versions, torch's build, the BLAS
-  and parallel libraries, the CPU capability) is the one here, and skip
-  otherwise; bitwise equality is not expected across torch versions. The
-  lower-bound check deselects them.
-- `recorded_across_versions`: the comparisons with the goldens of
-  `tests/golden` (bit for bit under the recorded torch release, and within the
-  tolerance measured across torch releases under another, see
-  `tests/golden/README.md`) and with the recorded LLaDA samples (integer
-  tokens, numbers of model calls and generator draws, compared exactly). The
-  lower-bound check runs them. They pass at the declared lower bounds and at
-  the locked versions; that is not a promise for the versions in between. In
-  particular, the LLaDA records are exact, and floating-point differences
-  between torch versions could change a sampled token.
+The lower-bound check runs the plain models' other comparisons with records:
+those with the goldens of `tests/golden` (bit for bit under the recorded torch
+release, and within the tolerance measured across torch releases under
+another, see `tests/golden/README.md`) and with the recorded LLaDA samples
+(integer tokens, numbers of model calls and generator draws, compared
+exactly). They pass at the declared lower bounds and at the locked versions;
+that is not a promise for the versions in between. Other comparisons with
+goldens in the repository carry no marker and are not among the tests of the
+plain models. `tests/plain/test_recorded_environment.py` checks explicit
+lists: the manifest's comparisons and the current-class comparison carry the
+marker, and the four functions of the goldens and the LLaDA samples do not. It
+does not discover a new comparison with records.
+
+If raising a lower bound changes an exact LLaDA sample or moves a golden past
+its tolerance, the lower-bound check fails with an ordinary assertion failure.
+Investigate the mismatch and decide deliberately: a future lower bound need
+not reproduce the recorded tokens, and marking the comparison
+`recorded_environment` again (and moving it out of the list of the guard) is
+such a decision, to be stated in the pull request, not a silent fix.
 
 ## The documentation site
 

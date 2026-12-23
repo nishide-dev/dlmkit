@@ -18,9 +18,9 @@
 #
 # The test run deselects the tests marked `recorded_environment`, which
 # compare bit for bit with outputs recorded in one environment (they describe
-# that environment, not the declared range, and skip elsewhere); it runs the
-# comparisons marked `recorded_across_versions` (the goldens and the recorded
-# LLaDA samples). It fails if a selected test is skipped or none is selected.
+# that environment, not the declared range, and skip elsewhere): the plain
+# models' comparisons with the baseline. It fails if a selected test is
+# skipped or none is selected.
 #
 # torch comes from PyTorch's CPU index. The work directory is created under
 # DLMKIT_CHECK_WHEEL_DIR, TMPDIR or /tmp, in that order, and removed on exit,

@@ -356,7 +356,6 @@ def test_the_golden_scope_is_the_recorded_one() -> None:
     assert compatible == set(GOLDEN_SAMPLERS)
 
 
-@pytest.mark.recorded_across_versions
 @pytest.mark.parametrize("key", ["a", "b", "c"])
 def test_the_golden_predictions(golden_case, key: str) -> None:
     case = golden_case(GOLDEN)
@@ -400,7 +399,6 @@ def _collated_labels(input_ids: Tensor, attention_mask: Tensor | None) -> Tensor
     )
 
 
-@pytest.mark.recorded_across_versions
 @pytest.mark.parametrize("labelled", [False, True], ids=["no_labels", "labels"])
 @pytest.mark.parametrize("label", list(GOLDEN_LOSSES))
 def test_the_golden_losses(golden_case, label: str, labelled: bool) -> None:
@@ -445,7 +443,6 @@ def test_the_golden_refusal_of_d3pm(golden_case) -> None:
     assert str(caught.value) == case.meta["losses"]["d3pm"]["incompatible"]
 
 
-@pytest.mark.recorded_across_versions
 @pytest.mark.parametrize("form", ["loop", "step"])
 @pytest.mark.parametrize("label", GOLDEN_SAMPLERS)
 def test_the_golden_samples(golden_case, label: str, form: str) -> None:
