@@ -525,3 +525,58 @@ def test_a_configuration_with_a_field_attached_while_loading_builds_a_model(
     DreamModel(config)
     config.save_pretrained(tmp_path)
     assert getattr(DreamConfig.from_pretrained(tmp_path), key) == value
+
+
+# --- the state derived from the publishers' fields ---------------------------
+
+FULL = "full_attention"
+
+# Changes that leave transformers' own fields (a type per layer, the rotary
+# parameters) out of step with the publishers' fields they follow from, and
+# the number of layers then described.
+DERIVED: dict[str, tuple[Callable[[DreamConfig], None], int]] = {
+    "more_layers": (lambda c: setattr(c, "num_hidden_layers", 3), 3),
+    "fewer_layers": (lambda c: setattr(c, "num_hidden_layers", 1), 1),
+    "short_types": (lambda c: setattr(c, "layer_types", [FULL]), 2),
+    "long_types": (lambda c: setattr(c, "layer_types", [FULL] * 5), 2),
+    "empty_types": (lambda c: setattr(c, "layer_types", []), 2),
+    "no_types": (lambda c: setattr(c, "layer_types", None), 2),
+    "no_rope_type": (
+        lambda c: setattr(c, "rope_parameters", {"rope_theta": 1000000.0}),
+        2,
+    ),
+}
+
+
+@pytest.mark.parametrize("change", sorted(DERIVED))
+def test_the_network_is_built_from_the_publishers_fields_after_a_change(
+    tmp_path: Path, change: str
+) -> None:
+    apply, layers = DERIVED[change]
+    config = DreamConfig(**_tiny_dream_published())
+    apply(config)
+    model = DreamModel(config)
+    assert len(model.model.layers) == layers
+    assert config.layer_types == [FULL] * layers
+    assert config.rope_parameters == {"rope_type": "default", "rope_theta": 1000000.0}
+    tokens = torch.zeros(1, 4, dtype=torch.long)
+    with torch.no_grad():
+        assert model(input_ids=tokens).logits.shape == (1, 4, 64)
+    # The same configuration as its save describes.
+    config.save_pretrained(tmp_path)
+    again = DreamConfig.from_pretrained(tmp_path)
+    assert _network_fields(again) == _network_fields(config)
+
+
+@pytest.mark.parametrize("layers", [1, 3])
+def test_a_layer_count_given_at_loading_builds_that_many_layers(
+    tmp_path: Path, plain_auto: Register, layers: int
+) -> None:
+    # transformers sets it on the built configuration, whose layer types were
+    # made for the file's two layers.
+    plain_auto(register_plain_models)
+    _write_published(tmp_path, "dream")
+    config = AutoConfig.from_pretrained(tmp_path, num_hidden_layers=layers)
+    model = AutoModel.from_config(config)
+    assert len(model.model.layers) == layers
+    assert model.config.layer_types == [FULL] * layers

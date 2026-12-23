@@ -64,6 +64,7 @@ class DreamModel(DreamNetworkCall, DiffusionNetwork, Qwen2PreTrainedModel):
         # from_pretrained's keyword arguments, among others): refuse a state
         # its arguments would be refused in.
         config.check()
+        config._restore_derived()
         super().__init__(config)
         self.vocab_size = config.vocab_size
         self.model = DreamBackbone(config)

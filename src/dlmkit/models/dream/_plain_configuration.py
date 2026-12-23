@@ -115,8 +115,13 @@ class DreamConfig(Qwen2Config):
 
     - the publishers' fields are read, checked (and refused unless at the
       value of the published models, which the network implements), or
-      ignored as irrelevant to the network, by the same rules and with the
-      same errors; ``use_cache`` is kept as given, and the network runs its
+      ignored as irrelevant to the network, by the conversion's lists of
+      fields. A checked field at another value and an unknown field give the
+      conversion's error. The values also go through transformers' typed
+      fields, so some that the conversion accepts are refused here (an
+      ignored ``use_cache`` that is not a bool, for example), and a missing
+      required field is a ``ValueError``, where the conversion raises
+      ``KeyError``. ``use_cache`` is kept as given, and the network runs its
       backbone without a cache of its own whatever it says;
     - the fields of transformers' own configuration
       (:data:`TRANSFORMERS_FIELDS`) go to ``PreTrainedConfig``;
@@ -243,3 +248,14 @@ class DreamConfig(Qwen2Config):
         check_published(published, _DREAM_READ, _DREAM_REFUSED, _DREAM_IGNORED)
         _missing(published)
         _check_own(self.shift_logits, self.is_causal)
+
+    def _restore_derived(self) -> None:
+        """Set again what transformers' network reads and ``to_dict()``
+        leaves out, from the fields it follows from: full attention for each
+        of ``num_hidden_layers`` layers, and the default rotary type. A field
+        changed after the configuration was built leaves them behind. For a
+        configuration that :meth:`check` accepts, whose layer types and
+        rotary type are then those or absent, the result is what its save
+        reads back as."""
+        self.layer_types = ["full_attention"] * self.num_hidden_layers
+        self.rope_parameters = {"rope_type": "default", "rope_theta": self.rope_theta}
