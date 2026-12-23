@@ -1,8 +1,8 @@
 # Train and sample a plain model
 
-This guide uses the plain form of a model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, with the diffusion method held outside it. You register the classes, build and save a small network, bind it to LLaDA's method, predict, compute the loss, sample, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. Every code block on this page runs as written, in order, like the cells of a notebook (the test-suite runs them), on the CPU and without downloads.
+This guide uses the plain form of a model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, with the diffusion method held outside it. You register the classes, build and save a small network, bind it to LLaDA's method, predict, compute the loss, sample, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. The test-suite runs the code blocks of this page on the CPU and without downloads: the blocks of sections 1 to 6 in order, like the cells of a notebook, and each training block (sections 7 and 8, which need an extra) in a separate run after those six sections' blocks.
 
-Status: implemented, not public. The classes and functions used here are in private modules (names starting with an underscore), and the imports below name those modules. They are not part of DLMKit's public API: their public names and places are decided in a later stage of this work, and they may change until then. [Plain models and methods](../concepts/plain-models.md) describes the design and what was checked.
+Status: implemented, not public. The plain-model API used here (the method and its presets, the publisher-named LLaDA and its registration, the two training entry points) is in private modules (names starting with an underscore), and the imports below name those modules; the samplers, objectives, evaluation functions and exceptions are DLMKit's public ones. The plain-model API is not part of DLMKit's public API: their public names and places are decided in a later stage of this work, and they may change until then. [Plain models and methods](../concepts/plain-models.md) describes the design and what was checked.
 
 ## 1. Register the classes and build a network
 
@@ -131,6 +131,8 @@ try:
     method.objective = MDLMObjective()
 except AttributeError as error:
     print(error)
+else:
+    raise AssertionError("setting a component should have been refused")
 ```
 
 A network that does not fit a method is refused when it is bound, with the composed model's error. The binding check reads declarations only: it cannot tell which method the weights were trained with.
@@ -143,11 +145,13 @@ try:
     mdlm_method(mask_token_id=100).bind(model)
 except IncompatibleComponentsError as error:
     print(error)  # the mask token is outside the network's vocabulary
+else:
+    raise AssertionError("the binding should have been refused")
 ```
 
 ## 6. Evaluate
 
-`evaluate` takes the bound object. The record names the network (its class, configuration and weights) and the method (its components and time input).
+`evaluate` takes the bound object. The record describes the network (its class and the SHA-256 of its configuration; the SHA-256 of its weights only with `weights_sha256=True`, as here) and the method (its components, its time input, and the SHA-256 of its own tensors, `None` here because LLaDA's method holds none).
 
 ```python
 from dlmkit.evaluation import HeldOutBatchOneLoss, evaluate
@@ -156,11 +160,13 @@ result = evaluate(
     bound,
     HeldOutBatchOneLoss(clean.tolist(), num_replicates=2),
     generator=torch.Generator().manual_seed(0),
+    weights_sha256=True,
 )
 identity = result.conditions["model"]
 assert identity["class"].endswith("LLaDAModelLM")
+assert len(identity["weights_sha256"]) == 64
 assert identity["components"]["objective"]["config"]["type"] == "mdlm"
-assert identity["method"]["time_input"] == "t"
+assert identity["method"] == {"time_input": "t", "state_sha256": None}
 print(result.metrics)
 ```
 
@@ -240,4 +246,4 @@ with tempfile.TemporaryDirectory() as directory:
 assert "eval_loss" in metrics
 ```
 
-The trainer refuses, when it is built, `compute_metrics`, `TrainingArguments.torch_compile`, and more than one visible GPU in one process without distributed training. It does not move the method to the model's device: on a GPU, call `method.to(device)` before training (not verified on a GPU). Under mixed precision its loss is a known numerical difference from the composed model's ([Training](../concepts/plain-models.md#training)).
+The trainer refuses, when it is built, `compute_metrics`, `TrainingArguments.torch_compile`, and more than one visible GPU in one process without distributed training. It does not move the method to the model's device: for training on a GPU, call `method.to(device)` before training (training and this device placement are not verified on a GPU). Under mixed precision its loss is a known numerical difference from the composed model's ([Training](../concepts/plain-models.md#training)).
