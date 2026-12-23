@@ -6,26 +6,36 @@ Each run starts in a session of its own, so its process group holds the
 command (the group's leader, whose process id is the group's id) and every
 process it starts that does not leave the group. Its stdout and stderr go to
 two files: no pipe that a process left behind could keep open. All runs share
-one deadline. Whatever happens (a failure, the deadline passing, an error
-starting a run, an interruption), the launcher stops the groups it started
-before it returns or raises: SIGTERM to each group that still has a running
-process, then SIGKILL to each group that still has one after the wait. A
-group whose processes have all ended by then is sent neither signal, and
-one that ends after SIGTERM is not sent SIGKILL.
+one deadline, checked by polling: a command whose exit is first seen on a
+poll delayed past the deadline is accepted. Whatever happens (a failure,
+the deadline passing, an error starting a run, an interruption), the
+launcher stops the groups of the runs it has registered before it returns
+or raises: SIGTERM to each group that still has a running process, then
+SIGKILL to each group that still has one after the wait. A group whose
+processes have all ended by then is sent neither signal, and one that ends
+after SIGTERM is not sent SIGKILL.
 
-Only the groups it started are signalled, by construction: the launcher
+Only the groups it started are signalled, by construction, assuming that
+nothing else in the test's process reaps its children (no other
+``os.wait*`` call on them and no SIGCHLD handler that reaps): the launcher
 observes a leader's exit without reaping it (``os.waitid`` with
 ``WNOWAIT``), and reaps the leaders only after it has finished signalling.
 Until a leader is reaped, its process id, and so its group id, cannot be
 given to another process; so a group id the launcher signals is still the
 group it started.
 
+A run is registered for the cleanup in the statement that starts it; an
+interruption that lands between the process starting and that registration
+leaves that one run unregistered, and so not stopped.
+
 The cleanup is bounded, not a guarantee that every process stopped: a
 process still running after the wait that follows SIGKILL (one in
 uninterruptible sleep, for example), or one that left its group, is left
-running, and a leader still running then is left unreaped. A second
-interruption during the cleanup ends it early, and a timeout that ends the
-test's process without unwinding (a hard pytest timeout) skips it.
+running, and a leader still running then is left unreaped. Whether a group
+still has a running process is an observation of ``/proc``
+(:func:`running_members`). A second interruption during the cleanup ends it
+early, and a timeout that ends the test's process without unwinding (a hard
+pytest timeout) skips it.
 
 Linux only: it reads ``/proc`` and uses ``os.waitid``.
 """
@@ -34,9 +44,8 @@ import contextlib
 import os
 import signal
 import subprocess
-import threading
 import time
-from collections.abc import Generator, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,10 +56,6 @@ STOP_SECONDS = 10.0
 ended, then after SIGTERM, then after SIGKILL."""
 
 POLL_SECONDS = 0.1
-
-_DEFERRED_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGALRM)
-"""The signals a test's process may turn into an exception (an interruption,
-a signal-based pytest timeout); held back while a run starts."""
 
 
 @dataclass(frozen=True)
@@ -64,10 +69,14 @@ class Ended:
     """The id of the process group (and session) the run started in."""
 
 
-def running_members(group: int) -> list[int]:
-    """The processes of a process group that have not ended: every member
-    but the zombies (ended, waiting for their parent to reap them)."""
-    members = []
+def _running_by_group(groups: Iterable[int]) -> dict[int, list[int]]:
+    """For each group, the processes in it that have not ended, in one scan
+    of ``/proc``: every member but the zombies (ended, waiting for their
+    parent to reap them).
+
+    An observation, not a proof: an entry that vanishes during the scan, or
+    whose ``stat`` cannot be read, counts as absent."""
+    running: dict[int, list[int]] = {group: [] for group in groups}
     for entry in Path("/proc").iterdir():
         if not entry.name.isdigit():
             continue
@@ -78,9 +87,15 @@ def running_members(group: int) -> list[int]:
         # "pid (command) state ppid pgrp ...": the command may hold spaces
         # and parentheses, so split after its last closing parenthesis.
         state, _, pgrp = stat[stat.rindex(")") + 2 :].split()[:3]
-        if int(pgrp) == group and state not in ("Z", "X"):
-            members.append(int(entry.name))
-    return members
+        if int(pgrp) in running and state not in ("Z", "X"):
+            running[int(pgrp)].append(int(entry.name))
+    return running
+
+
+def running_members(group: int) -> list[int]:
+    """The processes of a process group that have not ended, as
+    :func:`_running_by_group` observes them."""
+    return _running_by_group([group])[group]
 
 
 def _exited(process: subprocess.Popen[bytes]) -> bool:
@@ -95,7 +110,7 @@ def _wait_until_ended(
 ) -> bool:
     """Wait at most ``seconds`` for every group to have no running process."""
     end = time.monotonic() + seconds
-    while any(running_members(process.pid) for process in processes):
+    while any(_running_by_group(p.pid for p in processes).values()):
         if time.monotonic() >= end:
             return False
         time.sleep(POLL_SECONDS)
@@ -112,7 +127,8 @@ def stop(
     after that is left. The callers must not have reaped the leaders."""
     processes = list(processes)
     for signal_number in (signal.SIGTERM, signal.SIGKILL):
-        living = [process for process in processes if running_members(process.pid)]
+        running = _running_by_group(process.pid for process in processes)
+        living = [process for process in processes if running[process.pid]]
         if not living:
             return
         for process in living:
@@ -121,32 +137,6 @@ def stop(
                 os.killpg(process.pid, signal_number)
         if _wait_until_ended(living, stop_seconds):
             return
-
-
-@contextlib.contextmanager
-def _signals_held() -> Generator[None]:
-    """Hold back the deferred signals' handlers in the block, then run them:
-    a run that has started is registered for the cleanup before an
-    interruption can unwind the test. Only in the main thread (the only one
-    whose handlers can be replaced), and only for handlers set from Python."""
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-    received: list[int] = []
-    previous = {}
-    for signal_number in _DEFERRED_SIGNALS:
-        handler = signal.getsignal(signal_number)
-        if handler is None:
-            continue  # Not set from Python: it cannot be restored.
-        previous[signal_number] = handler
-        signal.signal(signal_number, lambda number, frame: received.append(number))
-    try:
-        yield
-    finally:
-        for signal_number, handler in previous.items():
-            signal.signal(signal_number, handler)
-        for signal_number in received:
-            signal.raise_signal(signal_number)
 
 
 def run_sessions(
@@ -163,7 +153,8 @@ def run_sessions(
     f"{name}.err"``, and wait for all of them within ``seconds`` together;
     how each ended.
 
-    The test fails if a command has not exited by the deadline. Once all
+    The test fails if a command's exit has not been seen by the deadline
+    (checked by polling). Once all
     have exited, their groups get ``stop_seconds`` to end by themselves (a
     process a command started may finish just after it); then, as on a
     failure or when the deadline passes, the groups are stopped
@@ -178,7 +169,6 @@ def run_sessions(
             with (
                 (output / f"{name}.out").open("wb") as out,
                 (output / f"{name}.err").open("wb") as err,
-                _signals_held(),
             ):
                 processes[name] = subprocess.Popen(
                     list(command),
