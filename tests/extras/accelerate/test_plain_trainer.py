@@ -30,15 +30,11 @@ ownership, the refusals, and (in two processes, on the CPU) that the loss
 goes through the DDP wrapper.
 """
 
-import contextlib
 import copy
 import gc
 import importlib.util
 import os
-import signal
-import subprocess
 import sys
-import time
 import weakref
 from collections.abc import Callable
 from pathlib import Path
@@ -68,6 +64,7 @@ from tests.plain import test_llada_method as llada
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases, record
 from tests.support.bits import same_values
+from tests.support.sessions import run_sessions
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -985,20 +982,6 @@ def _script() -> ModuleType:
     return module
 
 
-def _kill_group(group: int) -> None:
-    # The group may have ended in the meantime.
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(group, signal.SIGKILL)
-
-
-def _group_alive(group: int) -> bool:
-    try:
-        os.killpg(group, 0)
-    except ProcessLookupError:
-        return False
-    return True
-
-
 def _launch(kind: str, output: Path, timeout: float) -> str:
     """Run the script in two processes on the CPU; their stderr."""
     environment = {
@@ -1010,40 +993,25 @@ def _launch(kind: str, output: Path, timeout: float) -> str:
     for name in ("MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK", "RANK", "WORLD_SIZE"):
         environment.pop(name, None)
     # torch's launcher starts two processes on a free port, in a session of
-    # their own: all are killed together if the run hangs or fails.
-    launcher = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "torch.distributed.run",
-            "--standalone",
-            "--nproc_per_node",
-            "2",
-            str(SCRIPT),
-            kind,
-            str(output),
-        ],
-        env=environment,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-    )
-    group = launcher.pid
-    try:
-        try:
-            _, stderr = launcher.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            _kill_group(group)
-            launcher.communicate()
-            pytest.fail(f"the distributed run did not end within {timeout} seconds")
-        deadline = time.monotonic() + 10
-        while _group_alive(group) and time.monotonic() < deadline:
-            time.sleep(0.1)
-    finally:
-        _kill_group(group)
-    assert launcher.returncode == 0, stderr[-4000:]
-    return stderr
+    # their own: whatever is still running in it is stopped (SIGTERM, then SIGKILL
+    # if it outlives that) whatever happens: bounded, not guaranteed (see
+    # tests/support/sessions.py).
+    command = [
+        sys.executable,
+        "-m",
+        "torch.distributed.run",
+        "--standalone",
+        "--nproc_per_node",
+        "2",
+        str(SCRIPT),
+        kind,
+        str(output),
+    ]
+    result = run_sessions(
+        {"launcher": command}, output=output, seconds=timeout, env=environment
+    )["launcher"]
+    assert result.returncode == 0, result.stderr[-4000:]
+    return result.stderr
 
 
 def _local_gradients(

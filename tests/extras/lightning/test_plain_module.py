@@ -33,10 +33,7 @@ nothing else (no hyperparameters).
 
 import importlib.util
 import os
-import signal
-import subprocess
 import sys
-import time
 from collections.abc import Callable
 from functools import cache
 from pathlib import Path
@@ -69,6 +66,7 @@ from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases, record
 from tests.support.bits import same_values
 from tests.support.bound_methods import TableSchedule, network, table_of
+from tests.support.sessions import run_sessions
 
 Names = Callable[[str], str]
 OptimizerName = Literal["adamw", "muon"]
@@ -680,36 +678,6 @@ DDP_STEPS = 3
 
 DDP_SECONDS = 600.0
 """The wall-clock bound of the two runs of a DDP test together."""
-STOP_SECONDS = 10.0
-"""How long a run's processes get to end after SIGTERM, before SIGKILL."""
-
-
-def _group_alive(group: int) -> bool:
-    try:
-        os.killpg(group, 0)
-    except ProcessLookupError:
-        return False
-    return True
-
-
-def _stop(process: subprocess.Popen[bytes]) -> None:
-    """End the process group the test started for a run (the script, and the
-    process Lightning starts from it): SIGTERM, then SIGKILL to what is left
-    after :data:`STOP_SECONDS`, waiting at most that long again; a process
-    still there after that is left. The group is the script's own session,
-    so nothing else is signalled."""
-    group = process.pid
-    for signal_number in (signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(group, signal_number)
-        except ProcessLookupError:
-            return
-        end = time.monotonic() + STOP_SECONDS
-        while time.monotonic() < end:
-            # poll() reaps the script, which otherwise stays in the group.
-            if process.poll() is not None and not _group_alive(group):
-                return
-            time.sleep(0.1)
 
 
 def _run_ddp(kind: str, output: Path) -> dict[str, list[dict[str, Any]]]:
@@ -717,49 +685,35 @@ def _run_ddp(kind: str, output: Path) -> dict[str, list[dict[str, Any]]]:
     :data:`DDP_SECONDS` for both together; the saved records of each entry's
     two processes.
 
-    Each run starts in a session of its own and writes its output to a file
-    (no pipe that a process Lightning started could keep open). Whatever
-    happens (a failure, the time running out), both runs' process groups
-    are sent SIGTERM and then SIGKILL before this returns or raises, so the
-    test takes at most about ``DDP_SECONDS + 4 * STOP_SECONDS``. The
-    cleanup is bounded, not guaranteed: a process that has not ended within
-    the wait after SIGKILL (one in uninterruptible sleep, for example) is
-    left running."""
+    The runs go through :func:`tests.support.sessions.run_sessions`: each in
+    a session of its own, its output in files; whatever is still running in
+    either run's process group is sent SIGTERM, then SIGKILL if it outlives
+    that, before this returns or raises. The waits add up to about
+    ``DDP_SECONDS`` and three times that module's ``STOP_SECONDS``; the
+    cleanup is bounded, not a guarantee that every process stopped."""
     environment = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
     for name in ("MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK", "NODE_RANK", "WORLD_SIZE"):
         environment.pop(name, None)
-    deadline = time.monotonic() + DDP_SECONDS
-    processes: dict[str, subprocess.Popen[bytes]] = {}
+    entries = ("plain", "composed")
+    for entry in entries:
+        (output / entry).mkdir()
+    ended = run_sessions(
+        {
+            entry: [sys.executable, str(SCRIPT), str(output / entry), kind, entry]
+            for entry in entries
+        },
+        output=output,
+        seconds=DDP_SECONDS,
+        env=environment,
+        cwd=ROOT,
+    )
     records = {}
-    try:
-        for entry in ("plain", "composed"):
-            directory = output / entry
-            directory.mkdir()
-            with (output / f"{entry}.log").open("wb") as log:
-                processes[entry] = subprocess.Popen(
-                    [sys.executable, str(SCRIPT), str(directory), kind, entry],
-                    env=environment,
-                    cwd=ROOT,
-                    stdin=subprocess.DEVNULL,
-                    stdout=log,
-                    stderr=subprocess.STDOUT,
-                    start_new_session=True,
-                )
-        for entry, process in processes.items():
-            remaining = max(deadline - time.monotonic(), 0.0)
-            try:
-                process.wait(timeout=remaining)
-            except subprocess.TimeoutExpired:
-                pytest.fail(f"the {entry} DDP run took longer than {DDP_SECONDS} s")
-            log = (output / f"{entry}.log").read_text(errors="replace")
-            assert process.returncode == 0, log[-4000:]
-            records[entry] = [
-                torch.load(output / entry / f"rank{rank}.pt", weights_only=True)
-                for rank in (0, 1)
-            ]
-    finally:
-        for process in processes.values():
-            _stop(process)
+    for entry in entries:
+        assert ended[entry].returncode == 0, ended[entry].stderr[-4000:]
+        records[entry] = [
+            torch.load(output / entry / f"rank{rank}.pt", weights_only=True)
+            for rank in (0, 1)
+        ]
     return records
 
 
