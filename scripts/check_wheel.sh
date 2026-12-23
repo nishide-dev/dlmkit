@@ -44,16 +44,20 @@ done
 # The extras that the plain models' tests use, and those tests: the plain
 # models with a method outside them, their evaluation, their integrations
 # with the extras (the DDP tests included) and the examples of their two
-# documents. The first test checks where dlmkit is imported from.
+# documents (their blocks of the extras too). tests/test_installed_package.py
+# checks where dlmkit is imported from, in the test process and in a child.
+# Each entry must run at least one test.
 TEST_EXTRAS="accelerate,datasets,lightning,peft"
 TESTS=(
     tests/test_installed_package.py
     tests/plain
     tests/evaluation/test_plain_evaluation.py
     tests/extras/accelerate/test_plain_device_map.py
+    tests/extras/accelerate/test_plain_documented_examples.py
     tests/extras/accelerate/test_plain_evaluation_callback.py
     tests/extras/accelerate/test_plain_trainer.py
     tests/extras/lightning/test_plain_callback_types.py
+    tests/extras/lightning/test_plain_documented_examples.py
     tests/extras/lightning/test_plain_module.py
     tests/extras/peft/test_plain_bound.py
     tests/extras/peft/test_plain_lora.py
@@ -67,9 +71,11 @@ GUARDED_EXTRAS="accelerate,lightning,peft"
 
 parent="${DLMKIT_CHECK_WHEEL_DIR:-${TMPDIR:-/tmp}}"
 work_dir="$(mktemp -d -- "${parent}/dlmkit-check-wheel.XXXXXX")"
-# A test may leave a directory without write permission; it is restored
-# before the removal. An interruption exits, which runs the removal.
-trap 'chmod -R u+rwX -- "${work_dir}" 2>/dev/null || true; rm -rf -- "${work_dir}"' EXIT
+# A test may leave a directory without write permission. Before the removal,
+# it is restored on directories only, without following symbolic links: the
+# installed files are hard links to uv's cache, whose modes must not change.
+# An interruption exits, which runs the removal.
+trap 'find "${work_dir}" -type d ! -perm -u=rwx -exec chmod u+rwx {} + 2>/dev/null || true; rm -rf -- "${work_dir}"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -129,28 +135,47 @@ fi
 
 uv pip install --quiet --python "${python}" --torch-backend cpu "${requirements[@]}"
 
-if [ "${tests}" = true ]; then
-    "${python}" -I - <<'EOF'
+# Each pinned requirement must be the installed version, compared as versions
+# (`2.7` is `2.7.0`) and without a local label (torch's `+cpu`).
+if [ "${#requirements[@]}" -gt 1 ]; then
+    "${python}" -I - "${requirements[@]:1}" <<'EOF'
 import importlib.metadata
+import sys
 
-names = ["dlmkit", "torch", "transformers", "safetensors", "huggingface-hub"]
-names += ["accelerate", "lightning", "peft", "datasets", "pytest", "pytest-xdist"]
-print({name: importlib.metadata.version(name) for name in names})
+from packaging.version import Version
+
+wrong = []
+for requirement in sys.argv[1:]:
+    name, pinned = requirement.split("==")
+    installed = importlib.metadata.version(name)
+    print(f"{name} {installed} (pinned {pinned})")
+    if Version(Version(installed).public) != Version(pinned):
+        wrong.append(f"{name}: pinned {pinned}, installed {installed}")
+if wrong:
+    sys.exit("installed versions differ from the pins: " + "; ".join(wrong))
 EOF
+fi
+
+if [ "${tests}" = true ]; then
     # From the repository's root, for its pytest configuration and conftest
-    # files; `-I` keeps the source tree (src/) and PYTHONPATH off the path,
-    # and DLMKIT_TEST_INSTALLED_WHEEL=1 makes the first test check that
-    # dlmkit comes from the environment. The tests run offline and on the CPU.
+    # files; `-I` keeps the source tree (src/) and PYTHONPATH off the path of
+    # the test process. The processes that tests start inherit the
+    # environment, without `-I`: the variables that could put another dlmkit
+    # on their path are removed. DLMKIT_TEST_INSTALLED_WHEEL=1 makes
+    # tests/test_installed_package.py check that dlmkit comes from the
+    # environment. The tests run offline and on the CPU.
     junit="${work_dir}/junit.xml"
     cd -- "${repo_root}"
-    HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES="" DLMKIT_TEST_INSTALLED_WHEEL=1 \
+    env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONUSERBASE \
+        HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES="" DLMKIT_TEST_INSTALLED_WHEEL=1 \
         DLMKIT_TEST_EXTRAS="${GUARDED_EXTRAS}" \
         "${python}" -I -m pytest -n "${workers}" -m "not recorded_environment" \
         -p no:cacheprovider --basetemp="${work_dir}/pytest" --junitxml="${junit}" \
         "${TESTS[@]}"
-    # pytest fails on a failed test and when it collects none; the counts
-    # fail a skipped test and a run that selected none.
-    "${python}" -I - "${junit}" <<'EOF'
+    # pytest fails on a failed test and when it collects none; the report
+    # fails a skipped test, a run that selected none and an entry of TESTS
+    # none of whose tests ran.
+    "${python}" -I - "${junit}" "${TESTS[@]}" <<'EOF'
 import sys
 import xml.etree.ElementTree as ElementTree
 
@@ -165,6 +190,26 @@ if count["tests"] == 0:
     sys.exit("no test was selected")
 if count["skipped"] or count["failures"] or count["errors"]:
     sys.exit("every selected test must run and pass")
+ran = [
+    (case.get("classname", ""), case.get("name", ""))
+    for suite in suites
+    for case in suite.iter("testcase")
+]
+
+
+def runs(entry: str, classname: str, name: str) -> bool:
+    """Whether the test ``classname``, ``name`` of the report is one of the
+    entry's (a directory, a module or one test of a module)."""
+    path, _, test = entry.partition("::")
+    module = path.removesuffix(".py").replace("/", ".")
+    if test:
+        return classname == module and name == test
+    return classname == module or classname.startswith(module + ".")
+
+
+missing = [entry for entry in sys.argv[2:] if not any(runs(entry, *c) for c in ran)]
+if missing:
+    sys.exit(f"no test ran for {missing}")
 EOF
     exit 0
 fi
