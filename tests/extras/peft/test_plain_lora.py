@@ -32,9 +32,9 @@ empirical ``WEIGHT_RTOL`` of ``W + scaling * (B @ A)`` computed in the test,
 and every other tensor is unchanged; every field of the prediction and the
 loss under a seeded generator are within the empirical ``MERGE_RTOL`` of the
 adapted model's (a global check per output), with the same non-finite
-entries, and the adapters move each field of the prediction by more than
-ten times that. The adapters' initial values are drawn from a seeded
-generator.
+entries, and the adapters move each field of the prediction and each loss
+by more than ten times that. The adapters' initial values are drawn from
+the seeded CPU default generator.
 The merged model saved with ``save_pretrained`` reads back with
 ``AutoModel.from_pretrained`` with no missing, unexpected or mismatched
 key, and its weights and prediction are bit for bit the merged model's.
@@ -457,29 +457,36 @@ times the magnitude above, was 2.80 (LLaDA's logits; its log-probabilities
 1.05, its losses 1.61; the Transformer's log-probabilities 2.12, its losses
 1.83). Second, 100 initial adapters for each model and each kind of
 adapters (the states here, the loss under this file's generator seed): 3.31
-for a prediction field (LLaDA, random adapters) and 1.63 for a loss. Both
-the same in the two environments; the non-finite entries were the same. 16
+for a prediction field (LLaDA, random adapters) and 1.63 for a loss, these
+two maxima the same in both environments (some smaller values differed in
+the last digits); the non-finite entries were the same. 16
 ``eps`` leaves a margin of more than four times over 3.31. This is no
 evidence for other models, inputs, CPUs or matrix-product kernels."""
 
 EFFECT_FACTOR = 10
 """An empirical sanity check of the fixtures: in each prediction field of
-each state, some finite entry of the adapted model must differ from the base
-model's by more than ``EFFECT_FACTOR`` times the threshold above, so that
-the comparison after merging could see the adapters. It does not show that
-every entry or every adapter contributes. Over the 100 initial adapters for
-each model and each kind of adapters of the second measurement above, in
-both environments, the smallest such difference was 43,600 ``eps`` (LLaDA,
-trained adapters), 2,700 times the threshold; with this file's seeded
-adapters it is 46,900 ``eps``, the same in every one of 50 runs per case,
-with one thread and with the default threads, in both environments.
+each state and in each loss, some finite entry of the adapted model must
+differ from the base model's by more than ``EFFECT_FACTOR`` times the
+threshold above, so that the comparison after merging could see the
+adapters. It does not show that every entry or every adapter contributes.
 
-The check is not made on the losses. A loss is a mean over the masked
-positions, in which the adapters' changes can cancel: for LLaDA with
-adapters trained for three steps, the change of the first batch's loss went
-down to 29.5 ``eps`` times the loss (below the factor times the threshold,
-160) in 3 of 100 initial adapters. The losses after merging are still
-compared with the threshold."""
+For the predictions it holds with a wide margin whatever the adapters'
+initial values: over the 100 initial adapters for each model and each kind
+of adapters of the second measurement above, in both environments, the
+smallest difference was 43,600 ``eps`` (LLaDA, trained adapters), 2,700
+times the threshold.
+
+For the losses it is a property of this file's seeded fixture
+(``ADAPTER_SEED``, the training set-up of ``set_adapters``), not of adapters
+in general. A loss is a mean over the masked positions, in which the
+adapters' changes can cancel: with unseeded initial values, the change of
+the first batch's loss for LLaDA with trained adapters went down to 29.5
+``eps`` times the loss, below the required 160, for 3 of 100 initial
+adapters, and the test failed now and then. With the seeded fixture the
+smallest change of a loss is 789 ``eps`` times the loss (LLaDA, trained
+adapters; 4.9 times the required 160), the same in every run measured, in
+both environments. Changing ``ADAPTER_SEED`` or the training set-up requires
+measuring this again."""
 
 
 def finite_max(tensor: Tensor) -> float:
@@ -544,13 +551,14 @@ ADAPTER_SEED = 0
 
 
 def seeded_peft_model(model: PreTrainedModel, kind: str) -> PeftModel:
-    """``get_peft_model`` with the initial adapters drawn from torch's global
-    generator seeded with ``ADAPTER_SEED``; the generator's state is
-    restored afterwards. PEFT draws ``lora_A`` from the global generator, so
-    without the seed the adapters, and the effect of three training steps,
-    depend on what ran before in the process."""
+    """``get_peft_model`` with torch's CPU default generator seeded with
+    ``ADAPTER_SEED``. Only the CPU default generator is seeded, and its
+    state is saved before and restored afterwards; no accelerator generator
+    is touched. PEFT draws the adapters' initial values from that generator
+    on the CPU, so without the seed the adapters, and the effect of three
+    training steps, depend on what ran before in the process."""
     with torch.random.fork_rng(devices=[]):
-        torch.manual_seed(ADAPTER_SEED)
+        torch.random.default_generator.manual_seed(ADAPTER_SEED)
         peft_model = get_peft_model(model, lora(TARGETS[kind]))
     assert isinstance(peft_model, PeftModel)
     return peft_model
@@ -617,7 +625,7 @@ def test_merged_adapters_match_the_adapted_model_within_thresholds(
         predictions(kind, peft_model, method),
         losses(peft_model, method),
     )
-    without = predictions(kind, base, method)
+    without, base_losses = predictions(kind, base, method), losses(base, method)
     merges = expected_merges(peft_model)
     # Every target of every block (two blocks) is adapted.
     config = peft_model.peft_config["default"]
@@ -626,12 +634,16 @@ def test_merged_adapters_match_the_adapted_model_within_thresholds(
     assert len(merges) == len(targets) * 2
     assert {name.split(".")[-2] for name in merges} == set(targets)
 
-    # The adapters change every field of the prediction.
+    # The adapters change every field of the prediction and the losses.
     for name, prediction in adapted.items():
         for field in mdlm.FIELDS:
             value = getattr(prediction, field)
             if value is not None:
                 assert_moved(value, getattr(without[name], field), f"{name}: {field}")
+    for index, (value, plain) in enumerate(
+        zip(adapted_losses, base_losses, strict=True)
+    ):
+        assert_moved(value, plain, f"loss {index}")
 
     merged = peft_model.merge_and_unload()
     assert type(merged) is type(base)
