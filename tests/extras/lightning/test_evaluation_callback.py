@@ -19,6 +19,7 @@ import warnings
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import lightning as L
 import numpy as np
@@ -778,11 +779,16 @@ def test_a_single_process_on_one_device_is_accepted(tmp_path: Path) -> None:
 def test_ddp_with_one_device_is_refused(tmp_path: Path) -> None:
     # The strategy starts a process group in this process before the callback
     # refuses; it is destroyed so that later tests do not run as distributed.
-    # Lightning's launcher also sets these variables in this process.
+    # Lightning also sets these variables in this process and removes only
+    # WORLD_SIZE; the environment is restored, because Accelerate takes a
+    # process with LOCAL_RANK for a distributed one.
     names = ("MASTER_ADDR", "MASTER_PORT", "NODE_RANK", "LOCAL_RANK", "WORLD_SIZE")
     before = {name: os.environ.get(name) for name in names}
     try:
-        with pytest.raises(ValueError, match="DDPStrategy"):
+        with (
+            mock.patch.dict(os.environ),
+            pytest.raises(ValueError, match="DDPStrategy"),
+        ):
             _one(strategy="ddp")(tmp_path)
     finally:
         if c10d.is_initialized():
