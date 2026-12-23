@@ -980,7 +980,7 @@ def _script() -> ModuleType:
 
 
 def _launch(kind: str, output: Path, timeout: float) -> str:
-    """Run the script in two processes on the CPU; their output."""
+    """Run the script in two processes on the CPU; their stderr."""
     environment = {
         **os.environ,
         "CUDA_VISIBLE_DEVICES": "",
@@ -990,8 +990,9 @@ def _launch(kind: str, output: Path, timeout: float) -> str:
     for name in ("MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK", "RANK", "WORLD_SIZE"):
         environment.pop(name, None)
     # torch's launcher starts two processes on a free port, in a session of
-    # their own: all are stopped together whatever happens (bounded, not
-    # guaranteed: see tests/support/sessions.py).
+    # their own: whatever is still running in it is stopped (SIGTERM, then SIGKILL
+    # if it outlives that) whatever happens: bounded, not guaranteed (see
+    # tests/support/sessions.py).
     command = [
         sys.executable,
         "-m",
@@ -1006,8 +1007,8 @@ def _launch(kind: str, output: Path, timeout: float) -> str:
     result = run_sessions(
         {"launcher": command}, output=output, seconds=timeout, env=environment
     )["launcher"]
-    assert result.returncode == 0, result.output[-4000:]
-    return result.output
+    assert result.returncode == 0, result.stderr[-4000:]
+    return result.stderr
 
 
 def _local_gradients(

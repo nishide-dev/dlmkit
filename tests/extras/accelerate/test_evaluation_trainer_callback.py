@@ -881,8 +881,9 @@ def test_every_process_of_a_distributed_run_refuses(tmp_path: Path) -> None:
     for name in ("MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK", "RANK", "WORLD_SIZE"):
         environment.pop(name, None)
     # torch's launcher starts two processes on a free port; in a session of
-    # their own, all are stopped together whatever happens (bounded, not
-    # guaranteed: see tests/support/sessions.py). The refusal takes about
+    # their own, whatever is still running in it is stopped (SIGTERM, then SIGKILL
+    # if it outlives that) whatever happens: bounded, not guaranteed (see
+    # tests/support/sessions.py). The refusal takes about
     # ten seconds on an idle machine; two minutes leave room for a loaded
     # one.
     command = [
@@ -898,11 +899,11 @@ def test_every_process_of_a_distributed_run_refuses(tmp_path: Path) -> None:
     result = run_sessions(
         {"launcher": command}, output=tmp_path, seconds=120, env=environment
     )["launcher"]
-    output = result.output
-    assert result.returncode != 0, output[-4000:]
+    stderr = result.stderr
+    assert result.returncode != 0, stderr[-4000:]
     for rank in (0, 1):
         path = tmp_path / f"refused-rank{rank}.txt"
-        assert path.exists(), f"rank {rank} did not refuse: {output[-4000:]}"
+        assert path.exists(), f"rank {rank} did not refuse: {stderr[-4000:]}"
         assert "world size 2" in path.read_text(), path
 
 

@@ -48,16 +48,17 @@ def test_ddp_synchronises_the_gradients_of_processes_that_draw_differently(
     environment = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
     for name in ("MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK", "NODE_RANK"):
         environment.pop(name, None)
-    # In a session of its own, its output in a file, within one deadline;
-    # the processes it started are stopped whatever happens (bounded, not
-    # guaranteed: see tests/support/sessions.py).
+    # In a session of its own, its output in files, within one deadline;
+    # whatever is still running in its process group is stopped (SIGTERM, then SIGKILL
+    # if it outlives that) whatever happens: bounded, not guaranteed (see
+    # tests/support/sessions.py).
     result = run_sessions(
         {"ddp": [sys.executable, str(SCRIPT), str(tmp_path)]},
         output=tmp_path,
         seconds=DDP_SECONDS,
         env=environment,
     )["ddp"]
-    assert result.returncode == 0, result.output[-4000:]
+    assert result.returncode == 0, result.stderr[-4000:]
     steps = [torch.load(tmp_path / f"step-rank{r}.pt") for r in (0, 1)]
     weights = [torch.load(tmp_path / f"weights-rank{r}.pt") for r in (0, 1)]
 

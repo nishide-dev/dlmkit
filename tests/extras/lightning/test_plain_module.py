@@ -683,10 +683,10 @@ def _run_ddp(kind: str, output: Path) -> dict[str, list[dict[str, Any]]]:
     two processes.
 
     The runs go through :func:`tests.support.sessions.run_sessions`: each in
-    a session of its own, its output in a file, and both runs' process
-    groups sent SIGTERM and then SIGKILL before this returns or raises, so
-    the test takes at most about ``DDP_SECONDS`` and three times that
-    module's ``STOP_SECONDS``. The
+    a session of its own, its output in files; whatever is still running in
+    either run's process group is sent SIGTERM, then SIGKILL if it outlives
+    that, before this returns or raises. The waits add up to about
+    ``DDP_SECONDS`` and three times that module's ``STOP_SECONDS``; the
     cleanup is bounded, not a guarantee that every process stopped."""
     environment = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
     for name in ("MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK", "NODE_RANK", "WORLD_SIZE"):
@@ -706,7 +706,7 @@ def _run_ddp(kind: str, output: Path) -> dict[str, list[dict[str, Any]]]:
     )
     records = {}
     for entry in entries:
-        assert ended[entry].returncode == 0, ended[entry].output[-4000:]
+        assert ended[entry].returncode == 0, ended[entry].stderr[-4000:]
         records[entry] = [
             torch.load(output / entry / f"rank{rank}.pt", weights_only=True)
             for rank in (0, 1)

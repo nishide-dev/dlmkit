@@ -802,9 +802,10 @@ def test_every_process_of_a_ddp_fit_refuses(tmp_path: Path) -> None:
     for name in ("MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK", "NODE_RANK"):
         environment.pop(name, None)
     # The launcher starts the second process itself: in a session of their
-    # own, both are stopped together whatever happens (bounded, not
-    # guaranteed: see tests/support/sessions.py); the second process gets a
-    # few seconds to end after the launcher. The refusal takes about ten
+    # own, whatever is still running in it is stopped (SIGTERM, then SIGKILL
+    # if it outlives that) whatever happens: bounded, not guaranteed (see
+    # tests/support/sessions.py); the second process gets a few seconds to
+    # end after the launcher. The refusal takes about ten
     # seconds on an idle machine; two minutes leave room for a loaded one.
     result = run_sessions(
         {"launcher": [sys.executable, str(SCRIPT), str(tmp_path)]},
@@ -812,11 +813,11 @@ def test_every_process_of_a_ddp_fit_refuses(tmp_path: Path) -> None:
         seconds=120,
         env=environment,
     )["launcher"]
-    output = result.output
-    assert result.returncode != 0, output[-4000:]
+    stderr = result.stderr
+    assert result.returncode != 0, stderr[-4000:]
     for rank in (0, 1):
         path = tmp_path / f"refused-rank{rank}.txt"
-        assert path.exists(), f"rank {rank} did not refuse: {output[-4000:]}"
+        assert path.exists(), f"rank {rank} did not refuse: {stderr[-4000:]}"
         assert "DDPStrategy with world size 2" in path.read_text(), path
 
 
