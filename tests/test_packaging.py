@@ -68,6 +68,45 @@ def test_ci_checks_the_lower_bounds() -> None:
     assert re.search(r"check_wheel\.sh --lowest$", CI.read_text(), re.MULTILINE)
 
 
+def test_ci_runs_the_plain_models_tests_at_the_lower_bounds() -> None:
+    assert re.search(
+        r"check_wheel\.sh --lowest --tests --workers \"\$\{TEST_WORKERS\}\"$",
+        CI.read_text(),
+        re.MULTILINE,
+    )
+
+
+def test_the_extras_of_the_tests_at_the_lower_bounds_each_have_one_lower_bound() -> (
+    None
+):
+    # The wheel check's --lowest --tests installs exactly these bounds too.
+    script = (ROOT / "scripts" / "check_wheel.sh").read_text()
+    match = re.search(r'^TEST_EXTRAS="([^"]+)"$', script, re.MULTILINE)
+    assert match is not None
+    extras = _project()["optional-dependencies"]
+    for extra in match[1].split(","):
+        for requirement in extras[extra]:
+            assert re.fullmatch(r"[A-Za-z0-9_.-]+>=[^,;\s]+", requirement), requirement
+
+
+def test_the_tests_at_the_lower_bounds_name_every_plain_test_file() -> None:
+    script = (ROOT / "scripts" / "check_wheel.sh").read_text()
+    match = re.search(r"^TESTS=\(\n(.*?)^\)$", script, re.MULTILINE | re.DOTALL)
+    assert match is not None
+    named = {line.strip().strip('"') for line in match[1].splitlines()}
+    plain = {
+        path.relative_to(ROOT).as_posix()
+        for path in [
+            *(ROOT / "tests" / "extras").glob("*/test_plain_*.py"),
+            *(ROOT / "tests" / "evaluation").glob("test_plain_*.py"),
+        ]
+    }
+    assert plain <= named
+    assert {"tests/test_installed_package.py", "tests/plain"} <= named
+    for entry in named:
+        assert (ROOT / entry.split("::")[0]).exists(), entry
+
+
 def test_required_dependencies_each_have_one_lower_bound() -> None:
     # The wheel check's --lowest installs exactly these bounds.
     for dependency in _project()["dependencies"]:

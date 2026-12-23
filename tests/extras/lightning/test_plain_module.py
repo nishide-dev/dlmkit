@@ -292,6 +292,7 @@ def recorded(case: str) -> tuple[dict[str, Tensor], dict[str, Any]]:
     return {key: stored[f"{case}/{key}"] for key in entry["tensors"]}, entry["values"]
 
 
+@pytest.mark.recorded_environment
 @pytest.mark.parametrize("case", list(LIGHTNING_CASES))
 def test_the_plain_module_matches_the_baseline(case: str, tmp_path: Path) -> None:
     tensors, values = recorded(case)
@@ -332,6 +333,7 @@ def plain_muon(
     return record.finish(outputs)
 
 
+@pytest.mark.recorded_environment
 @pytest.mark.parametrize(
     ("case", "kind"), [("muon", "transformer"), ("llada_muon", "llada")]
 )

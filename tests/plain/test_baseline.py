@@ -201,6 +201,7 @@ def test_differences_name_every_differing_item() -> None:
 # --- the comparisons ------------------------------------------------------------
 
 
+@pytest.mark.recorded_environment
 @pytest.mark.parametrize("case", REQUIRED)
 def test_the_current_classes_match_the_baseline(case: str, tmp_path: Path) -> None:
     path = _holder(case)

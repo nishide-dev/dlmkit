@@ -32,6 +32,18 @@ blocks (an API not implemented yet) are compiled and reported as skipped.
 fresh environment and imports it (`--python 3.15` for another Python, `--lowest`
 for the lower bounds of the required dependencies).
 
+`bash scripts/check_wheel.sh --lowest --tests` installs the wheel with the extras
+`accelerate`, `datasets`, `lightning` and `peft` instead, every requirement at
+its lowest declared bound (pytest and pytest-xdist at their locked versions),
+and runs the tests of the plain models against it from the repository's root:
+`tests/plain`, their evaluation and extras tests (`test_plain_*.py`, the DDP
+tests included) and the examples of the two plain-model pages. The first test
+checks that `dlmkit` is imported from that environment, not from `src/`. The
+tests marked `recorded_environment` compare with outputs recorded in one
+environment (the baseline of `tests/plain/baseline`, the goldens, the recorded
+LLaDA samples) and are deselected; a skipped test, or none selected, fails the
+check (counted from pytest's JUnit report). CI runs it after the import checks.
+
 ## The documentation site
 
 The documentation site (https://nishide-dev.github.io/dlmkit/) is built with

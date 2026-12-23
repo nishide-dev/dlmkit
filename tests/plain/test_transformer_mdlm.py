@@ -247,6 +247,7 @@ def _compare_with_baseline(case: str, outputs: record.Outputs) -> None:
     assert outputs.values == entry["values"]
 
 
+@pytest.mark.recorded_environment
 def test_the_bound_prediction_loss_and_gradients_match_the_baseline() -> None:
     # The procedure of record.transformer_mdlm, with the bound object; the
     # gradients are named as the composed model's (network. and the name).
@@ -272,6 +273,7 @@ def test_the_bound_prediction_loss_and_gradients_match_the_baseline() -> None:
     _compare_with_baseline("transformer_mdlm", outputs)
 
 
+@pytest.mark.recorded_environment
 @pytest.mark.parametrize("form", ["loop", "step"])
 def test_the_bound_samples_match_the_baseline(form: str) -> None:
     # The procedure of record.transformer_mdlm_sampler, with the bound
@@ -354,6 +356,7 @@ def test_the_golden_scope_is_the_recorded_one() -> None:
     assert compatible == set(GOLDEN_SAMPLERS)
 
 
+@pytest.mark.recorded_environment
 @pytest.mark.parametrize("key", ["a", "b", "c"])
 def test_the_golden_predictions(golden_case, key: str) -> None:
     case = golden_case(GOLDEN)
@@ -397,6 +400,7 @@ def _collated_labels(input_ids: Tensor, attention_mask: Tensor | None) -> Tensor
     )
 
 
+@pytest.mark.recorded_environment
 @pytest.mark.parametrize("labelled", [False, True], ids=["no_labels", "labels"])
 @pytest.mark.parametrize("label", list(GOLDEN_LOSSES))
 def test_the_golden_losses(golden_case, label: str, labelled: bool) -> None:
@@ -441,6 +445,7 @@ def test_the_golden_refusal_of_d3pm(golden_case) -> None:
     assert str(caught.value) == case.meta["losses"]["d3pm"]["incompatible"]
 
 
+@pytest.mark.recorded_environment
 @pytest.mark.parametrize("form", ["loop", "step"])
 @pytest.mark.parametrize("label", GOLDEN_SAMPLERS)
 def test_the_golden_samples(golden_case, label: str, form: str) -> None:
