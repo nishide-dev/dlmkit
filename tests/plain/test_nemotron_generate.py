@@ -18,6 +18,7 @@ transformers' ``GenerationMixin`` brings: a generation configuration that is
 read, saved and never used by ``generate``.
 """
 
+import inspect
 import json
 import subprocess
 import sys
@@ -465,6 +466,35 @@ def test_every_call_after_the_prompt_reads_the_cache() -> None:
         bias.remove()
     assert lengths[0] == 6
     assert set(lengths[1:]) == {BLOCK}
+
+
+def test_the_signature_is_the_publishers() -> None:
+    parameters = inspect.signature(NemotronLabsDiffusionModel.generate).parameters
+    assert {name: each.default for name, each in parameters.items()} == {
+        "self": inspect.Parameter.empty,
+        "prompt_ids": inspect.Parameter.empty,
+        "max_new_tokens": inspect.Parameter.empty,
+        "block_length": inspect.Parameter.empty,
+        "threshold": None,
+        "causal_context": True,
+        "temperature": 0.0,
+        "eos_token_id": None,
+        "max_thinking_tokens": None,
+        "end_think_token_id": None,
+    }
+    assert list(parameters)[1:] == [
+        "prompt_ids",
+        "max_new_tokens",
+        "block_length",
+        "threshold",
+        "causal_context",
+        "temperature",
+        "eos_token_id",
+        "max_thinking_tokens",
+        "end_think_token_id",
+    ]
+    kinds = {each.kind for each in parameters.values()}
+    assert kinds == {inspect.Parameter.POSITIONAL_OR_KEYWORD}
 
 
 # --- what is refused ------------
