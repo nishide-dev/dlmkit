@@ -25,11 +25,25 @@ give the same adapters and, in eval mode, every field of the bound
 prediction bit for bit, each call given its own copy of the state;
 LLaDA's adapters are saved under the publishers' names.
 
+Merging, for both models and both kinds of adapters: in eval mode, after
+``merge_and_unload()`` the model is the plain model again (its class, no PEFT
+module) and the method binds it; every adapted weight is within the
+empirical ``WEIGHT_RTOL`` of ``W + scaling * (B @ A)`` computed in the test,
+and every other tensor is unchanged; every field of the prediction and the
+loss under a seeded generator are within the empirical ``MERGE_RTOL`` of the
+adapted model's (a global check per output), with the same non-finite
+entries, and the adapters move each of them by more than ten times that.
+The merged model saved with ``save_pretrained`` reads back with
+``AutoModel.from_pretrained`` with no missing, unexpected or mismatched
+key, and its weights and prediction are exactly equal (``torch.equal``) to
+the merged model's.
+
 Warnings are errors in every test but those that run Lightning (see
 ``ERRORS``). The module needs Lightning and Accelerate, so all of it,
 reloading included, is skipped where either is missing.
 """
 
+import copy
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -42,6 +56,7 @@ pytest.importorskip("accelerate")
 import lightning as L
 import torch
 from peft import LoraConfig, PeftModel, get_peft_model
+from peft.tuners.lora import Linear as LoraLinear
 from safetensors.torch import load_file
 from torch import Tensor, nn
 from transformers import AutoModel, PreTrainedModel, Trainer, TrainerCallback
@@ -412,3 +427,235 @@ def test_saved_adapters_reload_to_the_same_predictions(
             )
         assert wanted.log_probs is not None and without.log_probs is not None
         assert not torch.equal(wanted.log_probs, without.log_probs), name
+
+
+# --- merging ------------------------------------------------------------------------
+
+
+MERGE_RTOL = 16 * torch.finfo(torch.float32).eps
+"""An empirical regression threshold, not a derived error bound, for the
+difference between the merged and the adapted model's outputs in these
+small CPU float32 cases. It is a global check per output: the largest
+absolute difference of the finite entries of a prediction field must not
+exceed ``MERGE_RTOL`` times that field's largest finite magnitude in the
+adapted model (for the loss, times the loss itself). It does not bound the
+relative error of each entry.
+
+Merging adds ``scaling * (B @ A)`` into each adapted weight, where the
+adapted model adds ``scaling * B(A(x))`` to ``W x``: the same sum in another
+order, which is why the outputs differ at all (no output was equal). How
+far that rounding travels through the layers, the normalisation and the
+log-softmax is not derived; the threshold rests on a measurement, made by
+the author with an uncommitted script: both models, the adapters trained
+for three steps and six seeded random ones, the reloading tests' states and
+six more masked states, and the losses of both batches under three
+generator seeds. The largest difference, in units of ``eps`` times the
+magnitude above, was 2.80 (LLaDA's logits; its log-probabilities 1.05, its
+losses 1.61; the Transformer's log-probabilities 2.12, its losses 1.83),
+the same at the locked versions (torch 2.15.0, transformers 5.26.0, peft
+0.22.0) and at the declared lower bounds (torch 2.7.0, transformers 5.24.0,
+peft 0.22.0); the non-finite entries were the same. 16 ``eps`` leaves a
+margin of more than five times. This is no evidence for other models,
+inputs, CPUs or matrix-product kernels."""
+
+EFFECT_FACTOR = 10
+"""An empirical sanity check of the fixtures: in each prediction field and
+each loss, some finite entry of the adapted model must differ from the base
+model's by more than ``EFFECT_FACTOR`` times the threshold above, so that
+the comparison after merging could see the adapters. It does not show that
+every entry or every adapter contributes. In the same measurement the
+smallest such difference was 55,000 ``eps`` for a prediction field (3,400
+times the threshold) and 220 ``eps`` for a loss (13 times the threshold),
+relative to the same magnitudes."""
+
+
+def finite_max(tensor: Tensor) -> float:
+    finite = tensor[torch.isfinite(tensor)]
+    assert finite.numel() > 0
+    return finite.abs().max().item()
+
+
+def assert_same_non_finite(actual: Tensor, expected: Tensor, what: str) -> None:
+    for kind in (torch.isnan, torch.isposinf, torch.isneginf):
+        assert torch.equal(kind(actual), kind(expected)), what
+
+
+def assert_within_merge_threshold(actual: Tensor, expected: Tensor, what: str) -> None:
+    """Same non-finite entries; the largest absolute difference of the
+    finite entries within ``MERGE_RTOL`` times the largest finite magnitude
+    of ``expected``."""
+    assert actual.dtype == expected.dtype and actual.shape == expected.shape, what
+    assert_same_non_finite(actual, expected, what)
+    finite = torch.isfinite(expected)
+    threshold = MERGE_RTOL * finite_max(expected)
+    difference = (actual[finite] - expected[finite]).abs().max().item()
+    assert difference <= threshold, f"{what}: {difference} > {threshold}"
+
+
+WEIGHT_RTOL = 4 * torch.finfo(torch.float32).eps
+"""An empirical threshold for each merged weight against the merge computed
+in float64 from the tensors before merging (``expected_merges``): the
+largest absolute difference must not exceed ``WEIGHT_RTOL`` times the
+largest magnitude of the float64 weight. PEFT computes the merge in float32
+(a matrix product, a scaling and a sum, each rounded), so equality is not
+expected, and the rounding of a matrix product depends on its kernel. In the
+author's measurement with an uncommitted script (both models, the adapters
+trained for three steps and six seeded random ones, every adapted weight)
+the largest difference was 0.89 ``eps`` times that magnitude (the
+Transformer's ``qkv``; LLaDA's 0.85), the same at the locked versions and at
+the declared lower bounds above, and no weight was equal. 4 ``eps`` leaves a
+margin of more than four times. This is no evidence for other models or
+kernels."""
+
+
+def assert_within_weight_threshold(actual: Tensor, expected: Tensor, what: str) -> None:
+    """``actual`` (float32) is within ``WEIGHT_RTOL`` times the largest
+    magnitude of ``expected`` (float64) at every entry."""
+    assert actual.dtype == torch.float32 and actual.shape == expected.shape, what
+    threshold = WEIGHT_RTOL * expected.abs().max().item()
+    difference = (actual.double() - expected).abs().max().item()
+    assert difference <= threshold, f"{what}: {difference} > {threshold}"
+
+
+def assert_moved(adapted: Tensor, base: Tensor, what: str) -> None:
+    """Some finite entry of ``adapted`` differs from ``base`` by more than
+    ``EFFECT_FACTOR`` times the threshold of the comparison after merging."""
+    finite = torch.isfinite(adapted) & torch.isfinite(base)
+    moved = (adapted[finite] - base[finite]).abs().max().item()
+    assert moved > EFFECT_FACTOR * MERGE_RTOL * finite_max(adapted), what
+
+
+def predictions(kind: str, model: nn.Module, method: DiffusionMethod) -> dict[str, Any]:
+    """The bound prediction of every state, each call given its own copy."""
+    bound = method.bind(model)
+    with torch.no_grad():
+        return {
+            name: bound.predict(reload_states(kind)[name])
+            for name in reload_states(kind)
+        }
+
+
+def losses(model: nn.Module, method: DiffusionMethod) -> list[Tensor]:
+    """The loss of each batch under a seeded generator."""
+    with torch.no_grad():
+        return [
+            method.loss(model, batch, generator=torch.Generator().manual_seed(3)).loss
+            for batch in cases.batches()
+        ]
+
+
+def expected_merges(model: PeftModel) -> dict[str, Tensor]:
+    """The merged weight of every adapted layer, by the merged model's name,
+    computed in float64 from the tensors before merging as PEFT defines the
+    merge of a LoRA linear layer: ``W + scaling * (B @ A)``, transposed when
+    the layer stores its weight as ``(in, out)`` (``fan_in_fan_out``).
+    Transformer's ``qkv`` is one linear layer whose weight stacks the three
+    projections, so its adapter acts on the stacked weight as a whole."""
+    merges = {}
+    for name, module in model.named_modules():
+        if not isinstance(module, LoraLinear):
+            continue
+        (adapter,) = module.active_adapters
+        delta = (
+            module.lora_B[adapter].weight.double()
+            @ module.lora_A[adapter].weight.double()
+        )
+        if module.fan_in_fan_out:
+            delta = delta.T
+        base = module.get_base_layer().weight.double()
+        merges[f"{name.removeprefix(PEFT_PREFIX)}.weight"] = (
+            base + module.scaling[adapter] * delta
+        )
+    return merges
+
+
+@ERRORS
+@pytest.mark.parametrize("how", ["random", "trained"])
+@pytest.mark.parametrize("kind", sorted(TARGETS))
+def test_merged_adapters_match_the_adapted_model_within_thresholds(
+    kind: str, how: str, tmp_path: Path, plain_auto: Register
+) -> None:
+    if kind == "llada":
+        plain_auto(register_plain_models)
+    _, model, method = pair(kind)
+    base = copy.deepcopy(model).eval()
+    peft_model = get_peft_model(model, lora(TARGETS[kind]))
+    assert isinstance(peft_model, PeftModel)
+    set_adapters(how, tmp_path / "training", peft_model, method)
+    peft_model.eval()
+    adapted, adapted_losses = (
+        predictions(kind, peft_model, method),
+        losses(peft_model, method),
+    )
+    without, base_losses = predictions(kind, base, method), losses(base, method)
+    merges = expected_merges(peft_model)
+    # Every target of every block (two blocks) is adapted.
+    config = peft_model.peft_config["default"]
+    assert isinstance(config, LoraConfig) and config.target_modules is not None
+    targets = config.target_modules
+    assert len(merges) == len(targets) * 2
+    assert {name.split(".")[-2] for name in merges} == set(targets)
+
+    # The adapters change every field and the losses.
+    for name, prediction in adapted.items():
+        for field in mdlm.FIELDS:
+            value = getattr(prediction, field)
+            if value is not None:
+                assert_moved(value, getattr(without[name], field), f"{name}: {field}")
+    for index, (value, plain) in enumerate(
+        zip(adapted_losses, base_losses, strict=True)
+    ):
+        assert_moved(value, plain, f"loss {index}")
+
+    merged = peft_model.merge_and_unload()
+    assert type(merged) is type(base)
+    if kind == "llada":
+        assert isinstance(merged, LLaDAModelLM)
+    assert not [
+        name
+        for name, module in merged.named_modules()
+        if type(module).__module__.split(".")[0] == "peft"
+    ]
+    assert sorted(merged.state_dict()) == sorted(base.state_dict())
+    merged.eval()
+
+    # Each adapted weight is the merge computed above, within the weights'
+    # threshold; every other tensor is the base model's, exactly.
+    for name, value in merged.state_dict().items():
+        if name in merges:
+            assert_within_weight_threshold(value, merges[name], name)
+        else:
+            mdlm.assert_same(value, base.state_dict()[name], name)
+    assert method.bind(merged).network is merged
+
+    after = predictions(kind, merged, method)
+    for name, prediction in adapted.items():
+        for field in mdlm.FIELDS:
+            expected, actual = getattr(prediction, field), getattr(after[name], field)
+            if expected is None:
+                assert actual is None, f"{name}: {field}"
+                continue
+            assert actual is not None, f"{name}: {field}"
+            assert_within_merge_threshold(actual, expected, f"{name}: {field}")
+    for index, (value, expected) in enumerate(
+        zip(losses(merged, method), adapted_losses, strict=True)
+    ):
+        assert_within_merge_threshold(value, expected, f"loss {index}")
+
+    # The merged model saves and reads back as a plain model.
+    assert isinstance(merged, PreTrainedModel)
+    merged.save_pretrained(tmp_path / "merged")
+    reloaded, info = AutoModel.from_pretrained(
+        tmp_path / "merged", output_loading_info=True
+    )
+    for key in ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs"):
+        assert not info[key], (key, info[key])
+    assert type(reloaded) is type(merged)
+    reloaded.eval()
+    weights = merged.state_dict()
+    assert sorted(reloaded.state_dict()) == sorted(weights)
+    for name, value in reloaded.state_dict().items():
+        mdlm.assert_same(value, weights[name], name)
+    again = predictions(kind, reloaded, method)
+    for name, prediction in predictions(kind, merged, method).items():
+        mdlm.assert_same_prediction(again[name], prediction)
