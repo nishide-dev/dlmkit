@@ -44,8 +44,9 @@ class NemotronLabsDiffusionModel(
     duration of the call, so the network and its configuration object must
     not be used by another call meanwhile.
 
-    With ``config.tie_word_embeddings`` (False by default), ``diffusion_head`` and ``encoder.embed_tokens`` are built
-    with one tensor. Loading follows transformers: a checkpoint that holds
+    With ``config.tie_word_embeddings`` (False by default),
+    ``diffusion_head`` and ``encoder.embed_tokens`` are built with one
+    tensor. Loading follows transformers: a checkpoint that holds
     both tensors with different values keeps them separate, with a warning,
     although the flag is set.
 
