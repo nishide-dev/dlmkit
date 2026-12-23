@@ -9,16 +9,12 @@ support (distributed strategies, manual optimization, an EMA callback after
 it, duplicate names and labels).
 """
 
-import contextlib
 import csv
 import json
 import os
 import random
 import shutil
-import signal
-import subprocess
 import sys
-import time
 import warnings
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
@@ -42,6 +38,7 @@ from dlmkit.training import (
     EvaluationCallback,
     derive_seed,
 )
+from tests.support.sessions import run_sessions
 from tests.support.training_evaluation import (
     NonFiniteTask,
     all_tasks,
@@ -799,53 +796,25 @@ def test_another_single_device_strategy_is_refused(tmp_path: Path) -> None:
         _one(strategy=strategy)(tmp_path)
 
 
-def _kill_group(group: int) -> None:
-    # The group may have ended in the meantime.
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(group, signal.SIGKILL)
-
-
-def _group_alive(group: int) -> bool:
-    try:
-        os.killpg(group, 0)
-    except ProcessLookupError:
-        return False
-    return True
-
-
 @pytest.mark.ddp
 def test_every_process_of_a_ddp_fit_refuses(tmp_path: Path) -> None:
     environment = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
     for name in ("MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK", "NODE_RANK"):
         environment.pop(name, None)
     # The launcher starts the second process itself: in a session of their
-    # own, both are killed together if the run hangs or fails. The refusal
-    # takes about ten seconds on an idle machine; two minutes leave room for
-    # a loaded one.
-    launcher = subprocess.Popen(
-        [sys.executable, str(SCRIPT), str(tmp_path)],
+    # own, whatever is still running in it is stopped (SIGTERM, then SIGKILL
+    # if it outlives that) whatever happens: bounded, not guaranteed (see
+    # tests/support/sessions.py); the second process gets a few seconds to
+    # end after the launcher. The refusal takes about ten
+    # seconds on an idle machine; two minutes leave room for a loaded one.
+    result = run_sessions(
+        {"launcher": [sys.executable, str(SCRIPT), str(tmp_path)]},
+        output=tmp_path,
+        seconds=120,
         env=environment,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-    )
-    group = launcher.pid
-    try:
-        try:
-            _, stderr = launcher.communicate(timeout=120)
-        except subprocess.TimeoutExpired:
-            _kill_group(group)
-            launcher.communicate()
-            pytest.fail("the DDP run did not end within 120 seconds")
-        # The second process may end just after the launcher: give it a few
-        # seconds, not minutes.
-        deadline = time.monotonic() + 10
-        while _group_alive(group) and time.monotonic() < deadline:
-            time.sleep(0.1)
-    finally:
-        _kill_group(group)
-    assert launcher.returncode != 0, stderr[-4000:]
+    )["launcher"]
+    stderr = result.stderr
+    assert result.returncode != 0, stderr[-4000:]
     for rank in (0, 1):
         path = tmp_path / f"refused-rank{rank}.txt"
         assert path.exists(), f"rank {rank} did not refuse: {stderr[-4000:]}"

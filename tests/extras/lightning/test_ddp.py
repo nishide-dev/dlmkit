@@ -8,7 +8,6 @@ that cannot start them.
 
 import importlib.util
 import os
-import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -17,8 +16,11 @@ import pytest
 import torch
 
 from dlmkit.training._seeds import seeded_step
+from tests.support.sessions import run_sessions
 
 SCRIPT = Path(__file__).with_name("ddp_script.py")
+DDP_SECONDS = 600.0
+"""The wall-clock bound of the run."""
 
 
 def _script() -> ModuleType:
@@ -46,14 +48,16 @@ def test_ddp_synchronises_the_gradients_of_processes_that_draw_differently(
     environment = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
     for name in ("MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK", "NODE_RANK"):
         environment.pop(name, None)
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), str(tmp_path)],
+    # In a session of its own, its output in files, within one deadline;
+    # whatever is still running in its process group is stopped (SIGTERM, then SIGKILL
+    # if it outlives that) whatever happens: bounded, not guaranteed (see
+    # tests/support/sessions.py).
+    result = run_sessions(
+        {"ddp": [sys.executable, str(SCRIPT), str(tmp_path)]},
+        output=tmp_path,
+        seconds=DDP_SECONDS,
         env=environment,
-        capture_output=True,
-        text=True,
-        timeout=600,
-        check=False,
-    )
+    )["ddp"]
     assert result.returncode == 0, result.stderr[-4000:]
     steps = [torch.load(tmp_path / f"step-rank{r}.pt") for r in (0, 1)]
     weights = [torch.load(tmp_path / f"weights-rank{r}.pt") for r in (0, 1)]
