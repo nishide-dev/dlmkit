@@ -17,8 +17,9 @@
 #   --workers N       pytest-xdist workers of the test run (default: 24)
 #
 # The test run deselects the tests marked `recorded_environment`, which
-# compare with outputs recorded in one environment (they describe that
-# environment, not the declared range), and fails if a selected test is
+# compare bit for bit with outputs recorded in one environment (they describe
+# that environment, not the declared range, and skip elsewhere): the plain
+# models' comparisons with the baseline. It fails if a selected test is
 # skipped or none is selected.
 #
 # torch comes from PyTorch's CPU index. The work directory is created under

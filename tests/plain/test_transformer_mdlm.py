@@ -21,10 +21,9 @@ reproduces the composed model, against three references:
   (``golden.assert_matches``), not bit for bit in the sense above: integer
   tensors exactly; floating-point tensors with NaN at the same positions
   (their payloads not compared) and, with the torch release the goldens were
-  recorded with and one thread (the losses and samples run only in the
-  recorded environment, so there), every other value with equal bits; with
-  another torch release (the predictions, which also run at the lower
-  bounds) within the goldens' stated tolerance.
+  recorded with and one thread, every other value with equal bits; with
+  another torch release (the predictions, the losses and the samples all
+  also run at the lower bounds) within the goldens' stated tolerance.
 
 Both the composed model and the bound object call the same prediction and
 loss functions, so the same-process comparison does not catch a regression
@@ -370,7 +369,6 @@ def test_the_golden_scope_is_the_recorded_one() -> None:
     assert compatible == set(GOLDEN_SAMPLERS)
 
 
-@pytest.mark.recorded_environment
 @pytest.mark.parametrize("key", ["a", "b", "c"])
 def test_the_golden_predictions(golden_case, key: str) -> None:
     case = golden_case(GOLDEN)
@@ -414,7 +412,6 @@ def _collated_labels(input_ids: Tensor, attention_mask: Tensor | None) -> Tensor
     )
 
 
-@pytest.mark.recorded_environment
 @pytest.mark.parametrize("labelled", [False, True], ids=["no_labels", "labels"])
 @pytest.mark.parametrize("label", list(GOLDEN_LOSSES))
 def test_the_golden_losses(golden_case, label: str, labelled: bool) -> None:
@@ -459,7 +456,6 @@ def test_the_golden_refusal_of_d3pm(golden_case) -> None:
     assert str(caught.value) == case.meta["losses"]["d3pm"]["incompatible"]
 
 
-@pytest.mark.recorded_environment
 @pytest.mark.parametrize("form", ["loop", "step"])
 @pytest.mark.parametrize("label", GOLDEN_SAMPLERS)
 def test_the_golden_samples(golden_case, label: str, form: str) -> None:

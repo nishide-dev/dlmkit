@@ -986,7 +986,6 @@ def test_the_sampler_gives_the_composed_models_samples(call: str, form: str) -> 
 # --- the samples recorded before the confidence threshold ------------------------
 
 
-@pytest.mark.recorded_environment
 @pytest.mark.parametrize("form", ["loop", "step"])
 @pytest.mark.parametrize("label", list(SAMPLES))
 def test_the_recorded_samples(label: str, form: str) -> None:

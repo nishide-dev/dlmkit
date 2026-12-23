@@ -1,18 +1,27 @@
-"""The tests that compare with outputs recorded in one environment carry the
-marker ``recorded_environment``, so that a run in another environment (the
-lowest declared dependencies, ``scripts/check_wheel.sh --lowest --tests``)
-deselects them instead of skipping them: the comparisons of the current
-classes with the baseline, every comparison of another code path that the
-baseline's manifest lists, the comparisons with the goldens of the earlier
-implementation and with the recorded LLaDA samples.
+"""The comparisons of the plain models with the baseline carry the marker
+``recorded_environment``, so that a run in another environment (the lowest
+declared dependencies, ``scripts/check_wheel.sh --lowest --tests``)
+deselects them instead of skipping them: the comparison of the current
+classes with the baseline, and every comparison of another code path that
+the baseline's manifest lists. They are bit for bit, and they skip unless
+every item of the record's environment is the same here.
 
-The marker only selects: a run that does not deselect it runs these tests as
-before, and the strict baseline run still requires them. The decorators are
-read from the source, so that the tests of the extras are checked without
-importing their libraries."""
+Four other comparisons of the plain models with records are listed here as
+not carrying the marker: those with the goldens of the earlier
+implementation and with the recorded LLaDA samples. They compare in any
+environment, and the lower-bound run is meant to run them.
+
+The checks cover the manifest and the explicit lists of this module only:
+they do not discover a new comparison with records elsewhere, and other
+comparisons with goldens in the repository carry no marker. The marker only
+selects: a run that does not deselect it runs these tests as before, and
+the strict baseline run still requires them. The decorators are read from
+the source, so that the tests of the extras are checked without importing
+their libraries."""
 
 import ast
 import json
+import tomllib
 from functools import cache
 from pathlib import Path
 
@@ -24,13 +33,19 @@ MARKER = "recorded_environment"
 
 OTHER_RECORDED = [
     "tests/plain/test_baseline.py::test_the_current_classes_match_the_baseline",
+]
+"""The comparisons with the baseline that the manifest's ``comparisons`` does
+not list, by test function."""
+
+COMPARED_IN_ANY_ENVIRONMENT = [
     "tests/plain/test_transformer_mdlm.py::test_the_golden_predictions",
     "tests/plain/test_transformer_mdlm.py::test_the_golden_losses",
     "tests/plain/test_transformer_mdlm.py::test_the_golden_samples",
     "tests/plain/test_llada_method.py::test_the_recorded_samples",
 ]
-"""The comparisons with records that the manifest's ``comparisons`` does not
-list, by test function."""
+"""The comparisons with records that the lower-bound run selects, by test
+function. They pass at the declared lower bounds and at the locked versions;
+the marker on one of them would deselect it there without a failure."""
 
 
 def _manifest_comparisons() -> list[str]:
@@ -69,21 +84,32 @@ def _markers(path: str) -> dict[str, set[str]]:
     return found
 
 
+def _markers_of(test: str) -> set[str]:
+    path, name = test.split("::")
+    markers = _markers(path)
+    assert name in markers, f"{test} is not a test function of {path}"
+    return markers[name]
+
+
 def test_the_manifest_lists_comparisons() -> None:
     assert len(_manifest_comparisons()) > 0
 
 
 @pytest.mark.parametrize("test", [*_manifest_comparisons(), *OTHER_RECORDED])
 def test_a_comparison_with_records_carries_the_marker(test: str) -> None:
-    path, name = test.split("::")
-    markers = _markers(path)
-    assert name in markers, f"{test} is not a test function of {path}"
-    assert MARKER in markers[name], f"{test} is not marked {MARKER}"
+    assert MARKER in _markers_of(test), f"{test} is not marked {MARKER}"
+
+
+@pytest.mark.parametrize("test", COMPARED_IN_ANY_ENVIRONMENT)
+def test_a_comparison_made_in_any_environment_is_not_deselected(test: str) -> None:
+    # The marker would deselect it in the lower-bound run, where it passes,
+    # so that a later edit would stop checking it there without a failure.
+    assert MARKER not in _markers_of(test), (
+        f"{test} is marked {MARKER}, which deselects it in the lower-bound run"
+    )
 
 
 def test_the_marker_is_registered() -> None:
-    import tomllib
-
     with (ROOT / "pyproject.toml").open("rb") as file:
         markers = tomllib.load(file)["tool"]["pytest"]["ini_options"]["markers"]
     assert any(entry.startswith(f"{MARKER}:") for entry in markers)
