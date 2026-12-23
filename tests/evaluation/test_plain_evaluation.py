@@ -642,6 +642,7 @@ def _compare_records_with_baseline(case: str, values: dict[str, Any]) -> None:
     )
 
 
+@pytest.mark.recorded_environment
 def test_the_bound_evaluation_matches_the_baseline() -> None:
     # The procedure of record.evaluation, with the bound object.
     with record.one_thread():
@@ -663,6 +664,7 @@ def test_the_bound_evaluation_matches_the_baseline() -> None:
     _compare_records_with_baseline("evaluation", values)
 
 
+@pytest.mark.recorded_environment
 def test_the_bound_llada_evaluation_matches_the_baseline() -> None:
     # The procedure of record.llada_evaluation, with the bound object.
     with record.one_thread():

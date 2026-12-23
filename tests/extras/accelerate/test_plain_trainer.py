@@ -255,6 +255,7 @@ def test_the_plain_trainer_matches_the_composed_trainer(
     assert_same_outputs(plain, composed)
 
 
+@pytest.mark.recorded_environment
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_the_plain_trainer_matches_the_baseline(case: str, tmp_path: Path) -> None:
     expected = baseline(case)
@@ -400,6 +401,7 @@ def recorded_dataset(rows: list[dict[str, list[int]]]) -> Any:
     return joined
 
 
+@pytest.mark.recorded_environment
 @pytest.mark.parametrize(
     ("kind", "form"),
     [(kind, form) for kind in sorted(MODELS) for form in ("dataset", "list")],

@@ -1,0 +1,89 @@
+"""The tests that compare with outputs recorded in one environment carry the
+marker ``recorded_environment``, so that a run in another environment (the
+lowest declared dependencies, ``scripts/check_wheel.sh --lowest --tests``)
+deselects them instead of skipping them: the comparisons of the current
+classes with the baseline, every comparison of another code path that the
+baseline's manifest lists, the comparisons with the goldens of the earlier
+implementation and with the recorded LLaDA samples.
+
+The marker only selects: a run that does not deselect it runs these tests as
+before, and the strict baseline run still requires them. The decorators are
+read from the source, so that the tests of the extras are checked without
+importing their libraries."""
+
+import ast
+import json
+from functools import cache
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+MANIFEST = ROOT / "tests" / "plain" / "baseline" / "baseline.json"
+MARKER = "recorded_environment"
+
+OTHER_RECORDED = [
+    "tests/plain/test_baseline.py::test_the_current_classes_match_the_baseline",
+    "tests/plain/test_transformer_mdlm.py::test_the_golden_predictions",
+    "tests/plain/test_transformer_mdlm.py::test_the_golden_losses",
+    "tests/plain/test_transformer_mdlm.py::test_the_golden_samples",
+    "tests/plain/test_llada_method.py::test_the_recorded_samples",
+]
+"""The comparisons with records that the manifest's ``comparisons`` does not
+list, by test function."""
+
+
+def _manifest_comparisons() -> list[str]:
+    manifest = json.loads(MANIFEST.read_text())
+    retired = {entry.get("case") for entry in manifest["retired"]}
+    return sorted(
+        {
+            node_id.split("[")[0]
+            for case, node_ids in manifest["comparisons"].items()
+            if case not in retired
+            for node_id in node_ids
+        }
+    )
+
+
+@cache
+def _markers(path: str) -> dict[str, set[str]]:
+    """The ``pytest.mark.<name>`` decorators of each test function in the
+    module at ``path`` (relative to the repository's root)."""
+    tree = ast.parse((ROOT / path).read_text())
+    found: dict[str, set[str]] = {}
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef):
+            names = set()
+            for decorator in node.decorator_list:
+                target = (
+                    decorator.func if isinstance(decorator, ast.Call) else decorator
+                )
+                if (
+                    isinstance(target, ast.Attribute)
+                    and isinstance(target.value, ast.Attribute)
+                    and target.value.attr == "mark"
+                ):
+                    names.add(target.attr)
+            found[node.name] = names
+    return found
+
+
+def test_the_manifest_lists_comparisons() -> None:
+    assert len(_manifest_comparisons()) > 0
+
+
+@pytest.mark.parametrize("test", [*_manifest_comparisons(), *OTHER_RECORDED])
+def test_a_comparison_with_records_carries_the_marker(test: str) -> None:
+    path, name = test.split("::")
+    markers = _markers(path)
+    assert name in markers, f"{test} is not a test function of {path}"
+    assert MARKER in markers[name], f"{test} is not marked {MARKER}"
+
+
+def test_the_marker_is_registered() -> None:
+    import tomllib
+
+    with (ROOT / "pyproject.toml").open("rb") as file:
+        markers = tomllib.load(file)["tool"]["pytest"]["ini_options"]["markers"]
+    assert any(entry.startswith(f"{MARKER}:") for entry in markers)

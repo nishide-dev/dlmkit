@@ -981,6 +981,7 @@ def test_the_sampler_gives_the_composed_models_samples(call: str, form: str) -> 
 # --- the samples recorded before the confidence threshold ------------------------
 
 
+@pytest.mark.recorded_environment
 @pytest.mark.parametrize("form", ["loop", "step"])
 @pytest.mark.parametrize("label", list(SAMPLES))
 def test_the_recorded_samples(label: str, form: str) -> None:
@@ -1041,6 +1042,7 @@ def _add_plain_loss_and_gradients(
     outputs.values[f"{prefix}/without_gradient"] = without
 
 
+@pytest.mark.recorded_environment
 def test_the_bound_predictions_loss_and_gradients_match_the_baseline() -> None:
     # The procedure of record.llada, with the bound object.
     with record.one_thread():
@@ -1084,6 +1086,7 @@ def _bound_samples(
     return outputs
 
 
+@pytest.mark.recorded_environment
 @pytest.mark.parametrize("form", ["loop", "step"])
 def test_the_bound_samples_match_the_baseline(form: str) -> None:
     with record.one_thread():
@@ -1091,6 +1094,7 @@ def test_the_bound_samples_match_the_baseline(form: str) -> None:
     _compare_with_baseline("llada_sampler", record.finish(outputs))
 
 
+@pytest.mark.recorded_environment
 @pytest.mark.parametrize("form", ["loop", "step"])
 def test_the_bound_samples_with_the_defaults_and_guidance_match_the_baseline(
     form: str,
