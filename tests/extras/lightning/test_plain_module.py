@@ -64,6 +64,7 @@ from tests.evaluation import test_plain_evaluation as plain_evaluation
 from tests.plain import test_llada_method as llada
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases, record
+from tests.support.bits import same_values
 from tests.support.bound_methods import TableSchedule, network, table_of
 from tests.support.sessions import run_sessions
 
@@ -198,18 +199,20 @@ def plain_lightning(
 def assert_same_outputs(
     actual: record.Outputs, tensors: dict[str, Tensor], values: dict[str, Any]
 ) -> None:
-    """Every tensor bit for bit, and every value; in evaluation records, all
-    fields but the identity fields that differ by construction (checked on
-    their own) and the bound record's method field."""
+    """Every tensor bit for bit, and every value (floats by their bit
+    patterns); in evaluation records, all fields but the identity fields that
+    differ by construction (checked on their own) and the bound record's
+    method field."""
     assert sorted(actual.tensors) == sorted(tensors)
     for key, value in actual.tensors.items():
         mdlm.assert_same(value, tensors[key], key)
     assert len(plain_evaluation.models_in(actual.values)) == len(
         plain_evaluation.models_in(values)
     )
-    assert plain_evaluation.without_identities(
-        actual.values, bound=True
-    ) == plain_evaluation.without_identities(values, bound=False)
+    assert same_values(
+        plain_evaluation.without_identities(actual.values, bound=True),
+        plain_evaluation.without_identities(values, bound=False),
+    )
 
 
 LIGHTNING_CASES: dict[str, tuple[str, OptimizerName, bool]] = {
