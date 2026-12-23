@@ -82,6 +82,7 @@ import torch
 from safetensors.torch import save_file
 from torch import Tensor, nn
 from transformers import DynamicCache
+from transformers.cache_utils import DynamicLayer
 
 import dlmkit
 from dlmkit.evaluation import (
@@ -91,7 +92,7 @@ from dlmkit.evaluation import (
     sweep_samplers,
 )
 from dlmkit.models import DiffusionLanguageModel
-from dlmkit.samplers import MaskedAncestralSampler
+from dlmkit.samplers import MaskedAncestralSampler, StepSampler
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.training import Muon, muon_param_groups
 from tests.plain.baseline import cases
@@ -679,6 +680,198 @@ def llada_evaluation(work: Path) -> Outputs:
     return outputs
 
 
+def add_cache(outputs: Outputs, prefix: str, cache: DynamicCache) -> None:
+    """The keys and values that each layer of a cache holds, and the length
+    the cache reports."""
+    for index, layer in enumerate(cache.layers):
+        assert isinstance(layer, DynamicLayer)
+        assert layer.keys is not None and layer.values is not None
+        outputs.tensors[f"{prefix}/{index}/keys"] = layer.keys
+        outputs.tensors[f"{prefix}/{index}/values"] = layer.values
+    outputs.values[f"{prefix}/length"] = cache.get_seq_length()
+
+
+def dream(work: Path) -> Outputs:
+    """Dream with the published shift: the prediction without and with left
+    padding, the training loss, metrics and gradients with the preset's
+    objective and with the published fine-tuning objective, and the same
+    with gradient checkpointing."""
+    outputs = Outputs()
+    model = cases.dream(seed=1).eval()
+    with torch.no_grad():
+        state = cases.masked_state(cases.tokens(2, 12, seed=100), seed=101)
+        add_prediction(outputs, "predict", model.predict(state))
+        padded = cases.padded_state(cases.tokens(2, 12, seed=102), [3, 0], seed=103)
+        add_prediction(outputs, "padded", model.predict(padded))
+    add_loss_and_gradients(outputs, "train", model, seed=104)
+    add_loss_and_gradients(outputs, "cart", cases.dream(seed=1, cart=True), seed=104)
+    checkpointed = cases.dream(seed=1)
+    checkpointed.activation_checkpointing_enable()
+    add_loss_and_gradients(outputs, "checkpointed", checkpointed, seed=104)
+    return outputs
+
+
+def dream_unshifted(work: Path) -> Outputs:
+    """Dream without the shift: the prediction without and with left
+    padding, and the block-by-block predictions (a structure and positions)
+    with and without a cache of the clean prefix, and what the cache holds
+    at the end."""
+    outputs = Outputs()
+    model = cases.dream(seed=2, shift=False).eval()
+    cache = DynamicCache()
+    block = 4
+    with torch.no_grad():
+        state = cases.masked_state(cases.tokens(2, 12, seed=105), seed=106)
+        add_prediction(outputs, "predict", model.predict(state))
+        padded = cases.padded_state(cases.tokens(2, 12, seed=107), [3, 0], seed=108)
+        add_prediction(outputs, "padded", model.predict(padded))
+        states = cases.block_states(cases.tokens(2, 12, seed=109), block, seed=110)
+        for index, each in enumerate(states):
+            prefix = each.x.shape[1] - block
+            cached = model.predict(each, cache=cache, commit_until=prefix)
+            add_prediction(outputs, f"cached/{index}", cached)
+            add_prediction(outputs, f"uncached/{index}", model.predict(each))
+        add_cache(outputs, "cache", cache)
+    return outputs
+
+
+def _dream_samples(form: Literal["loop", "step"]) -> Outputs:
+    """``DreamSampler`` (each of ``cases.dream_samplers``) on left-padded
+    prompts, through ``sample`` or the generic loop of its step form."""
+    outputs = Outputs()
+    model = cases.dream(seed=3)
+    prompt = cases.tokens(2, 4, seed=111)
+    valid = torch.tensor([[False, True, True, True], [True, True, True, True]])
+    prompt = prompt.masked_fill(~valid, cases.PAD)
+    for index, (name, sampler) in enumerate(cases.dream_samplers().items()):
+        generator = seeded(112 + index)
+        sample = (
+            sampler.sample
+            if form == "loop"
+            else StepSampler(sampler.scheduler(model)).sample
+        )
+        out = sample(
+            model,
+            prompt_ids=prompt,
+            attention_mask=valid,
+            seq_len=12,
+            generator=generator,
+        )
+        add_sample(outputs, name, out, generator)
+    return outputs
+
+
+def dream_sampler(work: Path) -> Outputs:
+    """``DreamSampler`` through ``sample``."""
+    return _dream_samples("loop")
+
+
+def dream_sampler_step(work: Path) -> Outputs:
+    """``DreamSampler`` through the generic loop of its step form."""
+    return _dream_samples("step")
+
+
+def nemotron(work: Path) -> Outputs:
+    """Nemotron-Labs-Diffusion: the bidirectional prediction; the
+    predictions of the three calls of its block decoding (the causal prompt
+    call, the block calls and the causal calls after them) without and with
+    a cache of the clean prefix kept as a run keeps it, and what the cache
+    holds at the end; the training loss and gradients, and the same with
+    gradient checkpointing."""
+    outputs = Outputs()
+    model = cases.nemotron(seed=4).eval()
+    cache = DynamicCache()
+    with torch.no_grad():
+        state = cases.masked_state(cases.tokens(2, 12, seed=120), seed=121)
+        add_prediction(outputs, "predict", model.predict(state))
+        calls = cases.nemotron_states(
+            cases.tokens(2, 15, seed=122), prompt=3, block=4, seed=123
+        )
+        for name, each, keep in calls:
+            add_prediction(outputs, f"uncached/{name}", model.predict(each))
+            if keep is None:
+                cached = model.predict(each, cache=cache)
+            else:
+                cached = model.predict(each, cache=cache, commit_until=keep)
+            add_prediction(outputs, f"cached/{name}", cached)
+        add_cache(outputs, "cache", cache)
+    add_loss_and_gradients(outputs, "train", model, seed=124)
+    checkpointed = cases.nemotron(seed=4)
+    checkpointed.activation_checkpointing_enable()
+    add_loss_and_gradients(outputs, "checkpointed", checkpointed, seed=124)
+    return outputs
+
+
+def nemotron_sampler(work: Path) -> Outputs:
+    """``NemotronDiffusionSampler`` (each of ``cases.nemotron_samplers``) on
+    a prompt."""
+    outputs = Outputs()
+    model = cases.nemotron(seed=5)
+    prompt = cases.tokens(2, 3, seed=130)
+    for index, (name, sampler) in enumerate(cases.nemotron_samplers().items()):
+        generator = seeded(131 + index)
+        out = sampler.sample(model, prompt_ids=prompt, seq_len=15, generator=generator)
+        add_sample(outputs, name, out, generator)
+    return outputs
+
+
+def diffusion_gemma(work: Path) -> Outputs:
+    """DiffusionGemma: the first, second and third canvases after a growing
+    clean prefix (inside the window, then beyond it), without the cache and
+    with the network's own cache committing each prefix, then reading it
+    with a self-conditioning estimate; a prefix beyond the window written
+    in one call; the self-conditioning forms (no estimate, every row, one
+    row) without and with the cache; and what the caches hold."""
+    outputs = Outputs()
+    model = cases.diffusion_gemma(seed=6).eval()
+    size = cases.CANVAS
+    tokens = cases.tokens(2, 5 + 3 * size, seed=140)
+    with torch.no_grad():
+        cache = model.network.new_cache()
+        for index, clean in enumerate((5, 5 + size, 5 + 2 * size)):
+            state = cases.canvas_state(tokens[:, : clean + size], clean)
+            add_prediction(outputs, f"uncached/{index}", model.predict(state))
+            cached = model.predict(state, cache=cache, commit_until=clean)
+            add_prediction(outputs, f"cached/{index}", cached)
+            conditions = cases.self_conditions(2, clean + size, clean, seed=141 + index)
+            read = cases.canvas_state(
+                tokens[:, : clean + size], clean, conditions["every"]
+            )
+            add_prediction(outputs, f"read/{index}", model.predict(read, cache=cache))
+        add_cache(outputs, "cache", cache)
+        long = cases.canvas_state(tokens[:, : 13 + size], 13)
+        add_prediction(outputs, "long/uncached", model.predict(long))
+        fresh = model.network.new_cache()
+        cached = model.predict(long, cache=fresh, commit_until=13)
+        add_prediction(outputs, "long/cached", cached)
+        add_cache(outputs, "long/cache", fresh)
+        conditions = cases.self_conditions(2, 5 + size, 5, seed=145)
+        for name, condition in conditions.items():
+            state = cases.canvas_state(tokens[:, : 5 + size], 5, condition)
+            add_prediction(outputs, f"self_condition/{name}", model.predict(state))
+            fresh = model.network.new_cache()
+            cached = model.predict(state, cache=fresh, commit_until=5)
+            add_prediction(outputs, f"self_condition/{name}/cached", cached)
+    return outputs
+
+
+def diffusion_gemma_sampler(work: Path) -> Outputs:
+    """``DiffusionGemmaSampler`` (each of ``cases.diffusion_gemma_samplers``)
+    over three canvases after a prompt."""
+    outputs = Outputs()
+    model = cases.diffusion_gemma(seed=7)
+    prompt = cases.tokens(2, 5, seed=150)
+    samplers = cases.diffusion_gemma_samplers()
+    for index, (name, sampler) in enumerate(samplers.items()):
+        generator = seeded(151 + index)
+        seq_len = 5 + 3 * cases.CANVAS
+        out = sampler.sample(
+            model, prompt_ids=prompt, seq_len=seq_len, generator=generator
+        )
+        add_sample(outputs, name, out, generator)
+    return outputs
+
+
 CASES: dict[str, Callable[[Path], Outputs]] = {
     "transformer_mdlm": transformer_mdlm,
     "transformer_mdlm_sampler": transformer_mdlm_sampler,
@@ -698,6 +891,14 @@ CASES: dict[str, Callable[[Path], Outputs]] = {
     "llada_trainer": llada_trainer,
     "llada_trainer_accumulation": llada_trainer_accumulation,
     "llada_evaluation": llada_evaluation,
+    "dream": dream,
+    "dream_unshifted": dream_unshifted,
+    "dream_sampler": dream_sampler,
+    "dream_sampler_step": dream_sampler_step,
+    "nemotron": nemotron,
+    "nemotron_sampler": nemotron_sampler,
+    "diffusion_gemma": diffusion_gemma,
+    "diffusion_gemma_sampler": diffusion_gemma_sampler,
 }
 """The cases, by the name of their function; each takes a directory for its
 files."""

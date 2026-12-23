@@ -32,6 +32,21 @@
     "llada_trainer_accumulation",
     "trainer_accumulation"
    ]
+  },
+  {
+   "name": "ff729110814d-3",
+   "json_sha256": "c85f413b5c49d07176263254ccb3c79fabfe069af93af3d5ae8ea8088eb294ab",
+   "tensors_sha256": "6ed925d5fc99800e6c6ee333272d6dca5df8b298701020fcb571f669cb2cf112",
+   "cases": [
+    "diffusion_gemma",
+    "diffusion_gemma_sampler",
+    "dream",
+    "dream_sampler",
+    "dream_sampler_step",
+    "dream_unshifted",
+    "nemotron",
+    "nemotron_sampler"
+   ]
   }
  ],
  "retired": [],
