@@ -5,7 +5,8 @@ families of the registry with them.
 (``model_type`` ``"dlmkit_nemotron_diffusion"`` and the others);
 ``register_plain_models()`` registers those with the publishers' names. In
 either order of the two registrations, every registered pair resolves to its
-own classes, and each configuration file is read with them.
+own classes, and each configuration file is read with them. The orders are
+simulated in one process: both sides are unregistered, then registered again.
 """
 
 import json

@@ -109,8 +109,15 @@ SUBSTITUTIONS = {
     "dream": (
         ("self.config.shift_logits", "cast(DreamConfig, self.config).shift_logits"),
     ),
-    # The backbone and the output layer are reached through the accessors.
     "nemotron": (
+        # The backbone is asked for a model output, whose field the call reads
+        # (with config.return_dict False it gave a tuple).
+        (
+            "            # The field below is read whatever config.return_dict says.\n"
+            "            return_dict=True,\n",
+            "",
+        ),
+        # The backbone and the output layer are reached through the accessors.
         (
             """        hidden = call_backbone(
             self._backbone_module(),

@@ -20,11 +20,17 @@ from dlmkit.models.nemotron_diffusion.published import (
     _NEMOTRON_DIFFUSION_REFUSED,
 )
 
-_PUBLISHER_FIELDS = (
-    _NEMOTRON_DIFFUSION_READ
-    | set(_NEMOTRON_DIFFUSION_REFUSED)
-    | _NEMOTRON_DIFFUSION_IGNORED
-)
+# The conversion's rules, but for tie_word_embeddings: the conversion refuses
+# True, and this network takes it as transformers' models do.
+_READ = _NEMOTRON_DIFFUSION_READ | {"tie_word_embeddings"}
+_REFUSED = {
+    key: value
+    for key, value in _NEMOTRON_DIFFUSION_REFUSED.items()
+    if key != "tie_word_embeddings"
+}
+_IGNORED = _NEMOTRON_DIFFUSION_IGNORED
+
+_PUBLISHER_FIELDS = _READ | set(_REFUSED) | _IGNORED
 
 TRANSFORMERS_FIELDS = (
     frozenset(PreTrainedConfig().to_dict())
@@ -82,17 +88,6 @@ _DEFAULT_ROPE: dict[str, Any] = {
 }
 
 
-def _check_fields(given: Mapping[str, Any], *, may_tie: bool) -> None:
-    """``check_published`` of the publishers' fields; ``may_tie`` leaves
-    ``tie_word_embeddings`` out of the refused ones."""
-    refused = dict(_NEMOTRON_DIFFUSION_REFUSED)
-    read = _NEMOTRON_DIFFUSION_READ
-    if may_tie:
-        del refused["tie_word_embeddings"]
-        read |= {"tie_word_embeddings"}
-    check_published(given, read, refused, _NEMOTRON_DIFFUSION_IGNORED)
-
-
 def _check_required(given: Mapping[str, Any]) -> None:
     missing = [key for key in _REQUIRED if key not in given]
     if missing:
@@ -140,14 +135,16 @@ class NemotronLabsDiffusionConfig(Ministral3Config):
     - DLMKit's own field (:data:`DLMKIT_FIELDS`);
     - any other argument is refused, since it may change the network.
 
-    ``tie_word_embeddings`` True ties the output layer to the input
-    embedding. It is refused in a publisher's file, as the conversion refuses
-    it, and accepted when it is asked for in code (an argument without a
-    ``model_type``, an attribute set, or a keyword of ``from_pretrained``) and
-    in what this class then saves, so that a tied network reads back. A save
-    is recognised by DLMKit's own field, which it always holds.
+    ``tie_word_embeddings`` is the one field with another rule than the
+    conversion's, which refuses True: it is accepted from every source (code,
+    a file, a keyword of ``from_pretrained``) with transformers' meaning. The
+    network is built with one tensor for the input embedding and the output
+    layer, and a save of it reads back so. The flag does not say that a loaded
+    network is tied: when a checkpoint holds both tensors with different
+    values, as the published ones do, transformers warns and keeps them
+    separate, and the flag stays True.
 
-    The configuration otherwise cannot tell whether a serialised form comes
+    The configuration cannot tell whether a serialised form comes
     from a publisher or from its own save: a publisher's file with a field of
     transformers' or DLMKit's own is accepted.
 
@@ -159,7 +156,8 @@ class NemotronLabsDiffusionConfig(Ministral3Config):
     configuration changed on a network already built, nor for a changed
     configuration saved without building a network; such a save is refused
     when it is read if its fields are. Fields that transformers removes from
-    ``to_dict()`` are outside the check. The sizes, the rotary settings and
+    ``to_dict()`` are outside the check, which is not a proof that the network
+    can be built and run. The sizes, the rotary settings and
     the token ids are checked by transformers only: the types of the fields, as
     in the conversion, and transformers' own checks of the whole configuration,
     which the conversion does not run (it reads an odd ``head_dim`` or
@@ -200,8 +198,7 @@ class NemotronLabsDiffusionConfig(Ministral3Config):
         }
         own = {key: arguments.pop(key) for key in DLMKIT_FIELDS & set(arguments)}
         serialised = "model_type" in arguments
-        # A serialised form without DLMKit's own field is a publisher's.
-        _check_fields(arguments, may_tie=not serialised or bool(own))
+        check_published(arguments, _READ, _REFUSED, _IGNORED)
         values: dict[str, Any] = {
             field.name: field.default
             for field in fields(NemotronLabsDiffusionConfig)
@@ -224,21 +221,34 @@ class NemotronLabsDiffusionConfig(Ministral3Config):
         super().__init__(**values, **passed)
 
     def check(self) -> None:
-        """Refuse the fields ``to_dict()`` exposes as the configuration's
-        arguments would be refused: a checked field at another value (but for
-        ``tie_word_embeddings``, which code may set), an unknown field, a
-        required field that is gone, or a causal configuration. Fields
-        transformers removes from ``to_dict()`` are not seen.
+        """Refuse a changed configuration that the constructor would refuse or
+        complete, as far as its serialised view shows it.
+
+        It checks the fields ``to_dict()`` exposes (a checked field at another
+        value, an unknown field, a required field that is gone, a causal
+        configuration, rotary settings without a type or a base) and runs
+        transformers' checks of the whole configuration (``validate``). It
+        does not see the fields transformers removes from ``to_dict()``, and
+        passes values that the constructor also accepts and the network cannot
+        use (a number of heads that does not fit the key-value heads, an
+        unknown ``rope_type``).
 
         Raises:
             TypeError: If ``is_causal`` is not a bool.
-            ValueError: As the configuration's arguments.
+            ValueError: As the configuration's arguments. transformers' checks
+                raise errors of their own.
         """
         published = {
             key: value
             for key, value in self.to_dict().items()
             if key not in TRANSFORMERS_FIELDS | DLMKIT_FIELDS
         }
-        _check_fields(published, may_tie=True)
+        check_published(published, _READ, _REFUSED, _IGNORED)
         _check_required(published)
         _check_is_causal(self.is_causal)
+        # The constructor completes these; the network reads them.
+        rope: Mapping[str, Any] = self.rope_parameters or {}
+        absent = [key for key in ("rope_type", "rope_theta") if rope.get(key) is None]
+        if absent:
+            raise ValueError(f"rope_parameters lacks required keys: {absent}")
+        self.validate()

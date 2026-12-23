@@ -7,10 +7,14 @@ alone: no renaming, no conversion. The loading information is checked
 explicitly to be empty, the modules are real attributes under one name each,
 the outputs are those of the network with transformers' names given the same
 weights, the default save writes the published names and values, and reading
-the save back is again empty and equal. The output layer is tied to the input
-embedding exactly when the configuration asks for it.
+the save back is again empty and equal. "Published layout" here means a
+synthetic checkpoint: the publishers' names, with random values taken from the
+composed network. The output layer shares the input embedding's tensor in a
+network built, or saved and read back, with ``tie_word_embeddings``; a
+checkpoint that holds two different tensors keeps them, whatever the flag.
 """
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
@@ -28,7 +32,7 @@ from transformers.models.ministral3.modeling_ministral3 import (
 
 import dlmkit.models
 from dlmkit.models import NemotronDiffusionModel
-from dlmkit.models._network import DiffusionNetwork
+from dlmkit.models._network import DiffusionNetwork, NetworkOutput
 from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.nemotron_diffusion._network_call import (
@@ -51,6 +55,7 @@ from tests.models.ports.test_nemotron_diffusion import (
     _tokens,
     _write_published,
 )
+from tests.models.test_tied_embeddings import _NOT_TIED, _transformers_warnings
 from tests.support.bits import assert_same_bits
 
 Register = Callable[[Callable[[], object]], None]
@@ -175,6 +180,23 @@ def test_the_bidirectional_outputs_are_those_of_the_composed_network(
     assert_same_bits(logits, expected, "logits")
 
 
+def test_the_outputs_do_not_depend_on_return_dict(tmp_path: Path) -> None:
+    # The backbone returns a tuple under config.return_dict False unless it is
+    # asked for a model output; the network returns its own output either way.
+    _, composed = _published(tmp_path)
+    tokens = _tokens()
+    causal = torch.ones(12, 12, dtype=torch.bool).tril().expand(2, 1, 12, 12)
+    for network in (_load(tmp_path).eval(), composed):
+        for mask in (None, causal):
+            network.config.return_dict = True
+            with torch.no_grad():
+                expected = network(input_ids=tokens, attention_mask=mask)
+                network.config.return_dict = False
+                got = network(input_ids=tokens, attention_mask=mask)
+            assert type(got) is type(expected) is NetworkOutput
+            assert_same_bits(got.logits, expected.logits, type(network).__name__)
+
+
 # --- saving and reading back -------------------------------------------------
 
 
@@ -234,6 +256,34 @@ def test_the_output_layer_is_untied_unless_asked_for(tmp_path: Path) -> None:
     loaded = _load(tmp_path)
     assert loaded.config.tie_word_embeddings is False
     assert not _shares_storage(loaded)
+
+
+@pytest.mark.parametrize("source", ["argument", "file"])
+def test_two_different_tensors_stay_untied_with_a_warning_although_the_flag_is_set(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+) -> None:
+    state, _ = _published(tmp_path)
+    options: dict[str, Any] = {}
+    if source == "argument":
+        options["tie_word_embeddings"] = True
+    else:
+        written = {
+            **_tiny_published(torch_dtype="float32"),
+            "tie_word_embeddings": True,
+        }
+        (tmp_path / "config.json").write_text(json.dumps(written))
+    with _transformers_warnings(caplog, monkeypatch) as logged:
+        model = _load(tmp_path, **options)
+    (record,) = logged
+    assert _NOT_TIED in record.getMessage()
+    assert "diffusion_head.weight" in record.getMessage()
+    assert model.config.tie_word_embeddings is True
+    assert not _shares_storage(model)
+    for name, value in model.state_dict().items():
+        assert_same_bits(value, state[name], name)
 
 
 def test_a_tied_model_shares_one_tensor_and_reads_back_tied(tmp_path: Path) -> None:
@@ -368,3 +418,16 @@ def test_the_registration_refuses_another_configuration_and_registers_nothing(
     assert CONFIG_MAPPING["nemotron_labs_diffusion"] is ThirdPartyConfig
     for config, _ in PLAIN_MODELS:
         assert config not in AutoModel._model_mapping, config
+
+
+def test_the_registration_refuses_another_model_for_the_configuration(
+    plain_auto: Register,
+) -> None:
+    class ThirdPartyModel(NemotronLabsDiffusionModel):
+        pass
+
+    plain_auto(lambda: AutoModel.register(NemotronLabsDiffusionConfig, ThirdPartyModel))
+    with pytest.raises(ValueError, match="already registered"):
+        register_plain_models()
+    assert AutoModel._model_mapping[NemotronLabsDiffusionConfig] is ThirdPartyModel
+    assert "nemotron_labs_diffusion" not in CONFIG_MAPPING

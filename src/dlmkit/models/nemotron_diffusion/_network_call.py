@@ -149,6 +149,8 @@ class NemotronDiffusionNetworkCall(PreTrainedModel):
             cache,
             input_ids=tokens,
             position_ids=positions,
+            # The field below is read whatever config.return_dict says.
+            return_dict=True,
             **arguments,
         ).last_hidden_state
         return NetworkOutput(logits=self._output_layer()(hidden))

@@ -99,7 +99,6 @@ REFUSED_VALUES: list[tuple[str, object]] = [
     ("attention_bias", True),
     ("mlp_bias", True),
     ("sliding_window", 4096),
-    ("tie_word_embeddings", True),
     # Fields the conversion does not know, those of transformers' older rotary
     # settings and of its layer types among them.
     ("new_option", 1),
@@ -109,8 +108,9 @@ REFUSED_VALUES: list[tuple[str, object]] = [
 ]
 
 
-def test_the_refused_values_cover_every_checked_field() -> None:
-    assert set(_NEMOTRON_DIFFUSION_REFUSED) <= {key for key, _ in REFUSED_VALUES}
+def test_the_refused_values_cover_every_checked_field_but_the_tie() -> None:
+    covered = {key for key, _ in REFUSED_VALUES}
+    assert set(_NEMOTRON_DIFFUSION_REFUSED) - covered == {"tie_word_embeddings"}
 
 
 @pytest.mark.parametrize(("key", "value"), REFUSED_VALUES)
@@ -393,25 +393,27 @@ def test_the_configuration_reads_its_full_dictionary() -> None:
         assert again.to_dict() == config.to_dict()
 
 
-# --- tie_word_embeddings: refused in a publisher's file, honoured in code ----
+# --- tie_word_embeddings: refused by the conversion, accepted here -----------
 
 
-def test_tying_is_refused_in_a_publishers_file_and_accepted_in_code_and_its_save(
+def test_tying_is_refused_by_the_conversion_and_accepted_from_every_source(
     tmp_path: Path, plain_auto: Register
 ) -> None:
     plain_auto(register_plain_models)
+    published = _tiny_published(tie_word_embeddings=True)
     with pytest.raises(ValueError, match="tie_word_embeddings"):
-        _from_file(tmp_path / "published", _tiny_published(tie_word_embeddings=True))
+        nemotron_diffusion_config_from_published(published)
     code = NemotronLabsDiffusionConfig(tie_word_embeddings=True)
-    assert code.tie_word_embeddings is True
-    code.check()
     code.save_pretrained(tmp_path / "saved")
-    assert AutoConfig.from_pretrained(tmp_path / "saved").tie_word_embeddings is True
-    # Its save is told from a publisher's file by DLMKit's own field alone.
-    saved = _saved(tmp_path / "saved")
-    del saved["is_causal"]
-    with pytest.raises(ValueError, match="tie_word_embeddings"):
-        _from_file(tmp_path / "without", saved)
+    _write(tmp_path / "untied", _tiny_published())
+    for config in (
+        code,
+        AutoConfig.from_pretrained(tmp_path / "saved"),
+        _from_file(tmp_path / "published", published),
+        AutoConfig.from_pretrained(tmp_path / "untied", tie_word_embeddings=True),
+    ):
+        assert config.tie_word_embeddings is True
+        config.check()
 
 
 # --- values set after construction -------------------------------------------
@@ -425,7 +427,17 @@ MUTATIONS: dict[str, tuple[Callable[[Any], None], str]] = {
     "assign_causal": (lambda c: setattr(c, "is_causal", True), "is_causal"),
     "update_unknown": (lambda c: c.update({"new_option": 1}), "new_option"),
     "delete_mask": (lambda c: delattr(c, "mask_token_id"), "mask_token_id"),
+    # Rotary settings that the constructor completes or transformers' checks
+    # refuse, and that the backbone would fail on without naming them.
+    "remove_rope": (lambda c: setattr(c, "rope_parameters", None), "rope_type"),
+    "empty_rope": (lambda c: setattr(c, "rope_parameters", {}), "rope_type"),
+    "drop_rope_type": (lambda c: c.rope_parameters.pop("rope_type"), "rope_type"),
+    "drop_rope_theta": (lambda c: c.rope_parameters.pop("rope_theta"), "rope_theta"),
+    "drop_rope_factor": (lambda c: c.rope_parameters.pop("factor"), "factor"),
+    "odd_head_dim": (lambda c: setattr(c, "head_dim", 7), "head_dim"),
 }
+# transformers' own errors, for its checks.
+REFUSALS = (ValueError, KeyError, StrictDataclassClassValidationError)
 
 
 @pytest.mark.parametrize("mutation", sorted(MUTATIONS))
@@ -436,10 +448,20 @@ def test_a_configuration_changed_into_a_refused_state_builds_no_model(
     config = NemotronLabsDiffusionConfig.from_dict(_tiny_published())
     NemotronLabsDiffusionModel(config)
     change(config)
-    with pytest.raises(ValueError, match=match):
+    # The message names what is wrong (the backbone's own failure on a missing
+    # setting would be a bare key).
+    with pytest.raises(REFUSALS, match=match) as checked:
         config.check()
-    with pytest.raises(ValueError, match=match):
+    with pytest.raises(REFUSALS, match=match) as built:
         NemotronLabsDiffusionModel(config)
+    assert str(built.value) == str(checked.value)
+    assert len(str(checked.value)) > len(match) + 10
+
+
+def test_a_changed_number_of_layers_builds_that_many_layers() -> None:
+    config = NemotronLabsDiffusionConfig.from_dict(_tiny_published())
+    config.num_hidden_layers = 3
+    assert len(NemotronLabsDiffusionModel(config).encoder.layers) == 3
 
 
 @pytest.mark.parametrize(

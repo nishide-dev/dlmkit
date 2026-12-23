@@ -44,9 +44,11 @@ class NemotronLabsDiffusionModel(
     duration of the call, so the network and its configuration object must
     not be used by another call meanwhile.
 
-    ``diffusion_head`` is tied to ``encoder.embed_tokens`` when
-    ``config.tie_word_embeddings`` is set (False in every published
-    checkpoint).
+    With ``config.tie_word_embeddings`` (False in every published
+    checkpoint), ``diffusion_head`` and ``encoder.embed_tokens`` are built
+    with one tensor. Loading follows transformers: a checkpoint that holds
+    both tensors with different values keeps them separate, with a warning,
+    although the flag is set.
 
     The network refuses, when it is built, a configuration that
     :meth:`NemotronLabsDiffusionConfig.check` refuses (one changed after it
