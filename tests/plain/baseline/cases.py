@@ -35,13 +35,26 @@ from dlmkit.evaluation import (
 )
 from dlmkit.functional.block import block_causal_structure
 from dlmkit.models import (
+    DiffusionGemmaConfig,
     DiffusionLanguageModel,
+    DreamConfig,
     LLaDAConfig,
+    NemotronDiffusionConfig,
     TransformerConfig,
+    diffusion_gemma_config,
+    dream_config,
     llada_config,
     mdlm_config,
+    nemotron_diffusion_config,
 )
-from dlmkit.samplers import LLaDASampler, MaskedAncestralSampler
+from dlmkit.objectives import MDLMObjective
+from dlmkit.samplers import (
+    DiffusionGemmaSampler,
+    DreamSampler,
+    LLaDASampler,
+    MaskedAncestralSampler,
+    NemotronDiffusionSampler,
+)
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
 
@@ -336,3 +349,281 @@ def llada_prompted_task() -> CountdownPrompted:
 
 def llada_prompted_sampler() -> LLaDASampler:
     return LLaDASampler(num_steps=4, block_length=4)
+
+
+# --- the composed families of the published networks ---------------------------
+
+EOS = 1
+"""The end-of-sequence id of the configurations below (Dream's, Nemotron's
+and DiffusionGemma's), below the mask token."""
+
+
+def dream_network(shift: bool = True) -> DreamConfig:
+    """A small port of the Dream network, with the published shift of its
+    outputs or without it."""
+    return DreamConfig(
+        vocab_size=VOCAB,
+        hidden_size=16,
+        intermediate_size=24,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        max_position_embeddings=160,
+        rope_parameters={"rope_type": "default", "rope_theta": 10000.0},
+        mask_token_id=MASK,
+        shift_logits=shift,
+        pad_token_id=PAD,
+        bos_token_id=EOS,
+        eos_token_id=EOS,
+    )
+
+
+def dream(
+    seed: int = 1, shift: bool = True, cart: bool = False
+) -> DiffusionLanguageModel:
+    """Dream's preset with a small port of the network, with random weights;
+    with ``cart``, the objective of Dream's published fine-tuning (each
+    masked token weighted by its context-adaptive weight, normalised by
+    the masked tokens)."""
+    objective = MDLMObjective(cart_p=0.1, normalization="masked") if cart else None
+    config = dream_config(network=dream_network(shift), objective=objective)
+    model = DiffusionLanguageModel(config)
+    randomize(model, seed)
+    return model
+
+
+def padded_state(clean: Tensor, padding: Sequence[int], seed: int) -> DiffusionState:
+    """:func:`masked_state` with each row's first ``padding[b]`` positions
+    marked invalid (left padding) and holding the padding token."""
+    state = masked_state(clean, seed)
+    valid = torch.arange(clean.shape[1])[None] >= torch.tensor(padding)[:, None]
+    return DiffusionState(
+        x=state.x.masked_fill(~valid, PAD), t=state.t, attention_mask=valid
+    )
+
+
+def dream_samplers() -> dict[str, DreamSampler]:
+    """Each algorithm of Dream's routine at a few steps (drawing and not),
+    and the routine's defaults (512 steps) for Dream and for DiffuCoder."""
+    return {
+        "origin": DreamSampler(6),
+        "entropy": DreamSampler(6, algorithm="entropy", temperature=0.5, top_p=0.9),
+        "margin": DreamSampler(6, algorithm="topk_margin", temperature=0.0),
+        "maskgit": DreamSampler(
+            6, algorithm="maskgit_plus", top_k=8, algorithm_temperature=0.5
+        ),
+        "default": DreamSampler(),
+        "diffucoder": DreamSampler(eps=1e-12),
+    }
+
+
+def nemotron_network() -> NemotronDiffusionConfig:
+    """A small port of the Nemotron-Labs-Diffusion network with the
+    published kind of rotary embedding (YaRN with Llama 4's query scaling),
+    its original length short enough for the calls below to cross it."""
+    return NemotronDiffusionConfig(
+        vocab_size=VOCAB,
+        hidden_size=16,
+        intermediate_size=24,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        head_dim=8,
+        max_position_embeddings=160,
+        rope_parameters={
+            "rope_type": "yarn",
+            "rope_theta": 10000.0,
+            "factor": 4.0,
+            "original_max_position_embeddings": 8,
+            "llama_4_scaling_beta": 0.1,
+        },
+        mask_token_id=MASK,
+        pad_token_id=PAD,
+        bos_token_id=2,
+        eos_token_id=EOS,
+    )
+
+
+def nemotron(seed: int = 1) -> DiffusionLanguageModel:
+    """Nemotron-Labs-Diffusion's preset with a small port of the network,
+    with random weights."""
+    model = DiffusionLanguageModel(
+        nemotron_diffusion_config(network=nemotron_network())
+    )
+    randomize(model, seed)
+    return model
+
+
+def causal(length: int) -> Tensor:
+    """``[1, 1, n, n]``: each position attends to itself and those before."""
+    return torch.ones(length, length, dtype=torch.bool).tril()[None, None]
+
+
+def prefix_block(lo: int, hi: int) -> Tensor:
+    """``[1, 1, hi, hi]``: causal before ``lo``, and every position of the
+    block ``lo .. hi - 1`` attends to every position up to ``hi - 1``."""
+    structure = torch.ones(hi, hi, dtype=torch.bool).tril()
+    structure[lo:hi] = True
+    return structure[None, None]
+
+
+def nemotron_states(
+    clean: Tensor, prompt: int, block: int, seed: int
+) -> list[tuple[str, DiffusionState, int | None]]:
+    """The calls of Nemotron's block decoding, in the order of a run with a
+    cache, with the length to keep in the cache after each (``None``: keep
+    nothing): the prompt call (causal), then per block a block call (the
+    prefix causal, the block partly masked and bidirectional, one time per
+    row) and, before the next block, the causal call over the blocks so
+    far."""
+    generator = torch.Generator().manual_seed(seed)
+    batch, length = clean.shape
+    zero = torch.zeros(batch)
+    calls: list[tuple[str, DiffusionState, int | None]] = []
+    calls.append(("prompt", _causal_state(clean[:, :prompt], zero), prompt))
+    for lo in range(prompt, length, block):
+        hi = lo + block
+        x = clean[:, :hi].clone()
+        masked = torch.rand(batch, block, generator=generator) < 0.6
+        masked[:, 0] = True
+        x[:, lo:hi] = x[:, lo:hi].masked_fill(masked, MASK)
+        t = torch.rand(batch, generator=generator) * 0.8 + 0.1
+        state = DiffusionState(
+            x=x,
+            t=t,
+            attention_structure=prefix_block(lo, hi),
+            position_ids=torch.arange(hi)[None],
+        )
+        calls.append((f"block/{lo}", state, None))
+        if hi < length:
+            calls.append((f"causal/{hi}", _causal_state(clean[:, :hi], zero), hi))
+    return calls
+
+
+def _causal_state(x: Tensor, t: Tensor) -> DiffusionState:
+    return DiffusionState(
+        x=x,
+        t=t,
+        attention_structure=causal(x.shape[1]),
+        position_ids=torch.arange(x.shape[1])[None],
+    )
+
+
+def nemotron_samplers() -> dict[str, NemotronDiffusionSampler]:
+    """Nemotron's routine by count at temperature 0, and with a threshold,
+    a temperature and the end-of-sequence rule; each without and with the
+    cache of the clean prefix."""
+    samplers = {}
+    for cached in (False, True):
+        suffix = "/cached" if cached else ""
+        samplers["count" + suffix] = NemotronDiffusionSampler(4, use_cache=cached)
+        samplers["eos" + suffix] = NemotronDiffusionSampler(
+            4,
+            threshold=0.2,
+            temperature=0.8,
+            eos_token_id=[EOS, 3, 4],
+            pad_token_id=PAD,
+            use_cache=cached,
+        )
+    return samplers
+
+
+CANVAS = 6
+WINDOW = 8
+"""The canvas length and the sliding window of the DiffusionGemma
+configuration: prefixes of 5 and of 11 or more positions fall on both sides
+of the window."""
+
+
+def diffusion_gemma_network() -> DiffusionGemmaConfig:
+    """A small port of the DiffusionGemma text network: three sliding-window
+    layers and one full-attention layer, with experts."""
+    return DiffusionGemmaConfig(
+        text_config={
+            "vocab_size": VOCAB,
+            "hidden_size": 16,
+            "intermediate_size": 24,
+            "num_hidden_layers": 4,
+            "num_attention_heads": 2,
+            "num_key_value_heads": 1,
+            "head_dim": 8,
+            "global_head_dim": 16,
+            "num_global_key_value_heads": 1,
+            "sliding_window": WINDOW,
+            "layer_types": ["sliding_attention"] * 3 + ["full_attention"],
+            "num_experts": 4,
+            "top_k_experts": 2,
+            "moe_intermediate_size": 8,
+            "use_bidirectional_attention": "vision",
+            "max_position_embeddings": 160,
+            "pad_token_id": PAD,
+            "bos_token_id": 2,
+            "eos_token_id": EOS,
+        },
+        canvas_length=CANVAS,
+        eos_token_id=[EOS],
+    )
+
+
+def diffusion_gemma(seed: int = 1) -> DiffusionLanguageModel:
+    """DiffusionGemma's preset with a small port of the text network, with
+    random weights."""
+    model = DiffusionLanguageModel(
+        diffusion_gemma_config(network=diffusion_gemma_network())
+    )
+    randomize(model, seed)
+    return model
+
+
+def canvas_state(
+    tokens: Tensor, clean: int, self_condition: Tensor | None = None
+) -> DiffusionState:
+    """DiffusionGemma's one accepted state: the clean prefix ``0 .. clean -
+    1`` at time 0 and causal, then a canvas at time 0.4 that attends to
+    every position, with the positions ``0 .. L - 1``."""
+    batch, length = tokens.shape
+    t = torch.full((batch, length), 0.4)
+    t[:, :clean] = 0.0
+    rows = torch.arange(length)[:, None]
+    columns = torch.arange(length)[None, :]
+    return DiffusionState(
+        x=tokens,
+        t=t,
+        attention_structure=((columns <= rows) | (rows >= clean))[None, None],
+        position_ids=torch.arange(length)[None],
+        self_condition=self_condition,
+    )
+
+
+def self_conditions(
+    batch: int, length: int, clean: int, seed: int
+) -> dict[str, Tensor]:
+    """The self-conditioning inputs of a canvas state: no estimate (every
+    value ``-inf``), an estimate in every row, and one in the first row
+    only."""
+    generator = torch.Generator().manual_seed(seed)
+    none = torch.full((batch, length, VOCAB), float("-inf"))
+    every = none.clone()
+    every[:, clean:] = torch.randn(batch, length - clean, VOCAB, generator=generator)
+    mixed = every.clone()
+    mixed[1:] = float("-inf")
+    return {"none": none, "every": every, "mixed": mixed}
+
+
+def diffusion_gemma_samplers() -> dict[str, DiffusionGemmaSampler]:
+    """DiffusionGemma's routine at a few steps per canvas, without the
+    end-of-sequence rule and with it, each with and without the cache."""
+    samplers = {}
+    for cached in (True, False):
+        suffix = "" if cached else "/uncached"
+        samplers["plain" + suffix] = DiffusionGemmaSampler(
+            6, canvas_length=CANVAS, eos_token_id=None, use_cache=cached
+        )
+        samplers["eos" + suffix] = DiffusionGemmaSampler(
+            6,
+            canvas_length=CANVAS,
+            eos_token_id=[EOS, 3, 4],
+            pad_token_id=PAD,
+            use_cache=cached,
+        )
+    return samplers
