@@ -183,7 +183,8 @@ class DiffusionGemmaNetworkCall(nn.Module):
                 the network's or in layers of different lengths, or it is
                 of another form than :meth:`new_cache` builds; after
                 writing, if the cache does not have one layer per attention
-                layer, each reporting the clean prefix's length.
+                layer, each reporting the clean prefix's length and holding
+                the keys and values transformers' layer keeps of it.
             TypeError: If ``cache`` is not a ``DynamicCache``.
         """
         tokens = check_inputs(self, input_ids, latents)
@@ -428,8 +429,13 @@ def _self_conditioning(
 
 def _check_written(cache: DynamicCache, layers: int, clean: int) -> None:
     """After writing: one layer per attention layer, each reporting the
-    length of the clean prefix (the length a layer reports, not the
-    positions it kept)."""
+    length of the clean prefix, and each holding the keys and values of the
+    positions transformers' layer keeps of it: the last ``sliding_window -
+    1`` in a sliding layer, every one in a full layer.
+
+    A layer that holds another number of positions than it reports cannot be
+    trusted after a cut-back either, which counts from the length it
+    reports, so that error carries the note to discard the cache."""
     lengths = layer_lengths(cache)
     if len(lengths) != layers or any(length != clean for length in lengths):
         raise ValueError(
@@ -437,3 +443,23 @@ def _check_written(cache: DynamicCache, layers: int, clean: int) -> None:
             f"each of the network's {layers} attention layers; it reports "
             f"{lengths}"
         )
+    for index, layer in enumerate(cast(list[DynamicLayer], cache.layers)):
+        window = getattr(layer, "sliding_window", None)
+        # The slice transformers' sliding layer takes, so that a window of 1
+        # (of which it keeps every position) counts as it does there.
+        positions = range(clean) if window is None else range(clean)[1 - window :]
+        held = tuple(
+            0 if tensor is None else int(tensor.shape[-2])
+            for tensor in (layer.keys, layer.values)
+        )
+        if held != (len(positions), len(positions)):
+            error = ValueError(
+                f"after writing, layer {index} of the cache must hold the keys and "
+                f"values of the last {len(positions)} of the {clean} clean "
+                f"positions; it holds {held[0]} keys and {held[1]} values"
+            )
+            error.add_note(
+                "the cache does not hold the positions it reports, so cutting it "
+                "back does not restore it; discard it"
+            )
+            raise error

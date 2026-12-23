@@ -15,6 +15,9 @@ the mixin and its module.
 The computation itself is covered by the recorded baseline in
 ``tests/plain/test_baseline.py`` (strict mode) and by the port's tests under
 ``tests/models/ports``, which run unchanged.
+
+Added since the move: after a write, the call also checks how many keys and
+values each layer holds, not only the length it reports.
 """
 
 import ast
@@ -22,12 +25,15 @@ import hashlib
 import inspect
 import subprocess
 import sys
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
+import torch
 from torch import nn
-from transformers import PreTrainedModel
+from transformers import DynamicCache, PreTrainedModel
 from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
     DiffusionGemmaPreTrainedModel,
 )
@@ -91,9 +97,32 @@ SUBSTITUTIONS: dict[str, tuple[tuple[str, str], ...]] = {
             "    )\n",
         ),
     ),
+    # The check of the keys and values kept, added after the move.
+    "forward": (
+        (
+            "each reporting the clean prefix's length and holding\n"
+            "                the keys and values transformers' layer keeps of it.\n",
+            "each reporting the clean prefix's length.\n",
+        ),
+    ),
 }
 """The only edits of the moved text, by function: each pair is (now,
 before), and each must be found."""
+
+
+def _before_the_added_check(source: str) -> str:
+    """``_check_written`` as it was moved: its docstring then, and its body
+    up to the loop over the layers."""
+    head, _, rest = source.partition('    """After writing')
+    _, _, body = rest.partition('"""\n')
+    kept, added, _ = body.partition("    for index, layer in enumerate(")
+    assert added
+    docstring = (
+        '    """After writing: one layer per attention layer, each reporting the\n'
+        "    length of the clean prefix (the length a layer reports, not the\n"
+        '    positions it kept)."""\n'
+    )
+    return head + docstring + kept
 
 
 def _source(name: str) -> str:
@@ -107,6 +136,10 @@ def test_the_moved_source_is_the_source_before_but_for_the_listed_edits(
     name: str,
 ) -> None:
     source = _source(name)
+    if name == "_check_written":
+        # The check of the keys and values kept was added after the move: the
+        # body before it is the moved one, under a longer docstring.
+        source = _before_the_added_check(source)
     for now, before in SUBSTITUTIONS.get(name, ()):
         assert source.count(now) == 1, now
         source = source.replace(now, before)
@@ -228,3 +261,112 @@ def test_the_mixin_module_imports_first_without_a_cycle() -> None:
         "assert models.DiffusionGemmaModel.__mro__[1] is mixin\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+# --- The keys the cache holds after a write -----------------------------------
+
+
+def _trim(name: str, index: int) -> Callable[[DynamicCache], None]:
+    """Drops the first position that layer ``index`` keeps from its keys and
+    values (``both``) or from its values alone (``values``); the length a
+    sliding layer reports, and that a full layer reads from its keys, stays."""
+
+    def damage(cache: DynamicCache) -> None:
+        layer = cast(Any, cache.layers[index])
+        if name == "both":
+            layer.keys = layer.keys[:, :, 1:]
+        layer.values = layer.values[:, :, 1:]
+
+    return damage
+
+
+def _repeat(cache: DynamicCache) -> None:
+    """Gives the first (sliding) layer one position more than it should
+    keep."""
+    layer = cast(Any, cache.layers[0])
+    layer.keys = torch.cat([layer.keys[:, :, :1], layer.keys], dim=2)
+    layer.values = torch.cat([layer.values[:, :, :1], layer.values], dim=2)
+
+
+DAMAGES: dict[str, tuple[int, Callable[[DynamicCache], None]]] = {
+    "sliding layer, one fewer": (0, _trim("both", 0)),
+    "sliding layer, one more": (0, _repeat),
+    "sliding layer, fewer values": (2, _trim("values", 2)),
+    "full layer, fewer values": (3, _trim("values", 3)),
+}
+"""The layer whose kept keys or values are wrong after the write, and what
+makes them so. Every layer still reports the clean prefix."""
+
+
+@contextmanager
+def damaged_writes(
+    encoder: nn.Module, damage: Callable[[DynamicCache], None]
+) -> Generator[None]:
+    """Within the block, the cache is damaged after each write of the
+    encoder."""
+
+    def hook(_: nn.Module, args: Any, kwargs: Any, output: Any) -> None:
+        damage(kwargs["cache"])
+
+    handle = encoder.register_forward_hook(hook, with_kwargs=True)
+    try:
+        yield
+    finally:
+        handle.remove()
+
+
+def check_a_wrong_number_of_kept_keys_is_refused(
+    model: Any, clean: int, name: str
+) -> None:
+    """``model.predict`` (a composed model's or a bound wrapper's) raises
+    after the encoder's write and before the decoder runs, names the layer,
+    and notes that the cache must be discarded: below the window too, where
+    the layers can be cut back by the lengths they report, which would not
+    give back the keys that are missing."""
+    index, damage = DAMAGES[name]
+    network = model.network
+    cache = network.new_cache()
+    state = port._state(port._tokens(2, clean + port.C, seed=50), clean)
+    calls: list[str] = []
+    handle = network.decoder.register_forward_pre_hook(
+        lambda *_: calls.append("decoder")
+    )
+    try:
+        with (
+            torch.no_grad(),
+            damaged_writes(network.encoder, damage),
+            pytest.raises(
+                ValueError, match=rf"after writing, layer {index} "
+            ) as raised,
+        ):
+            model.predict(state, cache=cache, commit_until=clean)
+    finally:
+        handle.remove()
+    assert calls == []
+    assert any("discard it" in note for note in raised.value.__notes__)
+
+
+@pytest.mark.parametrize("clean", [5, 13], ids=["below-window", "past-window"])
+@pytest.mark.parametrize("name", list(DAMAGES))
+def test_a_wrong_number_of_kept_keys_is_refused(clean: int, name: str) -> None:
+    check_a_wrong_number_of_kept_keys_is_refused(port._model(), clean, name)
+
+
+@pytest.mark.parametrize("clean", [1, 6, 7, 8, 9, 20])
+def test_the_kept_keys_of_a_right_write_are_accepted(clean: int) -> None:
+    """Around the window of 8: a sliding layer keeps ``min(P, 7)`` positions
+    and a full layer ``P``."""
+    network = port._network()
+    cache = network.new_cache()
+    port._call(network, port._tokens(2, clean + port.C, seed=51), clean, cache=cache)
+    kept = [keys.shape[2] for keys, _ in port._written(cache)]
+    assert kept == [min(clean, port.W - 1)] * 3 + [clean]
+
+
+def test_a_window_of_one_position_is_counted_as_transformers_keeps_it() -> None:
+    """transformers' sliding layer keeps every position under a window of 1
+    (its slice ``[-0:]``), and such a network computes as before."""
+    network = port._network(sliding_window=1)
+    cache = network.new_cache()
+    port._call(network, port._tokens(2, 5 + port.C, seed=51), 5, cache=cache)
+    assert [keys.shape[2] for keys, _ in port._written(cache)] == [5] * 4

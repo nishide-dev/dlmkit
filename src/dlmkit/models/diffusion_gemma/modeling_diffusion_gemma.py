@@ -60,8 +60,11 @@ a clean prefix, this one appends only the clean positions it is given, not
 every new position: the model's ``predict`` checks that the positions it
 commits were written, so committing the canvas raises ``ValueError``.
 After writing, the network checks that the cache has one layer per
-attention layer and that each reports the length of the clean prefix.
-Without a cache, the same two calls run on a new cache of the call's own.
+attention layer, that each reports the length of the clean prefix, and that
+each holds the keys and values of the positions it keeps (the last ``W - 1``
+in a sliding layer, all in a full one); when only the last fails, the error
+notes that the cache must be discarded. Without a cache, the same two calls
+run on a new cache of the call's own.
 
 Every check of the state, the self-conditioning input, the rotary
 embeddings and the cache comes before the encoder writes. What can still
