@@ -23,7 +23,13 @@ import pytest
 import torch
 from safetensors.torch import load_file
 from torch import Tensor, nn
-from transformers import AutoConfig, AutoModel, PreTrainedConfig
+from transformers import (
+    AutoConfig,
+    AutoModel,
+    GenerationConfig,
+    GenerationMixin,
+    PreTrainedConfig,
+)
 from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 from transformers.models.ministral3.modeling_ministral3 import (
     Ministral3Model,
@@ -345,6 +351,7 @@ def test_the_declarations_of_the_network() -> None:
         NemotronDiffusionNetworkCall,
         DiffusionNetwork,
         Ministral3PreTrainedModel,
+        GenerationMixin,
     )
     # The save of the model's own names, which are the publishers'.
     assert issubclass(cls, OwnNamesOnSave)
@@ -380,11 +387,13 @@ def test_the_capabilities_are_the_class_s_own_and_those_of_the_port() -> None:
     )
 
 
-def test_the_network_does_not_generate() -> None:
+def test_the_network_generates_for_transformers() -> None:
+    # What generate computes and what the configuration holds are checked in
+    # test_nemotron_generate.py.
     model = _model()
-    assert model.can_generate() is False
-    assert not hasattr(model, "generate")
-    assert getattr(model, "generation_config", None) is None
+    assert model.can_generate() is True
+    assert "generate" in vars(NemotronLabsDiffusionModel)
+    assert type(model.generation_config) is GenerationConfig
 
 
 # --- the registration --------------------------------------------------------
