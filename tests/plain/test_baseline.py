@@ -10,8 +10,11 @@ their reason and replacement; the required cases come from it, not from the
 record files. A record file is never rewritten: new cases go into a new part
 (``record.py`` explains how to add or re-record a case). The comparison runs
 the same functions here and asks for bitwise equality: a tensor's dtype,
-shape and values (``torch.equal``), and the other values exactly (JSON
-values, floats included). The expected values come from the records only.
+shape and bit patterns (``tests/support/bits.py``: the sign of a zero counts,
+and a NaN matches only a NaN with the same payload), and the other values
+exactly (JSON values, floats by their bit patterns). The safetensors files
+keep each tensor's bytes, so the records are compared as they are. The
+expected values come from the records only.
 
 Each recorded case carries the SHA-256 of its procedure (the syntax trees
 of its functions in ``record.py`` and ``cases.py``, see
@@ -47,11 +50,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import torch
 from safetensors.torch import load_file
 from torch import Tensor
 
 from tests.plain.baseline import manifest, record
+from tests.support.bits import bit_differences, same_values
 
 BASELINE = Path(record.__file__).resolve().parent
 MANIFEST = manifest.load(BASELINE)
@@ -218,18 +221,10 @@ def test_the_current_classes_match_the_baseline(case: str, tmp_path: Path) -> No
     entry = _file(path)["cases"][case]
     assert sorted(outputs.tensors) == entry["tensors"]
     tensors = _tensors(path)
-    unequal = [
-        key
+    unequal = {
+        key: found
         for key, value in outputs.tensors.items()
-        if not _same(value, tensors[f"{case}/{key}"])
-    ]
+        if (found := bit_differences(value, tensors[f"{case}/{key}"])) is not None
+    }
     assert not unequal, f"tensors that differ from the baseline: {unequal}"
-    assert outputs.values == entry["values"]
-
-
-def _same(actual: Tensor, expected: Tensor) -> bool:
-    return (
-        actual.dtype == expected.dtype
-        and actual.shape == expected.shape
-        and torch.equal(actual, expected)
-    )
+    assert same_values(outputs.values, entry["values"])

@@ -63,6 +63,7 @@ from tests.evaluation import test_plain_evaluation as plain_evaluation
 from tests.plain import test_llada_method as llada
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases, record
+from tests.support.bits import same_values
 from tests.support.sessions import run_sessions
 
 pytestmark = pytest.mark.filterwarnings("error")
@@ -203,17 +204,19 @@ def plain_run(work: Path, case: Case) -> record.Outputs:
 
 
 def assert_same_outputs(actual: record.Outputs, expected: record.Outputs) -> None:
-    """Every tensor bit for bit and every value exactly; the evaluation
-    records (the plain run's are bound) without the identity fields."""
+    """Every tensor bit for bit and every value exactly (floats by their bit
+    patterns); the evaluation records (the plain run's are bound) without the
+    identity fields."""
     assert sorted(actual.tensors) == sorted(expected.tensors)
     for key, value in expected.tensors.items():
         mdlm.assert_same(actual.tensors[key], value, key)
     mine, theirs = dict(actual.values), dict(expected.values)
     if "evaluation" in theirs:
-        assert plain_evaluation.without_identities(
-            mine.pop("evaluation"), bound=True
-        ) == plain_evaluation.without_identities(theirs.pop("evaluation"), bound=False)
-    assert mine == theirs
+        assert same_values(
+            plain_evaluation.without_identities(mine.pop("evaluation"), bound=True),
+            plain_evaluation.without_identities(theirs.pop("evaluation"), bound=False),
+        )
+    assert same_values(mine, theirs)
 
 
 def baseline(case: str) -> record.Outputs:
@@ -347,8 +350,8 @@ def test_mixed_precision_is_the_composed_trainers(kind: str, tmp_path: Path) -> 
     # computed outside autocast would be float32 and differ.
     assert composed["losses"].dtype == torch.bfloat16
     mdlm.assert_same(plain["losses"], composed["losses"], "losses")
-    assert plain["evaluate"] == composed["evaluate"]
-    assert plain["predict"] == composed["predict"]
+    assert same_values(plain["evaluate"], composed["evaluate"])
+    assert same_values(plain["predict"], composed["predict"])
     assert sorted(plain["weights"]) == sorted(composed["weights"])
     for key, value in composed["weights"].items():
         mdlm.assert_same(plain["weights"][key], value, key)
