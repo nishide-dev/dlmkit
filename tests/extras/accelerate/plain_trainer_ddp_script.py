@@ -1,8 +1,8 @@
 """Train a plain model through ``DiffusionTrainer`` for three optimizer steps
 in each process that torch's launcher started (CPU, gloo, two processes),
 and save, from each process, what the test compares: the Transformer with
-MDLM (``transformer``) or the publisher-named LLaDA with LLaDA's method
-(``llada``).
+MDLM (``transformer``), or the publisher-named LLaDA (``llada``), Dream
+(``dream``) or Nemotron-Labs-Diffusion (``nemotron``) with its method.
 
 Usage: python -m torch.distributed.run --standalone --nproc_per_node 2
 plain_trainer_ddp_script.py MODEL OUTPUT_DIRECTORY. Each process writes
@@ -23,10 +23,23 @@ from torch.utils.data import Dataset
 from transformers import TrainerCallback, TrainingArguments
 
 from dlmkit._methods.method import DiffusionMethod
-from dlmkit._methods.presets import llada_method, mdlm_method
+from dlmkit._methods.presets import (
+    dream_method,
+    llada_method,
+    mdlm_method,
+    nemotron_diffusion_method,
+)
 from dlmkit.models import TransformerConfig, TransformerModel
+from dlmkit.models.dream._plain_configuration import DreamConfig
+from dlmkit.models.dream._plain_modeling import DreamModel
 from dlmkit.models.llada._plain_configuration import LLaDAConfig
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
+from dlmkit.models.nemotron_diffusion._plain_configuration import (
+    NemotronLabsDiffusionConfig,
+)
+from dlmkit.models.nemotron_diffusion._plain_modeling import (
+    NemotronLabsDiffusionModel,
+)
 from dlmkit.training import DiffusionLanguageModelCollator, StepSeedCallback
 from dlmkit.training._plain_trainer import DiffusionTrainer
 
@@ -36,7 +49,7 @@ VOCAB = 16
 MASK = VOCAB - 1
 
 
-MODELS = ("transformer", "llada")
+MODELS = ("transformer", "llada", "dream", "nemotron")
 
 
 def build(kind: str) -> nn.Module:
@@ -49,6 +62,29 @@ def build(kind: str) -> nn.Module:
                 mask_token_id=MASK, pad_token_id=0, eos_token_id=1,
             )
         )  # fmt: skip
+    if kind == "dream":
+        return DreamModel(
+            DreamConfig(
+                vocab_size=VOCAB, hidden_size=16, intermediate_size=24,
+                num_hidden_layers=1, num_attention_heads=2, num_key_value_heads=1,
+                max_position_embeddings=64, mask_token_id=MASK, pad_token_id=0,
+                bos_token_id=1, eos_token_id=1, use_cache=True,
+            )
+        )  # fmt: skip
+    if kind == "nemotron":
+        return NemotronLabsDiffusionModel(
+            NemotronLabsDiffusionConfig(
+                vocab_size=VOCAB, hidden_size=16, intermediate_size=24,
+                num_hidden_layers=1, num_attention_heads=2, num_key_value_heads=1,
+                head_dim=8, max_position_embeddings=64, mask_token_id=MASK,
+                pad_token_id=0, bos_token_id=2, eos_token_id=1,
+                rope_parameters={
+                    "rope_type": "yarn", "rope_theta": 10000.0, "factor": 4.0,
+                    "original_max_position_embeddings": 4,
+                    "llama_4_scaling_beta": 0.1,
+                },
+            )
+        )  # fmt: skip
     config = TransformerConfig(
         vocab_size=VOCAB, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8,
         dropout=0.0,
@@ -59,6 +95,10 @@ def build(kind: str) -> nn.Module:
 def method(kind: str) -> DiffusionMethod:
     if kind == "llada":
         return llada_method(mask_token_id=MASK)
+    if kind == "dream":
+        return dream_method(mask_token_id=MASK)
+    if kind == "nemotron":
+        return nemotron_diffusion_method(mask_token_id=MASK)
     return mdlm_method(mask_token_id=MASK)
 
 

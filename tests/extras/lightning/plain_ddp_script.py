@@ -1,14 +1,14 @@
-"""Train the baseline's small Transformer with MDLM, or LLaDA, for three
-steps with Lightning's DDP on the CPU (gloo, two processes), through the
-module that holds a plain model and a method (``plain``) or the module of the
-composed model (``composed``), and save from each process what the test
-compares.
+"""Train the baseline's small Transformer with MDLM, or LLaDA, Dream or
+Nemotron-Labs-Diffusion with their methods, for three steps with Lightning's
+DDP on the CPU (gloo, two processes), through the module that holds a plain
+model and a method (``plain``) or the module of the composed model
+(``composed``), and save from each process what the test compares.
 
 Usage: python plain_ddp_script.py OUTPUT_DIRECTORY KIND ENTRY, with KIND
-``transformer`` or ``llada`` and ENTRY ``plain`` or ``composed``. Lightning
-starts the second process by running this script again. Every process reads
-the same batches; the processes draw different numbers because the rank is
-part of each step's seed.
+``transformer``, ``llada``, ``dream`` or ``nemotron`` and ENTRY ``plain`` or
+``composed``. Lightning starts the second process by running this script
+again. Every process reads the same batches; the processes draw different
+numbers because the rank is part of each step's seed.
 
 Each process writes ``rank<r>.pt``:
 
@@ -22,10 +22,15 @@ Each process writes ``rank<r>.pt``:
 - with ``plain``, ``bound``: the trained network wrapped in a
   ``DistributedDataParallel`` of its own and bound to the method, a
   prediction through it and one of the bare network bound alike, and the
-  calls of the wrapper and of the network inside during the prediction.
+  calls of the wrapper and of the network inside during the prediction;
+- with ``plain`` and ``nemotron``, whose configuration's ``is_causal`` is
+  true while a call with a causal structure runs: its value in the backbone's
+  training calls (in ``wrapped``), and in ``bound`` the same prediction with
+  a causal structure, with its value during and after the call.
 """
 
 import copy
+import dataclasses
 import sys
 from pathlib import Path
 from typing import Any
@@ -40,10 +45,15 @@ from torch import Tensor, nn  # noqa: E402
 from torch.nn.parallel import DistributedDataParallel  # noqa: E402
 
 from dlmkit._methods.method import DiffusionMethod  # noqa: E402
+from dlmkit.models.nemotron_diffusion._plain_modeling import (  # noqa: E402
+    NemotronLabsDiffusionModel,
+)
 from dlmkit.training import DiffusionLanguageModule  # noqa: E402
 from dlmkit.training._lightning import DiffusionModule  # noqa: E402
 from dlmkit.types import DiffusionState  # noqa: E402
+from tests.plain import test_dream_method as dream  # noqa: E402
 from tests.plain import test_llada_method as llada  # noqa: E402
+from tests.plain import test_nemotron_method as nemotron  # noqa: E402
 from tests.plain import test_transformer_mdlm as mdlm  # noqa: E402
 from tests.plain.baseline import cases, record  # noqa: E402
 
@@ -58,6 +68,10 @@ def build(kind: str) -> tuple[nn.Module, nn.Module, DiffusionMethod]:
         composed, bound = mdlm.pair(seed=3, dropout=0.1)
     elif kind == "llada":
         composed, bound = llada.pair(seed=6)
+    elif kind == "dream":
+        composed, bound = dream.pair(seed=6)
+    elif kind == "nemotron":
+        composed, bound = nemotron.pair(seed=6)
     else:
         raise ValueError(f"unknown kind {kind!r}")
     return composed, bound.network, bound.method
@@ -71,6 +85,26 @@ def batch(step: int) -> dict[str, Tensor]:
 def state() -> DiffusionState:
     """The state that the bound prediction is made on."""
     return cases.masked_state(cases.tokens(2, 6, seed=1), seed=2)
+
+
+def causal_state() -> DiffusionState:
+    """The same tokens and times, each position attending to itself and
+    those before."""
+    return dataclasses.replace(state(), attention_structure=cases.causal(6))
+
+
+class IsCausal:
+    """The configuration's ``is_causal`` in each call of a
+    Nemotron-Labs-Diffusion network's backbone."""
+
+    def __init__(self, network: NemotronLabsDiffusionModel) -> None:
+        self.values: list[bool] = []
+        self._config = network.config
+        # Read when a layer runs: transformers sets it inside the call.
+        network.encoder.layers[0].register_forward_hook(self._read)
+
+    def _read(self, module: nn.Module, args: Any, output: Any) -> None:
+        self.values.append(self._config.is_causal)
 
 
 def snapshot(model: nn.Module) -> dict[str, Tensor]:
@@ -118,6 +152,7 @@ class Record(L.Callback):
         self.method = method
         self.steps: list[dict[str, Any]] = []
         self.calls: Calls | None = None
+        self.is_causal: IsCausal | None = None
         self.wrapped: dict[str, Any] = {}
 
     def on_train_start(self, trainer: L.Trainer, pl_module: L.LightningModule) -> None:
@@ -126,6 +161,8 @@ class Record(L.Callback):
         self.wrapped["ddp"] = isinstance(wrapper, DistributedDataParallel)
         self.wrapped["holds_the_module"] = getattr(wrapper, "module", None) is pl_module
         self.calls = Calls(wrapper, self.network)
+        if isinstance(self.network, NemotronLabsDiffusionModel):
+            self.is_causal = IsCausal(self.network)
 
     def on_before_optimizer_step(
         self, trainer: L.Trainer, pl_module: L.LightningModule, optimizer: Any
@@ -150,6 +187,8 @@ class Record(L.Callback):
             "weights": snapshot(pl_module.get_submodule("model")),
             "wrapped": {**self.wrapped, **self.calls.counts()},
         }
+        if self.is_causal is not None:
+            out["wrapped"]["is_causal"] = list(self.is_causal.values)
         if self.method is not None:
             out["bound"] = self._bound()
         torch.save(out, self.output / f"rank{trainer.global_rank}.pt")
@@ -166,10 +205,24 @@ class Record(L.Callback):
         with torch.no_grad():
             through = bound.predict(state())
             expected = bare.predict(state())
+        counted = calls.counts()
+        out: dict[str, Any] = {}
+        if isinstance(inner, NemotronLabsDiffusionModel):
+            seen = IsCausal(inner)
+            with torch.no_grad():
+                causal = bound.predict(causal_state())
+                reference = bare.predict(causal_state())
+            out["causal"] = {
+                "during": seen.values,
+                "after": inner.config.is_causal,
+                "through": causal.log_probs,
+                "bare": reference.log_probs,
+            }
         return {
+            **out,
             "model_is_the_wrapper": bound.model is wrapper,
             "network_is_the_inner_model": bound.network is inner,
-            "calls": calls.counts(),
+            "calls": counted,
             "through": through.log_probs,
             "bare": expected.log_probs,
         }

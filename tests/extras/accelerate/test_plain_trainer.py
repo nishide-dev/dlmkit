@@ -1,7 +1,7 @@
 """``DiffusionTrainer``, transformers' ``Trainer`` for a plain model and a
 diffusion method, trains as ``Trainer`` trains the composed model with the
-same weights (the Transformer with MDLM, and the publisher-named LLaDA with
-``llada_method``), against two references:
+same weights (the Transformer with MDLM, and the publisher-named LLaDA, Dream
+and Nemotron-Labs-Diffusion with their methods), against two references:
 
 - the composed model's ``Trainer`` run in the same process, as the baseline's
   ``record.py`` runs it (``StepSeedCallback``, the collator, three optimizer
@@ -14,24 +14,27 @@ same weights (the Transformer with MDLM, and the publisher-named LLaDA with
   cases ``trainer``, ``trainer_accumulation``, ``llada_trainer``,
   ``llada_trainer_accumulation`` and ``collator``), the same values, bit for
   bit, compared only where the environment is the recorded one (else
-  skipped as not run). The identity fields of the plain run's evaluation
+  skipped as not run). It has no training case of Dream or
+  Nemotron-Labs-Diffusion: these are compared with the composed model's
+  ``Trainer`` only. The identity fields of the plain run's evaluation
   records are computed here directly.
 
 Both runs go through ``Trainer``'s loop and the same prediction and loss
 functions, so the same-process comparison does not catch a regression of
 that shared code; the baseline does. The other tests check what is
-``DiffusionTrainer``'s own: the recorded batches reaching the method (both
-models, from the rows of one ``datasets.Dataset`` of mixed forms and from a
-list; and, for the composed model's ``Trainer`` too, one such dataset
-against a list for each mix of forms), the columns it keeps (run, with a
-``datasets.Dataset`` and a list), mixed precision against
-the composed model's ``Trainer`` (``bf16`` on the CPU), ``evaluate`` and
-``predict`` against a direct call of ``method.loss``, the checkpoints and
+``DiffusionTrainer``'s own: the recorded batches reaching the method (the
+Transformer and LLaDA, from the rows of one ``datasets.Dataset`` of mixed
+forms and from a list; and, for the composed model's ``Trainer`` too, one such
+dataset against a list for each mix of forms), the columns it keeps (run, with
+a ``datasets.Dataset`` and a list), mixed precision against the composed
+model's ``Trainer`` (``bf16`` on the CPU, the same two models), ``evaluate``
+and ``predict`` against a direct call of ``method.loss``, the checkpoints and
 resuming, the handing of the method to the evaluation callbacks and their
 ownership, the refusals, and (in two processes, on the CPU) that the loss
 goes through the DDP wrapper.
 """
 
+import contextlib
 import copy
 import gc
 import importlib.util
@@ -39,6 +42,7 @@ import os
 import sys
 import weakref
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 from types import ModuleType
 from typing import Any, NamedTuple
@@ -52,7 +56,7 @@ from transformers import PreTrainedModel, Trainer, TrainingArguments
 from dlmkit._methods.method import DiffusionMethod
 from dlmkit._methods.presets import mdlm_method
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import TransformerModel
+from dlmkit.models import DiffusionLanguageModel, TransformerModel
 from dlmkit.training import (
     DiffusionLanguageModelCollator,
     EMATrainerCallback,
@@ -62,7 +66,9 @@ from dlmkit.training import (
 from dlmkit.training._plain_trainer import DiffusionTrainer
 from dlmkit.types import LossOutput
 from tests.evaluation import test_plain_evaluation as plain_evaluation
+from tests.plain import test_dream_method as dream
 from tests.plain import test_llada_method as llada
+from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases, record
 from tests.support.bits import same_values
@@ -92,6 +98,20 @@ def plain_llada(seed: int = 7) -> tuple[nn.Module, DiffusionMethod]:
     return bound.network, bound.method
 
 
+def plain_dream(seed: int = 7) -> tuple[nn.Module, DiffusionMethod]:
+    """The publisher-named Dream with the weights of the baseline's composed
+    Dream of that seed, and ``dream_method``."""
+    _, bound = dream.pair(seed=seed)
+    return bound.network, bound.method
+
+
+def plain_nemotron(seed: int = 7) -> tuple[nn.Module, DiffusionMethod]:
+    """The publisher-named Nemotron-Labs-Diffusion with the weights of the
+    baseline's composed one of that seed, and ``nemotron_diffusion_method``."""
+    _, bound = nemotron.pair(seed=seed)
+    return bound.network, bound.method
+
+
 def transformer_name(name: str) -> str:
     return f"network.{name}"
 
@@ -100,10 +120,32 @@ def llada_name(name: str) -> str:
     return f"network.{llada.port_name(name)}"
 
 
+def dream_name(name: str) -> str:
+    return f"network.{name}"
+
+
+def nemotron_name(name: str) -> str:
+    return f"network.{nemotron.port_name(name)}"
+
+
 MODELS: dict[str, Callable[[], tuple[nn.Module, DiffusionMethod]]] = {
     "transformer": transformer,
     "llada": plain_llada,
+    "dream": plain_dream,
+    "nemotron": plain_nemotron,
 }
+
+COMPOSED: dict[str, Callable[[], DiffusionLanguageModel]] = {
+    "transformer": lambda: cases.transformer_mdlm(seed=4, dropout=0.1),
+    "llada": lambda: cases.llada(seed=7),
+    "dream": lambda: cases.dream(seed=7),
+    "nemotron": lambda: cases.nemotron(seed=7),
+}
+"""The composed model with each plain model's weights."""
+
+TWO_MODELS = ("llada", "transformer")
+"""The models of the mixed-precision comparison and of the recorded
+batches."""
 
 
 class Case(NamedTuple):
@@ -124,6 +166,23 @@ CASES = {
     "llada_trainer_accumulation": Case(
         plain_llada, llada_name, accumulation=2, callbacks=False
     ),
+}
+
+
+class Unrecorded(NamedTuple):
+    """A case of the same procedure that the baseline does not hold: the
+    composed model and the plain run."""
+
+    composed: Callable[[], DiffusionLanguageModel]
+    case: Case
+
+
+UNRECORDED = {
+    f"{kind}_trainer{suffix}": Unrecorded(
+        COMPOSED[kind], Case(MODELS[kind], name, accumulation, callbacks=False)
+    )
+    for kind, name in (("dream", dream_name), ("nemotron", nemotron_name))
+    for suffix, accumulation in (("", 1), ("_accumulation", 2))
 }
 
 
@@ -257,6 +316,30 @@ def test_the_plain_trainer_matches_the_composed_trainer(
     assert_same_outputs(plain, composed)
 
 
+@pytest.mark.parametrize("case", sorted(UNRECORDED))
+def test_the_plain_trainer_matches_the_composed_trainer_without_a_record(
+    case: str, tmp_path: Path
+) -> None:
+    build, plain_case = UNRECORDED[case]
+    with record.one_thread():
+        model = build()
+        start = record.state_dict(model)
+        composed = record.finish(
+            record._trainer(
+                tmp_path / "composed",
+                model,
+                accumulation=plain_case.accumulation,
+                callbacks=plain_case.callbacks,
+            )
+        )
+        plain = plain_run(tmp_path / "plain", plain_case)
+    assert_same_outputs(plain, composed)
+    assert any(
+        not torch.equal(value, plain.tensors[f"weights/{name}"])
+        for name, value in start.items()
+    ), "the training did not move the weights"
+
+
 @pytest.mark.recorded_environment
 @pytest.mark.parametrize("case", sorted(CASES))
 def test_the_plain_trainer_matches_the_baseline(case: str, tmp_path: Path) -> None:
@@ -339,7 +422,7 @@ def mixed_precision_run(kind: str, plain: bool, work: Path) -> dict[str, Any]:
     }
 
 
-@pytest.mark.parametrize("kind", sorted(MODELS))
+@pytest.mark.parametrize("kind", TWO_MODELS)
 def test_mixed_precision_is_the_composed_trainers(kind: str, tmp_path: Path) -> None:
     # Accelerate runs the model's forward under autocast and converts its
     # outputs to float32: the composed model's forward holds the objective,
@@ -402,8 +485,8 @@ def recorded_dataset(rows: list[dict[str, list[int]]]) -> Any:
 @pytest.mark.recorded_environment
 @pytest.mark.parametrize(
     ("kind", "form"),
-    [(kind, form) for kind in sorted(MODELS) for form in ("dataset", "list")],
-    ids=[f"{kind}-{form}" for kind in sorted(MODELS) for form in ("dataset", "list")],
+    [(kind, form) for kind in TWO_MODELS for form in ("dataset", "list")],
+    ids=[f"{kind}-{form}" for kind in TWO_MODELS for form in ("dataset", "list")],
 )
 def test_the_batches_reach_the_method_as_recorded(
     kind: str, form: str, tmp_path: Path
@@ -673,9 +756,7 @@ def test_evaluate_and_predict_give_the_loss_of_the_method(
     assert predicted.metrics is not None
     assert predicted.metrics["test_loss"] == expected.item()
     # The composed model's Trainer with the same weights gives the same loss.
-    composed = cases.transformer_mdlm(seed=4, dropout=0.1)
-    if kind == "llada":
-        composed = cases.llada(seed=7)
+    composed = COMPOSED[kind]()
     # Seeded after construction, as above: Trainer seeds the generators
     # with its arguments' seed when it is built.
     reference = Trainer(
@@ -760,20 +841,39 @@ def resume_arguments(work: Path, max_steps: int) -> TrainingArguments:
     )
 
 
+def resume_warning(kind: str, checkpoint: str | None) -> AbstractContextManager[Any]:
+    """transformers' ``Trainer`` reads the checkpoint's ``config.json`` as a
+    bare ``PreTrainedConfig`` (to compare the transformers version), which
+    warns that the key ``rope_scaling`` is deprecated. Dream's configuration
+    saves that key, as the publishers' files have it, so resuming Dream
+    warns: expected here, not filtered."""
+    if kind == "dream" and checkpoint is not None:
+        return pytest.warns(FutureWarning, match="`rope_scaling` is deprecated")
+    return contextlib.nullcontext()
+
+
 def resume_run(
-    kind: str, work: Path, max_steps: int, checkpoint: str | None = None
+    kind: str,
+    work: Path,
+    max_steps: int,
+    checkpoint: str | None = None,
+    model: nn.Module | None = None,
 ) -> nn.Module:
-    # A new model and a new method for every run: a resumed run is given
-    # the method again, as it is given the model.
-    model, method = MODELS[kind]()
-    DiffusionTrainer(
+    # A new model (with a configuration of its own) and a new method for
+    # every run: a resumed run is given the method again, as it is given the
+    # model.
+    built, method = MODELS[kind]()
+    model = built if model is None else model
+    trainer = DiffusionTrainer(
         model,
         method,
         resume_arguments(work, max_steps),
         train_dataset=record._Examples(cases.examples()),
         data_collator=cases.collator(),
         callbacks=[StepSeedCallback()],
-    ).train(resume_from_checkpoint=checkpoint)
+    )
+    with resume_warning(kind, checkpoint):
+        trainer.train(resume_from_checkpoint=checkpoint)
     return model
 
 
@@ -802,7 +902,10 @@ def test_a_resumed_run_gives_the_weights_of_an_uninterrupted_one(
         mdlm.assert_same(resumed.state_dict()[name], value, name)
     # The checkpoint holds the plain model and Trainer's own files, nothing
     # of the method: the saved weights are the model's, under its names.
-    assert {p.name for p in checkpoint.iterdir()} == CHECKPOINT_FILES
+    # transformers saves a generation configuration for a model that inherits
+    # its GenerationMixin, here the plain Nemotron-Labs-Diffusion only.
+    generation = {"generation_config.json"} if kind == "nemotron" else set()
+    assert {p.name for p in checkpoint.iterdir()} == CHECKPOINT_FILES | generation
     saved = load_file(checkpoint / "model.safetensors")
     state = halfway.state_dict()
     assert set(saved) <= set(state)
@@ -815,6 +918,27 @@ def test_a_resumed_run_gives_the_weights_of_an_uninterrupted_one(
     for path in checkpoint.glob("*.json"):
         text = path.read_text()
         assert "MDLMObjective" not in text and "MaskedDiffusion" not in text, path
+
+
+@pytest.mark.parametrize("kind", ["dream", "nemotron"])
+def test_a_run_resumed_on_the_model_read_from_the_checkpoint_is_the_same(
+    kind: str, tmp_path: Path
+) -> None:
+    # The model of the resumed run is read from the checkpoint, so its
+    # configuration comes from the file alone, not from the first run's
+    # object, to which Dream's network writes when it is built.
+    uninterrupted = resume_run(kind, tmp_path / "straight", 4)
+    halfway = resume_run(kind, tmp_path / "first", 2)
+    assert isinstance(halfway, PreTrainedModel)
+    checkpoint = tmp_path / "first" / "checkpoint-2"
+    read = type(halfway).from_pretrained(checkpoint)
+    assert read.config is not halfway.config
+    resumed = resume_run(kind, tmp_path / "first", 4, str(checkpoint), model=read)
+    assert resumed is read
+    expected = uninterrupted.state_dict()
+    assert resumed.state_dict().keys() == expected.keys()
+    for name, value in expected.items():
+        mdlm.assert_same(resumed.state_dict()[name], value, name)
 
 
 # --- the method of the evaluation callbacks ---------------------------------------
@@ -1096,7 +1220,7 @@ def _local_gradients(
 
 
 @pytest.mark.ddp
-@pytest.mark.parametrize("kind", ["transformer", "llada"])
+@pytest.mark.parametrize("kind", ["transformer", "llada", "dream", "nemotron"])
 def test_ddp_synchronises_the_gradients_of_the_loss_through_the_wrapper(
     kind: str, tmp_path: Path
 ) -> None:
