@@ -44,6 +44,7 @@ from dlmkit.types import DiffusionState, Prediction
 from tests.golden import golden
 from tests.golden.golden import GoldenCase
 from tests.plain.baseline import cases, manifest, record
+from tests.support.bits import assert_same_bits, same_values
 from tests.support.golden_models import (
     CASES,
     VOCAB,
@@ -79,8 +80,7 @@ def assert_same(actual: Tensor | None, expected: Tensor | None, what: str) -> No
         assert actual is None, what
         return
     assert actual is not None, what
-    assert actual.dtype == expected.dtype and actual.shape == expected.shape, what
-    assert torch.equal(actual, expected), what
+    assert_same_bits(actual, expected, what)
 
 
 def assert_same_prediction(actual: Prediction, expected: Prediction) -> None:
@@ -244,7 +244,7 @@ def _compare_with_baseline(case: str, outputs: record.Outputs) -> None:
     tensors = _tensors(part)
     for key, value in outputs.tensors.items():
         assert_same(value, tensors[f"{case}/{key}"], key)
-    assert outputs.values == entry["values"]
+    assert same_values(outputs.values, entry["values"])
 
 
 @pytest.mark.recorded_environment

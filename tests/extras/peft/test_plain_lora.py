@@ -35,8 +35,7 @@ adapted model's (a global check per output), with the same non-finite
 entries, and the adapters move each of them by more than ten times that.
 The merged model saved with ``save_pretrained`` reads back with
 ``AutoModel.from_pretrained`` with no missing, unexpected or mismatched
-key, and its weights and prediction are exactly equal (``torch.equal``) to
-the merged model's.
+key, and its weights and prediction are bit for bit the merged model's.
 
 Warnings are errors in every test but those that run Lightning (see
 ``ERRORS``). The module needs Lightning and Accelerate, so all of it,
