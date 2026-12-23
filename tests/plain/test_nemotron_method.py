@@ -100,6 +100,10 @@ def plain_of(bound: BoundMethod) -> NemotronLabsDiffusionModel:
     return network
 
 
+def port_config(port: NemotronDiffusionModel) -> NemotronDiffusionConfig:
+    return cast(NemotronDiffusionConfig, port.config)
+
+
 def plain_config(port: NemotronDiffusionConfig) -> NemotronLabsDiffusionConfig:
     """A configuration of its own (never the port's object, whose
     ``is_causal`` a causal call sets while it runs) with the port's sizes,
@@ -136,7 +140,7 @@ def bound_of(composed: DiffusionLanguageModel) -> BoundMethod:
     implementation and mode, bound to ``nemotron_diffusion_method`` with the
     composed model's mask token."""
     port = port_of(composed)
-    network = NemotronLabsDiffusionModel(plain_config(port.config))
+    network = NemotronLabsDiffusionModel(plain_config(port_config(port)))
     network.set_attn_implementation(port.config._attn_implementation)
     # Converted before loading, so that weights of a wider dtype are kept.
     network = network.to(port.dtype)
@@ -291,7 +295,9 @@ def test_a_checkpoint_in_the_published_layout_predicts_as_the_composed_model(
     assert network.dtype == port.dtype == torch.float32
     assert network.config._attn_implementation == "sdpa"
     assert port.config._attn_implementation == "sdpa"
-    composed = DiffusionLanguageModel(nemotron_diffusion_config(network=port.config))
+    composed = DiffusionLanguageModel(
+        nemotron_diffusion_config(network=port_config(port))
+    )
     composed.network.load_state_dict(port.state_dict(), strict=True)
     mask = network.config.mask_token_id
     bound = nemotron_diffusion_method(mask_token_id=mask).bind(network)
@@ -506,7 +512,8 @@ def test_a_causal_call_restores_the_configurations_is_causal() -> None:
             raise _Boom
 
         failing = network.encoder.layers[1].register_forward_hook(fail)
-        for options in ({}, {"cache": cache, "commit_until": 7}):
+        given: list[dict[str, Any]] = [{}, {"cache": cache, "commit_until": 7}]
+        for options in given:
             with pytest.raises(_Boom):
                 bound.predict(longer, **options)
             assert during[-1] == (True, False)
@@ -618,10 +625,15 @@ def test_gradient_checkpointing_recomputes_and_gives_the_same_gradients() -> Non
     plain = bound_of(composed)
     composed.activation_checkpointing_enable()
     plain_of(bound).activation_checkpointing_enable()
-    assert plain_of(bound).is_gradient_checkpointing
-    assert not plain_of(plain).is_gradient_checkpointing
+    assert plain_of(bound).is_activation_checkpointing
+    assert not plain_of(plain).is_activation_checkpointing
     counters = [
-        _Calls([layer.post_attention_layernorm for layer in network.encoder.layers])
+        _Calls(
+            [
+                cast(nn.Module, layer.post_attention_layernorm)
+                for layer in network.encoder.layers
+            ]
+        )
         for network in (plain_of(bound), plain_of(plain))
     ]
     _loss_and_gradients(composed, bound, 0, seed=24)
@@ -823,7 +835,7 @@ def test_an_eos_ends_the_row_where_the_routine_cuts_it(
 # --- the sampler's preset ------------------------------------------------------------
 
 
-CARD = {
+CARD: dict[str, Any] = {
     "block_length": 32,
     "threshold": 0.9,
     "eos_token_id": 11,
