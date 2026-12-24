@@ -1,0 +1,246 @@
+{
+ "diffucoder-7b-cpgrpo": {
+  "repository": "apple/DiffuCoder-7B-cpGRPO",
+  "revision": "98bc42bfd871eeec92fd0a8439ab34f75b405204",
+  "files": {
+   "added_tokens.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "041aaa84a3d83599821f9e5bccb6878e74d5992a",
+    "size": 681
+   },
+   "chat_template.jinja": {
+    "algorithm": "git-blob-sha1",
+    "digest": "28028c056af412405debd878cdda0171e35fa5d1",
+    "size": 2427
+   },
+   "config.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "ff6cf4351354008d3392f18b87e6e86aabac8f20",
+    "size": 879
+   },
+   "generation_config.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "87dc03d76ab715e65e7aad0f8e4f6042c6878787",
+    "size": 331
+   },
+   "merges.txt": {
+    "algorithm": "git-blob-sha1",
+    "digest": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7",
+    "size": 1671853
+   },
+   "model-00001-of-00004.safetensors": {
+    "algorithm": "sha256",
+    "digest": "fabcd922793cfd77755050075fdd1ff493b19e20877c7efa378205f116584a0b",
+    "size": 4877660776
+   },
+   "model-00002-of-00004.safetensors": {
+    "algorithm": "sha256",
+    "digest": "2c4b343fd8d668a40aee7aa824346075a02d1bdb81f354501fc37c88bff59786",
+    "size": 4932751008
+   },
+   "model-00003-of-00004.safetensors": {
+    "algorithm": "sha256",
+    "digest": "96117035fa26be70e5ef6be645a2e8070390f59857f8d2e3d14407125c983cfd",
+    "size": 4330865200
+   },
+   "model-00004-of-00004.safetensors": {
+    "algorithm": "sha256",
+    "digest": "7473eb9f41ca6c371b9e7784497311ea2eb82591021d40419129d75a1b61a6f1",
+    "size": 1089994880
+   },
+   "model.safetensors.index.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "6ca5084b88f1a95fef37f1b94c6e87ff69422bb7",
+    "size": 27752
+   },
+   "special_tokens_map.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "24f5f3d458a580e71ba234bb6ec24ea85858499a",
+    "size": 677
+   },
+   "tokenizer_config.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "4e3a60ad72756920cb83d13e39ba006cf4b645ad",
+    "size": 5140
+   },
+   "vocab.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "6bce3a0a3866c4791a74d83d78f6824c3af64ec3",
+    "size": 3383407
+   }
+  }
+ },
+ "dream-v0-base-7b": {
+  "repository": "Dream-org/Dream-v0-Base-7B",
+  "revision": "6572adb5535263e4d1a337b56942ba48b6dee2a9",
+  "files": {
+   "added_tokens.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "a3c908dc9df134c726061ae540546e5ef7db055d",
+    "size": 656
+   },
+   "config.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "e896df1c805e18e164fbae358b6ffd23ed77f2fd",
+    "size": 874
+   },
+   "generation_config.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "7f11d4b56e51af65692adde4a7a2fc2d37ed2018",
+    "size": 147
+   },
+   "merges.txt": {
+    "algorithm": "git-blob-sha1",
+    "digest": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7",
+    "size": 1671853
+   },
+   "model-00001-of-00004.safetensors": {
+    "algorithm": "sha256",
+    "digest": "e5de28bbee93bdf27aeaa9e8f3655ae1b631be145472e913fce49b2d79d4ca14",
+    "size": 4877660776
+   },
+   "model-00002-of-00004.safetensors": {
+    "algorithm": "sha256",
+    "digest": "816f7622e7100d8edfed376802179366aad97a7938323e6ba9e831e68ebec5e1",
+    "size": 4932751008
+   },
+   "model-00003-of-00004.safetensors": {
+    "algorithm": "sha256",
+    "digest": "fd48645ac8655e197a7ba0b0937436afd63dab4c69e1ef56150b2a4e3e7e5d45",
+    "size": 4330865200
+   },
+   "model-00004-of-00004.safetensors": {
+    "algorithm": "sha256",
+    "digest": "2f74a68ffee4e4a1c0605cf0b1b8c55ee86f41c3bae74e1e5872771307de12f6",
+    "size": 1089994880
+   },
+   "model.safetensors.index.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "6ca5084b88f1a95fef37f1b94c6e87ff69422bb7",
+    "size": 27752
+   },
+   "special_tokens_map.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "f1a63e029f3c7863a8c2eba29b3f48e3eda1aab8",
+    "size": 661
+   },
+   "tokenizer_config.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "0354ebfbf540d2f770b6b24fda583294f513f962",
+    "size": 7486
+   },
+   "vocab.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "6bce3a0a3866c4791a74d83d78f6824c3af64ec3",
+    "size": 3383407
+   }
+  }
+ },
+ "dream-v0-instruct-7b": {
+  "repository": "Dream-org/Dream-v0-Instruct-7B",
+  "revision": "05334cb9faaf763692dcf9d8737c642be2b2a6ae",
+  "files": {
+   "added_tokens.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "a3c908dc9df134c726061ae540546e5ef7db055d",
+    "size": 656
+   },
+   "config.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "23b4959a1efed046572621c2d183c3438cc0b6a4",
+    "size": 927
+   },
+   "generation_config.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "bb81a7907d49c65d3697eebc813ef2c41fd03a79",
+    "size": 326
+   },
+   "merges.txt": {
+    "algorithm": "git-blob-sha1",
+    "digest": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7",
+    "size": 1671853
+   },
+   "model-00001-of-00004.safetensors": {
+    "algorithm": "sha256",
+    "digest": "3014d84950f2f3afcce622508b6625e9cd911b9c340f4206e35e6a3177aec993",
+    "size": 4877660776
+   },
+   "model-00002-of-00004.safetensors": {
+    "algorithm": "sha256",
+    "digest": "78fc44a7eae29c3d13bba010ca12584f4220798d41c9e617579a33c47222aa57",
+    "size": 4932751008
+   },
+   "model-00003-of-00004.safetensors": {
+    "algorithm": "sha256",
+    "digest": "eac5afaf9a0e0b4a23c7ac1dbe5f538ccdf9fac5c0db7919fd9625a92c378e48",
+    "size": 4330865200
+   },
+   "model-00004-of-00004.safetensors": {
+    "algorithm": "sha256",
+    "digest": "398da65f1f599ca8d594a9d7a077a3b7c4eb0ddfdff8e7e004c3d259712b3cb7",
+    "size": 1089994880
+   },
+   "model.safetensors.index.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "6ca5084b88f1a95fef37f1b94c6e87ff69422bb7",
+    "size": 27752
+   },
+   "special_tokens_map.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "f1a63e029f3c7863a8c2eba29b3f48e3eda1aab8",
+    "size": 661
+   },
+   "tokenizer_config.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "0354ebfbf540d2f770b6b24fda583294f513f962",
+    "size": 7486
+   },
+   "vocab.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "6bce3a0a3866c4791a74d83d78f6824c3af64ec3",
+    "size": 3383407
+   }
+  }
+ },
+ "nemotron-labs-diffusion-8b-instruct": {
+  "repository": "nvidia/Nemotron-Labs-Diffusion-8B",
+  "revision": "16c67f0560b912e93e0cabb6e0c4f5c3086d95fc",
+  "files": {
+   "chat_template.jinja": {
+    "algorithm": "git-blob-sha1",
+    "digest": "a79f5c1cff8be56fa416c5fb55940cfcc8c5fbfe",
+    "size": 10498
+   },
+   "config.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "1e33a9a6f35c53763d737e693ba898dea9e4c9d8",
+    "size": 1320
+   },
+   "generation_config.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "2885934baf2cab25798beeac09d2d7035da48fd8",
+    "size": 133
+   },
+   "model.safetensors": {
+    "algorithm": "sha256",
+    "digest": "14de6f8fee56e551a397b692f962bd5acb108e9f86cf86413de15326f3359384",
+    "size": 16979144720
+   },
+   "special_tokens_map.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "0d5c2c9dba131d5da20e58336dd09b022142ea50",
+    "size": 420
+   },
+   "tokenizer.json": {
+    "algorithm": "sha256",
+    "digest": "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7",
+    "size": 17077484
+   },
+   "tokenizer_config.json": {
+    "algorithm": "git-blob-sha1",
+    "digest": "9e03f6cd3a58fc6f1bac97a8640ba4105f5f0098",
+    "size": 177180
+   }
+  }
+ }
+}

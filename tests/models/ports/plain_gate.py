@@ -1375,16 +1375,23 @@ def model_argument(model: str) -> str:
     return "directory" if Path(model).expanduser().is_dir() else "repository_id"
 
 
-def resolve_weights(model: str, revision: str, cache: Path | None = None) -> Path:
+def resolve_weights(
+    model: str,
+    revision: str,
+    cache: Path | None = None,
+    *,
+    patterns: Sequence[str] = GATE_FILES,
+    required: Sequence[str] = REQUIRED_FILES,
+) -> Path:
     """The directory of ``model``: itself when it is a directory, else the
     snapshot of the repository ``model`` at ``revision`` in the local Hub
     cache (``cache``, or the default one), never downloaded.
 
-    The lookup is restricted to the files the gate reads (``GATE_FILES``):
+    The lookup is restricted to the files the gate reads (``patterns``):
     with ``local_files_only``, the Hub's library checks the snapshot against
     the tree listing it cached, when it cached one, for the files the
     patterns select, so a published file the gate never reads may be absent.
-    ``REQUIRED_FILES`` must be in the directory either way; the weight
+    ``required`` must be in the directory either way; the weight
     files of the index are checked with the cache's integrity.
 
     Raises:
@@ -1400,12 +1407,12 @@ def resolve_weights(model: str, revision: str, cache: Path | None = None) -> Pat
                     revision=revision,
                     cache_dir=cache,
                     local_files_only=True,
-                    allow_patterns=list(GATE_FILES),
+                    allow_patterns=list(patterns),
                 )
             )
         except (LocalEntryNotFoundError, ValueError, OSError) as error:
             raise WeightsUnavailable from error
-    if not all((path / name).is_file() for name in REQUIRED_FILES):
+    if not all((path / name).is_file() for name in required):
         raise WeightsUnavailable
     return path
 
