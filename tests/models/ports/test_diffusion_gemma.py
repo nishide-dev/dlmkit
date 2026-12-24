@@ -619,11 +619,23 @@ def _model(dtype: torch.dtype = torch.float64, **text: Any) -> DiffusionLanguage
         parameterization=SoftmaxParameterization(),
         objective=D3PMObjective(),
     )
+    torch.manual_seed(0)
     model = DiffusionLanguageModel(config)
     # transformers' default experts take no float64.
     model.network.set_experts_implementation("eager")
     _perturb(model.network, 0)
     return model.to(dtype).eval()
+
+
+def test_the_composed_model_has_the_same_weights_in_every_test() -> None:
+    """The weights do not depend on what the tests before drew from torch's
+    global generator."""
+    torch.manual_seed(1)
+    first = _model().state_dict()
+    torch.manual_seed(2)
+    second = _model().state_dict()
+    assert first.keys() == second.keys()
+    assert [name for name in first if not torch.equal(first[name], second[name])] == []
 
 
 def _state(
