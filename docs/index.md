@@ -56,9 +56,9 @@ print(dlmkit.__version__)
   tests run with the versions in `uv.lock` (torch 2.15.0, transformers
   5.26.0). At the lower bounds (torch 2.7.0, transformers 5.24.0), CI only
   imports the wheel; the whole test suite was run there by hand, with every
-  extra at its lower bound: 9,831 passed, 206 were skipped and 8 failed
-  ([Validation](validation/training.md)).
-- **Extras**: accelerate 1.7.0, lightning 2.5, peft 0.22.0, datasets 5.1.0,
+  extra at the lower bound declared for 0.3.0 (accelerate 1.7.0): 9,831 passed,
+  206 were skipped and 8 failed ([Validation](validation/training.md)).
+- **Extras**: accelerate 1.15.0, lightning 2.5, peft 0.22.0, datasets 5.1.0,
   diffusers 0.43.0, lm-eval 0.4.13 and mauve-text 0.4.0 or later. Diffusers,
   lm-eval and mauve-text are tested with these releases only.
 - **CI** (CPU only, no downloads): the whole test suite with every extra,
