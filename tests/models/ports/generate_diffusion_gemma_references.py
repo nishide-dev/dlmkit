@@ -109,7 +109,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Generator, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import torch
 from safetensors.torch import save_file
@@ -215,9 +215,11 @@ def load_publisher(
     placed: Sequence[Any],
     first_layers: int,
     experts: str | None,
+    loading: dict[str, Any] | None = None,
 ) -> tuple[DiffusionGemmaForBlockDiffusion, dict[str, str]]:
     """transformers' model in bfloat16 over ``placed``, and its placement by
-    device label (checked tensor by tensor after loading)."""
+    device label (checked tensor by tensor after loading). ``loading``
+    receives transformers' loading report (missing keys and the like)."""
     # A local directory (the tiny run) has no revision; transformers ignores it.
     pinned = revision or "main"
     config = TransformersDiffusionGemmaConfig.from_pretrained(name, revision=pinned)
@@ -230,15 +232,22 @@ def load_publisher(
     if missing:
         raise SystemExit(f"the device map leaves out {missing[:5]}")
     planned = v.on_devices(placement, labels, placed)
-    model = DiffusionGemmaForBlockDiffusion.from_pretrained(
-        name,
-        revision=pinned,
-        dtype=DTYPE,
-        device_map=planned,
-        attn_implementation="sdpa",
-        # None: transformers' default.
-        experts_implementation=experts,
+    # With the loading report, from_pretrained returns a pair.
+    model, report = cast(
+        tuple[DiffusionGemmaForBlockDiffusion, dict[str, Any]],
+        DiffusionGemmaForBlockDiffusion.from_pretrained(
+            name,
+            revision=pinned,
+            dtype=DTYPE,
+            device_map=planned,
+            attn_implementation="sdpa",
+            # None: transformers' default.
+            experts_implementation=experts,
+            output_loading_info=True,
+        ),
     )
+    if loading is not None:
+        loading.update(report)
     v.check_placed(model, planned)
     return model.eval(), placement
 

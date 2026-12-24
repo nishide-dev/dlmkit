@@ -1,5 +1,6 @@
 """The real-checkpoint entrance, on the CPU in float32 (the default) or on
-one GPU in bfloat16 (``--device cuda``, last section), of the publisher-named Dream (DiffuCoder included) and Nemotron-Labs-Diffusion:
+one GPU in bfloat16 (``--device cuda``, last section), of the
+publisher-named Dream (DiffuCoder included) and Nemotron-Labs-Diffusion:
 each checkpoint read with ``AutoModel.from_pretrained`` (no key mapping, no
 remote code) and compared, through its method and sampler presets, with the
 registered references in ``tests/models/ports/references``.
@@ -1681,10 +1682,11 @@ def _is_namespace_inside(module: Any, root: Path) -> bool:
     return bool(paths) and all(path.is_relative_to(root) for path in paths)
 
 
-def modules_not_of_the_repository() -> list[str]:
+def modules_not_of_the_repository(entrance: str = __name__) -> list[str]:
     """The names of the loaded modules of ``dlmkit`` and ``tests``, and of
-    this entrance, that are neither a tracked file of the repository checked
-    nor a namespace package inside it. Paths are compared with every symbolic
+    the entrance (the module ``entrance``, by default this one), that are
+    neither a tracked file of the repository checked nor a namespace package
+    inside it. Paths are compared with every symbolic
     link followed, so a link in the repository counts as the file it leads
     to. A name that is not a dotted identifier (it could hold a path) is
     given as :data:`UNNAMED_MODULE`."""
@@ -1693,7 +1695,7 @@ def modules_not_of_the_repository() -> list[str]:
     tracked = {root / name for name in listed if name}
     found = []
     for name, module in list(sys.modules.items()):
-        if name.split(".")[0] not in ("dlmkit", "tests") and name != __name__:
+        if name.split(".")[0] not in ("dlmkit", "tests") and name != entrance:
             continue
         file = getattr(module, "__file__", None)
         if file is None:

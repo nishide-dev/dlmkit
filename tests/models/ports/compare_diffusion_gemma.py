@@ -102,11 +102,13 @@ from safetensors import safe_open
 from torch import Tensor
 from transformers import DynamicCache
 
+from dlmkit._methods.method import BoundMethod
 from dlmkit.models import (
     DiffusionGemmaModel,
     DiffusionLanguageModel,
     diffusion_gemma_config,
 )
+from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 from dlmkit.models.diffusion_gemma.published import (
     FORMAT,
     diffusion_gemma_config_from_published,
@@ -122,6 +124,11 @@ from tests.models.ports import diffusion_gemma_validation as v  # noqa: E402
 from tests.models.ports import (  # noqa: E402
     generate_diffusion_gemma_references as ref,
 )
+
+# The composed port, or transformers' model in DLMKit's wrapper, bound to the
+# method (``plain_gate_diffusion_gemma.py``).
+Model = DiffusionLanguageModel | BoundMethod
+Network = DiffusionGemmaModel | DiffusionGemmaWrapper
 
 # --- loading ------------------------------------------------------------------
 
@@ -162,18 +169,18 @@ def load_port(
     return model.eval(), placement
 
 
-def network(model: DiffusionLanguageModel) -> DiffusionGemmaModel:
+def network(model: Model) -> Network:
     found = model.network
-    if not isinstance(found, DiffusionGemmaModel):
+    if not isinstance(found, Network):
         raise SystemExit(f"the checkpoint was read as {type(found).__name__}")
     return found
 
 
-def input_device(model: DiffusionLanguageModel) -> torch.device:
+def input_device(model: Model) -> torch.device:
     return network(model).decoder.embed_tokens.weight.device
 
 
-def output_device(model: DiffusionLanguageModel) -> torch.device:
+def output_device(model: Model) -> torch.device:
     return network(model).lm_head.weight.device
 
 
@@ -221,7 +228,7 @@ def state(
 
 
 def predict_to_cpu(
-    model: DiffusionLanguageModel,
+    model: Model,
     value: DiffusionState,
     cache: DynamicCache | None,
     commit: int,
@@ -245,7 +252,7 @@ def predict_to_cpu(
 
 
 def port_calls(
-    model: DiffusionLanguageModel, case: Mapping[str, Any], form: str, vocab: int
+    model: Model, case: Mapping[str, Any], form: str, vocab: int
 ) -> Iterator[dict[str, Tensor]]:
     """The port's outputs of one logits case, one call at a time (named as
     the reference's outputs, on the CPU), in the reference's order."""
@@ -346,7 +353,7 @@ def reference_tensor(
 
 
 def compare_case(
-    model: DiffusionLanguageModel,
+    model: Model,
     case: Mapping[str, Any],
     record: Mapping[str, Any],
     tensors: Path,
@@ -450,7 +457,7 @@ def defaults_match(record: Mapping[str, Any]) -> bool:
 
 
 def compare_generation(
-    model: DiffusionLanguageModel,
+    model: Model,
     run: Mapping[str, Any],
     record: Mapping[str, Any],
     memory: v.PeakMemory,
@@ -499,9 +506,7 @@ def compare_generation(
     return items
 
 
-def port_determinism(
-    model: DiffusionLanguageModel, record: Mapping[str, Any]
-) -> list[dict[str, Any]]:
+def port_determinism(model: Model, record: Mapping[str, Any]) -> list[dict[str, Any]]:
     """The cached ``noise-1.0`` call of the first case made twice."""
     case = record["logits"][0]
     vocab = int(record["vocab_size"])
@@ -711,32 +716,12 @@ def compare(args: argparse.Namespace) -> Path:
     return path
 
 
-def tokenizer_check(args: argparse.Namespace) -> Path:
-    """The ``tokenizer`` command: the port's documented tokenizer class
-    against ``AutoTokenizer`` (and the processor, when it loads) on the chat
-    prompts of the fixed texts."""
-    import transformers
-    from transformers import AutoProcessor, AutoTokenizer
-
-    output = v.check_output(args.output)
-    v.check_offline()
-    code = v.check_clean(args.allow_dirty)
-    port_class = getattr(transformers, FORMAT.tokenizer_class)
-    port = port_class.from_pretrained(v.REPOSITORY, revision=v.REVISION)
-    publisher = AutoTokenizer.from_pretrained(v.REPOSITORY, revision=v.REVISION)
-    processor: Any = None
-    try:
-        processor = AutoProcessor.from_pretrained(v.REPOSITORY, revision=v.REVISION)
-        processor_record: dict[str, Any] = {
-            "loaded": True,
-            "class": type(processor).__name__,
-        }
-    except ImportError as error:
-        message = " ".join(str(error).split())
-        processor_record = {
-            "loaded": False,
-            "error": f"{type(error).__name__}: {message}",
-        }
+def compare_tokenizers(
+    port: Any, publisher: Any, processor: Any = None
+) -> list[dict[str, Any]]:
+    """Whether two tokenizers (and a processor, when given) give the same ids
+    for the chat prompt, the rendered chat text and the plain text of every
+    fixed text."""
     texts = {
         **{f"question:{key}": text for key, text in v.QUESTIONS.items()},
         **{f"passage:{key}": text for key, text in v.PASSAGES.items()},
@@ -770,6 +755,45 @@ def tokenizer_check(args: argparse.Namespace) -> Path:
             entry["processor_ids_equal"] = list(processed) == expected
         results.append(entry)
         v.print_progress(json.dumps(entry))
+    return results
+
+
+def all_equal(results: Sequence[Mapping[str, Any]]) -> bool:
+    return all(
+        value
+        for entry in results
+        for key, value in entry.items()
+        if key.endswith("_equal")
+    )
+
+
+def tokenizer_check(args: argparse.Namespace) -> Path:
+    """The ``tokenizer`` command: the port's documented tokenizer class
+    against ``AutoTokenizer`` (and the processor, when it loads) on the chat
+    prompts of the fixed texts."""
+    import transformers
+    from transformers import AutoProcessor, AutoTokenizer
+
+    output = v.check_output(args.output)
+    v.check_offline()
+    code = v.check_clean(args.allow_dirty)
+    port_class = getattr(transformers, FORMAT.tokenizer_class)
+    port = port_class.from_pretrained(v.REPOSITORY, revision=v.REVISION)
+    publisher = AutoTokenizer.from_pretrained(v.REPOSITORY, revision=v.REVISION)
+    processor: Any = None
+    try:
+        processor = AutoProcessor.from_pretrained(v.REPOSITORY, revision=v.REVISION)
+        processor_record: dict[str, Any] = {
+            "loaded": True,
+            "class": type(processor).__name__,
+        }
+    except ImportError as error:
+        message = " ".join(str(error).split())
+        processor_record = {
+            "loaded": False,
+            "error": f"{type(error).__name__}: {message}",
+        }
+    results = compare_tokenizers(port, publisher, processor)
     result = {
         "schema": v.SCHEMA,
         "kind": "tokenizer",
@@ -781,12 +805,7 @@ def tokenizer_check(args: argparse.Namespace) -> Path:
         "publisher_class": type(publisher).__name__,
         "processor": processor_record,
         "texts": results,
-        "all_equal": all(
-            value
-            for entry in results
-            for key, value in entry.items()
-            if key.endswith("_equal")
-        ),
+        "all_equal": all_equal(results),
     }
     path = output / "tokenizer.json"
     v.write_json(path, result)
