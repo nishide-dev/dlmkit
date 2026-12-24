@@ -36,7 +36,12 @@ configuration.
 
 Placement: the registered split over the two devices. The run goes on only
 when every parameter and buffer is on one of the visible GPUs, the device map
-names nothing else, and no module is offloaded.
+names nothing else, and no module is offloaded. The loaded object holds the
+vision tower, which the composed port does not, on the first device: the
+largest call (two rows with estimates after 2048 clean positions) leaves
+little of 48 GiB. An error that leaves a device unusable ends the
+comparisons, and what follows is ``not_run``. A run with
+``CUDA_LAUNCH_BLOCKING=1`` is recorded as one and is not authoritative.
 
 The files must be the pinned revision's snapshot of a Hub cache, each file
 hashed and equal to the name of its blob, and the safetensors files those of
@@ -453,6 +458,7 @@ def run_gate(
         first_layers: The layers on the first device.
     """
     v.set_torch_settings()
+    launches = os.environ.get("CUDA_LAUNCH_BLOCKING")
     result: dict[str, Any] = {
         "schema": SCHEMA,
         "model": v.NAME,
@@ -465,7 +471,10 @@ def run_gate(
         "reference_errors": [],
         "code": base.code_state(),
         "environment": v.environment(placed),
-        "torch_settings": v.torch_settings(),
+        "torch_settings": {
+            **v.torch_settings(),
+            "cuda_launch_blocking": launches,
+        },
         "files": None,
         "conditions": {"differences": _versions()},
         "criteria": CRITERIA,
@@ -504,6 +513,8 @@ def run_gate(
         "other_modules": others,
     }
     reasons = gate.not_authoritative_because({}, result, False)
+    if launches not in (None, "", "0"):
+        reasons.append("CUDA_LAUNCH_BLOCKING is set")
     if tiny:
         reasons.append("the checkpoint is a tiny one of the tests")
     result["execution_errors"] = run.errors

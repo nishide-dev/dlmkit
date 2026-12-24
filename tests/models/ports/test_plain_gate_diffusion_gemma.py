@@ -300,3 +300,21 @@ def test_a_lost_device_leaves_a_result_and_ends_the_comparisons(
     assert lost == [v.LOGITS_CASES[1].name]
     assert result["device_lost"] is True
     assert SECRET not in json.dumps(result)
+
+
+@pytest.mark.parametrize("value", [None, "0", "1"])
+def test_synchronous_launches_are_recorded_and_not_authoritative(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    """The registered comparison was not recorded to run with them, and they
+    can hide an error of the default launches."""
+    if value is None:
+        monkeypatch.delenv("CUDA_LAUNCH_BLOCKING", raising=False)
+    else:
+        monkeypatch.setenv("CUDA_LAUNCH_BLOCKING", value)
+    result = entry.run_gate(
+        None, revision=v.REVISION, placed=["cpu", "cpu"], scratch=tmp_path
+    )
+    assert result["torch_settings"]["cuda_launch_blocking"] == value
+    reason = "CUDA_LAUNCH_BLOCKING is set"
+    assert (reason in result["not_authoritative_because"]) == (value == "1")
