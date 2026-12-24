@@ -929,10 +929,17 @@ def loss_summaries(
 # --- the entrances --------------------------------------------------------------------
 
 
-def _free() -> None:
+def _free() -> bool:
+    """Release what is not referenced. False when the release raises: after
+    some CUDA errors every later call does, and the result is still to be
+    written."""
     gc.collect()
     if torch.cuda.is_available():
-        torch.cuda.empty_cache()
+        try:
+            torch.cuda.empty_cache()
+        except RuntimeError:
+            return False
+    return True
 
 
 def _checkpoint_names(weights: Path) -> list[str]:

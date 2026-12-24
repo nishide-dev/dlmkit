@@ -264,3 +264,39 @@ def test_the_command_needs_two_gpus(
     command = ["--model", "x", "--revision", v.REVISION]
     with pytest.raises(SystemExit, match="exactly 2"):
         entry.main([*command, "--output", str(tmp_path / "result.json")])
+
+
+def test_a_lost_device_leaves_a_result_and_ends_the_comparisons(
+    run: Callable[[], dict[str, Any]], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """After some CUDA errors every later call raises, the release of the
+    cached memory too: what was found is kept and the rest is not run."""
+    compare_case = compare.compare_case
+    lost: list[str] = []
+
+    def failing(model: Any, case: Any, *args: Any) -> Any:
+        if case["name"] == v.LOGITS_CASES[1].name:
+            lost.append(case["name"])
+            raise RuntimeError(SECRET)
+        return compare_case(model, case, *args)
+
+    def empty_cache() -> None:
+        if lost:
+            raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(compare, "compare_case", failing)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "empty_cache", empty_cache)
+    result = run()
+    first = v.LOGITS_CASES[0].name
+    for item in result["comparisons"]:
+        found = item["case"].split("/")[0] == first or item["kind"] in (
+            "loading",
+            "tokenizer",
+            "sampler",
+        )
+        assert item["verdict"] == ("pass" if found else "not_run")
+    assert result["verdict"] == "not_run"
+    assert lost == [v.LOGITS_CASES[1].name]
+    assert result["device_lost"] is True
+    assert SECRET not in json.dumps(result)

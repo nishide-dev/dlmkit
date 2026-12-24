@@ -279,17 +279,25 @@ class _Run:
     def __init__(self) -> None:
         self.items: gate.Items = []
         self.errors: dict[str, dict[str, str]] = {}
+        self.device_lost = False
 
     def attempt(self, label: str, compute: Callable[[], Any]) -> Any:
         """``compute()``, or ``None`` with a diagnostic without its message
         kept under ``label``. The registered scripts refuse with
-        ``SystemExit``."""
+        ``SystemExit``. Nothing is computed after an error that leaves the
+        device unusable."""
+        if self.device_lost:
+            self.errors[label] = {
+                "entrance": ENTRANCE,
+                "description": "not attempted: the device was unusable",
+            }
+            return None
         try:
             return compute()
         except (Exception, SystemExit) as error:
             self.errors[label] = base.execution_error(ENTRANCE, error)
             traceback.clear_frames(error.__traceback__)
-            base._free()
+            self.device_lost = not base._free()
             return None
 
 
@@ -354,6 +362,9 @@ def _compare(
         inputs = ref.case_inputs(case, tokenizer, vocab, record["canvas_length"], tiny)
         try:
             made = ref.run_case(upstream, case, inputs, window, scratch, memory)
+            # The registered sides had a process each: neither met the
+            # blocks the allocator keeps from the other.
+            base._free()
             found = compare.compare_case(model, made, record, scratch, memory)
         finally:
             (scratch / f"{case.name}.safetensors").unlink(missing_ok=True)
@@ -363,6 +374,7 @@ def _compare(
     def generation(case: v.GenerationCase) -> None:
         prompt = ref.generation_prompt(case, tokenizer, tiny)
         made = ref.run_generation(upstream, case, prompt, window, memory)
+        base._free()
         runs.append(made)
         found = compare.compare_generation(model, made, record, memory)
         run.items += _kept(found, "generation")
@@ -495,6 +507,7 @@ def run_gate(
     if tiny:
         reasons.append("the checkpoint is a tiny one of the tests")
     result["execution_errors"] = run.errors
+    result["device_lost"] = run.device_lost
     result["authoritative"] = not reasons
     result["not_authoritative_because"] = reasons
     comparisons = _judged(run, result["skipped"])
