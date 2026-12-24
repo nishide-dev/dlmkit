@@ -93,7 +93,15 @@ def test_the_extras_of_the_tests_at_the_lower_bounds_each_have_one_lower_bound()
 # reason. torchao is a dependency group, not an extra, and is not installed in
 # that run; its declared lowest version (0.18.0) cannot be imported with the
 # lowest torch declared (2.7). CI runs the file in its separate torchao step.
-NOT_AT_THE_LOWER_BOUNDS = {"tests/extras/torchao/test_plain_torchao.py"}
+# The others test the harnesses of the comparisons with published weights,
+# which compare nothing when torch or transformers is not the locked version.
+NOT_AT_THE_LOWER_BOUNDS = {
+    "tests/extras/torchao/test_plain_torchao.py",
+    "tests/models/ports/test_plain_gate.py",
+    "tests/models/ports/test_plain_gate_diffusion_gemma.py",
+    "tests/models/ports/test_plain_gate_families.py",
+    "tests/models/ports/test_plain_gate_gpu.py",
+}
 
 
 def test_the_tests_at_the_lower_bounds_name_every_plain_test_file() -> None:
@@ -103,10 +111,7 @@ def test_the_tests_at_the_lower_bounds_name_every_plain_test_file() -> None:
     named = {line.strip().strip('"') for line in match[1].splitlines()}
     plain = {
         path.relative_to(ROOT).as_posix()
-        for path in [
-            *(ROOT / "tests" / "extras").glob("*/test_plain_*.py"),
-            *(ROOT / "tests" / "evaluation").glob("test_plain_*.py"),
-        ]
+        for path in (ROOT / "tests").rglob("test_plain_*.py")
     }
     # An exception names a file that exists and that the run leaves out.
     assert plain >= NOT_AT_THE_LOWER_BOUNDS
