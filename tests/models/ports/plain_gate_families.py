@@ -36,8 +36,8 @@ others. An unlisted file with a name the libraries are known to look for is
 refused; ``published_files.py`` has the names and says what they were
 compared with. Other files (the publisher's code) are not checked. The
 directory can have any layout; a snapshot of a Hub cache is also checked as
-``plain_gate.py`` checks it. For Nemotron-Labs-Diffusion the listed SHA-256 of the weights is the one
-the generation references record.
+``plain_gate.py`` checks it. For Nemotron-Labs-Diffusion the listed SHA-256
+of the weights is the one the generation references record.
 
 What a ``pass`` requires beside the comparisons: the references and the
 listing are the repository's own files, with the content of the recorded
