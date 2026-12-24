@@ -24,6 +24,7 @@ What it does not: anything about the real checkpoints' numbers.
 
 import dataclasses
 import hashlib
+import importlib.machinery
 import importlib.util
 import json
 import os
@@ -1031,6 +1032,57 @@ def test_a_module_file_that_git_ignores_is_not_of_the_repository(
     assert {"dlmkit._ignored", "dlmkit._new"} <= set(found)
 
 
+def _namespace(name: str, path: Path) -> types.ModuleType:
+    """The namespace package that Python makes of a directory."""
+    spec = importlib.machinery.PathFinder.find_spec(name, [str(path.parent)])
+    assert spec is not None and spec.origin is None
+    return importlib.util.module_from_spec(spec)
+
+
+def test_only_a_namespace_package_inside_the_repository_needs_no_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    root = tmp_path / "repository"
+    for directory in (root / "inside", tmp_path / "outside"):
+        directory.mkdir(parents=True)
+    monkeypatch.setattr(plain_gate, "ROOT", root)
+    # A package that code made, with a path inside the repository.
+    made = types.ModuleType("dlmkit._made")
+    made.__path__ = [str(root / "inside")]
+    # A namespace package given a further directory outside.
+    both = _namespace("inside", root / "inside")
+    both.__path__ = [str(root / "inside"), str(tmp_path / "outside")]
+    emptied = _namespace("inside", root / "inside")
+    emptied.__path__ = []
+    modules = {
+        "dlmkit._inside": _namespace("inside", root / "inside"),
+        "dlmkit._outside": _namespace("outside", tmp_path / "outside"),
+        "dlmkit._made": made,
+        "dlmkit._both": both,
+        "dlmkit._emptied": emptied,
+        "dlmkit._bare": types.ModuleType("dlmkit._bare"),
+    }
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    found = gate.modules_not_of_the_repository()
+    assert "dlmkit._inside" not in found
+    assert set(modules) - {"dlmkit._inside"} <= set(found)
+
+
+def test_a_module_name_that_is_not_an_identifier_is_not_recorded(
+    monkeypatch: pytest.MonkeyPatch, tracked: None, tmp_path: Path
+) -> None:
+    check = gate.modules_not_of_the_repository
+    name = f"dlmkit.{tmp_path / 'elsewhere'}"
+    monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+    _passing(monkeypatch)
+    monkeypatch.setattr(gate, "modules_not_of_the_repository", check)
+    result = _registered(DREAM)
+    assert "<unnamed module>" in result["imports"]["other_modules"]
+    assert result["authoritative"] is False
+    assert str(tmp_path) not in json.dumps(result)
+
+
 @pytest.mark.parametrize("copied", [False, True])
 def test_a_process_that_imports_a_copy_of_the_library_is_recognised(
     tmp_path: Path, copied: bool
@@ -1190,7 +1242,15 @@ def test_a_set_of_results_needs_each_to_be_authoritative(value: object) -> None:
 
 @pytest.mark.parametrize(
     "code",
-    [{"commit": "0" * 40, "clean": False}, {"commit": None, "clean": True}, None],
+    [
+        {"commit": "0" * 40, "clean": False},
+        {"commit": None, "clean": True},
+        {"commit": "", "clean": True},
+        {"commit": 1, "clean": True},
+        {"commit": True, "clean": True},
+        {"commit": ["0" * 40], "clean": True},
+        None,
+    ],
 )
 def test_a_set_of_results_needs_a_clean_commit(code: object) -> None:
     results = _results()
