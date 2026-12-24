@@ -103,10 +103,22 @@ SOURCE_SHA256 = {
 ``capabilities``) of the moved methods, as they were on the public classes
 before the move."""
 
+CHECKPOINTING_ERROR = (
+    """            IncompatibleComponentsError: If a ``cache`` is given in training
+                mode with gradients enabled while gradient checkpointing is
+                on: transformers would run the checkpointed layers without
+                it.
+""",
+    "",
+)
+"""The docstrings name the refusal of a cache that gradient checkpointing would
+drop, which the shared call of the backbone makes."""
+
 SUBSTITUTIONS = {
     # The mixin does not import the composed configuration class, which the
     # call only named for the type checker.
     "dream": (
+        CHECKPOINTING_ERROR,
         ("self.config.shift_logits", "cast(DreamConfig, self.config).shift_logits"),
         # The backbone is asked for an output with names, also under a
         # configuration with return_dict=False (it returned a tuple, and the
@@ -146,6 +158,7 @@ SUBSTITUTIONS = {
         ),
     ),
     "nemotron": (
+        CHECKPOINTING_ERROR,
         # The backbone is asked for a model output, whose field the call reads
         # (with config.return_dict False it gave a tuple).
         (
