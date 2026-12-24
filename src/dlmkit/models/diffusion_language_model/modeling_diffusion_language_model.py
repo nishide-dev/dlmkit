@@ -830,7 +830,11 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         column from ``c`` on (``ValueError``, naming a row and a column).
         Without a structure every position sees every other, so ``p`` must
         be 0 and ``c`` 0 or ``L``. The network checks that the cache has one
-        layer per attention layer when ``p > 0``. After the network and the
+        layer per attention layer when ``p > 0``, and refuses a cache, an
+        empty one included, that gradient checkpointing would keep from its
+        layers (LLaDA, Dream, Nemotron-Labs-Diffusion and
+        Nemotron-Labs-Sigma, in training mode with gradients enabled;
+        ``IncompatibleComponentsError``). After the network and the
         parameterization, a call that commits (``c > p``) checks that the
         cache has at least one layer and that every layer holds at least
         ``c`` positions (``ValueError``): it verifies only that the positions

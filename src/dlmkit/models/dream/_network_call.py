@@ -117,6 +117,10 @@ class DreamNetworkCall(PreTrainedModel):
                 another number of layers than the network's, or in layers of
                 different lengths.
             TypeError: If ``cache`` is not a ``DynamicCache``.
+            IncompatibleComponentsError: If a ``cache`` is given in training
+                mode with gradients enabled while gradient checkpointing is
+                on: transformers would run the checkpointed layers without
+                it.
         """
         del timestep
         tokens = check_inputs(self, input_ids, latents)

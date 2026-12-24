@@ -13,7 +13,8 @@ they report ``sliding_window`` positions or more (``crop`` raises
 ``RuntimeError``).
 
 Also what the networks that take the cache share: the check of a cache in a
-network's own call, and, for the ports that run a transformers backbone,
+network's own call, the refusal of one that gradient checkpointing would
+drop, and, for the ports that run a transformers backbone,
 the rotary embeddings under which they take it and the call of the backbone
 with it.
 """
@@ -21,9 +22,13 @@ with it.
 from collections.abc import Mapping
 from typing import Any, cast
 
+import torch
 from torch import nn
 from transformers import Cache, DynamicCache
 from transformers.cache_utils import DynamicLayer
+from transformers.modeling_layers import GradientCheckpointingLayer
+
+from dlmkit.exceptions import IncompatibleComponentsError
 
 CACHE_ROPE_TYPES = ("default", "yarn")
 """The rotary embeddings of transformers under which a port with a
@@ -215,12 +220,57 @@ def check_cache_rope(config: object, network: str) -> None:
         )
 
 
+def refuse_dropped_cache(module: nn.Module) -> None:
+    """Refuse a call with a cache that transformers would drop from a layer
+    of ``module``.
+
+    transformers' ``GradientCheckpointingLayer`` replaces the cache it is
+    given by ``None`` when the layer checkpoints its call: checkpointing
+    enabled on it, in training mode, with gradients enabled, unless its class
+    says that it only reads the cache (``_can_checkpoint_with_cache``). The
+    recomputation in the backward pass would write to the cache again. The
+    positions given would then be computed without the cached ones, in some
+    calls without an error. The condition is transformers' own, layer by
+    layer (checkpointing may be enabled on some of them only), whatever the
+    cache holds: an empty one would not be written.
+
+    Raises:
+        IncompatibleComponentsError: If a layer would run without the cache.
+    """
+    if not torch.is_grad_enabled():
+        return
+    for layer in module.modules():
+        if (
+            isinstance(layer, GradientCheckpointingLayer)
+            and layer.gradient_checkpointing
+            and layer.training
+            and not layer._can_checkpoint_with_cache
+        ):
+            raise IncompatibleComponentsError(
+                "a cache cannot be used with gradient checkpointing in training "
+                "mode with gradients enabled: transformers runs a checkpointed "
+                f"layer ({type(layer).__name__}) without the cache, so the "
+                "positions given would be computed without the cached ones. Call "
+                "the model in evaluation mode (model.eval()) or under "
+                "torch.no_grad(), turn checkpointing off "
+                "(model.activation_checkpointing_disable()), or call without a "
+                "cache"
+            )
+
+
 def call_backbone(backbone: nn.Module, cache: Cache | None, **inputs: Any) -> Any:
     """``backbone(**inputs)``, with ``cache`` when one is given (the call
     without a cache is unchanged).
 
     transformers' attention appends the new keys and values to a cache it
-    is given whatever ``use_cache`` says, as the ports need."""
+    is given whatever ``use_cache`` says, as the ports need.
+
+    Raises:
+        IncompatibleComponentsError: If a layer of the backbone would run
+            without the cache (:func:`refuse_dropped_cache`), before the
+            backbone runs.
+    """
     if cache is None:
         return backbone(**inputs)
+    refuse_dropped_cache(backbone)
     return backbone(**inputs, cache=cache)

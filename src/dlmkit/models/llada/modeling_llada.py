@@ -76,7 +76,10 @@ from dlmkit.models._network import (
     SDPAAttention,
     check_inputs,
 )
-from dlmkit.models._prefix_cache import network_prefix_length
+from dlmkit.models._prefix_cache import (
+    network_prefix_length,
+    refuse_dropped_cache,
+)
 from dlmkit.models.llada._rotary import LLaDARotary
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
 
@@ -339,6 +342,10 @@ class LLaDAModel(SDPAAttention, LLaDARotary, DiffusionNetwork):
                 positions in another number of layers than the network's, or
                 in layers of different lengths.
             TypeError: If ``cache`` is not a ``DynamicCache``.
+            IncompatibleComponentsError: If a ``cache`` is given in training
+                mode with gradients enabled while gradient checkpointing is
+                on: transformers would run the checkpointed layers without
+                it.
         """
         del timestep
         tokens = check_inputs(self, input_ids, latents)
@@ -379,6 +386,7 @@ class LLaDAModel(SDPAAttention, LLaDARotary, DiffusionNetwork):
         past = network_prefix_length(
             cache, self.config.num_hidden_layers, type(self).__name__
         )
+        refuse_dropped_cache(self)
         batch, length = tokens.shape
         mask = network_mask(attention_mask, tokens.shape, past)
         positions = checked_position_ids(position_ids, tokens.shape)
