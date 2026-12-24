@@ -69,20 +69,30 @@ class DiffusionTrainer(Trainer):
       loss is therefore computed inside Accelerate's own autocast context
       (``accelerator.autocast()``) and, when Accelerate's mixed precision is
       on, its tensors are converted to float32 with Accelerate's
-      ``convert_to_fp32``, in training, evaluation and prediction. This is
-      not the composed model's computation, a known numerical difference:
+      ``convert_to_fp32``, in training, evaluation and prediction.
       Accelerate also wraps the plain model's ``forward``, as ``Trainer``
-      does for any model, so the network's outputs (the logits) reach the
-      parameterization and the objective in float32, where inside the
-      composed model they stay in autocast's dtype. Checked: on the CPU with
-      ``bf16``, the Transformer with MDLM and LLaDA with its method train
-      and evaluate bit for bit as the composed model, with an objective
-      whose loss passes through a matrix product. It can differ for a
-      parameterization or objective sensitive to the logits' dtype, and for
-      an objective that uses one prediction in two terms (block diffusion
-      with its autoregressive term), where the conversion to float32 moves
-      and the gradients can round differently. GPUs, ``fp16`` and gradient
-      scaling are not checked.
+      does for any model, so the network's raw output (the logits) reaches
+      the parameterization in float32, where inside the composed model it
+      stays in autocast's dtype. Neither Accelerate nor transformers offers
+      a way to keep the autocast without that conversion to float32. Every
+      built-in parameterization casts the raw output to float32 before it
+      computes, so the values are the same and the gradients are rounded to
+      the lower precision once, at that cast, on both paths. They can differ
+      when the raw output receives gradients from more than one use at the
+      same positions, or is computed on in the lower precision before a
+      cast: a custom objective can do so (an objective that adds a z-loss on
+      the raw logits to the MDLM loss differed). Block diffusion's
+      autoregressive term is not such a case: its two terms read different
+      positions. Checked by a test: on the CPU with ``bf16``, the
+      Transformer with MDLM and LLaDA with its method train and evaluate bit
+      for bit as the composed model, with an objective whose loss passes
+      through a matrix product. Measured in recorded runs (tiny models,
+      three steps): nine built-in configurations (the Transformer with
+      MDLM, SEDD absorbing and uniform, UDLM and DUO; LLaDA with its method;
+      DDiT with MDLM and with BD3LM, without and with its autoregressive
+      term) train and evaluate bit for bit as the composed model on the CPU
+      with ``bf16`` and on one GPU type with ``bf16`` and with ``fp16`` and
+      gradient scaling.
     - **Evaluation and prediction** (``prediction_step``): the same loss
       without gradients, with no predictions and no labels. There is
       nothing for ``compute_metrics`` to read, so it is refused: evaluation
