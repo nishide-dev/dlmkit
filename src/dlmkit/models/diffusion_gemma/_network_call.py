@@ -26,6 +26,7 @@ from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
     DiffusionGemmaEncoderTextModel,
 )
 
+from dlmkit._optional import import_optional
 from dlmkit.models._layers import checked_attention_mask, checked_position_ids
 from dlmkit.models._network import NetworkOutput, check_inputs
 from dlmkit.models._prefix_cache import layer_lengths, network_prefix_length
@@ -177,7 +178,10 @@ class DiffusionGemmaNetworkCall(nn.Module):
                 the state is not of the accepted form, the mask or the
                 position ids have another shape or dtype, or
                 ``self_condition`` has another shape or a row with an
-                estimate at some canvas positions and none at others; with
+                estimate at some canvas positions and none at others; if a
+                row has an estimate and Accelerate loads the decoder's token
+                embedding for its own call only (a ``device_map`` that
+                offloads it); with
                 a ``cache``, if a layer type's rotary embedding is another,
                 the cache holds positions in another number of layers than
                 the network's or in layers of different lengths, or it is
@@ -208,6 +212,8 @@ class DiffusionGemmaNetworkCall(nn.Module):
         estimate, has_estimate = _self_conditioning(
             self_condition, batch, length, text.vocab_size, written
         )
+        if estimate is not None:
+            _check_embedding_in_place(self.decoder.embed_tokens, name)
 
         if cache is None:
             cache = self.new_cache()
@@ -425,6 +431,36 @@ def _self_conditioning(
     if not bool(empty.any()):
         return canvas.contiguous(), None
     return canvas.masked_fill(empty[:, None, None], 0.0), ~empty
+
+
+def _check_embedding_in_place(embedding: nn.Module, network: str) -> None:
+    """Refuse an estimate while the decoder's token embedding is offloaded.
+
+    transformers' decoder embeds the estimate with the embedding's weight,
+    which it reads outside the embedding's own call. A hook of the embedding
+    that loads the weight for that call has by then put a placeholder on the
+    meta device back, and torch's product of a CPU tensor with it is
+    uninitialised memory, without an error. The hook decides, not the
+    weight's device: a hook of the whole decoder (Accelerate's
+    ``preload_module_classes``) also leaves a placeholder outside the
+    decoder's call, and loads the weight before the decoder reads it.
+
+    Raises:
+        ValueError: If the embedding has such a hook.
+    """
+    if not hasattr(embedding, "_hf_hook"):
+        return
+    # Only a model dispatched by accelerate has hooks.
+    if import_optional("accelerate.utils").has_offloaded_params(embedding):
+        raise ValueError(
+            f"{network} takes no self-conditioning estimate while the decoder's "
+            "token embedding is offloaded: transformers' decoder reads the "
+            "embedding's weight outside the embedding's own call, where "
+            "Accelerate has not loaded it, and the prediction would be wrong. "
+            "Load the model with a device_map that puts the token embeddings and "
+            "lm_head, which share one weight, on the device the model runs on "
+            "(not on 'disk', nor on 'cpu' when other modules are on a GPU)"
+        )
 
 
 def _check_written(cache: DynamicCache, layers: int, clean: int) -> None:

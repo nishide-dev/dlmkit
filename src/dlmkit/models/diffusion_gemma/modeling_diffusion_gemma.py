@@ -105,6 +105,9 @@ would be NaN, which the mask's zero does not remove), and transformers'
 per-row ``self_conditioning_mask`` false for them; it is compared with
 transformers' model called with the same mask. The clean positions'
 values are not read.
+transformers' decoder reads the token embedding's weight outside the
+embedding's own call to embed an estimate, so an estimate is refused
+(``ValueError``) while Accelerate keeps that embedding offloaded.
 
 The output. Logits ``[B, L, V]`` (``[B, L - p, V]`` after the cache) at
 every position, through transformers' output path: the final norm, the
