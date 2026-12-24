@@ -175,13 +175,13 @@ def _chat(tokenizer: Any) -> dict[str, Any]:
     }
 
 
-def _header(name: str) -> dict[str, Any]:
+def _header(name: str, mode: gate.Mode = gate.CPU) -> dict[str, Any]:
     known = checkpoints()[name]
     return {
         "model": name,
         "repository": known.repository,
         "revision": known.revision,
-        "dtype": "float32",
+        "dtype": mode.dtype_name,
         "environment": _environment(),
     }
 
@@ -191,18 +191,18 @@ def _write(root: Path, name: str, suffix: str, value: Any) -> None:
     (root / "references" / f"{name}.{suffix}.json").write_text(json.dumps(value))
 
 
-def _dream_reference(weights: Path) -> dict[str, Any]:
-    network: Any = from_directory(DREAM, weights, dtype=torch.float32).network
+def _dream_reference(weights: Path, mode: gate.Mode = gate.CPU) -> dict[str, Any]:
+    network: Any = from_directory(DREAM, weights, dtype=mode.dtype).network
     network.config.shift_logits = False
     generator = torch.Generator().manual_seed(5)
     inputs, logits = {}, {}
-    for case in gate.CPU_CASES:
-        batch = 2 if case == "pad" else 1
+    for case in plain_gate.cases_of(mode.name):
+        batch = 2 if case.endswith("pad") else 1
         ids = torch.randint(0, dream_ports.MASK, (batch, 16), generator=generator)
         mask = None
         if case != "s16":
             ids[:, 3::4] = dream_ports.MASK
-        if case == "pad":
+        if case.endswith("pad"):
             mask = torch.ones(2, 16, dtype=torch.long)
             mask[1, :5] = 0
         with torch.no_grad():
@@ -213,7 +213,7 @@ def _dream_reference(weights: Path) -> dict[str, Any]:
             "attention_mask": None if mask is None else mask.tolist(),
         }
     chat = _chat(Qwen2Tokenizer.from_pretrained(weights))
-    return {**_header(DREAM), "chat": chat, "inputs": inputs, "logits": logits}
+    return {**_header(DREAM, mode), "chat": chat, "inputs": inputs, "logits": logits}
 
 
 def _nemotron_reference(weights: Path) -> dict[str, Any]:
@@ -251,8 +251,13 @@ RUNS = (
 QUESTIONS = {"spider": "w1 w2 w3 w4", "gold": "w11 w12 w13"}
 
 
-def _use_small_set(monkeypatch: pytest.MonkeyPatch, weights: Path) -> None:
-    """Put :data:`RUNS` in the place of the registered set's runs, their
+def _use_small_set(
+    monkeypatch: pytest.MonkeyPatch,
+    weights: Path,
+    mode: gate.Mode = gate.CPU,
+    runs: tuple[cases.Run, ...] = RUNS,
+) -> None:
+    """Put ``runs`` in the place of the registered set's runs, their
     prompts, the weights' SHA-256 and this environment's versions."""
     tokenizer = PreTrainedTokenizerFast.from_pretrained(weights)
     prompts = {
@@ -265,7 +270,7 @@ def _use_small_set(monkeypatch: pytest.MonkeyPatch, weights: Path) -> None:
     monkeypatch.setattr(cases, "PROMPTS", prompts)
     monkeypatch.setattr(cases, "DEVELOPMENT_PROMPTS", {})
     monkeypatch.setitem(
-        cases.SETS, gate.SET, dataclasses.replace(cases.SETS[gate.SET], runs=RUNS)
+        cases.SETS, mode.set, dataclasses.replace(cases.SETS[mode.set], runs=runs)
     )
     digest = weights_identity._digests(weights / "model.safetensors", "sha256")[1]
     monkeypatch.setattr(cases, "WEIGHTS_SHA256", {"model.safetensors": digest})
@@ -277,13 +282,15 @@ def _use_small_set(monkeypatch: pytest.MonkeyPatch, weights: Path) -> None:
     monkeypatch.setattr(cases, "DLMKIT_ENVIRONMENT", versions)
 
 
-def _generation_references(weights: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+def _generation_references(
+    weights: Path, mode: gate.Mode = gate.CPU
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """The routine's record of the small set, and the comparison of the
     composed model with it."""
-    model = from_directory(NEMOTRON, weights, dtype=torch.float32)
+    model = from_directory(NEMOTRON, weights, dtype=mode.dtype)
     network: Any = model.network
     recorded_runs, compared_runs = [], []
-    for run in RUNS:
+    for run in gate.runs_of_the_set(mode):
         setting = cases.setting_of(run)
         ids = cases.PROMPTS[run.prompt].input_ids
         found = routine.reference(
@@ -328,7 +335,7 @@ def _generation_references(weights: Path) -> tuple[dict[str, Any], dict[str, Any
         for call, logits in zip(calls, tensors, strict=True):
             call["logits"] = {
                 "shape": list(logits.shape),
-                "dtype": "float32",
+                "dtype": mode.dtype_name,
                 "sha256": gate.compare.sha256(logits),
             }
         recorded_runs.append(recorded)
@@ -344,12 +351,18 @@ def _generation_references(weights: Path) -> tuple[dict[str, Any], dict[str, Any
         )
         assert compared["forms"]["cached"]["strict"]["passed"]
         compared_runs.append(
-            {**compared, "publisher_run_sha256": gate.guard.digest_of(recorded)}
+            {
+                **compared,
+                "publisher_run_sha256": gate.guard.digest_of(recorded),
+                "publisher_run_evidence_sha256": gate.guard.digest_of(
+                    gate.compare.routine_evidence(recorded)
+                ),
+            }
         )
     header: dict[str, Any] = {
-        **_header(NEMOTRON),
-        "set": gate.SET,
-        "set_digest": gate.guard.set_digest(gate.SET),
+        **_header(NEMOTRON, mode),
+        "set": mode.set,
+        "set_digest": gate.guard.set_digest(mode.set),
         "weights_sha256": cases.WEIGHTS_SHA256,
     }
     # The publisher's environment had a build of torch with a tag.
@@ -358,7 +371,7 @@ def _generation_references(weights: Path) -> tuple[dict[str, Any], dict[str, Any
     record = {
         **header,
         "environment": published,
-        "dlmkit_commit": cases.pinned_commit(gate.SET),
+        "dlmkit_commit": cases.pinned_commit(mode.set),
         "eos_token_id": cases.EOS_TOKEN_ID,
         "runs": recorded_runs,
     }
@@ -1054,12 +1067,16 @@ def test_only_a_namespace_package_inside_the_repository_needs_no_file(
     both.__path__ = [str(root / "inside"), str(tmp_path / "outside")]
     emptied = _namespace("inside", root / "inside")
     emptied.__path__ = []
+    # A namespace package's specification on a module without a path.
+    pathless = _namespace("inside", root / "inside")
+    del pathless.__path__
     modules = {
         "dlmkit._inside": _namespace("inside", root / "inside"),
         "dlmkit._outside": _namespace("outside", tmp_path / "outside"),
         "dlmkit._made": made,
         "dlmkit._both": both,
         "dlmkit._emptied": emptied,
+        "dlmkit._pathless": pathless,
         "dlmkit._bare": types.ModuleType("dlmkit._bare"),
     }
     for name, module in modules.items():

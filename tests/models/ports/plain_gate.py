@@ -448,11 +448,15 @@ def _names_differ(what: str, found: list[Any], planned: list[str]) -> str:
     )
 
 
-def validate_references(references: dict[str, dict[str, Any]], mode: str) -> list[str]:
+def validate_references(
+    references: dict[str, dict[str, Any]],
+    mode: str,
+    planned_runs: Sequence[str] = tuple(LLADA_RUNS),
+) -> list[str]:
     """The ways the references differ from what the existing tests require:
-    exactly the recorded cases and runs, in their order, each with its
-    fields; the chat of two prompts at least. The descriptions are fixed and
-    name a case or a run only when it is planned."""
+    exactly the recorded cases and runs (``planned_runs``), in their order,
+    each with its fields; the chat of two prompts at least. The descriptions
+    are fixed and name a case or a run only when it is planned."""
     errors: list[str] = []
     logits = references[mode]
     cases = list(cases_of(mode))
@@ -524,8 +528,8 @@ def validate_references(references: dict[str, dict[str, Any]], mode: str) -> lis
             names = [run.get("name") if isinstance(run, dict) else None for run in runs]
             _require(
                 errors,
-                names == list(LLADA_RUNS),
-                _names_differ("generation runs", names, list(LLADA_RUNS)),
+                names == list(planned_runs),
+                _names_differ("generation runs", names, list(planned_runs)),
             )
             for run in runs:
                 _require(
@@ -783,12 +787,14 @@ def compare_generation(
     reference: dict[str, Any],
     device: str,
     items: list[dict[str, Any]],
+    samplers: Callable[[dict[str, Any]], tuple[Sampler, int]] = sampler_of,
 ) -> None:
     """Each recorded run in both forms, as ``test_published_generation.py``
-    runs and judges it, added to ``items`` one by one."""
+    runs and judges it, added to ``items`` one by one. ``samplers`` gives the
+    sampler of a run's options and its generated length."""
     for run in reference["runs"]:
         for form in FORMS:
-            sampler, gen_length = sampler_of(run["options"])
+            sampler, gen_length = samplers(run["options"])
             prompt = torch.tensor(run["input_ids"], device=device)
             mask = torch.tensor(run["attention_mask"], device=device)
             generator = torch.Generator(device=device).manual_seed(run["seed"] or 0)
@@ -923,10 +929,17 @@ def loss_summaries(
 # --- the entrances --------------------------------------------------------------------
 
 
-def _free() -> None:
+def _free() -> bool:
+    """Release what is not referenced. False when the release raises: after
+    some CUDA errors every later call does, and the result is still to be
+    written."""
     gc.collect()
     if torch.cuda.is_available():
-        torch.cuda.empty_cache()
+        try:
+            torch.cuda.empty_cache()
+        except RuntimeError:
+            return False
+    return True
 
 
 def _checkpoint_names(weights: Path) -> list[str]:
