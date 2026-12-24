@@ -358,11 +358,13 @@ def compare_case(
     record: Mapping[str, Any],
     tensors: Path,
     memory: v.PeakMemory,
+    kept: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """The items of one logits case, both forms, one call at a time (each
     reference tensor recomputed once for both forms); the metrics are
-    computed on the CPU."""
-    items = []
+    computed on the CPU. They are added to ``kept``, when given, as they are
+    made, so that those before an exception are not lost."""
+    items = [] if kept is None else kept
     cap = float(record["softcap"])
     vocab = int(record["vocab_size"])
     device = output_device(model)
@@ -461,12 +463,14 @@ def compare_generation(
     run: Mapping[str, Any],
     record: Mapping[str, Any],
     memory: v.PeakMemory,
+    kept: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """Both forms of one generation run against the routine's."""
+    """Both forms of one generation run against the routine's (``kept``: as
+    in :func:`compare_case`)."""
     device = input_device(model)
     prompt = torch.tensor([run["prompt"]] * run["batch"], device=device)
     width = len(run["prompt"]) + run["canvases"] * int(record["canvas_length"])
-    items = []
+    items = [] if kept is None else kept
     for form in v.FORMS:
         sampler = sampler_for(record, run["canvases"], form == "cached")
         generator = torch.Generator(device=device).manual_seed(run["seed"])

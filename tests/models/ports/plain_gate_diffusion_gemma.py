@@ -34,13 +34,22 @@ rendered chat texts and the plain texts of the fixed texts, and the settings
 of ``diffusion_gemma_sampler()`` with the checkpoint's generation
 configuration.
 
-Placement: the registered split over the two devices. The run goes on only
-when every parameter and buffer is on one of the visible GPUs, the device map
-names nothing else, and no module is offloaded. The loaded object holds the
-vision tower, which the composed port does not, on the first device: the
-largest call (two rows with estimates after 2048 clean positions) leaves
-little of 48 GiB. An error that leaves a device unusable ends the
-comparisons, and what follows is ``not_run``. A run with
+Placement: the registered rule (the embeddings, the output layer, the vision
+tower and the first layers of both text stacks on one device, the other
+layers and the final norms on the other), with another number of layers than
+the registered comparison's 15. The loaded object holds the vision tower,
+which the composed port does not, and with 15 layers the largest call (two
+rows with estimates after 2048 clean positions) ended in a CUDA error under
+the default launches. ``choose_split`` takes the number from measured memory
+(``SPLIT_RULE``). The run goes on only when every parameter and buffer is on
+one of the visible GPUs, the device map names nothing else, and no module is
+offloaded; the tensors made during the run are not checked (some are moved to
+the CPU to be compared). The result names the devices by role (``ROLES``).
+
+An exception ends its case only, and one that leaves a device unusable ends
+the comparisons: what was compared before it is kept, a failure included, and
+the rest is ``not_run``. The overall verdict is then ``fail`` if a comparison
+failed, else ``not_run``; the exception itself is not judged. A run with
 ``CUDA_LAUNCH_BLOCKING=1`` is recorded as one and is not authoritative.
 
 The files must be the pinned revision's snapshot of a Hub cache, each file
@@ -87,7 +96,28 @@ from tests.models.ports import plain_gate_families as gate  # noqa: E402
 from tests.models.ports import weights_identity  # noqa: E402
 
 SCHEMA = 1
-DEVICES = 2
+# The devices by what they hold, in the order of the visible ones.
+ROLES = ("embeddings_device", "other_device")
+DEVICES = len(ROLES)
+# The layers of each text stack, and the largest memory of the largest call
+# (``p2048``'s ``estimate-all`` of the plain model) in MiB, by the number of
+# layers with the embeddings: (allocated by tensors, reserved by the
+# allocator) on each device, in the order of ``ROLES``.
+LAYERS = 30
+MEASURED = {
+    15: ((41446, 46906), (24671, 25094)),
+    13: ((38277, 45394), (27841, 28202)),
+}
+MIB = 2**20
+ROOM = 2048 * MIB
+SPLIT_RULE = (
+    "the number of layers with the embeddings that leaves the most room on the "
+    "device with less of it, at the largest call: the memory available to the run "
+    "just before loading, less the occupancy predicted from the measurements (the "
+    "allocated peak, linear in the layers through the two measured splits, plus the "
+    "largest measured difference of the reserved from the allocated); a split that "
+    f"leaves less than {ROOM // MIB} MiB on a device is not used"
+)
 ENTRANCE = "plain"
 # The outputs of a logits case, and the encoder calls that wrote the prefix.
 OUTPUTS = {
@@ -201,6 +231,41 @@ def placement_problems(model: torch.nn.Module, placed: Sequence[Any]) -> list[st
     return problems
 
 
+def occupancy(layers: int) -> tuple[float, float]:
+    """The bytes predicted on each device at the largest call with
+    ``layers`` layers beside the embeddings (:data:`SPLIT_RULE`)."""
+    (one, at_one), (two, at_two) = MEASURED.items()
+    found = []
+    for (peak, reserved), (peak_two, reserved_two) in zip(at_one, at_two, strict=True):
+        slope = (peak - peak_two) / (one - two)
+        extra = max(reserved - peak, reserved_two - peak_two)
+        found.append((peak + slope * (layers - one) + extra) * MIB)
+    return found[0], found[1]
+
+
+def choose_split(available: Sequence[int]) -> int | None:
+    """The layers beside the embeddings by :data:`SPLIT_RULE`, for the bytes
+    ``available`` on each device; ``None`` when no split leaves the room."""
+
+    def room(layers: int) -> float:
+        used = occupancy(layers)
+        return min(free - use for free, use in zip(available, used, strict=True))
+
+    best = max(range(1, LAYERS), key=room)
+    return best if room(best) >= ROOM else None
+
+
+def _by_role(value: Any) -> Any:
+    """``value`` with the registered tools' names of the devices, which are
+    their order, replaced by :data:`ROLES`."""
+    names = dict(zip(v.device_labels(DEVICES), ROLES, strict=True))
+    if isinstance(value, dict):
+        return {names.get(key, key): _by_role(entry) for key, entry in value.items()}
+    if isinstance(value, list):
+        return [_by_role(entry) for entry in value]
+    return names.get(value, value) if isinstance(value, str) else value
+
+
 def _loading_item(
     model: Any, wrapper: Any, placed: Sequence[Any], report: dict[str, Any]
 ) -> dict[str, Any]:
@@ -238,6 +303,9 @@ def _kept(items: Sequence[dict[str, Any]], kind: str) -> gate.Items:
         if kind == "logits":
             case = f"{case}/{details['output']}"
             details["output_kind"] = details.pop("kind")
+        if "peak_allocated_bytes" in details:
+            peaks = details["peak_allocated_bytes"]
+            details["peak_allocated_bytes"] = _by_role(peaks)
         kept.append(gate._item((ENTRANCE, kind, case, form), verdict, **details))
     return kept
 
@@ -310,16 +378,25 @@ def _compare(
     weights: Path,
     placed: Sequence[Any],
     tiny: bool,
-    first_layers: int,
+    first_layers: int | None,
     scratch: Path,
     result: dict[str, Any],
     run: _Run,
 ) -> None:
     """Load transformers' model, wrap it, and make every comparison."""
     memory = v.PeakMemory(placed)
+    layers = first_layers
+    if layers is None:
+        layers = choose_split([torch.cuda.mem_get_info(d)[0] for d in placed])
+    if layers is None:
+        run.errors["split"] = {
+            "entrance": ENTRANCE,
+            "description": "no split leaves the required room; nothing was loaded",
+        }
+        return
     report: dict[str, Any] = {}
     upstream, placement = ref.load_publisher(
-        str(weights), None, placed, first_layers, None, report
+        str(weights), None, placed, layers, None, report
     )
     wrapper = DiffusionGemmaWrapper(upstream)
     text = upstream.config.get_text_config(decoder=True)
@@ -331,17 +408,25 @@ def _compare(
     run.items.append(loading)
     labels = v.device_labels(len(placed))
     result["placement"] = {
-        "first_device_layers": first_layers,
-        "devices": labels,
-        "device_map": placement,
+        "layers_of_each_stack": dict(
+            zip(ROLES, (layers, int(text.num_hidden_layers) - layers), strict=True)
+        ),
+        "chosen_by_the_rule": first_layers is None,
+        "rule": SPLIT_RULE,
+        "measured_mib": {
+            str(count): dict(zip(ROLES, map(list, peaks), strict=True))
+            for count, peaks in MEASURED.items()
+        },
+        "registered_layers_with_the_embeddings": ref.FIRST_DEVICE_LAYERS,
+        "device_map": _by_role(placement),
         "implementation": v.implementation_in_effect(upstream),
-        "loading_peak_allocated_bytes": memory.segment(),
+        "loading_peak_allocated_bytes": _by_role(memory.segment()),
     }
     if loading["verdict"] != "pass":
         run.errors["loading"] = {"entrance": ENTRANCE, "description": "refused"}
         return
     if device != compare.output_device(model) or placement["lm_head"] != labels[0]:
-        raise SystemExit("the output layer is not on the first device")
+        raise SystemExit("the output layer is not with the embeddings")
     config = ref.checkpoint_file(str(weights), None, "generation_config.json")
     record: dict[str, Any] = {
         "softcap": float(upstream.final_logit_softcapping),
@@ -358,31 +443,35 @@ def _compare(
             differing=sorted(k for k in expected if preset.get(k) != expected[k]),
         )
     )
-    draws = compare.generator_check(device, labels[0], vocab)
+    draws = compare.generator_check(device, ROLES[0], vocab)
     tokenizer = ref.tokenizer_for(str(weights), None, tiny, vocab)
     cases: list[dict[str, Any]] = []
     runs: list[dict[str, Any]] = []
 
     def logits(case: v.LogitsCase) -> None:
         inputs = ref.case_inputs(case, tokenizer, vocab, record["canvas_length"], tiny)
+        found: list[dict[str, Any]] = []
         try:
             made = ref.run_case(upstream, case, inputs, window, scratch, memory)
             # The registered sides had a process each: neither met the
             # blocks the allocator keeps from the other.
             base._free()
-            found = compare.compare_case(model, made, record, scratch, memory)
+            cases.append(made)
+            compare.compare_case(model, made, record, scratch, memory, found)
         finally:
             (scratch / f"{case.name}.safetensors").unlink(missing_ok=True)
-        cases.append(made)
-        run.items += _kept(found, "logits")
+            run.items += _kept(found, "logits")
 
     def generation(case: v.GenerationCase) -> None:
         prompt = ref.generation_prompt(case, tokenizer, tiny)
         made = ref.run_generation(upstream, case, prompt, window, memory)
         base._free()
         runs.append(made)
-        found = compare.compare_generation(model, made, record, memory)
-        run.items += _kept(found, "generation")
+        found: list[dict[str, Any]] = []
+        try:
+            compare.compare_generation(model, made, record, memory, found)
+        finally:
+            run.items += _kept(found, "generation")
 
     for case in v.LOGITS_CASES:
         v.print_progress(f"logits {case.name}")
@@ -404,7 +493,7 @@ def _compare(
     result["upstream"] = _upstream_summary(cases, runs)
     result["observations"] = {"generator_check": draws, "determinism": probes}
     result["memory"] = {
-        "peak_allocated_bytes": memory.overall,
+        "peak_allocated_bytes": _by_role(memory.overall),
         "measured": "torch.cuda.max_memory_allocated per device, tensors only",
     }
 
@@ -442,7 +531,7 @@ def run_gate(
     scratch: Path,
     model_argument: str | None = None,
     tiny: bool = False,
-    first_layers: int = ref.FIRST_DEVICE_LAYERS,
+    first_layers: int | None = None,
 ) -> dict[str, Any]:
     """Run the entrance and return the result (the result file's content).
 
@@ -455,7 +544,8 @@ def run_gate(
         model_argument: The form ``--model`` had.
         tiny: A tiny checkpoint of the tests, with its lengths; the files are
             not checked and the run is not authoritative.
-        first_layers: The layers on the first device.
+        first_layers: The layers beside the embeddings; by default
+            :func:`choose_split`'s. Given only by the tests.
     """
     v.set_torch_settings()
     launches = os.environ.get("CUDA_LAUNCH_BLOCKING")
@@ -470,7 +560,7 @@ def run_gate(
         "references": {},
         "reference_errors": [],
         "code": base.code_state(),
-        "environment": v.environment(placed),
+        "environment": _by_role(v.environment(placed)),
         "torch_settings": {
             **v.torch_settings(),
             "cuda_launch_blocking": launches,

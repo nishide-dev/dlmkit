@@ -114,7 +114,7 @@ def test_the_wrapper_passes_and_leaves_nothing(
     assert {item["form"] for item in result["not_judged"]} == {"uncached"}
     probes = result["observations"]["determinism"]
     assert len(probes["upstream"]) == 2 and len(probes["plain"]) == 1
-    assert set(result["placement"]["device_map"].values()) == {"first", "second"}
+    assert set(result["placement"]["device_map"].values()) == set(entry.ROLES)
     assert list(tmp_path.iterdir()) == []
     assert str(tmp_path) not in json.dumps(result)
 
@@ -318,3 +318,161 @@ def test_synchronous_launches_are_recorded_and_not_authoritative(
     assert result["torch_settings"]["cuda_launch_blocking"] == value
     reason = "CUDA_LAUNCH_BLOCKING is set"
     assert (reason in result["not_authoritative_because"]) == (value == "1")
+
+
+@pytest.mark.parametrize("earlier", ["pass", "fail"])
+@pytest.mark.parametrize("lost", [False, True])
+def test_what_a_case_compared_before_it_raised_is_kept(
+    run: Callable[[], dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    earlier: str,
+    lost: bool,
+) -> None:
+    """The third call of a case raises after two were compared: their
+    verdicts stay, a failure among them included, and only the others of the
+    case are not run. A failure decides the overall verdict."""
+    broken = v.LOGITS_CASES[1].name
+    predict = compare.predict_to_cpu
+    current: list[str] = []
+    calls: list[str] = []
+    raised: list[bool] = []
+    run_case = ref.run_case
+
+    def noted(model: Any, case: Any, *args: Any) -> Any:
+        current[:] = [case.name]
+        return run_case(model, case, *args)
+
+    def predicted(*args: Any) -> Any:
+        if current != [broken]:
+            return predict(*args)
+        calls.append(broken)
+        # Two forms of each call.
+        if len(calls) == 5:
+            raised.append(True)
+            raise RuntimeError(SECRET)
+        found = predict(*args)
+        if earlier == "fail" and len(calls) == 1:
+            found["noise-1.0.canvas"] = found["noise-1.0.canvas"] + 1.0
+        return found
+
+    def empty_cache() -> None:
+        if raised and lost:
+            raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(ref, "run_case", noted)
+    monkeypatch.setattr(compare, "predict_to_cpu", predicted)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "empty_cache", empty_cache)
+    result = run()
+    of_the_case = {
+        (item["case"].split("/")[1], item["form"]): item["verdict"]
+        for item in result["comparisons"]
+        if item["kind"] == "logits" and item["case"].split("/")[0] == broken
+    }
+    for (output, form), verdict in of_the_case.items():
+        if output.startswith("noise-"):
+            failed = (output, form) == ("noise-1.0.canvas", "cached")
+            assert verdict == (earlier if failed else "pass")
+        else:
+            assert verdict == "not_run"
+    assert next(iter(result["execution_errors"])) == f"logits/{broken}"
+    assert result["device_lost"] is lost
+    assert result["verdict"] == ("fail" if earlier == "fail" else "not_run")
+    # Transformers' outputs beside the kept comparisons are kept too.
+    assert broken in result["upstream"]["logits"]
+    assert SECRET not in json.dumps(result)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_generation_form_compared_before_the_other_raised_is_kept(
+    run: Callable[[], dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sampler_for = compare.sampler_for
+    name = v.GENERATION_CASES[0].name
+    generation: list[str] = []
+    run_generation = ref.run_generation
+
+    def noted(model: Any, case: Any, *args: Any) -> Any:
+        generation[:] = [case.name]
+        return run_generation(model, case, *args)
+
+    def built(record: Any, canvases: int, use_cache: bool) -> Any:
+        if generation == [name] and not use_cache:
+            raise RuntimeError(SECRET)
+        return sampler_for(record, canvases, use_cache)
+
+    monkeypatch.setattr(ref, "run_generation", noted)
+    monkeypatch.setattr(compare, "sampler_for", built)
+    result = run()
+    found = {
+        item["form"]: item["verdict"]
+        for item in result["comparisons"]
+        if (item["kind"], item["case"]) == ("generation", name)
+    }
+    assert found == {"cached": "pass", "uncached": "not_run"}
+    assert result["verdict"] == "not_run"
+
+
+# --- the split ----------------------------------------------------------------------
+
+MIB = 2**20
+
+
+def test_the_split_leaves_the_most_room_on_the_tighter_device() -> None:
+    """Every split's room is counted from the measured occupancy; the rule
+    takes the largest smaller one, and gives nothing under the stated room."""
+    whole = [48000 * MIB, 48000 * MIB]
+    even = entry.choose_split(whole)
+    assert even is not None
+    rooms = {
+        layers: min(
+            free - used
+            for free, used in zip(whole, entry.occupancy(layers), strict=True)
+        )
+        for layers in range(1, entry.LAYERS)
+    }
+    assert rooms[even] == max(rooms.values())
+    # Less room on the other device: fewer layers go there.
+    tighter = entry.choose_split([48000 * MIB, 34000 * MIB])
+    assert tighter is not None and tighter > even
+    assert entry.choose_split([30000 * MIB, 30000 * MIB]) is None
+
+
+def test_the_occupancy_is_the_measured_one_at_the_measured_splits() -> None:
+    """The prediction is not below the measured allocation and release at
+    either measured split."""
+    for layers, embeddings, other in ((15, 46906, 25094), (13, 45394, 28202)):
+        found = entry.occupancy(layers)
+        assert found[0] >= embeddings * MIB and found[1] >= other * MIB
+
+
+def test_a_result_names_the_devices_by_role(run: Callable[[], dict[str, Any]]) -> None:
+    result = run()
+    text = json.dumps(
+        {key: result[key] for key in ("environment", "placement", "memory")}
+    )
+    for ordinal in ("first", "cuda:", "device-"):
+        assert ordinal not in text
+    assert '"second"' not in text
+    split = result["placement"]["layers_of_each_stack"]
+    assert set(split) == set(entry.ROLES)
+    assert result["placement"]["rule"] == entry.SPLIT_RULE
+
+
+def test_nothing_is_loaded_without_a_split_that_leaves_the_room(
+    weights: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(
+        torch.cuda, "mem_get_info", lambda _: (30000 * MIB, 48000 * MIB)
+    )
+    monkeypatch.setattr(ref, "load_publisher", lambda *_: pytest.fail("loaded"))
+    result = entry.run_gate(
+        weights,
+        revision=v.REVISION,
+        placed=["cpu", "cpu"],
+        scratch=tmp_path,
+        tiny=True,
+    )
+    assert result["verdict"] == "not_run"
+    assert list(result["execution_errors"]) == ["split"]
