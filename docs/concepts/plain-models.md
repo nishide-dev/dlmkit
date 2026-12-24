@@ -156,7 +156,7 @@ assert not hasattr(model, "generate") and not hasattr(method.bind(model), "gener
 
 ### The end-of-sequence id of the Base models
 
-`nemotron_diffusion_sampler()` has the values of the example call on the 8B model's card, with the end-of-sequence id 11 of the **Instruct** models. The published Base models' id is 2. With the default sampler, a Base model's output does not end at its end-of-sequence token, and would end at an 11. Nothing reports this, because a sampler does not read the model's configuration. Pass the configuration's id:
+`nemotron_diffusion_sampler()` has the values of the example call on the 8B model's card, with the end-of-sequence id 11 of the **Instruct** models. The published Base models' id is 2. With the default sampler, a Base model's output does not end at its own end-of-sequence token. It ends instead at a generated 11, if one occurs with no mask token left at an earlier generated position. Nothing reports this, because a sampler does not read the model's configuration. Pass the configuration's id:
 
 ```python
 from dlmkit._methods.presets import nemotron_diffusion_sampler
@@ -176,7 +176,7 @@ assert sampler.eos_token_id == sampler.pad_token_id == 2
 
 ### The trial `generate`
 
-`NemotronLabsDiffusionModel.generate(prompt_ids, max_new_tokens, block_length, threshold=None, causal_context=True, temperature=0.0, eos_token_id=None, max_thinking_tokens=None, end_think_token_id=None)` has the arguments and the return value of the publisher's method, `(ids, nfe)`: the prompt with the generated tokens, cut one past the first end-of-sequence token, and the publisher's count of calls. It is on trial: whether plain models have a `generate`, and in which form, is not decided, and no other family has one from DLMKit. It runs `NemotronDiffusionSampler` with the cache on `nemotron_diffusion_method` bound to the model, and contains none of the publisher's code.
+`NemotronLabsDiffusionModel.generate(prompt_ids, max_new_tokens, block_length, threshold=None, causal_context=True, temperature=0.0, eos_token_id=None, max_thinking_tokens=None, end_think_token_id=None)` has the arguments and the return value of the publisher's method, `(ids, nfe)`: the prompt with the generated tokens, and the publisher's count of calls. The output is cut one past the first *generated* end-of-sequence token; one in the prompt does not count, and without a generated one the full output is returned. It is on trial: whether plain models have a `generate`, and in which form, is not decided, and no other family has one from DLMKit. It runs `NemotronDiffusionSampler` with the cache on `nemotron_diffusion_method` bound to the model, and contains none of the publisher's code.
 
 - **Defaults.** They are the publisher's method's, not the model card's example: no threshold, temperature 0, the end-of-sequence id of the model's configuration. Random draws come from torch's default generator.
 - **Refused.** More than one row, `causal_context=False`, `max_thinking_tokens` and `end_think_token_id` raise `NotImplementedError`; a `max_new_tokens` that is not a positive multiple of `block_length` raises `ValueError`. For batches, use the sampler.
@@ -187,7 +187,7 @@ assert sampler.eos_token_id == sampler.pad_token_id == 2
 
 ## DiffusionGemma: transformers' model in a wrapper
 
-transformers has its own DiffusionGemma, so DLMKit has no class under the publisher's names. Load transformers' `DiffusionGemmaForBlockDiffusion` (or `AutoModelForImageTextToText` or `AutoModelForMultimodalLM`; `AutoModel` gives the base model without the output layer, which the wrapper refuses), and wrap it:
+transformers has its own DiffusionGemma, so DLMKit has no class under the publisher's names. Load transformers' `DiffusionGemmaForBlockDiffusion` (or `AutoModelForImageTextToText` or `AutoModelForMultimodalLM`; `AutoModel` gives the base model without the output layer, which the wrapper refuses), and wrap it. In this outline each `...` is a placeholder for your own value; [the guide](../guides/plain-models.md#11-diffusiongemma) has a complete example that runs:
 
 ```text
 upstream = DiffusionGemmaForBlockDiffusion.from_pretrained(checkpoint, dtype=...)

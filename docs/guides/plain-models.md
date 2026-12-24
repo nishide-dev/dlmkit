@@ -335,7 +335,7 @@ out = sampler.sample(
 )
 ```
 
-This model also has a trial `generate`, with the publisher's arguments and return value. It takes one row, reads the end-of-sequence id from the configuration, and cuts the output one past it. At temperature 0, with the same settings, it gives the sampler's tokens:
+This model also has a trial `generate`, with the publisher's arguments and return value. It takes one row, reads the end-of-sequence id from the configuration, and cuts the output one past the first generated one (one in the prompt does not count; without a generated one, the full output is returned). At temperature 0, with the same settings, it gives the sampler's tokens:
 
 ```python
 ids, nfe = nemotron.generate(prompt, max_new_tokens=8, block_length=4, threshold=0.9)
