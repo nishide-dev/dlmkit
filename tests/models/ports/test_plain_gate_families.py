@@ -24,10 +24,14 @@ What it does not: anything about the real checkpoints' numbers.
 
 import dataclasses
 import hashlib
+import importlib.util
 import json
 import os
 import shutil
 import signal
+import subprocess
+import sys
+import types
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -631,13 +635,16 @@ def test_an_unlisted_file_the_loaders_look_for_is_refused(
 
 
 @pytest.mark.parametrize("name", [DREAM, NEMOTRON])
-def test_the_run_looks_for_no_file_outside_the_checked_names(
+def test_the_instrumented_calls_request_no_name_outside_the_checked_names(
     dream: Path, nemotron: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
-    """Every name under the checkpoint's directory that Python code asks the
-    file system about, in a whole run with the installed transformers
-    (including names that do not exist). What a native library opens is
-    given to it by that code."""
+    """The names under the checkpoint's directory that a whole run on a tiny
+    checkpoint, with the installed transformers, requests through ``os.stat``,
+    ``os.lstat``, ``os.listdir``, ``os.scandir``, ``os.path.isfile``,
+    ``os.path.isdir``, ``os.path.exists`` and the built-in ``open`` (names
+    that do not exist included). Not observed: other Python entry points
+    (``io.open``, ``Path.open`` and ``os.open`` among them) and what native
+    code accesses."""
     root = dream if name == DREAM else nemotron
     weights = root / "weights"
     prefix = f"{os.path.realpath(weights)}{os.sep}"
@@ -889,6 +896,7 @@ def _passing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gate, "_checks", lambda *_: None)
     clean = {"commit": "0" * 40, "clean": True}
     monkeypatch.setattr(plain_gate, "code_state", lambda: clean)
+    monkeypatch.setattr(gate, "modules_not_of_the_repository", list)
 
 
 def _registered(name: str, **options: Any) -> dict[str, Any]:
@@ -976,6 +984,85 @@ def test_each_condition_of_an_unqualified_pass_is_needed(
     result = _registered(DREAM, **options)
     assert result["not_authoritative_because"] == [reason]
     assert result["verdict"] == PASSED
+
+
+def test_a_module_from_outside_the_repository_declines_the_authority(
+    monkeypatch: pytest.MonkeyPatch, tracked: None, tmp_path: Path
+) -> None:
+    """The check itself, on a module that is really loaded from elsewhere."""
+    check = gate.modules_not_of_the_repository
+    path = tmp_path / "elsewhere.py"
+    path.write_text("VALUE = 1\n")
+    spec = importlib.util.spec_from_file_location("dlmkit._elsewhere", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setitem(sys.modules, "dlmkit._elsewhere", module)
+    _passing(monkeypatch)
+    monkeypatch.setattr(gate, "modules_not_of_the_repository", check)
+    result = _registered(DREAM)
+    assert "dlmkit._elsewhere" in result["imports"]["other_modules"]
+    assert result["imports"]["all_tracked_files_of_the_repository"] is False
+    assert (
+        "a loaded module is not a tracked file of the repository"
+        in (result["not_authoritative_because"])
+    )
+    assert (result["authoritative"], result["verdict"]) == (False, PASSED)
+    assert str(tmp_path) not in json.dumps(result)
+
+
+def test_a_module_file_that_git_ignores_is_not_of_the_repository(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    git("init")
+    (tmp_path / ".gitignore").write_text("ignored.py\n")
+    for name in ("known", "ignored", "new"):
+        (tmp_path / f"{name}.py").write_text("")
+        module = types.ModuleType(f"dlmkit._{name}")
+        module.__file__ = str(tmp_path / f"{name}.py")
+        monkeypatch.setitem(sys.modules, f"dlmkit._{name}", module)
+    git("add", "known.py", ".gitignore")
+    monkeypatch.setattr(plain_gate, "ROOT", tmp_path)
+    found = gate.modules_not_of_the_repository()
+    assert "dlmkit._known" not in found
+    assert {"dlmkit._ignored", "dlmkit._new"} <= set(found)
+
+
+@pytest.mark.parametrize("copied", [False, True])
+def test_a_process_that_imports_a_copy_of_the_library_is_recognised(
+    tmp_path: Path, copied: bool
+) -> None:
+    """A fresh process with the entrance's imports: the repository's own
+    modules hold, an identical copy of ``dlmkit`` earlier on the path does
+    not."""
+    paths = [str(plain_gate.ROOT)]
+    if copied:
+        source = plain_gate.ROOT / "src" / "dlmkit"
+        ignored = shutil.ignore_patterns("__pycache__")
+        shutil.copytree(source, tmp_path / "dlmkit", ignore=ignored)
+        paths.insert(0, str(tmp_path))
+    code = (
+        "import json\n"
+        "from tests.models.ports import plain_gate_families as gate\n"
+        "print(json.dumps(gate.modules_not_of_the_repository()))\n"
+    )
+    done = subprocess.run(
+        [sys.executable, "-B", "-c", code],
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(paths)},
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    found = json.loads(done.stdout)
+    if copied:
+        assert {"dlmkit", "dlmkit._methods.presets"} <= set(found)
+        assert all(name.split(".")[0] == "dlmkit" for name in found)
+    else:
+        assert found == []
 
 
 def test_only_a_pass_is_qualified() -> None:
@@ -1071,6 +1158,7 @@ def _results(**changed: Any) -> list[dict[str, Any]]:
             "model": name,
             "verdict": "pass",
             "composed_verdict": "pass",
+            "authoritative": True,
             "code": {"commit": "0" * 40, "clean": True},
         }
         for name in gate.CHECKPOINTS
@@ -1090,6 +1178,45 @@ def test_a_set_of_results_covers_every_checkpoint_once_with_a_pass() -> None:
         ]
     other = _results(code={"commit": "1" * 40, "clean": True})
     assert gate.result_set_problems(other) == ["the results are of 2 commits"]
+
+
+@pytest.mark.parametrize("value", [False, None, "absent"])
+def test_a_set_of_results_needs_each_to_be_authoritative(value: object) -> None:
+    results = _results(authoritative=value)
+    if value == "absent":
+        del results[0]["authoritative"]
+    assert gate.result_set_problems(results) == [f"{DREAM}: not authoritative"]
+
+
+@pytest.mark.parametrize(
+    "code",
+    [{"commit": "0" * 40, "clean": False}, {"commit": None, "clean": True}, None],
+)
+def test_a_set_of_results_needs_a_clean_commit(code: object) -> None:
+    results = _results()
+    for result in results:
+        result["code"] = code
+    assert gate.result_set_problems(results) == [
+        f"{name}: no clean commit" for name in sorted(gate.CHECKPOINTS)
+    ]
+
+
+def test_a_set_of_results_holds_no_other_model() -> None:
+    extra = [*_results(), {**_results()[0], "model": "another"}]
+    assert gate.result_set_problems(extra) == [
+        "1 results of no validated checkpoint of the two families"
+    ]
+
+
+def test_the_set_of_results_follows_the_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A checkpoint validated later is required though the entrance does not
+    name it."""
+    known = checkpoints()
+    added = {**known, "later": known[DREAM]}
+    monkeypatch.setattr(gate, "checkpoints", lambda: added)
+    assert gate.result_set_problems(_results()) == ["later: 0 results"]
 
 
 def test_the_command_checks_a_set_of_results(tmp_path: Path) -> None:

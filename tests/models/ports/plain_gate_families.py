@@ -20,7 +20,8 @@ repository root, in a provisioned environment, offline::
 
 ``--checkpoint`` names a known checkpoint of ``CHECKPOINTS``, the only one
 the run judges (``--check-results FILE...`` checks that a set of result files
-holds one passing result of every checkpoint, all of one commit); ``--model`` is
+holds one authoritative pass of every validated checkpoint of the two
+families and nothing else, all of one clean commit); ``--model`` is
 its repository id (read from the local Hub cache) or a directory. Every
 computation uses one intra-op thread, the references' condition.
 ``--workers N`` runs Nemotron-Labs-Diffusion's generation runs in ``N``
@@ -31,17 +32,19 @@ The files. Each file of the committed listing that represents the pinned
 revision (``published_files.py``, which says where the listing comes from)
 must be present with the listed size and digest: the SHA-256 for the files
 stored with Git LFS, the weights among them, and the git blob SHA-1 for the
-others. A file that is not listed and that the libraries would look for is
-refused; the names they look for are those a whole run on a tiny checkpoint
-asks the file system about, with the locked transformers. Other files (the
-publisher's code) are neither read nor checked. The directory can have any
-layout; a snapshot of a Hub cache is also checked as ``plain_gate.py`` checks
-it. For Nemotron-Labs-Diffusion the listed SHA-256 of the weights is the one
+others. An unlisted file with a name the libraries are known to look for is
+refused; ``published_files.py`` has the names and says what they were
+compared with. Other files (the publisher's code) are not checked. The
+directory can have any layout; a snapshot of a Hub cache is also checked as
+``plain_gate.py`` checks it. For Nemotron-Labs-Diffusion the listed SHA-256 of the weights is the one
 the generation references record.
 
 What a ``pass`` requires beside the comparisons: the references and the
 listing are the repository's own files, with the content of the recorded
-commit, and the code is that commit's, unmodified (``authoritative``). A run
+commit; the working tree is that commit's, unmodified; and every module of
+``dlmkit`` and ``tests`` loaded at the end of the run comes from a tracked
+file of the repository (``authoritative``; ``imports`` has the last). Of
+other libraries only the recorded versions are known. A run
 in which every comparison passes without that has the verdict
 ``pass_not_authoritative``, with the reasons, and the command does not
 succeed. The command takes no other references; ``run_gate`` does, for the
@@ -1154,12 +1157,32 @@ def first_set_history() -> dict[str, Any]:
     }
 
 
+def modules_not_of_the_repository() -> list[str]:
+    """The names of the loaded modules of ``dlmkit`` and ``tests``, and of
+    this entrance, whose file is not a tracked file of the repository
+    checked. A namespace package has no file and runs no code."""
+    listed = base._git("ls-files", "-z").stdout.split("\0")
+    root = base.ROOT.resolve()
+    tracked = {root / name for name in listed if name}
+    found = []
+    for name, module in list(sys.modules.items()):
+        if name.split(".")[0] not in ("dlmkit", "tests") and name != __name__:
+            continue
+        file = getattr(module, "__file__", None)
+        if file is None and hasattr(module, "__path__"):
+            continue
+        if file is None or Path(file).resolve() not in tracked:
+            found.append(name)
+    return sorted(found)
+
+
 def not_authoritative_because(
     paths: dict[str, Path], result: dict[str, Any], injected_listing: bool
 ) -> list[str]:
     """Why a pass of this run would not be one against the registered
     references: empty when they are the repository's own files at the
-    recorded commit, the listing too, and the code is that commit's."""
+    recorded commit, the listing too, the working tree is that commit's and
+    the loaded modules are its files."""
     reasons = []
     for kind, path in paths.items():
         registered = path.resolve() == (base.REFERENCES / path.name).resolve()
@@ -1169,24 +1192,44 @@ def not_authoritative_because(
         reasons.append("the list of published files is not the registered one")
     if not (result["code"]["clean"] and result["code"]["commit"]):
         reasons.append("the code is not that of the recorded commit")
+    if result["imports"]["other_modules"]:
+        reasons.append("a loaded module is not a tracked file of the repository")
     return reasons
 
 
 def result_set_problems(results: Sequence[dict[str, Any]]) -> list[str]:
-    """What keeps ``results`` from being one unqualified pass of every
-    checkpoint of :data:`CHECKPOINTS`, all of one commit."""
+    """What keeps ``results`` from being one authoritative pass of every
+    checkpoint that the registry marks as validated in the two families, and
+    nothing else, all of one clean commit."""
+    formats = {family.name for family in CHECKPOINTS.values()}
+    required = [
+        name
+        for name, known in checkpoints().items()
+        if known.validated and known.format in formats
+    ]
     problems = []
-    for name in CHECKPOINTS:
-        found = [result for result in results if result["model"] == name]
+    for name in sorted(required):
+        found = [result for result in results if result.get("model") == name]
         if len(found) != 1:
             problems.append(f"{name}: {len(found)} results")
             continue
+        result = found[0]
         problems += [
-            f"{name}: {field} is {found[0][field]}"
+            f"{name}: {field} is {result.get(field)}"
             for field in ("composed_verdict", "verdict")
-            if found[0][field] != "pass"
+            if result.get(field) != "pass"
         ]
-    commits = {result["code"]["commit"] for result in results}
+        if result.get("authoritative") is not True:
+            problems.append(f"{name}: not authoritative")
+        code = result.get("code") or {}
+        if code.get("clean") is not True or not code.get("commit"):
+            problems.append(f"{name}: no clean commit")
+    unknown = sum(result.get("model") not in required for result in results)
+    if unknown:
+        problems.append(
+            f"{unknown} results of no validated checkpoint of the two families"
+        )
+    commits = {(result.get("code") or {}).get("commit") for result in results}
     if len(commits) > 1:
         problems.append(f"the results are of {len(commits)} commits")
     return problems
@@ -1413,6 +1456,11 @@ def run_gate(
             }
     finally:
         torch.set_num_threads(threads)
+    others = modules_not_of_the_repository()
+    result["imports"] = {
+        "all_tracked_files_of_the_repository": not others,
+        "other_modules": others,
+    }
     reasons = not_authoritative_because(paths, result, injected_listing)
     result["authoritative"] = not reasons
     result["not_authoritative_because"] = reasons
@@ -1448,7 +1496,7 @@ def _check_results(paths: Sequence[str]) -> int:
     problems = result_set_problems([json.loads(Path(p).read_text()) for p in paths])
     for problem in problems:
         print(problem)
-    print("incomplete" if problems else "every checkpoint has one passing result")
+    print("incomplete" if problems else "complete")
     return 1 if problems else 0
 
 

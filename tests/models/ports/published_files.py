@@ -29,10 +29,18 @@ compare.
 :func:`check_published_files` hashes a local copy against that listing, so a
 plain directory (one that is not a snapshot of a Hub cache, where nothing
 names the files' digests) can be used. It refuses a listed file that is
-absent or differs, and an unlisted one that the libraries would look for
-(an adapter's configuration, other vocabulary files or further chat
-templates among them). It does not look at any other file (the publisher's
-code among them).
+absent or differs, and an unlisted one with a name of :data:`FILE_PATTERNS`
+or under :data:`CHAT_TEMPLATES` (an adapter's configuration, other
+vocabulary files or further chat templates among them). It does not look at
+any other file (the publisher's code among them).
+
+These names come from reading transformers' loading code. A test compares
+them with the names requested through ``os.stat``, ``os.lstat``,
+``os.listdir``, ``os.scandir``, ``os.path.isfile``, ``os.path.isdir``,
+``os.path.exists`` and the built-in ``open`` in whole runs on tiny
+checkpoints with the installed transformers. It does not observe other
+Python entry points (``io.open``, ``Path.open``, ``os.open``) or native
+code, so the names are not shown to be all that a loader can read.
 """
 
 import hashlib
@@ -49,7 +57,7 @@ if __name__ == "__main__":
 from tests.models.ports.weights_identity import CacheIntegrity, _digests
 
 LISTING = Path(__file__).parent / "references" / "published-files.json"
-# What the entrances and the libraries under them look for at the top of a
+# Names the libraries under the entrances look for at the top of a
 # checkpoint's directory: the configurations, the weights and the
 # tokenizer's files. transformers searches the directory's names for the
 # last three vocabulary files when there is no ``tokenizer.json``; an
@@ -78,8 +86,8 @@ CHAT_TEMPLATES = "additional_chat_templates"
 
 
 def read_by_the_loaders(name: str) -> bool:
-    """Whether the libraries would look for the file ``name``, relative to
-    the checkpoint's directory."""
+    """Whether ``name``, relative to the checkpoint's directory, is one of
+    the names above."""
     if name == CHAT_TEMPLATES or name.startswith(f"{CHAT_TEMPLATES}/"):
         return True
     return "/" not in name and any(
