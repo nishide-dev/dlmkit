@@ -1169,7 +1169,8 @@ def _is_namespace_inside(module: Any, root: Path) -> bool:
         return False
     if not isinstance(spec.loader, NamespaceLoader):
         return False
-    paths = [Path(entry).resolve() for entry in module.__path__]
+    entries = getattr(module, "__path__", None) or ()
+    paths = [Path(entry).resolve() for entry in entries]
     return bool(paths) and all(path.is_relative_to(root) for path in paths)
 
 

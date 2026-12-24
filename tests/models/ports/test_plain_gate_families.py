@@ -1054,12 +1054,16 @@ def test_only_a_namespace_package_inside_the_repository_needs_no_file(
     both.__path__ = [str(root / "inside"), str(tmp_path / "outside")]
     emptied = _namespace("inside", root / "inside")
     emptied.__path__ = []
+    # A namespace package's specification on a module without a path.
+    pathless = _namespace("inside", root / "inside")
+    del pathless.__path__
     modules = {
         "dlmkit._inside": _namespace("inside", root / "inside"),
         "dlmkit._outside": _namespace("outside", tmp_path / "outside"),
         "dlmkit._made": made,
         "dlmkit._both": both,
         "dlmkit._emptied": emptied,
+        "dlmkit._pathless": pathless,
         "dlmkit._bare": types.ModuleType("dlmkit._bare"),
     }
     for name, module in modules.items():
