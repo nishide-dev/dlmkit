@@ -156,7 +156,7 @@ assert not hasattr(model, "generate") and not hasattr(method.bind(model), "gener
 
 ### The end-of-sequence id of the Base models
 
-`nemotron_diffusion_sampler()` has the values of the example call on the 8B model's card, with the end-of-sequence id 11 of the **Instruct** models. The published Base models' id is 2. With the default sampler, a Base model's output does not end at its own end-of-sequence token. It ends instead at a generated 11, if one occurs with no mask token left at an earlier generated position. Nothing reports this, because a sampler does not read the model's configuration. Pass the configuration's id:
+`nemotron_diffusion_sampler()` has the values of the example call on the 8B model's card, with the end-of-sequence id 11 of the **Instruct** models. The published Base models' id is 2. The default sampler does not use a Base model's own end-of-sequence token as its stopping rule: a generated 2 does not end the output. It stops instead at a generated 11, if one occurs with no mask token left at an earlier generated position. Nothing reports this, because a sampler does not read the model's configuration. Pass the configuration's id:
 
 ```python
 from dlmkit._methods.presets import nemotron_diffusion_sampler
