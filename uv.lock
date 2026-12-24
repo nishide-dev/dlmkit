@@ -791,7 +791,7 @@ torchao = [
 
 [package.metadata]
 requires-dist = [
-    { name = "accelerate", marker = "extra == 'accelerate'", specifier = ">=1.7.0" },
+    { name = "accelerate", marker = "extra == 'accelerate'", specifier = ">=1.15.0" },
     { name = "datasets", marker = "extra == 'datasets'", specifier = ">=5.1.0" },
     { name = "diffusers", marker = "extra == 'diffusers'", specifier = ">=0.43.0" },
     { name = "dlmkit", extras = ["lm-eval"], marker = "extra == 'eval'" },
