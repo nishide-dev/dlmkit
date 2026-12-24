@@ -18,18 +18,34 @@ repository root, in a provisioned environment, offline::
         --revision 05334cb9faaf763692dcf9d8737c642be2b2a6ae \\
         --output outputs/plain-gate/dream-v0-instruct-7b.cpu.json
 
-``--checkpoint`` names a known checkpoint of ``CHECKPOINTS``; ``--model`` is
+``--checkpoint`` names a known checkpoint of ``CHECKPOINTS``, the only one
+the run judges (``--check-results FILE...`` checks that a set of result files
+holds one passing result of every checkpoint, all of one commit); ``--model`` is
 its repository id (read from the local Hub cache) or a directory. Every
 computation uses one intra-op thread, the references' condition.
 ``--workers N`` runs Nemotron-Labs-Diffusion's generation runs in ``N``
 processes forked after the model is loaded, which share its memory and use
 one thread each: each computation is the same, only their order is not.
 
-The files. Every file the entrance reads must be the one the Hub listed for
-the pinned revision (``published_files.py``: its size and digest), in a
-directory of any layout; a snapshot of a Hub cache is also checked as
-``plain_gate.py`` checks it. For Nemotron-Labs-Diffusion the listed SHA-256
-of the weights is the one the generation references record.
+The files. Each file of the committed listing that represents the pinned
+revision (``published_files.py``, which says where the listing comes from)
+must be present with the listed size and digest: the SHA-256 for the files
+stored with Git LFS, the weights among them, and the git blob SHA-1 for the
+others. A file that is not listed and that the libraries would look for is
+refused; the names they look for are those a whole run on a tiny checkpoint
+asks the file system about, with the locked transformers. Other files (the
+publisher's code) are neither read nor checked. The directory can have any
+layout; a snapshot of a Hub cache is also checked as ``plain_gate.py`` checks
+it. For Nemotron-Labs-Diffusion the listed SHA-256 of the weights is the one
+the generation references record.
+
+What a ``pass`` requires beside the comparisons: the references and the
+listing are the repository's own files, with the content of the recorded
+commit, and the code is that commit's, unmodified (``authoritative``). A run
+in which every comparison passes without that has the verdict
+``pass_not_authoritative``, with the reasons, and the command does not
+succeed. The command takes no other references; ``run_gate`` does, for the
+tests with tiny checkpoints.
 
 The comparisons, each made for the composed model (today's port) first and
 then for the plain one, with the criteria the existing tests register
@@ -37,7 +53,8 @@ then for the plain one, with the criteria the existing tests register
 
 - Dream, for each checkpoint: the raw logits of the three recorded inputs
   and the shift to the tokens' positions (``test_published_ports.py``); the
-  chat ids and the mask token. The tokenizer class is named in both
+  chat ids and the mask token (against the chat of the CPU reference, where
+  that test reads the GPU reference's). The tokenizer class is named in both
   entrances (``Qwen2Tokenizer``): the published files name a class of the
   publisher's code, which ``AutoTokenizer`` does not read without it.
 - Nemotron-Labs-Diffusion: the four recorded network inputs
@@ -45,18 +62,23 @@ then for the plain one, with the criteria the existing tests register
   fixed generation prompts, read with ``PreTrainedTokenizerFast`` in the
   composed entrance and ``AutoTokenizer`` in the plain one; for each run of
   the second CPU generation set, the sampler in both forms, the calls made
-  again on the routine's states, and the set's strict criterion
-  (``CPU_STRICT_CRITERION``, reported for the set by ``CPU_2_REPORTING``);
+  again on the routine's states, and a hash-based equivalent of the set's
+  strict criterion (below);
   and, for the plain model only, its ``generate`` against the routine's
   returned ids and count.
 - both families, plain only: the loading, and the method's prediction and
   loss bitwise equal to the composed model's in the same process.
 
-The registered comparison of the generation set read the routine's whole
-logits tensors, which are not kept; here a call's logits are equal bit for
-bit when their shape, dtype and SHA-256 are the recorded ones. Its tooling
-also refuses a library other than the set's pinned commit's; this entrance
-asks the same question of the present library, and changes no record.
+The strict check of the generation set is not a rerun of the registered
+comparison. That tool reads the routine's whole logits tensors, which are
+not kept, and refuses a library other than the set's pinned commit's. This
+entrance applies the registered rule, with the same pairing of the calls, to
+the present library, and takes a call's logits as equal bit for bit when
+their shape, dtype and SHA-256 are the recorded ones. It changes no record.
+The set is reported by the registered rule (``CPU_2_REPORTING``): its result
+is that of the strict check over every run, each required case is reported
+with the runs it arose in or as not run (it does not decide the result), and
+the recorded result of the first CPU set, a fail, is given beside it.
 
 Verdicts: a plain comparison with the references whose composed counterpart
 did not pass is ``inconclusive``, whatever its own outcome (kept in its
@@ -107,6 +129,7 @@ from tests.models.ports import plain_gate as base  # noqa: E402
 from tests.models.ports import weights_identity  # noqa: E402
 from tests.models.ports.generate_references import environment  # noqa: E402
 from tests.models.ports.published_files import (  # noqa: E402
+    LISTING,
     check_published_files,
     published_files,
 )
@@ -125,6 +148,7 @@ DTYPE = torch.float32
 SET = "cpu-2"
 FORMS = ("cached", "uncached")
 MAX_WORKERS = 24
+HISTORY = "nemotron-labs-diffusion-8b-instruct.generation-comparison.cpu"
 CPU_CASES = base.CPU_CASES
 NETWORK_INPUTS = {
     "s16": "bidirectional",
@@ -189,6 +213,17 @@ REFERENCE_KINDS = (
     "strict",
     "generate",
 )
+STRICT_CHECK = (
+    "a hash-based equivalent of the registered bitwise rule, applied to the "
+    "present library: the calls are paired by the registered comparison's own "
+    "rule, and a pair is equal when the shape, dtype and SHA-256 of the "
+    "sampler's logits are those recorded of the routine's; not a rerun of the "
+    "registered comparison, which reads the whole tensors and only accepts the "
+    "library of the set's pinned commit"
+)
+# The verdict of comparisons that all pass in a run that is not
+# authoritative.
+NOT_AUTHORITATIVE = "pass_not_authoritative"
 CRITERIA = {
     "loading": base.CRITERIA["loading"].replace(
         "LLaDAModelLM", "the family's publisher-named class"
@@ -216,7 +251,7 @@ CRITERIA = {
         f"{CPU_STRUCTURED_TOLERANCE} at the reference's sampled coordinates"
     ),
     "tokenizer": (
-        "chat: for each message list of the reference's chat, the chat template "
+        "chat: for each message list of the CPU reference's chat, the chat template "
         "with add_generation_prompt, tokenised without special tokens, gives the "
         "reference's input_ids exactly, and the configuration's mask id is the "
         "published mask token; prompts: the same for every fixed generation "
@@ -233,7 +268,7 @@ CRITERIA = {
         "gives logits with the SHA-256 the registered comparison recorded, and as "
         "many of them equal the routine's as it recorded"
     ),
-    "strict": cases.CPU_STRICT_CRITERION,
+    "strict": f"{STRICT_CHECK}. The registered rule: {cases.CPU_STRICT_CRITERION}",
     "generate": (
         "generate(prompt, max_new_tokens, block_length, threshold, temperature, "
         "eos_token_id), after torch.manual_seed with the run's seed, returns the "
@@ -630,7 +665,7 @@ def _sampled(
     form: str,
 ) -> Items:
     """The sampler's run in one form, and for the cached one the strict
-    criterion on its calls."""
+    check on its calls."""
     setting = cases.setting_of(run)
     prompt = torch.tensor([recorded["input_ids"]])
     length = prompt.shape[1]
@@ -1040,19 +1075,121 @@ def judge(
     return comparisons
 
 
-def set_verdicts(comparisons: Sequence[dict[str, Any]]) -> dict[str, str]:
-    """The generation set's result for each entrance: that of its strict
-    criterion over every run of the set."""
+def qualified(items: Sequence[dict[str, Any]], reasons: Sequence[str]) -> str:
+    """The overall verdict of ``items``; a pass is unqualified only when
+    there is no reason against the run's authority."""
+    verdict = base.overall(items)
+    return NOT_AUTHORITATIVE if verdict == "pass" and reasons else verdict
+
+
+def set_verdicts(
+    comparisons: Sequence[dict[str, Any]], reasons: Sequence[str]
+) -> dict[str, str]:
+    """The generation set's result for each entrance: that of the strict
+    check over every run of the set."""
     return {
-        entrance: base.overall(
+        entrance: qualified(
             [
                 item
                 for item in comparisons
                 if item["entrance"] == entrance and item["kind"] == "strict"
-            ]
+            ],
+            reasons,
         )
         for entrance in base.ENTRANCES
     }
+
+
+def required_case_reports(
+    comparisons: Sequence[dict[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """For each entrance, each case the set requires: the runs it arose in
+    (by the routine's ending, the registered definition), or not run. Only
+    runs whose strict check was made count."""
+    reports = {}
+    for entrance in base.ENTRANCES:
+        items = {
+            (item["kind"], item["case"]): item
+            for item in comparisons
+            if item["entrance"] == entrance and item["form"] == "cached"
+        }
+        runs = [
+            {"name": name, "ending": item["details"].get("ending")}
+            for (kind, name), item in items.items()
+            if kind == "generation"
+            and items.get(("strict", name), {}).get("verdict")
+            in ("pass", "fail", "inconclusive")
+        ]
+        arose = compare.required_cases({"set": SET, "runs": runs})
+        reports[entrance] = {
+            name: {
+                "status": "observed" if arose[name] else "not run",
+                "runs": arose[name],
+                "definition": definition,
+            }
+            for name, definition in cases.SETS[SET].required.items()
+        }
+    return reports
+
+
+def first_set_history() -> dict[str, Any]:
+    """The first CPU set's recorded result, by the registered comparison: a
+    pass needs every run's strict criterion. Read from the repository's
+    record; nothing of it is run here."""
+    path = base.REFERENCES / f"{HISTORY}.json"
+    data = path.read_bytes()
+    runs = json.loads(data)["runs"]
+    failed = [
+        run["name"] for run in runs if not run["forms"]["cached"]["strict"]["passed"]
+    ]
+    return {
+        "set": "cpu",
+        "verdict": "fail" if failed else "pass",
+        "runs": len(runs),
+        "runs_not_passed": failed,
+        "run_here": False,
+        "record": path.name,
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "tracked_at_commit": base.tracked_at_commit(path, data),
+    }
+
+
+def not_authoritative_because(
+    paths: dict[str, Path], result: dict[str, Any], injected_listing: bool
+) -> list[str]:
+    """Why a pass of this run would not be one against the registered
+    references: empty when they are the repository's own files at the
+    recorded commit, the listing too, and the code is that commit's."""
+    reasons = []
+    for kind, path in paths.items():
+        registered = path.resolve() == (base.REFERENCES / path.name).resolve()
+        if not (registered and result["references"][kind]["tracked_at_commit"]):
+            reasons.append(f"the {kind} reference is not the registered file")
+    if injected_listing or not base.tracked_at_commit(LISTING, LISTING.read_bytes()):
+        reasons.append("the list of published files is not the registered one")
+    if not (result["code"]["clean"] and result["code"]["commit"]):
+        reasons.append("the code is not that of the recorded commit")
+    return reasons
+
+
+def result_set_problems(results: Sequence[dict[str, Any]]) -> list[str]:
+    """What keeps ``results`` from being one unqualified pass of every
+    checkpoint of :data:`CHECKPOINTS`, all of one commit."""
+    problems = []
+    for name in CHECKPOINTS:
+        found = [result for result in results if result["model"] == name]
+        if len(found) != 1:
+            problems.append(f"{name}: {len(found)} results")
+            continue
+        problems += [
+            f"{name}: {field} is {found[0][field]}"
+            for field in ("composed_verdict", "verdict")
+            if found[0][field] != "pass"
+        ]
+    commits = {result["code"]["commit"] for result in results}
+    if len(commits) > 1:
+        problems.append(f"the results are of {len(commits)} commits")
+    return problems
 
 
 # --- the run ------------------------------------------------------------------------
@@ -1207,19 +1344,23 @@ def run_gate(
             not be resolved.
         revision: The revision asked for.
         model_argument: The form ``--model`` had.
-        references: The directory of the reference files.
+        references: The directory of the reference files. Another than the
+            repository's is for the tests: the run is not authoritative.
         listed: The published files of the checkpoint; by default the
-            repository's listing. Given otherwise only by the tests.
+            repository's listing. Given otherwise only by the tests: the run is
+            not authoritative.
         conditions: The settings compared with the references.
         workers: The processes of the generation runs.
     """
     family = CHECKPOINTS[name]
+    injected_listing = listed is not None
     listed = published_files()[name] if listed is None else listed
     loaded: dict[str, dict[str, Any]] = {}
     errors: list[str] = []
     read = {}
+    paths = {}
     for kind, suffix in family.references.items():
-        path = references / f"{name}.{suffix}.json"
+        path = paths[kind] = references / f"{name}.{suffix}.json"
         reference, problems, data = base.read_reference(kind, path)
         errors += problems
         if reference is not None:
@@ -1272,17 +1413,23 @@ def run_gate(
             }
     finally:
         torch.set_num_threads(threads)
+    reasons = not_authoritative_because(paths, result, injected_listing)
+    result["authoritative"] = not reasons
+    result["not_authoritative_because"] = reasons
     comparisons = judge(family, records, result["skipped"])
     result["comparisons"] = comparisons
     if family is NEMOTRON:
         result["generation_set"] = {
             "set": SET,
+            "check": STRICT_CHECK,
             "reporting": cases.CPU_2_REPORTING,
-            "verdict": set_verdicts(comparisons),
+            "verdict": set_verdicts(comparisons, reasons),
+            "required_cases": required_case_reports(comparisons),
+            "first_set": first_set_history(),
         }
     for entrance, field in (("composed", "composed_verdict"), ("plain", "verdict")):
-        result[field] = base.overall(
-            [item for item in comparisons if item["entrance"] == entrance]
+        result[field] = qualified(
+            [item for item in comparisons if item["entrance"] == entrance], reasons
         )
     return result
 
@@ -1297,12 +1444,22 @@ def _workers(text: str) -> int:
     return value
 
 
+def _check_results(paths: Sequence[str]) -> int:
+    problems = result_set_problems([json.loads(Path(p).read_text()) for p in paths])
+    for problem in problems:
+        print(problem)
+    print("incomplete" if problems else "every checkpoint has one passing result")
+    return 1 if problems else 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["--check-results"]:
+        return _check_results(argv[1:])
     parser = argparse.ArgumentParser(description="The plain entrance on the CPU.")
     parser.add_argument("--checkpoint", required=True, choices=sorted(CHECKPOINTS))
     parser.add_argument("--model", required=True, help="a repository id or a directory")
     parser.add_argument("--revision", required=True, help="the full commit hash")
-    parser.add_argument("--references", type=Path, default=base.REFERENCES)
     parser.add_argument("--output", type=Path, required=True, help="the result file")
     parser.add_argument("--workers", type=_workers, default=1)
     parser.add_argument(
@@ -1336,7 +1493,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             weights,
             revision=args.revision,
             model_argument=base.model_argument(args.model),
-            references=args.references,
             workers=args.workers,
         )
         base.write_json(output, result)

@@ -2,6 +2,7 @@
  "diffucoder-7b-cpgrpo": {
   "repository": "apple/DiffuCoder-7B-cpGRPO",
   "revision": "98bc42bfd871eeec92fd0a8439ab34f75b405204",
+  "answer_sha256": "3188f0e371c8c769ec030878f2424c0d85322150076ce088d6ff39d538bb0e6e",
   "files": {
    "added_tokens.json": {
     "algorithm": "git-blob-sha1",
@@ -73,6 +74,7 @@
  "dream-v0-base-7b": {
   "repository": "Dream-org/Dream-v0-Base-7B",
   "revision": "6572adb5535263e4d1a337b56942ba48b6dee2a9",
+  "answer_sha256": "e03cc2f74c1bf06d5b2aa3025c2538837e527c3be6c1963ed028686e50c2bce9",
   "files": {
    "added_tokens.json": {
     "algorithm": "git-blob-sha1",
@@ -139,6 +141,7 @@
  "dream-v0-instruct-7b": {
   "repository": "Dream-org/Dream-v0-Instruct-7B",
   "revision": "05334cb9faaf763692dcf9d8737c642be2b2a6ae",
+  "answer_sha256": "6e9ac3a36ee7041afaa7a51467d60cc8b649f1307f10f436b811a64b7b2cc5d4",
   "files": {
    "added_tokens.json": {
     "algorithm": "git-blob-sha1",
@@ -205,6 +208,7 @@
  "nemotron-labs-diffusion-8b-instruct": {
   "repository": "nvidia/Nemotron-Labs-Diffusion-8B",
   "revision": "16c67f0560b912e93e0cabb6e0c4f5c3086d95fc",
+  "answer_sha256": "f5501c9a4f709adab3f4994de2e659cd42da54df13a6b6ad337e603b5bcda44c",
   "files": {
    "chat_template.jinja": {
     "algorithm": "git-blob-sha1",
