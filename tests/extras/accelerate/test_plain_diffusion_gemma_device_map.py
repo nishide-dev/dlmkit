@@ -21,12 +21,10 @@ from separate runs; no test here places the modules otherwise:
   hook has loaded it, and the predictions with an estimate are then wrong
   without an error, those of transformers' ``generate`` included.
 
-With the layers on the disk, some releases of Accelerate mix up the tied
-weights there and give a layer the weight of another. Of the releases run,
-1.7.0, 1.8.0, 1.10.0, 1.13.0 and 1.14.0 failed, and 1.15.0 and 1.16.0 passed;
-the others were not run. The tests of that map branch at 1.15.0: before it,
-they expect transformers' own ``generate`` and the bound prediction both to
-fail with an error.
+The map with the layers on the disk is why the extra ``accelerate`` requires
+1.15.0: some earlier releases mix up the tied weights there and give a layer
+the weight of another. Of the releases run, 1.7.0, 1.8.0, 1.10.0, 1.13.0 and
+1.14.0 failed, and 1.15.0 and 1.16.0 passed; the others were not run.
 
 Only the CPU and the disk are exercised, and inference only.
 """
@@ -35,12 +33,10 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, cast
 
-import accelerate
 import pytest
 import torch
 from accelerate.utils import OffloadedWeightsLoader
 from accelerate.utils.modeling import get_state_dict_offloaded_model
-from packaging.version import Version
 from torch import Tensor
 from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
 
@@ -144,21 +140,6 @@ def loads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return names
 
 
-def fails_with_this_accelerate(name: str, bound: BoundMethod) -> bool:
-    """Whether the installed Accelerate mixes up the tied layers that the map
-    puts on the disk, taken to be so before 1.15.0 (the module's docstring
-    lists the releases run); if so, checks that the calls raise."""
-    if name != "layers-on-disk" or Version(accelerate.__version__) >= Version("1.15.0"):
-        return False
-    prompt = port._tokens(2, 5, seed=75)
-    with pytest.raises(RuntimeError, match="is invalid for input of size"):
-        probe._generate(wrapper_of(bound).upstream, prompt)
-    state = states()["inside"]
-    with torch.no_grad(), pytest.raises(RuntimeError, match="is invalid for input"):
-        bound.predict(state)
-    return True
-
-
 def on_disk(upstream: DiffusionGemmaForBlockDiffusion) -> set[str]:
     """The parameters that are placeholders until a call loads them."""
     return {n for n, p in upstream.named_parameters(remove_duplicate=False)
@@ -202,8 +183,6 @@ def test_the_predictions_are_those_of_the_model_read_whole(
     mapped: tuple[str, BoundMethod, BoundMethod], loads: list[str]
 ) -> None:
     name, bound, whole = mapped
-    if fails_with_this_accelerate(name, bound):
-        return
     upstream = wrapper_of(bound).upstream
     before = on_disk(upstream)
     for what, state in states().items():
@@ -228,8 +207,6 @@ def test_the_samples_are_those_of_the_model_read_whole(
     parameter, the token embedding, is."""
     name, bound, whole = mapped
     assert bound.device == torch.device("cpu")
-    if fails_with_this_accelerate(name, bound):
-        return
     outputs = []
     for model in (bound, whole):
         generator = torch.Generator().manual_seed(76)
