@@ -41,10 +41,12 @@ of the weights is the one the generation references record.
 
 What a ``pass`` requires beside the comparisons: the references and the
 listing are the repository's own files, with the content of the recorded
-commit; the working tree is that commit's, unmodified; and every module of
-``dlmkit`` and ``tests`` loaded at the end of the run comes from a tracked
-file of the repository (``authoritative``; ``imports`` has the last). Of
-other libraries only the recorded versions are known. A run
+commit; the working tree is that commit's, unmodified; and, of the modules
+of ``dlmkit`` and ``tests`` loaded at the end of the run, each with a file has
+a tracked file of the repository, and each without one is a namespace package
+whose directories are all inside the repository (``authoritative``;
+``imports`` has the last). Of other libraries only the recorded versions are
+known. A run
 in which every comparison passes without that has the verdict
 ``pass_not_authoritative``, with the reasons, and the command does not
 succeed. The command takes no other references; ``run_gate`` does, for the
@@ -107,6 +109,7 @@ from collections.abc import Callable, Generator, Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from contextlib import contextmanager
 from dataclasses import dataclass
+from importlib.machinery import NamespaceLoader
 from pathlib import Path
 from typing import Any
 
@@ -227,6 +230,7 @@ STRICT_CHECK = (
 # The verdict of comparisons that all pass in a run that is not
 # authoritative.
 NOT_AUTHORITATIVE = "pass_not_authoritative"
+UNNAMED_MODULE = "<unnamed module>"
 CRITERIA = {
     "loading": base.CRITERIA["loading"].replace(
         "LLaDAModelLM", "the family's publisher-named class"
@@ -1157,10 +1161,25 @@ def first_set_history() -> dict[str, Any]:
     }
 
 
+def _is_namespace_inside(module: Any, root: Path) -> bool:
+    """Whether ``module`` is a namespace package (which runs no code) whose
+    directories are all inside ``root``."""
+    spec = getattr(module, "__spec__", None)
+    if spec is None or spec.origin is not None:
+        return False
+    if not isinstance(spec.loader, NamespaceLoader):
+        return False
+    paths = [Path(entry).resolve() for entry in module.__path__]
+    return bool(paths) and all(path.is_relative_to(root) for path in paths)
+
+
 def modules_not_of_the_repository() -> list[str]:
     """The names of the loaded modules of ``dlmkit`` and ``tests``, and of
-    this entrance, whose file is not a tracked file of the repository
-    checked. A namespace package has no file and runs no code."""
+    this entrance, that are neither a tracked file of the repository checked
+    nor a namespace package inside it. Paths are compared with every symbolic
+    link followed, so a link in the repository counts as the file it leads
+    to. A name that is not a dotted identifier (it could hold a path) is
+    given as :data:`UNNAMED_MODULE`."""
     listed = base._git("ls-files", "-z").stdout.split("\0")
     root = base.ROOT.resolve()
     tracked = {root / name for name in listed if name}
@@ -1169,10 +1188,13 @@ def modules_not_of_the_repository() -> list[str]:
         if name.split(".")[0] not in ("dlmkit", "tests") and name != __name__:
             continue
         file = getattr(module, "__file__", None)
-        if file is None and hasattr(module, "__path__"):
-            continue
-        if file is None or Path(file).resolve() not in tracked:
-            found.append(name)
+        if file is None:
+            certified = _is_namespace_inside(module, root)
+        else:
+            certified = Path(file).resolve() in tracked
+        if not certified:
+            plain = all(part.isidentifier() for part in name.split("."))
+            found.append(name if plain else UNNAMED_MODULE)
     return sorted(found)
 
 
@@ -1222,14 +1244,19 @@ def result_set_problems(results: Sequence[dict[str, Any]]) -> list[str]:
         if result.get("authoritative") is not True:
             problems.append(f"{name}: not authoritative")
         code = result.get("code") or {}
-        if code.get("clean") is not True or not code.get("commit"):
+        commit = code.get("commit")
+        if code.get("clean") is not True or not (isinstance(commit, str) and commit):
             problems.append(f"{name}: no clean commit")
     unknown = sum(result.get("model") not in required for result in results)
     if unknown:
         problems.append(
             f"{unknown} results of no validated checkpoint of the two families"
         )
-    commits = {(result.get("code") or {}).get("commit") for result in results}
+    commits = {
+        commit
+        for result in results
+        if isinstance(commit := (result.get("code") or {}).get("commit"), str)
+    }
     if len(commits) > 1:
         problems.append(f"the results are of {len(commits)} commits")
     return problems
