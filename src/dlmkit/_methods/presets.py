@@ -1,19 +1,29 @@
-"""The methods and samplers of MDLM and LLaDA, without a network.
+"""The methods and samplers of MDLM, LLaDA, Dream, DiffusionGemma and
+Nemotron-Labs-Diffusion, without a network.
 
 Each method has the components of the composed model's preset
-(:func:`dlmkit.models.mdlm_config`, :func:`dlmkit.models.llada_config`), and
-each sampler is the one those presets store as ``config.sampler``. The
-network is chosen apart from the method: the mask token of MDLM, which the
-composed preset took from the network's vocabulary, is an argument without
-a default.
+(:func:`dlmkit.models.mdlm_config`, :func:`dlmkit.models.llada_config`,
+:func:`dlmkit.models.dream_config`), and each sampler is the one those presets
+store as ``config.sampler``; the docstrings of DiffusionGemma's and
+Nemotron-Labs-Diffusion's say where they differ. The network is chosen apart
+from the method: the mask token of MDLM, which the composed preset took from
+the network's vocabulary, is an argument without a default.
 """
 
+from collections.abc import Sequence
+
 from dlmkit._methods.method import DiffusionMethod
-from dlmkit.objectives import MDLMObjective
+from dlmkit.objectives import InferenceOnlyObjective, MDLMObjective
 from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations import SoftmaxParameterization, SUBSParameterization
-from dlmkit.processes import MaskedDiffusion
-from dlmkit.samplers import LLaDASampler, MaskedAncestralSampler
+from dlmkit.processes import MaskedDiffusion, UniformDiffusion
+from dlmkit.samplers import (
+    DiffusionGemmaSampler,
+    DreamSampler,
+    LLaDASampler,
+    MaskedAncestralSampler,
+    NemotronDiffusionSampler,
+)
 from dlmkit.schedules import (
     InterpolatingSchedule,
     LinearTimeGrid,
@@ -23,6 +33,9 @@ from dlmkit.schedules import (
 
 LLADA_MASK_TOKEN_ID = 126336
 """The mask token of the published LLaDA-8B models."""
+
+DIFFUSION_GEMMA_VOCAB_SIZE = 262144
+"""The number of token ids of the published DiffusionGemma model."""
 
 
 def mdlm_method(
@@ -104,3 +117,173 @@ def llada_sampler() -> LLaDASampler:
     ``LLaDASampler()``, the defaults of LLaDA's published routine (128
     steps, one block, temperature 0, low-confidence remasking)."""
     return LLaDASampler()
+
+
+def diffusion_gemma_method(
+    *, vocab_size: int = DIFFUSION_GEMMA_VOCAB_SIZE
+) -> DiffusionMethod:
+    """DiffusionGemma (arXiv:2608.00146), for inference only: uniform
+    diffusion with the network's logits.
+
+    The process and the parameterization of
+    :func:`dlmkit.models.diffusion_gemma_config`:
+    ``UniformDiffusion(LogLinearInterpolatingSchedule(eps=0.0),
+    vocab_size)`` (``alpha(t) = 1 - t``: each token is replaced by a
+    uniformly drawn one with probability ``t``) and
+    ``SoftmaxParameterization()``. The objective is
+    ``InferenceOnlyObjective()``, which refuses the loss with its own
+    message; the composed preset has ``D3PMObjective()``, whose state the
+    network refuses.
+
+    Bind transformers' model inside
+    ``dlmkit.models.diffusion_gemma._plain_modeling.DiffusionGemmaWrapper``.
+    ``bind`` also accepts that model bare, or a ``PeftModel`` around it: it
+    compares what the components require, and this objective requires
+    nothing. Such a model declares no capabilities, so ``predict`` refuses
+    the network's one state (it has an attention structure and positions),
+    and the sampler refuses the model at the start, both before the model
+    runs. A state of tokens and times alone needs no capability and is not
+    refused: the bare model then runs its own ``forward``, which is not this
+    method's prediction.
+
+    Args:
+        vocab_size: The number of token ids of the network; by default that
+            of the published model, 262144.
+    """
+    return DiffusionMethod(
+        UniformDiffusion(LogLinearInterpolatingSchedule(eps=0.0), vocab_size),
+        SoftmaxParameterization(),
+        InferenceOnlyObjective(),
+    )
+
+
+def diffusion_gemma_sampler() -> DiffusionGemmaSampler:
+    """DiffusionGemma's generation routine with the publisher's settings:
+    ``DiffusionGemmaSampler()`` (at most 48 steps for each canvas of 256
+    positions, with the cache). The composed preset stores no sampler."""
+    return DiffusionGemmaSampler()
+
+
+NEMOTRON_DIFFUSION_MASK_TOKEN_ID = 100
+"""The mask token of the published Nemotron-Labs-Diffusion models."""
+
+
+def nemotron_diffusion_method(
+    *,
+    mask_token_id: int = NEMOTRON_DIFFUSION_MASK_TOKEN_ID,
+    objective: Objective | None = None,
+) -> DiffusionMethod:
+    """Nemotron-Labs-Diffusion (NVIDIA, 2026) in its diffusion mode: masked
+    diffusion with the masked-diffusion loss of its bidirectional paradigm.
+
+    The components of :func:`dlmkit.models.nemotron_diffusion_config`, which
+    are those of :func:`llada_method` with another mask token:
+    ``MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0),
+    mask_token_id)``, ``SoftmaxParameterization()`` and
+    ``MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False))``.
+    The network does not read the time. The publishers' joint training loss
+    (with an autoregressive term) is not this default;
+    ``nemotron_diffusion_config`` describes it.
+
+    Args:
+        mask_token_id: The mask token; by default that of the published
+            models, 100.
+        objective: Another objective.
+    """
+    return llada_method(mask_token_id=mask_token_id, objective=objective)
+
+
+def nemotron_diffusion_sampler(
+    *,
+    block_length: int = 32,
+    threshold: float | None = 0.9,
+    eos_token_id: int | Sequence[int] | None = 11,
+    pad_token_id: int | None = 11,
+    use_cache: bool = True,
+) -> NemotronDiffusionSampler:
+    """The publishers' generation routine with the values of the example call
+    on the model card of ``nvidia/Nemotron-Labs-Diffusion-8B``, at
+    temperature 0 (which the example leaves at the routine's default).
+
+    The composed preset stores no sampler, and the routine itself has no
+    default for ``block_length`` and uses no threshold unless given one, so
+    these are the example's values, not the routine's defaults. Two of the
+    values are **not** stated by the model card:
+
+    - ``pad_token_id=11``, the end-of-sequence id again. The sampler returns
+      rows of one length and needs an id to write after each row's end; the
+      routine takes no such id and writes none (it cuts its output one past
+      the latest first end-of-sequence token among the rows). Read
+      ``lengths`` for the ends: an 11 after a row's end is padding.
+    - ``use_cache=True``. The routine always runs on a cache of the clean
+      prefix and has no option for it; the sampler's own default is False.
+
+    For another temperature, build
+    :class:`~dlmkit.samplers.NemotronDiffusionSampler`, which also describes
+    each option and where it differs from the routine.
+
+    Args:
+        block_length: Positions per block (the example's 32).
+        threshold: The confidence threshold (the example's 0.9), or ``None``
+            to reveal by count.
+        eos_token_id: The end-of-sequence id or ids, or ``None`` for no rule.
+            The example passes its tokenizer's id; 11 is the id in the
+            configuration of the published Instruct models (the Base models'
+            is 2).
+        pad_token_id: The id written after each row's end (see above).
+        use_cache: Cache the clean prefix between calls (see above).
+    """
+    return NemotronDiffusionSampler(
+        block_length,
+        threshold=threshold,
+        eos_token_id=eos_token_id,
+        pad_token_id=pad_token_id,
+        use_cache=use_cache,
+    )
+
+
+DREAM_MASK_TOKEN_ID = 151666
+"""The mask token of the published Dream-7B and DiffuCoder-7B models."""
+
+
+def dream_method(
+    *,
+    mask_token_id: int = DREAM_MASK_TOKEN_ID,
+    objective: Objective | None = None,
+) -> DiffusionMethod:
+    """Dream (Ye et al., 2025) and DiffuCoder (Gong et al., 2025): masked
+    diffusion with the masked-diffusion loss.
+
+    The components of :func:`dlmkit.models.dream_config` and
+    :func:`dlmkit.models.diffucoder_config`, which are those of
+    :func:`llada_method` with Dream's mask token:
+    ``MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0),
+    mask_token_id)``, ``SoftmaxParameterization()`` and
+    ``MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False))``,
+    with the time ``t`` as the network's time input (which Dream's network
+    does not read).
+
+    Args:
+        mask_token_id: The mask token; by default that of the published
+            Dream-7B and DiffuCoder-7B models, 151666.
+        objective: Another objective. ``MDLMObjective(cart_p=0.1,
+            normalization="masked")`` weights each masked token by its
+            context-adaptive weight (CART), the form of Dream's published
+            fine-tuning (``dream_config`` describes it).
+    """
+    return llada_method(mask_token_id=mask_token_id, objective=objective)
+
+
+def dream_sampler() -> DreamSampler:
+    """The sampler that :func:`dlmkit.models.dream_config` stores:
+    ``DreamSampler()``, the defaults of Dream's published routine (512
+    steps, ``eps=1e-3``, the ``"origin"`` algorithm, temperature 1,
+    ``top_k=50``)."""
+    return DreamSampler()
+
+
+def diffucoder_sampler() -> DreamSampler:
+    """The sampler that :func:`dlmkit.models.diffucoder_config` stores:
+    ``DreamSampler(eps=1e-12)``, :func:`dream_sampler` with the time grid
+    ending where DiffuCoder's published routine ends it."""
+    return DreamSampler(eps=1e-12)

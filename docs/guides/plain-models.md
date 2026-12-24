@@ -1,12 +1,12 @@
 # Train and sample a plain model
 
-This guide uses the plain form of a model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, with the diffusion method held outside it. You register the classes, build and save a small network, bind it to LLaDA's method, predict, compute the loss, sample, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. The test-suite runs the code blocks of this page on the CPU and without downloads: the blocks of sections 1 to 6 in order, like the cells of a notebook, and each training block (sections 7 and 8, which need an extra) in a separate run after those six sections' blocks.
+This guide uses the plain form of a model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, with the diffusion method held outside it. You register the classes, build and save a small network, bind it to LLaDA's method, predict, compute the loss, sample, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. The last three sections do the same with Dream, Nemotron-Labs-Diffusion and transformers' DiffusionGemma, where they differ. The test-suite runs the code blocks of this page on the CPU and without downloads: the blocks of sections 1 to 6 and 9 to 11 in order, like the cells of a notebook, and each training block (sections 7 and 8, which need an extra) in a separate run after the blocks of sections 1 to 6.
 
-Status: implemented, not public. The plain-model API used here (the method and its presets, the publisher-named LLaDA and its registration, the two training entry points) is in private modules (names starting with an underscore), and the imports below name those modules; the samplers, objectives, evaluation functions and exceptions are DLMKit's public ones. The plain-model API is not part of DLMKit's public API: their public names and places are decided in a later stage of this work, and they may change until then. [Plain models and methods](../concepts/plain-models.md) describes the design and what was checked.
+Status: implemented, not public. The plain-model API used here (the method and its presets, the publisher-named models and their registration, the wrapper of DiffusionGemma, the two training entry points) is in private modules (names starting with an underscore), and the imports below name those modules; the samplers, objectives, evaluation functions and exceptions are DLMKit's public ones. The plain-model API is not part of DLMKit's public API: their public names and places are decided in a later stage of this work, and they may change until then. [Plain models and methods](../concepts/plain-models.md) describes the design and what was checked.
 
 ## 1. Register the classes and build a network
 
-Importing DLMKit registers no publisher-named class. One call registers LLaDA's configuration (`model_type` `"llada"`) and network with `AutoConfig` and `AutoModel` for this process. The configuration takes the publishers' field names; transformers' standard names read the same fields.
+Importing DLMKit registers no publisher-named class. One call registers the publisher-named configurations and networks of LLaDA (`model_type` `"llada"`), Dream and Nemotron-Labs-Diffusion with `AutoConfig` and `AutoModel` for this process. LLaDA's configuration takes the publishers' field names; transformers' standard names read the same fields.
 
 ```python
 import tempfile
@@ -89,7 +89,7 @@ model.zero_grad()
 
 ## 4. Sample
 
-Samplers take the bound object. `llada_sampler()` returns the sampler the composed preset stores (`LLaDASampler()`, 128 steps); a shorter one is enough here. The network has no `generate`.
+Samplers take the bound object. `llada_sampler()` returns the sampler the composed preset stores (`LLaDASampler()`, 128 steps); a shorter one is enough here. LLaDA's network has no `generate`.
 
 ```python
 from dlmkit._methods.presets import llada_sampler
@@ -246,4 +246,182 @@ with tempfile.TemporaryDirectory() as directory:
 assert "eval_loss" in metrics
 ```
 
-The trainer refuses, when it is built, `compute_metrics`, `TrainingArguments.torch_compile`, and more than one visible GPU in one process without distributed training. It does not move the method to the model's device: for training on a GPU, call `method.to(device)` before training (training and this device placement are not verified on a GPU). Under mixed precision its loss is a known numerical difference from the composed model's ([Training](../concepts/plain-models.md#training)).
+The trainer refuses, when it is built, `compute_metrics`, `TrainingArguments.torch_compile`, and more than one visible GPU in one process without distributed training. It does not move the method to the model's device: for training on a GPU, call `method.to(device)` before training. Training on a GPU was checked with tiny models under mixed precision only ([What was checked](../concepts/plain-models.md#what-was-checked)). Under mixed precision the loss and the gradients equalled the composed model's in the measured configurations, and can differ with an objective that uses the network's raw output more than once ([Training](../concepts/plain-models.md#training)).
+
+## 9. Dream and DiffuCoder
+
+`DreamConfig` takes transformers' Qwen2 field names, which the publishers use. The classes have the same names as the port's in `dlmkit.models`, so import them from their own modules. Everything in sections 2 to 8 applies, with `dream_method` and `dream_sampler` (`diffucoder_sampler` for DiffuCoder).
+
+```python
+from dlmkit._methods.presets import dream_method, dream_sampler
+from dlmkit.models.dream._plain_configuration import DreamConfig
+from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.samplers import DreamSampler
+
+sizes = {
+    "vocab_size": 64,
+    "hidden_size": 32,
+    "intermediate_size": 48,
+    "num_hidden_layers": 2,
+    "num_attention_heads": 4,
+    "num_key_value_heads": 2,
+    "mask_token_id": MASK,
+}
+special = {"pad_token_id": 0, "bos_token_id": 0, "eos_token_id": 0}
+dream = DreamModel(DreamConfig(**sizes, **special))
+with tempfile.TemporaryDirectory() as directory:
+    dream.save_pretrained(directory)
+    dream = AutoModel.from_pretrained(directory)
+assert type(dream) is DreamModel
+
+method = dream_method(mask_token_id=MASK)
+loss = method.loss(
+    dream, {"input_ids": clean}, generator=torch.Generator().manual_seed(1)
+).loss
+assert torch.isfinite(loss)
+
+assert dream_sampler().num_steps == 512
+out = DreamSampler(8).sample(
+    method.bind(dream),
+    prompt_ids=prompt,
+    seq_len=12,
+    generator=torch.Generator().manual_seed(0),
+)
+assert out.tokens.shape == (1, 12)
+```
+
+Three things to know with the published files:
+
+- Read the tokenizer with `Qwen2Tokenizer.from_pretrained(...)`. `AutoTokenizer` raises, because the files name a class in the publisher's code.
+- The weights load in the dtype the file names, `bfloat16`. Pass `dtype=` for another.
+- Building a `DreamModel` changes the configuration object it is given. Use a new configuration, or a copy, for each model:
+
+```python
+import copy
+
+shared = DreamConfig(**sizes, **special)
+shared.num_hidden_layers = 1
+DreamModel(copy.deepcopy(shared))
+assert len(shared.layer_types) == 2  # the copy was changed, not this object
+DreamModel(shared)
+assert len(shared.layer_types) == 1
+```
+
+## 10. Nemotron-Labs-Diffusion
+
+`nemotron_diffusion_sampler()` has the values of the model card's example for the 8B Instruct model: blocks of 32, a threshold of 0.9 and the end-of-sequence id 11. The published **Base** models end at 2, and nothing warns about the wrong id, so pass the id of the model's configuration, as here. The output is padded after each row's end; `lengths` has the ends.
+
+```python
+from dlmkit._methods.presets import (
+    nemotron_diffusion_method,
+    nemotron_diffusion_sampler,
+)
+from dlmkit.models.nemotron_diffusion._plain_configuration import (
+    NemotronLabsDiffusionConfig,
+)
+from dlmkit.models.nemotron_diffusion._plain_modeling import (
+    NemotronLabsDiffusionModel,
+)
+
+nemotron = NemotronLabsDiffusionModel(
+    NemotronLabsDiffusionConfig(**sizes, head_dim=8, eos_token_id=2)
+).eval()
+eos = nemotron.config.eos_token_id
+sampler = nemotron_diffusion_sampler(block_length=4, eos_token_id=eos, pad_token_id=eos)
+out = sampler.sample(
+    nemotron_diffusion_method(mask_token_id=MASK).bind(nemotron),
+    prompt_ids=prompt,
+    seq_len=prompt.shape[1] + 8,  # a whole number of blocks after the prompt
+)
+```
+
+This model also has a trial `generate`, with the publisher's arguments and return value. It takes one row, reads the end-of-sequence id from the configuration, and cuts the output one past the first generated one (one in the prompt does not count; without a generated one, the full output is returned). At temperature 0, with the same settings, it gives the sampler's tokens:
+
+```python
+ids, nfe = nemotron.generate(prompt, max_new_tokens=8, block_length=4, threshold=0.9)
+assert torch.equal(ids[0], out.tokens[0, : ids.shape[1]])
+
+try:
+    nemotron.generate(prompt.repeat(2, 1), max_new_tokens=8, block_length=4)
+except NotImplementedError as error:
+    print(error)  # for a batch, use the sampler
+else:
+    raise AssertionError("two rows should have been refused")
+```
+
+The form of `generate` is not decided and may change or go. [The trial `generate`](../concepts/plain-models.md#the-trial-generate) says what was compared and what was not. The published tokenizer is read with `AutoTokenizer`.
+
+## 11. DiffusionGemma
+
+transformers has its own DiffusionGemma, so there is nothing to register: load transformers' class, wrap it, and bind the wrapper. The model is for inference only. This block builds a small one with random weights in the place of the published checkpoint.
+
+```python
+from transformers import DiffusionGemmaConfig, DiffusionGemmaForBlockDiffusion
+
+from dlmkit._methods.presets import diffusion_gemma_method
+from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
+from dlmkit.samplers import DiffusionGemmaSampler
+
+heads = {"num_attention_heads": 2, "num_key_value_heads": 2, "head_dim": 8}
+small = DiffusionGemmaForBlockDiffusion(
+    DiffusionGemmaConfig(
+        text_config={
+            **heads,
+            "vocab_size": 64,
+            "hidden_size": 16,
+            "intermediate_size": 32,
+            "num_hidden_layers": 2,
+            "global_head_dim": 8,
+            "num_global_key_value_heads": 1,
+            "sliding_window": 8,
+            "layer_types": ["sliding_attention", "full_attention"],
+            "num_experts": 4,
+            "top_k_experts": 2,
+            "moe_intermediate_size": 16,
+        },
+        vision_config={
+            **heads,
+            "model_type": "gemma4_vision",
+            "hidden_size": 16,
+            "intermediate_size": 32,
+            "num_hidden_layers": 1,
+            "global_head_dim": 8,
+        },
+        canvas_length=6,
+    )
+)
+with tempfile.TemporaryDirectory() as directory:
+    small.save_pretrained(directory)
+    upstream, info = DiffusionGemmaForBlockDiffusion.from_pretrained(
+        directory, output_loading_info=True
+    )
+# A missing layer_scalar would be left undefined: check a file you do not know.
+assert not info["missing_keys"]
+
+wrapper = DiffusionGemmaWrapper(upstream)
+bound = diffusion_gemma_method(vocab_size=64).bind(wrapper)
+out = DiffusionGemmaSampler(4, canvas_length=6, eos_token_id=None).sample(
+    bound,
+    prompt_ids=prompt,
+    seq_len=prompt.shape[1] + 12,  # two canvases
+    generator=torch.Generator().manual_seed(0),
+)
+assert out.tokens.shape == (1, 16)
+
+try:
+    bound(input_ids=clean)
+except ValueError as error:
+    print(error)  # the method is for inference only
+else:
+    raise AssertionError("the loss should have been refused")
+
+# Save through transformers' model: the wrapper has no save of its own.
+assert wrapper.upstream is upstream and not hasattr(wrapper, "save_pretrained")
+```
+
+For the published model, `diffusion_gemma_method()` and `diffusion_gemma_sampler()` have its vocabulary and generation settings. Two things differ from the composed model:
+
+- The vision tower is loaded with the text network, although DLMKit does not use it.
+- Bind the wrapper, not transformers' model: `bind` does not refuse the bare model ([why](../concepts/plain-models.md#a-bare-transformers-model-is-not-refused-everywhere)).
+
+With `device_map`, keep the token embeddings off the disk: predictions are otherwise wrong without an error ([Known limitations](../concepts/plain-models.md#known-limitations)).

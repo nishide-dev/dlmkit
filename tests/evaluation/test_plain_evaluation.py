@@ -17,6 +17,13 @@ Three references:
   state dict written here from the documented format, with every tensor's
   own hash equal to the composed network's under the mapped name.
 
+Dream, Nemotron-Labs-Diffusion and DiffusionGemma are compared with their
+composed models in the same process only: no baseline of their evaluation is
+recorded (their predictions and samplers have one, in ``tests/plain``).
+DiffusionGemma is transformers' model in the private wrapper, which has no
+loss and holds a vision tower that the composed network lacks, so it runs
+the prompted task only and its identity is checked on its own.
+
 The composed model and the bound object run the same evaluation code, so
 the same-process comparison does not catch a regression of that code; the
 baseline does.
@@ -34,8 +41,9 @@ from torch import Tensor, nn
 from transformers import PreTrainedModel
 
 from dlmkit._methods.method import BoundMethod, DiffusionMethod
-from dlmkit._methods.presets import mdlm_method
+from dlmkit._methods.presets import diffusion_gemma_method, mdlm_method
 from dlmkit.evaluation import (
+    CountdownPrompted,
     EvaluationResult,
     GenerationTask,
     ModelScoringTask,
@@ -50,10 +58,19 @@ from dlmkit.evaluation import (
 from dlmkit.evaluation._runner import model_identity
 from dlmkit.exceptions import EvaluationContractError
 from dlmkit.models import DiffusionLanguageModel, TransformerModel
-from dlmkit.samplers import MaskedAncestralSampler
+from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
+from dlmkit.samplers import (
+    DiffusionGemmaSampler,
+    DreamSampler,
+    MaskedAncestralSampler,
+    NemotronDiffusionSampler,
+)
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.training._evaluation import ScheduledEvaluation
+from tests.plain import test_diffusion_gemma_upstream as diffusion_gemma
+from tests.plain import test_dream_method as dream
 from tests.plain import test_llada_method as llada
+from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases, record
 from tests.support.bound_methods import TableSchedule
@@ -299,6 +316,179 @@ def test_the_prompted_llada_task_gives_the_composed_models_record() -> None:
         hashed=True,
         composed_name=llada.port_name,
     )
+
+
+# --- Dream, Nemotron-Labs-Diffusion and DiffusionGemma ------------------------------
+
+
+def same_name(name: str) -> str:
+    return name
+
+
+FAMILIES: dict[str, tuple[Callable[..., Any], Callable[[str], str]]] = {
+    "dream": (dream.pair, same_name),
+    "nemotron": (nemotron.pair, nemotron.port_name),
+}
+"""The pair of each family that has a loss, and the composed network's name
+of each tensor of the plain one."""
+
+
+def family_prompted_task() -> CountdownPrompted:
+    """The prompted task of the baseline's LLaDA case with 12 free positions:
+    a whole number of Nemotron's blocks and of DiffusionGemma's canvases. Its
+    two prompts have different lengths."""
+    return CountdownPrompted(
+        [([3, 5, 7], 8), ([2, 4, 6], 12)],
+        tokenizer=cases.CharacterTokenizer(),
+        gen_length=12,
+        system_prompt="Solve.",
+    )
+
+
+def diffusion_gemma_pair(seed: int) -> tuple[DiffusionLanguageModel, BoundMethod]:
+    """The composed model of the baseline's DiffusionGemma cases, and
+    transformers' model with its weights in the private wrapper, bound to
+    ``diffusion_gemma_method``."""
+    composed, probed = diffusion_gemma._baseline_pair(seed)
+    wrapper = DiffusionGemmaWrapper(cast(Any, probed.network).upstream)
+    return composed, diffusion_gemma_method(vocab_size=cases.VOCAB).bind(wrapper)
+
+
+ENDS = [cases.EOS, *range(3, 12)]
+"""End-of-sequence ids: enough of the vocabulary for the rows of a random
+model to end inside the free positions."""
+
+PROMPTED: dict[str, tuple[str, Any, int | None]] = {
+    "dream": ("dream", DreamSampler(4), None),
+    "dream/padded": ("dream", DreamSampler(4), cases.PAD),
+    "nemotron": ("nemotron", NemotronDiffusionSampler(4), None),
+    "nemotron/ends": (
+        "nemotron",
+        NemotronDiffusionSampler(
+            4,
+            threshold=0.2,
+            temperature=0.8,
+            eos_token_id=ENDS,
+            pad_token_id=cases.PAD,
+            use_cache=True,
+        ),
+        None,
+    ),
+}
+"""The family, the sampler and the runner's ``pad_token_id`` of each prompted
+run. With a ``pad_token_id``, the runner puts both prompts in one left-padded
+batch, which only Dream's sampler takes."""
+
+
+def prompted_with(
+    model: Any, sampler: Any, pad_token_id: int | None = None
+) -> dict[str, Any]:
+    return evaluate(
+        model,
+        family_prompted_task(),
+        generator=record.seeded(95),
+        sampler=sampler,
+        batch_size=2,
+        keep_tokens=True,
+        weights_sha256=True,
+        pad_token_id=pad_token_id,
+    ).to_dict()
+
+
+@pytest.mark.parametrize("name", list(PROMPTED))
+def test_the_prompted_task_gives_each_familys_composed_record(name: str) -> None:
+    family, sampler, pad_token_id = PROMPTED[name]
+    pair, composed_name = FAMILIES[family]
+    composed, bound = pair(seed=8)
+    expected = prompted_with(composed, sampler, pad_token_id)
+    actual = prompted_with(bound, sampler, pad_token_id)
+    assert actual["tokens"] and actual["per_example"]
+    assert without_identity(actual, bound=True) == without_identity(
+        expected, bound=False
+    )
+    assert_bound_identity(
+        actual["conditions"]["model"],
+        bound,
+        composed,
+        hashed=True,
+        composed_name=composed_name,
+    )
+    # The record is the weights': another model's tokens differ.
+    _, other = pair(seed=9)
+    assert prompted_with(other, sampler, pad_token_id)["tokens"] != actual["tokens"]
+    if name == "nemotron/ends":
+        widths = [len(row) for row in actual["tokens"]]
+        assert any(
+            end < width for end, width in zip(actual["lengths"], widths, strict=True)
+        )
+
+
+@pytest.mark.parametrize("family", list(FAMILIES))
+def test_the_scoring_tasks_give_each_familys_composed_record(family: str) -> None:
+    pair, composed_name = FAMILIES[family]
+    composed, bound = pair(seed=5)
+    kinds = set()
+    for index, (label, task) in enumerate(cases.evaluation_tasks().items()):
+        if not isinstance(task, ModelScoringTask):
+            continue
+        kinds.add(type(task).__name__)
+        theirs, mine = (
+            evaluate(
+                model,
+                task,
+                generator=record.seeded(80 + index),
+                batch_size=2,
+                weights_sha256=True,
+            ).to_dict()
+            for model in (composed, bound)
+        )
+        assert mine["per_example"] and mine["metrics"], label
+        assert without_identity(mine, bound=True) == without_identity(
+            theirs, bound=False
+        ), label
+        assert_bound_identity(
+            mine["conditions"]["model"],
+            bound,
+            composed,
+            hashed=True,
+            composed_name=composed_name,
+        )
+    assert kinds == {"MaskedLikelihoodBound", "HeldOutBatchOneLoss", "TokenLoss"}
+
+
+@pytest.mark.parametrize("use_cache", [True, False], ids=["cached", "uncached"])
+def test_the_prompted_task_gives_the_composed_diffusion_gemmas_record(
+    use_cache: bool,
+) -> None:
+    """One intra-op thread, as in every bitwise comparison of the two
+    DiffusionGemma models."""
+    composed, bound = diffusion_gemma_pair(seed=7)
+    wrapper = bound.network
+    assert type(wrapper) is DiffusionGemmaWrapper
+    upstream = wrapper.upstream
+    sampler = DiffusionGemmaSampler(
+        4, canvas_length=cases.CANVAS, eos_token_id=None, use_cache=use_cache
+    )
+    with record.one_thread():
+        expected = prompted_with(composed, sampler)
+        actual = prompted_with(bound, sampler)
+    theirs = expected["conditions"].pop("model")
+    mine = actual["conditions"].pop("model")
+    assert actual["tokens"] and actual["per_example"]
+    assert actual == expected
+    # The identity: the wrapper with everything it holds (the vision tower
+    # included), under the upstream model's configuration.
+    cls = type(wrapper)
+    assert mine["class"] == f"{cls.__module__}.{cls.__qualname__}"
+    text = upstream.config.to_json_string(use_diff=False)
+    assert mine["config_sha256"] == hashlib.sha256(text.encode()).hexdigest()
+    assert mine["weights_sha256"] == state_dict_sha256(wrapper)
+    assert mine["num_parameters"] == sum(p.numel() for p in upstream.parameters())
+    assert mine[BOUND_ONLY] == method_identity(bound.method, hashed=True)
+    # The objectives differ: the method's refuses the loss.
+    for part in ("process", "parameterization"):
+        assert mine["components"][part] == theirs["components"][part], part
+    assert mine["components"]["objective"] != theirs["components"]["objective"]
 
 
 def test_the_identity_names_the_model_inside_its_wrappers() -> None:

@@ -1,6 +1,7 @@
 """A plain model read with ``device_map`` and bound to its method predicts
 as the same checkpoint read without one: DLMKit's Transformer with
-``mdlm_method`` and the publisher-named LLaDA with ``llada_method``.
+``mdlm_method``, and the publisher-named LLaDA, Dream and
+Nemotron-Labs-Diffusion with their methods.
 
 Two references, both in the same process, on the CPU, in float32 and eval
 mode: the same saved model read without ``device_map``, and the composed
@@ -30,11 +31,22 @@ from torch import Tensor, nn
 from transformers import PreTrainedModel
 
 from dlmkit._methods.method import DiffusionMethod
-from dlmkit._methods.presets import llada_method, mdlm_method
+from dlmkit._methods.presets import (
+    dream_method,
+    llada_method,
+    mdlm_method,
+    nemotron_diffusion_method,
+)
 from dlmkit.models import DiffusionLanguageModel, TransformerModel
+from dlmkit.models.dream._plain_modeling import DreamModel
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
+from dlmkit.models.nemotron_diffusion._plain_modeling import (
+    NemotronLabsDiffusionModel,
+)
 from dlmkit.types import DiffusionState
+from tests.plain import test_dream_method as dream
 from tests.plain import test_llada_method as llada
+from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases
 
@@ -59,27 +71,50 @@ def plain_llada() -> tuple[DiffusionLanguageModel, PreTrainedModel, DiffusionMet
     return composed, model, llada_method(mask_token_id=cases.MASK)
 
 
+def plain_dream() -> tuple[DiffusionLanguageModel, PreTrainedModel, DiffusionMethod]:
+    """The composed Dream of the plain-versus-composed prediction tests and
+    the publisher-named Dream with its weights."""
+    composed, bound = dream.pair()
+    return composed, dream.plain_of(bound), dream_method(mask_token_id=cases.MASK)
+
+
+def plain_nemotron() -> tuple[DiffusionLanguageModel, PreTrainedModel, DiffusionMethod]:
+    """The composed Nemotron-Labs-Diffusion of the plain-versus-composed
+    prediction tests and the publisher-named one with its weights."""
+    composed, bound = nemotron.pair()
+    method = nemotron_diffusion_method(mask_token_id=cases.MASK)
+    return composed, nemotron.plain_of(bound), method
+
+
 MODELS: dict[
     str, Callable[[], tuple[DiffusionLanguageModel, PreTrainedModel, DiffusionMethod]]
 ] = {
     "transformer": transformer,
     "llada": plain_llada,
+    "dream": plain_dream,
+    "nemotron": plain_nemotron,
 }
 
 COMPOSED_NAMES: dict[str, Callable[[str], str]] = {
     "transformer": lambda name: f"network.{name}",
     "llada": lambda name: f"network.{llada.port_name(name)}",
+    "dream": lambda name: f"network.{name}",
+    "nemotron": lambda name: f"network.{nemotron.port_name(name)}",
 }
 """The composed model's name of a plain model's tensor."""
 
 CLASSES: dict[str, type[PreTrainedModel]] = {
     "transformer": TransformerModel,
     "llada": LLaDAModelLM,
+    "dream": DreamModel,
+    "nemotron": NemotronLabsDiffusionModel,
 }
 
 STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
     "transformer": mdlm.states,
     "llada": llada.states,
+    "dream": dream.shifted_states,
+    "nemotron": nemotron.states,
 }
 
 # One block on the disk, every other module on the CPU (the blocks are the
@@ -101,9 +136,30 @@ DISK_MAPS: dict[str, dict[str, str]] = {
         "model.transformer.ln_f": "cpu",
         "model.transformer.ff_out": "cpu",
     },
+    "dream": {
+        "model.embed_tokens": "cpu",
+        "model.layers.0": "cpu",
+        "model.layers.1": "disk",
+        "model.norm": "cpu",
+        "model.rotary_emb": "cpu",
+        "lm_head": "cpu",
+    },
+    "nemotron": {
+        "encoder.embed_tokens": "cpu",
+        "encoder.layers.0": "cpu",
+        "encoder.layers.1": "disk",
+        "encoder.norm": "cpu",
+        "encoder.rotary_emb": "cpu",
+        "diffusion_head": "cpu",
+    },
 }
 
-BLOCKS = {"transformer": "TransformerBlock", "llada": "LLaDABlock"}
+BLOCKS = {
+    "transformer": "TransformerBlock",
+    "llada": "LLaDABlock",
+    "dream": "Qwen2DecoderLayer",
+    "nemotron": "Ministral3DecoderLayer",
+}
 
 
 def saved(kind: str, path: Path) -> tuple[DiffusionLanguageModel, DiffusionMethod]:

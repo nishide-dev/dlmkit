@@ -1,5 +1,6 @@
 """A plain model saved in shards reads back whole: DLMKit's Transformer and
-the publisher-named LLaDA.
+the publisher-named LLaDA, Dream and Nemotron-Labs-Diffusion, and transformers'
+DiffusionGemma under DLMKit's wrapper (its own test, below).
 
 ``save_pretrained(d, max_shard_size=<less than the weights>)`` writes two or
 more safetensors files and their index; ``from_pretrained(d)`` reads them
@@ -19,12 +20,23 @@ from safetensors.torch import load_file
 from transformers import PreTrainedModel
 
 from dlmkit._methods.method import DiffusionMethod
-from dlmkit._methods.presets import llada_method, mdlm_method
+from dlmkit._methods.presets import (
+    diffusion_gemma_method,
+    dream_method,
+    llada_method,
+    mdlm_method,
+    nemotron_diffusion_method,
+)
+from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.types import DiffusionState
+from tests.plain import test_diffusion_gemma_method as gemma
+from tests.plain import test_dream_method as dream
 from tests.plain import test_llada_method as llada
+from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases
+from tests.support.bits import assert_same_bits
 from tests.support.bound_methods import network
 
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
@@ -44,14 +56,29 @@ def plain_llada() -> tuple[PreTrainedModel, DiffusionMethod]:
     return model.eval(), llada_method(mask_token_id=cases.MASK)
 
 
+def plain_dream() -> tuple[PreTrainedModel, DiffusionMethod]:
+    _, bound = dream.pair()
+    return dream.plain_of(bound).eval(), dream_method(mask_token_id=cases.MASK)
+
+
+def plain_nemotron() -> tuple[PreTrainedModel, DiffusionMethod]:
+    _, bound = nemotron.pair()
+    method = nemotron_diffusion_method(mask_token_id=cases.MASK)
+    return nemotron.plain_of(bound).eval(), method
+
+
 MODELS: dict[str, Callable[[], tuple[PreTrainedModel, DiffusionMethod]]] = {
     "transformer": transformer,
     "llada": plain_llada,
+    "dream": plain_dream,
+    "nemotron": plain_nemotron,
 }
 
 STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
     "transformer": mdlm.states,
     "llada": llada.states,
+    "dream": dream.shifted_states,
+    "nemotron": nemotron.states,
 }
 
 
@@ -103,3 +130,71 @@ def test_a_sharded_save_reads_back_whole(kind: str, tmp_path: Path) -> None:
             mdlm.assert_same(
                 getattr(actual, field), getattr(wanted, field), f"{name}: {field}"
             )
+
+
+def test_a_sharded_save_of_the_upstream_diffusion_gemma_reads_back_whole(
+    tmp_path: Path,
+) -> None:
+    """transformers' ``DiffusionGemmaForBlockDiffusion``, the object under
+    DLMKit's wrapper, is what saves (the wrapper has no save, and its
+    ``state_dict`` has other names). Each tied tensor is stored once, and is
+    one tensor again after the reading: the encoder's and the decoder's
+    weights, and the output layer's and the embedding's. The vision tower
+    comes back too."""
+    _, upstream, bound = gemma.pair(torch.float32)
+    wrapper = gemma.wrapper_of(bound)
+    assert wrapper.upstream is upstream
+    model = wrapper.upstream
+    model.save_pretrained(tmp_path / "saved", max_shard_size=size_in_bytes(model) // 6)
+
+    index = json.loads((tmp_path / "saved" / INDEX).read_text())
+    shards = sorted(set(index["weight_map"].values()))
+    assert len(shards) >= 2
+    assert sorted(p.name for p in (tmp_path / "saved").glob("*.safetensors")) == shards
+    stored: dict[str, torch.Tensor] = {}
+    for shard in shards:
+        stored.update(load_file(tmp_path / "saved" / shard))
+    assert sorted(stored) == sorted(index["weight_map"])
+    assert any(name.startswith("model.encoder.vision_tower.") for name in stored)
+    expected = model.state_dict()
+    # Names of the upstream object, and one name for each tied tensor.
+    assert set(stored) < set(expected)
+    groups = tied_groups(model)
+    assert {"lm_head.weight", "model.decoder.embed_tokens.weight"} <= groups[
+        "lm_head.weight"
+    ]
+    for name in expected:
+        assert len(groups[name] & set(stored)) == 1, name
+
+    again, info = gemma.probe._load(tmp_path / "saved", experts_implementation="eager")
+    assert set(info) == set(LOADING_INFO)
+    for what in LOADING_INFO:
+        assert len(info[what]) == 0, (what, info[what])
+    assert sorted(again.state_dict()) == sorted(expected)
+    for name, value in expected.items():
+        assert_same_bits(again.state_dict()[name], value, name)
+    for name, value in stored.items():
+        assert_same_bits(value, expected[name], name)
+    assert tied_groups(again) == groups
+
+    reloaded = diffusion_gemma_method(vocab_size=gemma.V).bind(
+        DiffusionGemmaWrapper(again)
+    )
+    for prompt in (5, 13):  # inside the window and beyond it
+        tokens = gemma.port._tokens(2, prompt + gemma.C, seed=81)
+        state = gemma.port._state(tokens, prompt)
+        with torch.no_grad():
+            actual, wanted = reloaded.predict(state), bound.predict(state)
+        gemma.assert_same_prediction(actual, wanted, f"prompt {prompt}")
+
+
+def tied_groups(model: PreTrainedModel) -> dict[str, frozenset[str]]:
+    """For each name of the ``state_dict``, the names that share its
+    memory."""
+    by_memory: dict[int, set[str]] = {}
+    tensors = model.state_dict(keep_vars=True)
+    for name, value in tensors.items():
+        by_memory.setdefault(value.data_ptr(), set()).add(name)
+    return {
+        name: frozenset(by_memory[value.data_ptr()]) for name, value in tensors.items()
+    }

@@ -32,6 +32,21 @@
     "llada_trainer_accumulation",
     "trainer_accumulation"
    ]
+  },
+  {
+   "name": "ff729110814d-3",
+   "json_sha256": "c85f413b5c49d07176263254ccb3c79fabfe069af93af3d5ae8ea8088eb294ab",
+   "tensors_sha256": "6ed925d5fc99800e6c6ee333272d6dca5df8b298701020fcb571f669cb2cf112",
+   "cases": [
+    "diffusion_gemma",
+    "diffusion_gemma_sampler",
+    "dream",
+    "dream_sampler",
+    "dream_sampler_step",
+    "dream_unshifted",
+    "nemotron",
+    "nemotron_sampler"
+   ]
   }
  ],
  "retired": [],
@@ -53,6 +68,12 @@
   "llada_sampler_more": [
    "tests/plain/test_llada_method.py::test_the_bound_samples_with_the_defaults_and_guidance_match_the_baseline[loop]",
    "tests/plain/test_llada_method.py::test_the_bound_samples_with_the_defaults_and_guidance_match_the_baseline[step]"
+  ],
+  "diffusion_gemma": [
+   "tests/plain/test_diffusion_gemma_method.py::test_the_bound_wrapper_matches_the_baseline[diffusion_gemma]"
+  ],
+  "diffusion_gemma_sampler": [
+   "tests/plain/test_diffusion_gemma_method.py::test_the_bound_wrapper_matches_the_baseline[diffusion_gemma_sampler]"
   ],
   "evaluation": [
    "tests/evaluation/test_plain_evaluation.py::test_the_bound_evaluation_matches_the_baseline"
@@ -95,6 +116,24 @@
   ],
   "llada_muon": [
    "tests/extras/lightning/test_plain_module.py::test_the_plain_muon_groups_and_steps_match_the_baseline[llada_muon-llada]"
+  ],
+  "nemotron": [
+   "tests/plain/test_nemotron_method.py::test_the_bound_predictions_loss_and_gradients_match_the_baseline"
+  ],
+  "nemotron_sampler": [
+   "tests/plain/test_nemotron_method.py::test_the_bound_samples_match_the_baseline"
+  ],
+  "dream": [
+   "tests/plain/test_dream_method.py::test_the_bound_predictions_loss_and_gradients_match_the_baseline"
+  ],
+  "dream_unshifted": [
+   "tests/plain/test_dream_method.py::test_the_bound_unshifted_predictions_and_cache_match_the_baseline"
+  ],
+  "dream_sampler": [
+   "tests/plain/test_dream_method.py::test_the_bound_samples_match_the_baseline[loop]"
+  ],
+  "dream_sampler_step": [
+   "tests/plain/test_dream_method.py::test_the_bound_samples_match_the_baseline[step]"
   ]
  }
 }
