@@ -470,6 +470,24 @@ def test_a_second_canvas_is_the_publishers_bit_for_bit(
     assert torch.equal(ours[:, C:], canvas)
 
 
+@pytest.mark.parametrize("off", ["encoder", "decoder"])
+def test_the_call_does_not_depend_on_return_dict(off: str) -> None:
+    """transformers' encoder reads ``return_dict`` from the text configuration
+    and its decoder from the whole one, and each returns a tuple under False
+    unless it is asked for an output with names."""
+    network = _network()
+    prompt = 5
+    tokens = _tokens(2, prompt + 2 * C, seed=2)
+    outputs = []
+    for return_dict in (True, False):
+        getattr(network, off).config.return_dict = return_dict
+        cache = network.new_cache()
+        first = _call(network, tokens[:, : prompt + C], prompt, cache=cache)
+        outputs.append((first, _call(network, tokens, prompt + C, cache=cache)))
+    for named, unnamed in zip(*outputs, strict=True):
+        assert torch.equal(unnamed, named)
+
+
 def _no_estimate(batch: int, length: int, dtype: torch.dtype) -> Tensor:
     return torch.full((batch, length, V), float("-inf"), dtype=dtype)
 

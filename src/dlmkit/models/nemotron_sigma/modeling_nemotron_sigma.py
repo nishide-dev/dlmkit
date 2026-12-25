@@ -562,6 +562,8 @@ class NemotronSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
             inputs_embeds=inputs,
             attention_mask=mask,
             position_ids=positions,
+            # The field below is read whatever config.return_dict says.
+            return_dict=True,
         ).last_hidden_state
         logits = self.lm_head(hidden).float()
         if any_noisy:

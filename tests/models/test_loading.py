@@ -76,6 +76,17 @@ def test_a_referenced_encoder_works_once_read(t5_source: str) -> None:
     assert bool(_train(model).isfinite())
 
 
+def test_encoding_does_not_depend_on_the_encoders_return_dict(t5_source: str) -> None:
+    # transformers' T5 encoder returns a tuple under return_dict=False.
+    model = _elf(t5_source)
+    model.load_referenced_weights()
+    representation = model.representation
+    assert isinstance(representation, ELFRepresentation)
+    expected = representation.encode(IDS)
+    representation.encoder.config.return_dict = False
+    assert torch.equal(representation.encode(IDS), expected)
+
+
 def test_an_unavailable_source_gives_a_clear_error(tmp_path: Path) -> None:
     model = _elf(str(tmp_path / "missing"))
     with pytest.raises(OSError, match="cannot read the frozen T5 encoder"):
