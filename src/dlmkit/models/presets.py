@@ -1126,17 +1126,15 @@ def nemotron_diffusion_config(
     block by block with a causal cache of the prefix, a first token of each
     block predicted autoregressively, threshold unmasking and an early stop
     at the end-of-sequence token;
-    :class:`~dlmkit.samplers.NemotronDiffusionSampler` follows that routine.
-    It was compared with the routine on the published 8B Instruct weights,
-    on four fixed sets of single-row runs, each judged by a criterion fixed
-    before its runs (``docs/validation/published-ports.md``). The first CPU
-    set (float32) and the first GPU confirmation set (bfloat16) are recorded
-    as fails, and remain so. After changes to how the port passes its
-    attention, a second CPU set and a second GPU confirmation set passed in
-    the cached form (``use_cache=True``): every paired call gave the
-    routine's logits bit for bit. On the GPU the uncached form was not
-    judged. Batches of more than one row and the other published
-    checkpoints were not compared.
+    :class:`~dlmkit.samplers.NemotronDiffusionSampler` follows that routine
+    with its default ``causal_context=True``, without its thinking budget or
+    self-speculation. Single-row runs on the published 8B Instruct weights
+    were compared with the routine: the first CPU set and the first GPU
+    confirmation set are recorded as fails, which stand; after changes to the
+    port, a second set of each passed in the cached form
+    (``use_cache=True``). ``docs/validation/published-ports.md`` gives the
+    criteria, the results (an exploratory GPU set without a verdict among
+    them) and what was not compared.
 
     A masked sampler over the whole canvas also runs on this network
     (``sampler.sample(model, ...)``), but it is not the publishers' routine
