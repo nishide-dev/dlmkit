@@ -20,8 +20,9 @@ The decoder embeds a self-conditioning estimate with the token embedding's
 weight, which it reads outside the embedding's own call, where no hook has
 loaded it: on the CPU the product with the placeholder is uninitialised memory,
 without an error. The last tests check that the wrapper and the composed
-network refuse an estimate there before they compute, that they predict without
-one, and that a placement whose hook loads the whole decoder is not refused.
+network refuse an estimate there before either stack runs or the cache is
+modified, that they predict without one, and that a placement whose hook loads
+the whole decoder is not refused.
 
 The map with the layers on the disk is why the extra ``accelerate`` requires
 1.15.0: some earlier releases mix up the tied weights there and give a layer
@@ -39,6 +40,7 @@ from typing import Any, cast
 import pytest
 import torch
 from accelerate import cpu_offload, dispatch_model
+from accelerate.hooks import ModelHook, SequentialHook, add_hook_to_module
 from accelerate.utils import OffloadedWeightsLoader
 from accelerate.utils.modeling import get_state_dict_offloaded_model
 from torch import Tensor
@@ -46,6 +48,7 @@ from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
 
 from dlmkit._methods.method import BoundMethod
 from dlmkit._methods.presets import diffusion_gemma_method
+from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import DiffusionLanguageModel
 from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 from dlmkit.samplers import DiffusionGemmaSampler
@@ -259,10 +262,31 @@ def wrapper_on_disk(path: Path) -> tuple[BoundMethod, BoundMethod]:
     return bind(model), bind(read(path / "model"))
 
 
+def chained(path: Path, times: int) -> tuple[BoundMethod, BoundMethod]:
+    """``wrapper_on_disk`` with ``times`` hooks that do nothing chained after
+    the hook that offloads the embedding: Accelerate nests the chains."""
+    bound, whole = wrapper_on_disk(path)
+    embedding = wrapper_of(bound).decoder.embed_tokens
+    for _ in range(times):
+        add_hook_to_module(embedding, ModelHook(), append=True)
+    assert isinstance(cast(Any, embedding)._hf_hook, SequentialHook)
+    assert embedding.weight.device.type == "meta"
+    return bound, whole
+
+
+def wrapper_with_a_chained_hook(path: Path) -> tuple[BoundMethod, BoundMethod]:
+    return chained(path, times=1)
+
+
+def wrapper_with_nested_chains(path: Path) -> tuple[BoundMethod, BoundMethod]:
+    return chained(path, times=2)
+
+
 def wrapper_in_cpu_memory(path: Path) -> tuple[BoundMethod, BoundMethod]:
-    """Every weight kept in the CPU's memory and loaded for each call, as
-    Accelerate places the modules a map puts on the CPU when others are on a
-    GPU; here the CPU is also where the calls run."""
+    """Every weight kept in the CPU's memory and loaded for each call, with
+    the CPU as the device the calls run on. It simulates the hooks Accelerate
+    puts on the modules a map leaves on the CPU when others are on a GPU; no
+    GPU is used."""
     _, upstream, whole = pair(torch.float32)
     model = copy.deepcopy(upstream)
     cpu_offload(model, execution_device=torch.device("cpu"))
@@ -291,7 +315,14 @@ def composed_on_disk(
 
 
 @pytest.mark.parametrize(
-    "place", [wrapper_on_disk, wrapper_in_cpu_memory, composed_on_disk]
+    "place",
+    [
+        wrapper_on_disk,
+        wrapper_with_a_chained_hook,
+        wrapper_with_nested_chains,
+        wrapper_in_cpu_memory,
+        composed_on_disk,
+    ],
 )
 def test_an_estimate_is_refused_while_the_embedding_is_offloaded(
     place: Callable[[Path], tuple[Any, Any]], tmp_path: Path
@@ -304,14 +335,38 @@ def test_an_estimate_is_refused_while_the_embedding_is_offloaded(
         module.register_forward_pre_hook(lambda *_: runs.append(None))
     with torch.no_grad():
         for what in ("every row", "one row"):
-            with pytest.raises(ValueError, match=REFUSAL):
+            with pytest.raises(IncompatibleComponentsError, match=REFUSAL):
                 offloaded.predict(found[what])
-        assert not runs  # neither stack ran: nothing was computed
+        assert not runs  # refused before either stack ran
         # Without an estimate the weight is read in the embedding's call only.
         assert_same_prediction(
             offloaded.predict(found["none"]), whole.predict(found["none"]), "none"
         )
     assert len(runs) == 2
+
+
+@pytest.mark.parametrize("prompt", [5, 13], ids=["inside", "beyond"])
+@pytest.mark.parametrize("place", [wrapper_on_disk, composed_on_disk])
+def test_a_refused_estimate_leaves_the_cache_unchanged(
+    place: Callable[[Path], tuple[Any, Any]], prompt: int, tmp_path: Path
+) -> None:
+    """A call that would only read the cache, and one that would write and
+    commit more clean positions; inside the window and beyond it, where a
+    write could not be cut back."""
+    offloaded, _ = place(tmp_path)
+    end = prompt + 2 + C
+    tokens = port._tokens(2, end, seed=67)
+    estimate = torch.randn(2, end, V, generator=torch.Generator().manual_seed(68))
+    cache = offloaded.network.new_cache()
+    with torch.no_grad():
+        state = port._state(tokens[:, : prompt + C], prompt)
+        offloaded.predict(state, cache=cache, commit_until=prompt)
+        before = probe._snapshot(cache)
+        for clean in (prompt, prompt + 2):
+            state = port._state(tokens[:, : clean + C], clean, estimate[:, : clean + C])
+            with pytest.raises(IncompatibleComponentsError, match=REFUSAL):
+                offloaded.predict(state, cache=cache, commit_until=clean)
+            probe._assert_unchanged(cache, before)
 
 
 def test_the_sampler_is_refused_when_it_feeds_back_an_estimate(
@@ -332,7 +387,7 @@ def test_the_sampler_is_refused_when_it_feeds_back_an_estimate(
         ).tokens
 
     assert torch.equal(sample(offloaded, 1), sample(whole, 1))
-    with pytest.raises(ValueError, match=REFUSAL):
+    with pytest.raises(IncompatibleComponentsError, match=REFUSAL):
         sample(offloaded, 4)
 
 

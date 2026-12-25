@@ -27,6 +27,7 @@ from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
 )
 
 from dlmkit._optional import import_optional
+from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models._layers import checked_attention_mask, checked_position_ids
 from dlmkit.models._network import NetworkOutput, check_inputs
 from dlmkit.models._prefix_cache import layer_lengths, network_prefix_length
@@ -178,10 +179,7 @@ class DiffusionGemmaNetworkCall(nn.Module):
                 the state is not of the accepted form, the mask or the
                 position ids have another shape or dtype, or
                 ``self_condition`` has another shape or a row with an
-                estimate at some canvas positions and none at others; if a
-                row has an estimate and Accelerate loads the decoder's token
-                embedding for its own call only (a ``device_map`` that
-                offloads it); with
+                estimate at some canvas positions and none at others; with
                 a ``cache``, if a layer type's rotary embedding is another,
                 the cache holds positions in another number of layers than
                 the network's or in layers of different lengths, or it is
@@ -190,6 +188,9 @@ class DiffusionGemmaNetworkCall(nn.Module):
                 layer, each reporting the clean prefix's length and holding
                 the keys and values transformers' layer keeps of it.
             TypeError: If ``cache`` is not a ``DynamicCache``.
+            IncompatibleComponentsError: If a row has an estimate and
+                Accelerate loads the decoder's token embedding for its own
+                call only (a ``device_map`` that offloads it).
         """
         tokens = check_inputs(self, input_ids, latents)
         name = type(self).__name__
@@ -433,6 +434,17 @@ def _self_conditioning(
     return canvas.masked_fill(empty[:, None, None], 0.0), ~empty
 
 
+def _offloads(hook: object) -> bool:
+    """Whether a module's Accelerate hook offloads the module's weights after
+    its call. Accelerate's ``has_offloaded_params`` asks this of a hook that
+    stands alone; ``add_hook_to_module(..., append=True)`` puts it in a
+    ``SequentialHook``, which may hold another."""
+    hooks = import_optional("accelerate.hooks")
+    if isinstance(hook, hooks.SequentialHook):
+        return any(_offloads(one) for one in hook.hooks)
+    return isinstance(hook, hooks.AlignDevicesHook) and bool(hook.offload)
+
+
 def _check_embedding_in_place(embedding: nn.Module, network: str) -> None:
     """Refuse an estimate while the decoder's token embedding is offloaded.
 
@@ -446,13 +458,14 @@ def _check_embedding_in_place(embedding: nn.Module, network: str) -> None:
     decoder's call, and loads the weight before the decoder reads it.
 
     Raises:
-        ValueError: If the embedding has such a hook.
+        IncompatibleComponentsError: If the embedding has such a hook, alone
+            or in a chain.
     """
-    if not hasattr(embedding, "_hf_hook"):
-        return
-    # Only a model dispatched by accelerate has hooks.
-    if import_optional("accelerate.utils").has_offloaded_params(embedding):
-        raise ValueError(
+    hook = getattr(embedding, "_hf_hook", None)
+    # Accelerate keeps a module's hook in this attribute; without one there is
+    # nothing to look at, and Accelerate need not be installed.
+    if hook is not None and _offloads(hook):
+        raise IncompatibleComponentsError(
             f"{network} takes no self-conditioning estimate while the decoder's "
             "token embedding is offloaded: transformers' decoder reads the "
             "embedding's weight outside the embedding's own call, where "

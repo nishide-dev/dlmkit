@@ -115,12 +115,11 @@ SUBSTITUTIONS: dict[str, tuple[tuple[str, str], ...]] = {
             "",
         ),
         (
-            "positions and none at others; if a\n"
-            "                row has an estimate and Accelerate loads the decoder's "
-            "token\n"
-            "                embedding for its own call only (a ``device_map`` that\n"
-            "                offloads it); with\n",
-            "positions and none at others; with\n",
+            "            IncompatibleComponentsError: If a row has an estimate and\n"
+            "                Accelerate loads the decoder's token embedding for its "
+            "own\n"
+            "                call only (a ``device_map`` that offloads it).\n",
+            "",
         ),
     ),
 }
@@ -259,8 +258,10 @@ def test_the_mixin_module_imports_only_what_the_call_needs() -> None:
         "transformers.cache_utils",
         "transformers.models.diffusion_gemma.configuration_diffusion_gemma",
         "transformers.models.diffusion_gemma.modeling_diffusion_gemma",
-        # For Accelerate's own test of an offloaded module, when it is used.
+        # For the refusal of an estimate: Accelerate's hook classes, imported
+        # when the token embedding has a hook, and the error.
         "dlmkit._optional",
+        "dlmkit.exceptions",
         "dlmkit.models._layers",
         "dlmkit.models._network",
         "dlmkit.models._prefix_cache",
