@@ -187,17 +187,22 @@ def test_the_method_needs_what_a_checkpoint_holds() -> None:
     assert type(method.swap(objective=MDLMObjective()).objective) is MDLMObjective
 
 
-@pytest.mark.parametrize("how", ["read_as_bfloat16", "cast_to_bfloat16"])
+@pytest.mark.parametrize("how", ["read_as_bfloat16", "read_before_the_cast"])
 def test_the_method_of_a_bfloat16_model_has_the_stored_range(
     tmp_path: Path, how: str
 ) -> None:
     files.write(tmp_path, "bd3lm")
     if how == "read_as_bfloat16":
         network = BD3LM.from_pretrained(tmp_path, dtype=torch.bfloat16)
+        method = method_for(network, files.VOCAB - 1)
     else:
-        network = BD3LM.from_pretrained(tmp_path).to(torch.bfloat16)
+        network = BD3LM.from_pretrained(tmp_path)
+        method = method_for(network, files.VOCAB - 1)
+        network.to(torch.bfloat16)
+        with pytest.raises(ValueError, match="before casting the model"):
+            method_for(network, files.VOCAB - 1)
     composed = DiffusionLanguageModel.from_pretrained(tmp_path)
-    _assert_same_components(method_for(network, files.VOCAB - 1), composed)
+    _assert_same_components(method.bind(network), composed)
 
 
 # --- predictions -----------------------------------------------------------------

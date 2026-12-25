@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 import torch
 from safetensors.torch import load_file, save_file
-from torch import Tensor, nn
+from torch import Tensor
 from transformers import AutoModel
 from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
@@ -203,58 +203,63 @@ def test_the_block_length_is_read_from_the_configuration(tmp_path: Path) -> None
     assert BD3LM.from_pretrained(tmp_path).config.block_size == 8
 
 
-def _cast(model: BD3LM, how: str) -> None:
-    if how == "to_and_back":
-        model.to(torch.bfloat16).to(torch.float32)
-    elif how == "inside_another_module":
-        nn.ModuleList([model]).to(torch.bfloat16)
-    else:
-        getattr(model, how)()
-
-
-@pytest.mark.parametrize(
-    "how", ["bfloat16", "half", "double", "to_and_back", "inside_another_module"]
-)
-def test_a_cast_of_the_module_keeps_the_range(tmp_path: Path, how: str) -> None:
-    """The weights are cast and the range is not, so what is read after the
-    cast, and saved, is what the file holds. The stored frequencies are cast,
-    as in MDLM's class."""
-    tensors, _ = files.write(tmp_path / "published", "bd3lm")
-    model = BD3LM.from_pretrained(tmp_path / "published")
-    _cast(model, how)
-    after = model.state_dict()
-    for name in ("backbone.blocks.0.attn_qkv.weight", FREQUENCIES):
-        if how == "to_and_back":
-            assert not torch.equal(after[name], tensors[name])
-        else:
-            assert after[name].dtype != torch.float32
+@pytest.mark.parametrize("name", ["bfloat16", "half", "double"])
+def test_the_range_is_read_before_a_cast_and_refused_after_it(
+    tmp_path: Path, name: str
+) -> None:
+    """``Module.to(dtype)`` casts the scalars with every other buffer."""
+    files.write(tmp_path, "bd3lm")
+    model = BD3LM.from_pretrained(tmp_path)
     assert model.time_range() == files.STORED_RANGE
-    model.save_pretrained(tmp_path / "saved")
-    check_stored_time_range(
-        tmp_path / "saved" / "model.safetensors", files.STORED_RANGE
+    getattr(model, name)()
+    dtype = model.sampling_eps_min.dtype
+    assert dtype != torch.float32
+    with pytest.raises(ValueError, match="sampling_eps_min") as refused:
+        model.time_range()
+    assert str(refused.value) == (
+        f"sampling_eps_min is {dtype}, not the torch.float32 the checkpoint "
+        "stores: the range may have been rounded; read it before casting the model"
     )
 
 
-@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16, torch.float64])
-def test_reading_the_file_in_another_dtype_keeps_the_stored_values(
-    tmp_path: Path, plain_auto: Register, dtype: torch.dtype
+def test_a_cast_to_bfloat16_and_back_rounds_the_range_unnoticed(
+    tmp_path: Path,
 ) -> None:
+    """A known limit, pinned and not wanted: the scalars are float32 again
+    with rounded values, and the model holds no trace of it. A file saved
+    from it fails the check of the values."""
+    files.write(tmp_path / "published", "bd3lm")
+    model = BD3LM.from_pretrained(tmp_path / "published")
+    model.to(torch.bfloat16).to(torch.float32)
+    # The bfloat16 neighbours of 0.45 and 0.95, exact in float32.
+    assert model.time_range() == (0.44921875, 0.94921875)
+    model.save_pretrained(tmp_path / "saved")
+    with pytest.raises(ValueError, match=r"sampling_eps_min is 0\.44921875"):
+        check_stored_time_range(
+            tmp_path / "saved" / "model.safetensors", files.STORED_RANGE
+        )
+
+
+@pytest.mark.parametrize(
+    "dtype", [None, torch.float32, torch.bfloat16, torch.float16, torch.float64]
+)
+def test_reading_the_file_in_another_dtype_keeps_the_stored_values(
+    tmp_path: Path, plain_auto: Register, dtype: torch.dtype | None
+) -> None:
+    """transformers' loader gives a stored tensor the dtype the model declares
+    for it, float32 for these buffers whatever ``dtype`` the weights take.
+    Without ``dtype`` the weights have the file's, float32 too."""
     plain_auto(register_plain_models)
     tensors, _ = files.write(tmp_path, "bd3lm")
-    model = checks.load(tmp_path, dtype=dtype)
-    assert {p.dtype for p in model.parameters()} == {dtype}
+    options = {} if dtype is None else {"dtype": dtype}
+    model = checks.load(tmp_path, **options)
+    weights = dtype or torch.float32
+    assert {p.dtype for p in model.parameters()} == {weights}
     assert {name for name, _ in model.named_buffers()} == {FREQUENCIES, *NAMES}
     assert isinstance(model, BD3LM)
     for name, value in model.named_buffers():
         assert_same_bits(value, tensors[name], name)
     assert model.time_range() == files.STORED_RANGE
-
-
-def test_the_range_follows_the_module_to_another_device() -> None:
-    model = BD3LM(BD3LMConfig(**files.SIZES)).to("meta", torch.bfloat16)
-    for name in NAMES:
-        scalar = getattr(model, name)
-        assert (scalar.device.type, scalar.dtype) == ("meta", torch.float32)
 
 
 def test_a_range_of_another_dtype_is_refused(tmp_path: Path) -> None:

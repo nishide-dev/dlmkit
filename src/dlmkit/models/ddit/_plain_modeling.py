@@ -23,8 +23,7 @@ one. The class of a publisher's ``model_type`` (:class:`MDLM`,
 """
 
 import math
-from collections.abc import Callable
-from typing import Any, Self
+from typing import Any
 
 import torch
 from torch import Tensor, nn
@@ -360,12 +359,13 @@ class BD3LM(DDiTWithBackbone):
       the scalar tensors ``sampling_eps_min`` and ``sampling_eps_max``, which
       are persistent float32 buffers here when ``config.var_min`` is True.
 
-    The two scalars stay float32, with their bits, when the file is read in
-    another ``dtype`` and also when the module is cast (``model.to(dtype)``,
-    alone or inside another module): a cast to bfloat16 would change the
-    range, and a cast back would not show it. A file whose scalars were
-    rounded before it was saved holds the rounded range; the model cannot
-    tell.
+    Read the range before casting the model. The two scalars stay float32,
+    with their bits, when the file is read in another ``dtype``
+    (``from_pretrained(..., dtype=torch.bfloat16)``), but
+    ``model.to(dtype)`` casts them with the weights: :meth:`time_range` then
+    refuses. A cast to a lower precision and back to float32 leaves a rounded
+    range that nothing detects, and so does a file saved after a cast and
+    read again.
 
     The model does not generate (it has no ``generate``): sampling is a
     sampler's.
@@ -391,16 +391,6 @@ class BD3LM(DDiTWithBackbone):
             for name in _RANGE:
                 init.constant_(getattr(module, name), getattr(module.config, name))
 
-    def _apply(self, fn: Callable[[Tensor], Tensor], recurse: bool = True) -> Self:
-        """Move the scalars with the module, and keep their dtype."""
-        kept = {name: getattr(self, name) for name in _RANGE if name in self._buffers}
-        super()._apply(fn, recurse)
-        for name, value in kept.items():
-            applied = getattr(self, name)
-            if applied.dtype != value.dtype:
-                setattr(self, name, value.to(applied.device))
-        return self
-
     def time_range(self) -> tuple[float, float] | None:
         """The smallest and the largest training time the checkpoint stores,
         or ``None`` when it stores none (``config.var_min`` is False).
@@ -415,9 +405,9 @@ class BD3LM(DDiTWithBackbone):
         configuration's range.
 
         Raises:
-            ValueError: If a scalar is not float32 (one put in place by
-                ``load_state_dict(..., assign=True)``, for example): it may
-                have been rounded.
+            ValueError: If a scalar is not float32, as after
+                ``model.to(torch.bfloat16)``: it may have been rounded. One
+                rounded and cast back to float32 is not detected.
         """
         if not all(name in self._buffers for name in _RANGE):
             return None
@@ -426,7 +416,8 @@ class BD3LM(DDiTWithBackbone):
             if dtype != torch.float32:
                 raise ValueError(
                     f"{name} is {dtype}, not the torch.float32 the checkpoint "
-                    "stores: the range may have been rounded"
+                    "stores: the range may have been rounded; read it before "
+                    "casting the model"
                 )
         low, high = float(self.sampling_eps_min), float(self.sampling_eps_max)
         return shortest_decimal(low), shortest_decimal(high)

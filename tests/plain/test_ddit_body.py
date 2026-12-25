@@ -279,16 +279,17 @@ def test_the_stored_values_keep_their_bits_when_the_weights_change_dtype(
 def test_casting_the_module_rounds_the_stored_values(tmp_path: Path) -> None:
     """``Module.to(dtype)`` casts every floating-point buffer: the stored
     range is rounded, while the logits, which compute the frequencies, stay
-    today's. BD3-LM's class, whose method reads the range, keeps it
-    (``test_bd3lm_loading.py``)."""
-    tensors, network = files.write(tmp_path / "published", "sedd_noeos")
+    today's. The range configures the time sampler of the BD3-LM method, so a
+    method built from the values after such a cast can have another time
+    distribution; the effect on training or generation is not measured."""
+    tensors, network = files.write(tmp_path / "published", "bd3lm")
     model = checks.load(tmp_path / "published").to(torch.bfloat16)
     for name, value in model.named_buffers():
         assert value.dtype == torch.bfloat16
         assert_same_bits(value, tensors[name].to(torch.bfloat16), name)
     assert float(model.sampling_eps_min) != float(tensors["sampling_eps_min"])
     checks.assert_same_predictions(
-        model, network.to(torch.bfloat16), files.VOCAB, time_conditioning=True
+        model, network.to(torch.bfloat16), files.VOCAB, time_conditioning=False
     )
 
 
