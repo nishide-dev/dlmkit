@@ -379,14 +379,14 @@ def test_diffusion_gemma_without_a_cache_has_the_gradients_without_checkpointing
 
 
 @pytest.mark.parametrize("form", ["composed", "plain", "transformers_alone"])
-def test_diffusion_gemma_has_no_backward_under_reentrant_checkpointing(
+def test_diffusion_gemma_backward_raises_under_reentrant_checkpointing(
     form: str,
 ) -> None:
-    """The decoder layers read the keys and values the encoder wrote in the
-    same call, which are not arguments of the checkpointed function. Reentrant
-    checkpointing runs one backward pass per layer: the first one goes on
-    through the encoder and frees its graph, which the next one needs. It is
-    an error, not a wrong gradient, and transformers' own forward has it too."""
+    """Four decoder layers, every parameter trainable, no cache given and a
+    loss on the canvas only: the backward pass raises, for transformers' own
+    forward too. Other configurations are not covered here. A fix in
+    transformers is expected to make this test fail; the documented limit
+    should then be reviewed."""
     owner, model = _gemma("composed" if form == "composed" else "plain")
     owner.activation_checkpointing_enable({"use_reentrant": True})
     owner.train()
