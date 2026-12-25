@@ -17,7 +17,9 @@ The computation itself is covered by the recorded baseline in
 ``tests/models/ports``, which run unchanged.
 
 Added since the move: after a write, the call also checks how many keys and
-values each layer holds, not only the length it reports.
+values each layer holds, not only the length it reports; and it refuses a
+self-conditioning estimate while Accelerate keeps the decoder's token
+embedding offloaded.
 """
 
 import ast
@@ -97,12 +99,28 @@ SUBSTITUTIONS: dict[str, tuple[tuple[str, str], ...]] = {
             "    )\n",
         ),
     ),
-    # The check of the keys and values kept, added after the move.
     "forward": (
+        # The check of the keys and values kept, added after the move.
         (
             "each reporting the clean prefix's length and holding\n"
             "                the keys and values transformers' layer keeps of it.\n",
             "each reporting the clean prefix's length.\n",
+        ),
+        # The refusal of an estimate while the token embedding is offloaded,
+        # added after the move: transformers' decoder would read a
+        # placeholder in the place of the embedding's weight.
+        (
+            "        if estimate is not None:\n"
+            "            _check_embedding_in_place(self.decoder.embed_tokens, name)\n",
+            "",
+        ),
+        (
+            "positions and none at others; if a\n"
+            "                row has an estimate and Accelerate loads the decoder's "
+            "token\n"
+            "                embedding for its own call only (a ``device_map`` that\n"
+            "                offloads it); with\n",
+            "positions and none at others; with\n",
         ),
     ),
 }
@@ -241,6 +259,8 @@ def test_the_mixin_module_imports_only_what_the_call_needs() -> None:
         "transformers.cache_utils",
         "transformers.models.diffusion_gemma.configuration_diffusion_gemma",
         "transformers.models.diffusion_gemma.modeling_diffusion_gemma",
+        # For Accelerate's own test of an offloaded module, when it is used.
+        "dlmkit._optional",
         "dlmkit.models._layers",
         "dlmkit.models._network",
         "dlmkit.models._prefix_cache",
