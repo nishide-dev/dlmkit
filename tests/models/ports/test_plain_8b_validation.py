@@ -553,6 +553,39 @@ def test_a_published_ignored_tensor_other_than_the_pinned_one_fails(key: str) ->
     assert verdict(bfloat16_sha256="1" * 64, both_sides=True) == "fail"
 
 
+PINS_FILE = Path(__file__).parent / "references" / "plain-8b.ignored-tensors.json"
+MANIFESTS = {
+    "flung": "flung-8b.records-manifest.json",
+    "sigma": "nemotron-labs-sigma-8b-validation.records-manifest.json",
+}
+
+
+def _source(family: str) -> dict[str, Any]:
+    """The registered comparison's reference record, as its manifest lists it."""
+    manifest = json.loads((PINS_FILE.parent / MANIFESTS[family]).read_text())
+    (entry,) = (e for e in manifest["files"] if e["role"] == "reference")
+    return entry
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_the_pins_are_those_read_from_the_registered_reference(family: str) -> None:
+    kept = json.loads(PINS_FILE.read_text())["families"][family]
+    source = _source(family)
+    assert kept["source"] == {name: source[name] for name in ("path", "sha256")}
+    pins = {
+        key: {
+            name: {
+                "dtype": p.dtype,
+                "shape": list(p.shape),
+                "bfloat16_sha256": p.sha256,
+            }
+            for name, p in plain.IGNORED[key].items()
+        }
+        for key in plain.FAMILIES[family].checkpoints
+    }
+    assert pins == kept["checkpoints"]
+
+
 def test_a_checkpoint_that_was_not_loaded_is_inconclusive() -> None:
     assert _failed("sigma", None, {}) == set()
     items = plain.entrance_items("distilled", None, (), {}, tiny=False)
