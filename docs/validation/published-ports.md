@@ -550,7 +550,7 @@ What this does and does not show:
 - For BD3-LM the reference is the publishers' network, on [the twelve recorded inputs](bd3lm.md) only. The publishers' full logits are not in the repository; without them the tests check the argmax and the recorded subset.
 - For `mdlm-owt` the reference is the output of DLMKit's earlier implementation, **not the publisher's code**. The equal samples are weak evidence: four steps and discrete tokens can hide small differences of the logits.
 - Each file's SHA-256 is checked before it is read. For the weights and for `mdlm-owt`'s `config.json` the expected values are the repository's earlier records for the pinned revisions. For the four BD3-LM `config.json` they were taken from the local copies, and were **not checked against the Hub's revision**.
-- The tests need the weights, are skipped without them, and do not run in CI, so a passing CI says nothing about the published files.
+- The 21 tests that read the published files need the weights and are skipped without them, as in CI, so a passing CI says nothing about the published files. The other two (`test_a_changed_file_is_refused`) check the SHA-256 check itself on small files and run in CI.
 
 **Not verified** on the published files: a GPU, bfloat16, the loss, gradients and training, BD3-LM's sampler, and the lower bounds of the dependencies.
 

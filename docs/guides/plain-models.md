@@ -250,7 +250,7 @@ The trainer refuses, when it is built, `compute_metrics`, `TrainingArguments.tor
 
 ## 9. Dream and DiffuCoder
 
-`DreamConfig` takes transformers' Qwen2 field names, which the publishers use. The classes have the same names as the port's in `dlmkit.models`, so import them from their own modules. Everything in sections 2 to 8 applies, with `dream_method` and `dream_sampler` (`diffucoder_sampler` for DiffuCoder).
+`DreamConfig` takes transformers' Qwen2 field names, which the publishers use. The classes have the same names as the port's in `dlmkit.models`, so import them from their own modules. The steps of sections 2 to 8 are the same, with `dream_method` and `dream_sampler` (`diffucoder_sampler` for DiffuCoder); training the class on a GPU or under mixed precision was not checked.
 
 ```python
 from dlmkit._methods.presets import dream_method, dream_sampler
@@ -428,7 +428,7 @@ With `device_map`, put the token embeddings and `lm_head` on the device the mode
 
 ## 12. MDLM
 
-`MDLMConfig` takes the field names of the published `config.json`, and `MDLM` holds the DDiT network under the published parameter names. Everything in sections 2 to 8 applies, with `mdlm_method` and `mdlm_sampler`. `mdlm_method` has no default mask token.
+`MDLMConfig` takes the field names of the published `config.json`, and `MDLM` holds the DDiT network under the published parameter names. The steps of sections 2 to 8 are the same, with `mdlm_method` and `mdlm_sampler`. Section 8's statements on GPU training and mixed precision do not carry over: the `MDLM` class was trained in tests on the CPU in float32 only, and the GPU runs with MDLM's method used DLMKit's own networks. `mdlm_method` has no default mask token.
 
 ```python
 from dlmkit._methods.presets import mdlm_sampler
@@ -486,7 +486,7 @@ The network has no gradient checkpointing: enabling it raises `ValueError`.
 
 ## 13. BD3-LM
 
-A BD3-LM checkpoint holds two values of its method: the block length, in its configuration, and the range of training times, in two scalar tensors. The method does not look inside a model, so read them from the model and pass them to the presets. Read the range before casting the model: a cast rounds the two scalars, and `time_range()` refuses them while they are not float32.
+A BD3-LM checkpoint holds the block length of its method in its configuration and, unless its `var_min` is `False`, the range of training times in two scalar tensors. The method does not look inside a model, so read both from the model and pass them to the presets; `time_range()` returns `None` when `var_min` is `False`, and `bd3lm_method` takes that too. Read the range before casting the model: a cast can round the two scalars, so `time_range()` refuses them while they are not float32.
 
 ```python
 from dlmkit._methods.presets import bd3lm_method, bd3lm_sampler
@@ -514,7 +514,7 @@ try:
 except ValueError as error:
     print(error)  # read it before casting the model
 else:
-    raise AssertionError("a rounded range should have been refused")
+    raise AssertionError("a range in bfloat16 should have been refused")
 
 # The length of a training batch is a whole number of blocks (12 here).
 loss = method.loss(
@@ -531,7 +531,7 @@ out = bd3lm_sampler(block_size=block_size).sample(
 assert torch.equal(out.tokens[:, :4], prompt)
 ```
 
-A cast to a lower precision and back to float32 is not detected: the range is then the rounded one. Sections 7 and 8 apply to this model, with batches whose length is a whole number of blocks. The length bound and the missing gradient checkpointing are those of `MDLM`.
+A cast to a lower precision and back to float32 can round the range, and `time_range()` does not detect it. The steps of sections 7 and 8 are the same for this model, with batches whose length is a whole number of blocks; as for `MDLM`, the class was trained in tests on the CPU in float32 only. The length bound and the missing gradient checkpointing are those of `MDLM`.
 
 ## 14. FLUNG 8B
 

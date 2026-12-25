@@ -216,10 +216,10 @@ It is the length of the training, not a limit of the architecture. `predict` tak
 
 ### BD3-LM
 
-A published BD3-LM checkpoint holds two values of its method. The network computes with neither, and the method and the sampler do not look for them: the caller reads them from the model and passes them to the presets.
+Each of the four published BD3-LM checkpoints holds two values of its method. The network computes with neither, and the method and the sampler do not look for them: the caller reads them from the model and passes them to the presets.
 
 - **The block length** is `model.config.block_size`.
-- **The range of training times** is `model.time_range()`, the two stored float32 scalars `sampling_eps_min` and `sampling_eps_max`, each as the shortest decimal that rounds to it. It is `None` when `config.var_min` is `False` (the file says that it stores no range). The configuration's fields of the same names are not the range of a file that stores its own: they give the range of a new model.
+- **The range of training times** is `model.time_range()`, the two stored float32 scalars `sampling_eps_min` and `sampling_eps_max`, each as the shortest decimal that rounds to it. It is `None` when `config.var_min` is `False`: such a checkpoint stores no range, and the model has no such scalars. The configuration's fields of the same names are not the range of a file that stores its own: they give the range of a new model.
 
 ```python
 from dlmkit._methods.presets import bd3lm_method, bd3lm_sampler
@@ -246,16 +246,16 @@ method = bd3lm_method(
 )
 sampler = bd3lm_sampler(block_size=bd3lm.config.block_size)
 
-# A known limit: a cast down and back leaves a rounded range, unnoticed.
+# A known limit: a cast down and back rounds this range, unnoticed.
 bd3lm.to(torch.bfloat16).to(torch.float32)
 assert bd3lm.time_range() != time_range
 ```
 
 Read the range before casting the model:
 
-- `from_pretrained(..., dtype=torch.bfloat16)` keeps the two scalars in float32 with their stored values. `model.to(torch.bfloat16)` casts them with the weights, and `time_range()` then refuses with `ValueError`, as for any dtype but float32.
-- A cast to a lower precision and back to float32 is not detected: `time_range()` returns the rounded range, and a save writes it.
-- A file without the scalars still loads. `from_pretrained` reports them in `missing_keys` and initialises them from the configuration (0.001 and 0.999 by default; with one of them missing, the range mixes the stored bound and the configuration's), and `time_range()` returns that. For a checkpoint known to store the range, check that `missing_keys` is empty in the loading information (`from_pretrained(..., output_loading_info=True)`).
+- `from_pretrained(..., dtype=torch.bfloat16)` keeps the two scalars in float32 with their stored values. `model.to(torch.bfloat16)` casts them with the weights, which can round them, so `time_range()` refuses with `ValueError` while they have any dtype but float32.
+- A cast to a lower precision and back to float32 can round the scalars, and this is not detected: `time_range()` returns the values as they then are, and a save writes them.
+- A file that lacks the scalars although its `var_min` is `True` still loads. `from_pretrained` reports them in `missing_keys` and initialises them from the configuration (0.001 and 0.999 by default; with one of them missing, the range mixes the stored bound and the configuration's), and `time_range()` returns that. For a checkpoint known to store the range, check that `missing_keys` is empty in the loading information (`from_pretrained(..., output_loading_info=True)`).
 - Reading the range while Accelerate offloads the two scalars (to the disk or to CPU memory) is not verified.
 
 A `device_map` with more than one place has to name the two scalars, which belong to the model itself and not to a module, and Accelerate then warns that these names match no submodule. The predictions with such a map were those of the model read whole ([What was checked](#what-was-checked)).
