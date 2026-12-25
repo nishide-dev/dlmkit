@@ -4,7 +4,9 @@ The network reads the weights of its ``replaid_*`` modules and of
 ``gamma_bounds`` outside those modules' calls, where Accelerate has not loaded
 them; torch multiplies by a placeholder on the CPU without an error. So it
 refuses to read one that is offloaded, and takes the other modules offloaded.
-Placing modules on several devices is not covered here."""
+``NemotronSigmaSampler``, which reads the table and the ends through the
+network's own methods, does the same. Placing modules on several devices is
+not covered here."""
 
 import copy
 from collections.abc import Collection
@@ -16,8 +18,10 @@ import torch
 from accelerate import cpu_offload
 from transformers import DynamicCache
 
+from dlmkit._methods.presets import nemotron_sigma_method
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
+from dlmkit.samplers import NemotronSigmaSampler, SamplerOutput
 from tests.models.ports.test_nemotron_sigma_published import write_published
 
 CALLED = ("encoder.embed_tokens", "encoder.layers", "encoder.norm", "diffusion_head")
@@ -115,3 +119,55 @@ def test_weights_that_a_hook_loads_for_the_whole_call_are_taken(tmp_path: Path) 
     )
     assert {p.device.type for p in model.parameters()} == {"meta"}
     assert torch.equal(_call(model), _call(whole))
+
+
+# --- through the method and the sampler ---------------------------------------------
+
+
+def _sample(
+    model: NemotronLabsSigmaModel,
+    bounds: tuple[float, float] | None = None,
+    device: str | None = None,
+) -> SamplerOutput:
+    """Two blocks with guidance."""
+    sampler = NemotronSigmaSampler(
+        2,
+        block_length=4,
+        guidance_scale=1.5,
+        sampling_gamma_bounds=bounds,
+        max_new_tokens=6,
+    )
+    return sampler.sample(
+        nemotron_sigma_method().bind(model),
+        prompt_ids=torch.arange(1, 6)[None],
+        seq_len=11,
+        generator=torch.Generator().manual_seed(4),
+        device=device,
+    )
+
+
+@pytest.mark.parametrize("device", [None, "cpu"], ids=["default", "explicit"])
+@pytest.mark.parametrize("name", [*READ_BY_THE_CALL, "gamma_bounds"])
+def test_the_sampler_refuses_an_offloaded_weight_that_is_read_directly(
+    tmp_path: Path, name: str, device: str | None
+) -> None:
+    """The token embedding, the first parameter, is offloaded too, so that the
+    default device is that of the hooks."""
+    _whole(tmp_path)
+    model = _on_disk(tmp_path, ("encoder.embed_tokens", name))
+    # The learned ends are read only when no bounds are given.
+    bounds = None if name == "gamma_bounds" else (-5.0, 5.0)
+    match = f"NemotronLabsSigmaModel cannot read {name}.*offloaded"
+    with pytest.raises(IncompatibleComponentsError, match=match):
+        _sample(model, bounds, device)
+
+
+def test_the_sampler_runs_with_the_called_modules_offloaded(tmp_path: Path) -> None:
+    """And with the learned ends offloaded, which given bounds replace."""
+    whole = _whole(tmp_path)
+    model = _on_disk(tmp_path, CALLED)
+    ends_too = _on_disk(tmp_path, (*CALLED, "gamma_bounds"))
+    for placed, bounds in ((model, None), (ends_too, (-5.0, 5.0))):
+        mine, expected = _sample(placed, bounds), _sample(whole, bounds)
+        assert torch.equal(mine.tokens, expected.tokens)
+        assert mine.nfe == expected.nfe == 1 + 2 * 3 * 2 + 1
