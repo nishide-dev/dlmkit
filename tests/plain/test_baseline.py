@@ -25,7 +25,8 @@ file's provenance are not compared.
 Bitwise agreement holds only in the environment a record was made in, so a
 case is compared only when every item of its record file's environment
 (library versions and torch's build, thread counts, BLAS and parallel
-libraries, CPU capability, torch's numerical settings) is the same here;
+libraries, CPU capability, torch's numerical settings, a default mixed
+precision set for ``Trainer``) is the same here;
 otherwise it is skipped with the items that differ. Such a skip counts as
 not run, not as passed. Where the comparisons are required (the gate of a
 stage, and CI when its runner matches the recorded environment), run with
@@ -174,7 +175,11 @@ def test_a_procedure_holds_what_its_case_reaches_and_nothing_else() -> None:
 
 
 @pytest.mark.parametrize("part", PARTS)
-def test_a_record_file_holds_the_environment(part: str) -> None:
+def test_a_record_file_holds_the_environment(
+    part: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # An item only where it is set; the comparisons skip there.
+    monkeypatch.delenv(record.MIXED_PRECISION_VARIABLE, raising=False)
     with record.one_thread():
         here = record.environment()
     recorded = _file(part)["provenance"]["environment"]
@@ -199,6 +204,28 @@ def test_differences_name_every_differing_item() -> None:
         "new: recorded None, here 0",
         "torch: recorded '2.1', here '2.2'",
     ]
+
+
+@pytest.mark.parametrize("part", PARTS)
+def test_a_default_mixed_precision_is_a_difference(
+    part: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``Trainer`` takes its mixed precision from the variable when its
+    arguments name none, so the comparisons are not run where it is set; unset
+    and ``"no"`` are the same to ``Trainer``."""
+    recorded = _file(part)["provenance"]["environment"]
+    name = "ACCELERATE_MIXED_PRECISION"
+
+    def differences() -> list[str]:
+        with record.one_thread():
+            return _differences(recorded, record.environment())
+
+    monkeypatch.delenv(name, raising=False)
+    unset = differences()
+    monkeypatch.setenv(name, "no")
+    assert differences() == unset
+    monkeypatch.setenv(name, "bf16")
+    assert set(differences()) - set(unset) == {f"{name}: recorded None, here 'bf16'"}
 
 
 # --- the comparisons ------------------------------------------------------------
