@@ -51,6 +51,14 @@ manifest with the reason and the new name as the replacement (its entry
 stays in its record file). A record file that is not yet merged may be
 recorded again as a whole.
 
+To move the pin to another commit, record every case of :data:`CASES` there
+into new parts (their names carry the commit), replace the manifest's commit
+and parts and remove the parts of the earlier commit: this is the only time
+recorded parts are replaced. First record the same cases into a scratch
+directory and compare them with the earlier parts, and explain each
+difference by a change between the two commits: the new parts take whatever
+the new pin computes as the expected values, an unintended change included.
+
 ``tests/plain/test_baseline.py`` runs the same functions (:data:`CASES`) on
 the branch, in the same environment, and compares. This module imports only
 public names that existed at the pinned commit (and the test helper that
@@ -90,6 +98,7 @@ from dlmkit.evaluation import (
     EvaluationResult,
     GenerationTask,
     evaluate,
+    masked_diffusion_nelbo,
     sweep_samplers,
 )
 from dlmkit.models import DiffusionLanguageModel
@@ -887,6 +896,289 @@ def diffusion_gemma_sampler(work: Path) -> Outputs:
     return outputs
 
 
+def add_training(
+    outputs: Outputs,
+    prefix: str,
+    model: DiffusionLanguageModel,
+    batches: list[dict[str, Tensor]],
+    seed: int,
+) -> None:
+    """For each batch: the training output (loss, metrics) and the gradients
+    of the loss, by parameter name, with the names of the trainable
+    parameters without a gradient in the values."""
+    model.train()
+    for index, batch in enumerate(batches):
+        model.zero_grad(set_to_none=True)
+        output = model(**batch, generator=seeded(seed + index))
+        outputs.add(f"{prefix}/{index}/output", dict(output.items()))
+        output.loss.backward()
+        gradients = {name: p.grad for name, p in model.named_parameters()}
+        for name, gradient in gradients.items():
+            if gradient is not None:
+                outputs.tensors[f"{prefix}/{index}/grad/{name}"] = gradient.clone()
+        outputs.values[f"{prefix}/{index}/without_gradient"] = [
+            name for name, gradient in gradients.items() if gradient is None
+        ]
+
+
+def add_block_predictions(
+    outputs: Outputs, model: DiffusionLanguageModel, seed: int
+) -> None:
+    """The block-by-block predictions with and without a cache of the clean
+    prefix, and what the cache holds at the end."""
+    cache = DynamicCache()
+    clean = cases.tokens(2, 12, seed=seed)
+    states = cases.block_states(clean, cases.BLOCK, seed=seed + 1)
+    for index, each in enumerate(states):
+        prefix = each.x.shape[1] - cases.BLOCK
+        cached = model.predict(each, cache=cache, commit_until=prefix)
+        add_prediction(outputs, f"cached/{index}", cached)
+        add_prediction(outputs, f"uncached/{index}", model.predict(each))
+    add_cache(outputs, "cache", cache)
+
+
+def add_call_predictions(
+    outputs: Outputs, model: DiffusionLanguageModel, calls: list[Any]
+) -> None:
+    """The predictions of the calls of a run (name, state, and the length to
+    keep in the cache, ``None`` for nothing), without and with the cache, and
+    what the cache holds at the end."""
+    cache = DynamicCache()
+    for name, each, keep in calls:
+        add_prediction(outputs, f"uncached/{name}", model.predict(each))
+        cached = model.predict(each, cache=cache, commit_until=keep)
+        add_prediction(outputs, f"cached/{name}", cached)
+    add_cache(outputs, "cache", cache)
+
+
+def add_canvas_samples(
+    outputs: Outputs,
+    model: DiffusionLanguageModel,
+    samplers: dict[str, Any],
+    prompt: Tensor,
+    seq_len: int,
+    seed: int,
+) -> None:
+    """Each sampler over a canvas, without and with a prompt."""
+    batch = prompt.shape[0]
+    for index, (name, sampler) in enumerate(samplers.items()):
+        generator = seeded(seed + 2 * index)
+        sample = sampler.sample(
+            model, batch_size=batch, seq_len=seq_len, generator=generator
+        )
+        add_sample(outputs, f"{name}/unconditional", sample, generator)
+        generator = seeded(seed + 2 * index + 1)
+        sample = sampler.sample(
+            model, prompt_ids=prompt, seq_len=seq_len, generator=generator
+        )
+        add_sample(outputs, f"{name}/prompted", sample, generator)
+
+
+def ddit_mdlm(work: Path) -> Outputs:
+    """MDLM with the DDiT network: the prediction without and with left
+    padding, the block-by-block predictions (a structure and positions) with
+    and without a cache, and the training loss, metrics and gradients on two
+    batches."""
+    outputs = Outputs()
+    model = cases.ddit_mdlm(seed=9).eval()
+    with torch.no_grad():
+        state = cases.masked_state(cases.tokens(2, 12, seed=160), seed=161)
+        add_prediction(outputs, "predict", model.predict(state))
+        padded = cases.padded_state(cases.tokens(2, 12, seed=162), [3, 0], seed=163)
+        add_prediction(outputs, "padded", model.predict(padded))
+        add_block_predictions(outputs, model, seed=164)
+    add_training(outputs, "train", model, cases.batches(), seed=166)
+    return outputs
+
+
+def ddit_mdlm_sampler(work: Path) -> Outputs:
+    """The ancestral and the remasking samplers (each of
+    ``cases.ddit_mdlm_samplers``) with the DDiT network, without and with a
+    prompt."""
+    outputs = Outputs()
+    model = cases.ddit_mdlm(seed=10)
+    prompt = cases.tokens(2, 3, seed=168)
+    samplers: dict[str, Any] = dict(cases.ddit_mdlm_samplers())
+    add_canvas_samples(outputs, model, samplers, prompt, seq_len=14, seed=180)
+    return outputs
+
+
+def _block(network: Any, seed: int) -> Outputs:
+    """BD3-LM's preset over a network: the block-by-block predictions with
+    and without a cache, and the training loss, metrics and gradients on two
+    batches."""
+    outputs = Outputs()
+    model = cases.block_model(network, seed=seed).eval()
+    with torch.no_grad():
+        add_block_predictions(outputs, model, seed=200)
+    add_training(outputs, "train", model, cases.block_batches(), seed=202)
+    return outputs
+
+
+def _block_samples(network: Any, seed: int) -> Outputs:
+    """``BlockDiffusionSampler`` (each of ``cases.block_samplers``), without
+    and with a prompt that ends inside a block."""
+    outputs = Outputs()
+    model = cases.block_model(network, seed=seed)
+    prompt = cases.tokens(2, 6, seed=204)
+    samplers: dict[str, Any] = dict(cases.block_samplers())
+    add_canvas_samples(outputs, model, samplers, prompt, seq_len=16, seed=210)
+    return outputs
+
+
+def _block_bound(network: Any, seed: int) -> Outputs:
+    """The block likelihood bound on a padded batch with context."""
+    outputs = Outputs()
+    ids, valid, target = cases.bound_batch()
+    bound = masked_diffusion_nelbo(
+        cases.block_model(network, seed=seed),
+        ids,
+        valid,
+        target_mask=target,
+        num_time_samples=3,
+        num_replicates=2,
+        generator=seeded(220),
+        block_size=cases.BLOCK,
+    )
+    outputs.values["bound"] = bound.to_dict()
+    outputs.tensors["replicates"] = bound.replicates
+    outputs.tensors["sequence_nll"] = bound.sequence_nll
+    outputs.tensors["per_sequence"] = bound.per_sequence
+    outputs.tensors["tokens_per_sequence"] = bound.tokens_per_sequence
+    return outputs
+
+
+def bd3lm(work: Path) -> Outputs:
+    """BD3-LM with the DDiT network (``_block``), and the training loss,
+    metrics and gradients with a clipped range of times."""
+    network = cases.ddit_network("reciprocal")
+    outputs = _block(network, seed=11)
+    clipped = cases.block_model(network, seed=11, clipped=True)
+    add_training(outputs, "clipped", clipped, cases.block_batches(), seed=202)
+    return outputs
+
+
+def bd3lm_sampler(work: Path) -> Outputs:
+    """``BlockDiffusionSampler`` with BD3-LM's DDiT network."""
+    return _block_samples(cases.ddit_network("reciprocal"), seed=12)
+
+
+def bd3lm_bound(work: Path) -> Outputs:
+    """The block likelihood bound with BD3-LM's DDiT network."""
+    return _block_bound(cases.ddit_network("reciprocal"), seed=12)
+
+
+def llada_block(work: Path) -> Outputs:
+    """Block diffusion over the LLaDA network."""
+    return _block(cases.llada_network(), seed=13)
+
+
+def llada_block_sampler(work: Path) -> Outputs:
+    """``BlockDiffusionSampler`` with the LLaDA network."""
+    return _block_samples(cases.llada_network(), seed=14)
+
+
+def llada_block_bound(work: Path) -> Outputs:
+    """The block likelihood bound with the LLaDA network."""
+    return _block_bound(cases.llada_network(), seed=14)
+
+
+def nemotron_block(work: Path) -> Outputs:
+    """Block diffusion over the Nemotron-Labs-Diffusion network."""
+    return _block(cases.nemotron_network(), seed=15)
+
+
+def nemotron_block_sampler(work: Path) -> Outputs:
+    """``BlockDiffusionSampler`` with the Nemotron-Labs-Diffusion network."""
+    return _block_samples(cases.nemotron_network(), seed=16)
+
+
+def nemotron_block_bound(work: Path) -> Outputs:
+    """The block likelihood bound with the Nemotron-Labs-Diffusion
+    network."""
+    return _block_bound(cases.nemotron_network(), seed=16)
+
+
+def nemotron_block_causal(work: Path) -> Outputs:
+    """Nemotron-Labs-Diffusion's joint objective (a causal clean stream and
+    the autoregressive term): the training loss, both terms' metrics and the
+    gradients on two batches."""
+    outputs = Outputs()
+    model = cases.nemotron_causal_block(seed=17)
+    add_training(outputs, "train", model, cases.block_batches(), seed=206)
+    return outputs
+
+
+def flung(work: Path) -> Outputs:
+    """FLUNG 8B: the predictions of the calls of its block generation (each
+    with and without an estimate, and the writes of the clean blocks), without
+    and with a cache, and what the cache holds; and predictions with one time
+    per row, without and with a self-conditioning input, at two target
+    times."""
+    outputs = Outputs()
+    model = cases.flung(seed=18).eval()
+    with torch.no_grad():
+        clean = model.representation.encode(cases.tokens(2, 12, seed=230))
+        calls = cases.flung_states(clean, cases.BLOCK, seed=231)
+        add_call_predictions(outputs, model, calls)
+        for name, state in cases.flung_row_states(2, 6, 16, seed=232).items():
+            add_prediction(outputs, f"row/{name}", model.predict(state))
+    return outputs
+
+
+def flung_sampler(work: Path) -> Outputs:
+    """``FLUNGBlockSampler`` (each of ``cases.flung_samplers``)."""
+    outputs = Outputs()
+    model = cases.flung(seed=19)
+    for index, (name, (sampler, length)) in enumerate(cases.flung_samplers().items()):
+        generator = seeded(240 + index)
+        prompt = cases.tokens(1, length, seed=236) if length else None
+        sample = sampler.sample(
+            model,
+            prompt_ids=prompt,
+            batch_size=None if length else 1,
+            seq_len=length + sampler.max_new_tokens,
+            generator=generator,
+        )
+        add_sample(outputs, name, sample, generator)
+    return outputs
+
+
+def sigma(work: Path) -> Outputs:
+    """Nemotron-Labs-Sigma: the predictions of the calls of its block
+    generation (the causal writes, and the block calls without and with an
+    estimate), without and with a cache, what the cache holds, and the
+    unconditional call of its guidance."""
+    outputs = Outputs()
+    model = cases.sigma(seed=20).eval()
+    with torch.no_grad():
+        clean = cases.tokens(2, 11, seed=250)
+        calls = cases.sigma_states(clean, prompt=3, block=cases.BLOCK, seed=251)
+        add_call_predictions(outputs, model, calls)
+        alone = cases.sigma_block_state(2, first=7, block=cases.BLOCK, seed=252)
+        add_prediction(outputs, "alone", model.predict(alone))
+    return outputs
+
+
+def sigma_sampler(work: Path) -> Outputs:
+    """``NemotronSigmaSampler``: ``"ddpm"`` and ``"ddim"`` without and with
+    guidance, and ``"fresh_x0"`` with a distilled configuration."""
+    outputs = Outputs()
+    prompt = cases.tokens(1, 3, seed=260)
+    seq_len = 3 + cases.SIGMA_NEW_TOKENS
+    model = cases.sigma(seed=21)
+    distilled = cases.sigma(seed=21, distilled=True)
+    runs = [(name, model, each) for name, each in cases.sigma_samplers().items()]
+    runs.append(("fresh_x0", distilled, cases.distilled_sigma_sampler()))
+    for index, (name, network, sampler) in enumerate(runs):
+        generator = seeded(261 + index)
+        sample = sampler.sample(
+            network, prompt_ids=prompt, seq_len=seq_len, generator=generator
+        )
+        add_sample(outputs, name, sample, generator)
+    return outputs
+
+
 CASES: dict[str, Callable[[Path], Outputs]] = {
     "transformer_mdlm": transformer_mdlm,
     "transformer_mdlm_sampler": transformer_mdlm_sampler,
@@ -914,6 +1206,22 @@ CASES: dict[str, Callable[[Path], Outputs]] = {
     "nemotron_sampler": nemotron_sampler,
     "diffusion_gemma": diffusion_gemma,
     "diffusion_gemma_sampler": diffusion_gemma_sampler,
+    "ddit_mdlm": ddit_mdlm,
+    "ddit_mdlm_sampler": ddit_mdlm_sampler,
+    "bd3lm": bd3lm,
+    "bd3lm_sampler": bd3lm_sampler,
+    "bd3lm_bound": bd3lm_bound,
+    "llada_block": llada_block,
+    "llada_block_sampler": llada_block_sampler,
+    "llada_block_bound": llada_block_bound,
+    "nemotron_block": nemotron_block,
+    "nemotron_block_sampler": nemotron_block_sampler,
+    "nemotron_block_bound": nemotron_block_bound,
+    "nemotron_block_causal": nemotron_block_causal,
+    "flung": flung,
+    "flung_sampler": flung_sampler,
+    "sigma": sigma,
+    "sigma_sampler": sigma_sampler,
 }
 """The cases, by the name of their function; each takes a directory for its
 files."""
