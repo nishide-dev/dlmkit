@@ -1,12 +1,13 @@
 """``DiffusionTrainer``, transformers' ``Trainer`` for a plain model and a
 diffusion method, trains as ``Trainer`` trains the composed model with the
-same weights (the Transformer with MDLM, and the publisher-named LLaDA, Dream
-and Nemotron-Labs-Diffusion with their methods), against two references:
+same weights (the Transformer with MDLM, and the publisher-named LLaDA, Dream,
+Nemotron-Labs-Diffusion, MDLM and BD3-LM with their methods), against two
+references:
 
 - the composed model's ``Trainer`` run in the same process, as the baseline's
   ``record.py`` runs it (``StepSeedCallback``, the collator, three optimizer
   steps, without and with gradient accumulation of two; for the Transformer
-  also ``EMATrainerCallback`` and ``EvaluationTrainerCallback``): the loss of
+  and MDLM also ``EMATrainerCallback`` and ``EvaluationTrainerCallback``): the loss of
   every training forward call, the final weights (by the mapped name), the
   moving average, and every field of the evaluation records but the identity
   fields that differ by construction;
@@ -14,9 +15,9 @@ and Nemotron-Labs-Diffusion with their methods), against two references:
   cases ``trainer``, ``trainer_accumulation``, ``llada_trainer``,
   ``llada_trainer_accumulation`` and ``collator``), the same values, bit for
   bit, compared only where the environment is the recorded one (else
-  skipped as not run). It has no training case of Dream or
-  Nemotron-Labs-Diffusion: these are compared with the composed model's
-  ``Trainer`` only. The identity fields of the plain run's evaluation
+  skipped as not run). It has no training case of Dream,
+  Nemotron-Labs-Diffusion, MDLM or BD3-LM: these are compared with the
+  composed model's ``Trainer`` only. The identity fields of the plain run's evaluation
   records are computed here directly.
 
 Both runs go through ``Trainer``'s loop and the same prediction and loss
@@ -32,6 +33,8 @@ and ``predict`` against a direct call of ``method.loss``, the checkpoints and
 resuming, the handing of the method to the evaluation callbacks and their
 ownership, the refusals, and (in two processes, on the CPU) that the loss
 goes through the DDP wrapper.
+
+BD3-LM trains on examples of whole blocks (``block_examples``), on both sides.
 """
 
 import copy
@@ -67,15 +70,24 @@ from dlmkit.types import LossOutput
 from tests.evaluation import test_plain_evaluation as plain_evaluation
 from tests.plain import test_dream_method as dream
 from tests.plain import test_llada_method as llada
+from tests.plain import test_mdlm_method as published_mdlm
 from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases, record
+from tests.support import published_families as families
 from tests.support.bits import same_values
 from tests.support.sessions import run_sessions
 
 pytestmark = pytest.mark.filterwarnings("error")
 
 SCRIPT = Path(__file__).with_name("plain_trainer_ddp_script.py")
+
+
+@pytest.fixture(autouse=True)
+def _whole_blocks(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    families.give_bd3lm_whole_blocks(request, monkeypatch)
 
 
 # --- the plain models with their methods, and the composed names ------------------
@@ -111,6 +123,21 @@ def plain_nemotron(seed: int = 7) -> tuple[nn.Module, DiffusionMethod]:
     return bound.network, bound.method
 
 
+def plain_mdlm(seed: int = 7) -> tuple[nn.Module, DiffusionMethod]:
+    """The publisher-named MDLM with the weights of the composed MDLM over the
+    DDiT of that seed, and ``mdlm_method``."""
+    _, bound = published_mdlm.pair(seed=seed, dropout=0.1)
+    return bound.network, bound.method
+
+
+def plain_bd3lm(seed: int = 7) -> tuple[nn.Module, DiffusionMethod]:
+    """The publisher-named BD3-LM with the weights of the composed one of that
+    seed, and ``bd3lm_method`` with the block length and the range of times
+    read from the model."""
+    _, bound = families.bd3lm_pair(seed=seed, dropout=0.1)
+    return bound.network, bound.method
+
+
 def transformer_name(name: str) -> str:
     return f"network.{name}"
 
@@ -127,11 +154,17 @@ def nemotron_name(name: str) -> str:
     return f"network.{nemotron.port_name(name)}"
 
 
+def ddit_name(name: str) -> str:
+    return f"network.{families.ddit_network_name(name)}"
+
+
 MODELS: dict[str, Callable[[], tuple[nn.Module, DiffusionMethod]]] = {
     "transformer": transformer,
     "llada": plain_llada,
     "dream": plain_dream,
     "nemotron": plain_nemotron,
+    "mdlm": plain_mdlm,
+    "bd3lm": plain_bd3lm,
 }
 
 COMPOSED: dict[str, Callable[[], DiffusionLanguageModel]] = {
@@ -139,12 +172,16 @@ COMPOSED: dict[str, Callable[[], DiffusionLanguageModel]] = {
     "llada": lambda: cases.llada(seed=7),
     "dream": lambda: cases.dream(seed=7),
     "nemotron": lambda: cases.nemotron(seed=7),
+    "mdlm": lambda: published_mdlm.pair(seed=7, dropout=0.1)[0],
+    "bd3lm": lambda: families.bd3lm_pair(seed=7, dropout=0.1)[0],
 }
 """The composed model with each plain model's weights."""
 
 TWO_MODELS = ("llada", "transformer")
-"""The models of the mixed-precision comparison and of the recorded
-batches."""
+"""The models of the mixed-precision comparison."""
+
+BATCH_MODELS = (*TWO_MODELS, "mdlm")
+"""The models of the recorded batches."""
 
 
 class Case(NamedTuple):
@@ -178,9 +215,15 @@ class Unrecorded(NamedTuple):
 
 UNRECORDED = {
     f"{kind}_trainer{suffix}": Unrecorded(
-        COMPOSED[kind], Case(MODELS[kind], name, accumulation, callbacks=False)
+        COMPOSED[kind],
+        Case(MODELS[kind], name, accumulation, callbacks=kind == "mdlm" and not suffix),
     )
-    for kind, name in (("dream", dream_name), ("nemotron", nemotron_name))
+    for kind, name in (
+        ("dream", dream_name),
+        ("nemotron", nemotron_name),
+        ("mdlm", ddit_name),
+        ("bd3lm", ddit_name),
+    )
     for suffix, accumulation in (("", 1), ("_accumulation", 2))
 }
 
@@ -243,12 +286,12 @@ def plain_run(work: Path, case: Case) -> record.Outputs:
     run.train()
     outputs.tensors["losses"] = losses.remove()
     assert len(outputs.tensors["losses"]) == record.TRAINING_STEPS * case.accumulation
-    for name, value in model.state_dict().items():
+    for name, value in families.ddit_shared(model.state_dict()).items():
         outputs.tensors[f"weights/{case.name(name)}"] = value.detach().clone()
     outputs.values["global_step"] = run.state.global_step
     if case.callbacks:
         assert ema.average is not None
-        for name, value in ema.average.items():
+        for name, value in families.ddit_shared(ema.average).items():
             outputs.tensors[f"ema/{case.name(name)}"] = value.detach().clone()
         outputs.values["evaluation_step"] = evaluation.latest_step
         outputs.values["evaluation"] = record.evaluation_values(evaluation.latest)
@@ -260,6 +303,7 @@ def plain_run(work: Path, case: Case) -> record.Outputs:
                 plain_evaluation.assert_bound_identity(
                     identity, method.bind(model), None, hashed=True
                 )
+        families.without_stored_buffers(identities, model)
     return record.finish(outputs)
 
 
@@ -484,8 +528,8 @@ def recorded_dataset(rows: list[dict[str, list[int]]]) -> Any:
 @pytest.mark.recorded_environment
 @pytest.mark.parametrize(
     ("kind", "form"),
-    [(kind, form) for kind in TWO_MODELS for form in ("dataset", "list")],
-    ids=[f"{kind}-{form}" for kind in TWO_MODELS for form in ("dataset", "list")],
+    [(kind, form) for kind in BATCH_MODELS for form in ("dataset", "list")],
+    ids=[f"{kind}-{form}" for kind in BATCH_MODELS for form in ("dataset", "list")],
 )
 def test_the_batches_reach_the_method_as_recorded(
     kind: str, form: str, tmp_path: Path
@@ -912,7 +956,7 @@ def test_a_resumed_run_gives_the_weights_of_an_uninterrupted_one(
         assert "MDLMObjective" not in text and "MaskedDiffusion" not in text, path
 
 
-@pytest.mark.parametrize("kind", ["dream", "nemotron"])
+@pytest.mark.parametrize("kind", ["dream", "nemotron", "mdlm", "bd3lm"])
 def test_a_run_resumed_on_the_model_read_from_the_checkpoint_is_the_same(
     kind: str, tmp_path: Path
 ) -> None:
@@ -1212,7 +1256,7 @@ def _local_gradients(
 
 
 @pytest.mark.ddp
-@pytest.mark.parametrize("kind", ["transformer", "llada", "dream", "nemotron"])
+@pytest.mark.parametrize("kind", sorted(MODELS))
 def test_ddp_synchronises_the_gradients_of_the_loss_through_the_wrapper(
     kind: str, tmp_path: Path
 ) -> None:

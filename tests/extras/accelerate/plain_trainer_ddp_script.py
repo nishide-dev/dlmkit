@@ -2,7 +2,7 @@
 in each process that torch's launcher started (CPU, gloo, two processes),
 and save, from each process, what the test compares: the Transformer with
 MDLM (``transformer``), or the publisher-named LLaDA (``llada``), Dream
-(``dream``) or Nemotron-Labs-Diffusion (``nemotron``) with its method.
+(``dream``), MDLM (``mdlm``), BD3-LM (``bd3lm``) or Nemotron-Labs-Diffusion (``nemotron``) with its method.
 
 Usage: python -m torch.distributed.run --standalone --nproc_per_node 2
 plain_trainer_ddp_script.py MODEL OUTPUT_DIRECTORY. Each process writes
@@ -24,12 +24,15 @@ from transformers import TrainerCallback, TrainingArguments
 
 from dlmkit._methods.method import DiffusionMethod
 from dlmkit._methods.presets import (
+    bd3lm_method,
     dream_method,
     llada_method,
     mdlm_method,
     nemotron_diffusion_method,
 )
 from dlmkit.models import TransformerConfig, TransformerModel
+from dlmkit.models.ddit._plain_configuration import BD3LMConfig, MDLMConfig
+from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM
 from dlmkit.models.dream._plain_configuration import DreamConfig
 from dlmkit.models.dream._plain_modeling import DreamModel
 from dlmkit.models.llada._plain_configuration import LLaDAConfig
@@ -49,7 +52,14 @@ VOCAB = 16
 MASK = VOCAB - 1
 
 
-MODELS = ("transformer", "llada", "dream", "nemotron")
+MODELS = ("transformer", "llada", "dream", "nemotron", "mdlm", "bd3lm")
+
+DDIT: dict[str, Any] = {
+    "vocab_size": VOCAB, "hidden_dim": 16, "n_blocks": 1, "n_heads": 2,
+    "cond_dim": 8, "dropout": 0.1,
+}  # fmt: skip
+BLOCK = 4
+TIME_RANGE = {"sampling_eps_min": 0.45, "sampling_eps_max": 0.95, "var_min": True}
 
 
 def build(kind: str) -> nn.Module:
@@ -85,6 +95,10 @@ def build(kind: str) -> nn.Module:
                 },
             )
         )  # fmt: skip
+    if kind == "mdlm":
+        return drawn(MDLM(MDLMConfig(**DDIT)))
+    if kind == "bd3lm":
+        return drawn(BD3LM(BD3LMConfig(**DDIT, block_size=BLOCK, **TIME_RANGE)))
     config = TransformerConfig(
         vocab_size=VOCAB, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8,
         dropout=0.0,
@@ -92,7 +106,28 @@ def build(kind: str) -> nn.Module:
     return TransformerModel(config)
 
 
+def drawn(model: nn.Module) -> nn.Module:
+    """The model with every parameter drawn at random. A new DDiT has output
+    and modulation weights of zero, with which most gradients of its first
+    step are zero."""
+    with torch.no_grad():
+        for parameter in model.parameters():
+            parameter.normal_(0, 0.2)
+    return model
+
+
 def method(kind: str) -> DiffusionMethod:
+    if kind == "bd3lm":
+        # Building seeds the default generator, from which a loss may be
+        # about to draw.
+        with torch.random.fork_rng(devices=[]):
+            model = build(kind)
+        assert isinstance(model, BD3LM)
+        return bd3lm_method(
+            mask_token_id=MASK,
+            block_size=model.config.block_size,
+            time_range=model.time_range(),
+        )
     if kind == "llada":
         return llada_method(mask_token_id=MASK)
     if kind == "dream":
@@ -104,10 +139,14 @@ def method(kind: str) -> DiffusionMethod:
 
 class Rows(Dataset[dict[str, list[int]]]):
     """Sixteen sequences of different lengths: each process reads its own
-    half of every global batch."""
+    half of every global batch. For BD3-LM the lengths are whole blocks."""
+
+    def __init__(self, kind: str) -> None:
+        self.kind = kind
 
     def __getitem__(self, index: int) -> dict[str, list[int]]:
-        return {"input_ids": [(3 * index + k) % MASK for k in range(5 + index % 4)]}
+        length = BLOCK * (1 + index % 3) if self.kind == "bd3lm" else 5 + index % 4
+        return {"input_ids": [(3 * index + k) % MASK for k in range(length)]}
 
     def __len__(self) -> int:
         return 16
@@ -188,7 +227,7 @@ def main(kind: str, output: Path) -> None:
         build(kind),
         method(kind),
         arguments,
-        train_dataset=Rows(),
+        train_dataset=Rows(kind),
         data_collator=collator(),
         callbacks=[StepSeedCallback(), Gradients(holder)],
     )
