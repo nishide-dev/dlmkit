@@ -10,16 +10,19 @@ an offloaded layer are on the layer and the modules inside it: the tests
 record what is loaded from the disk during a call. The vision tower, which the
 text call does not use, stays on the disk.
 
-The maps on the disk keep to two conditions of transformers' class. Both come
-from separate runs; no test here places the modules otherwise:
+The maps on the disk keep to a condition of transformers' class: the
+encoder's and the decoder's layer of one index share their weights, so both go
+to the disk (with one of the two there, the load or the first call fails, in
+separate runs). The token embeddings and the output layer share one weight
+too, and the maps that put it on the disk put all of them there.
 
-- The encoder's and the decoder's layer of one index share their weights, so
-  both go to the disk: with one of the two there, the load or the first call
-  fails.
-- The token embedding stays off the disk. The decoder reads its weight outside
-  the embedding's own call to embed a self-conditioning estimate, where no
-  hook has loaded it, and the predictions with an estimate are then wrong
-  without an error, those of transformers' ``generate`` included.
+The decoder embeds a self-conditioning estimate with the token embedding's
+weight, which it reads outside the embedding's own call, where no hook has
+loaded it: on the CPU the product with the placeholder is uninitialised memory,
+without an error. The last tests check that the wrapper and the composed
+network refuse an estimate there before either stack runs or the cache is
+modified, that they predict without one, and that a placement whose hook loads
+the whole decoder is not refused.
 
 The map with the layers on the disk is why the extra ``accelerate`` requires
 1.15.0: some earlier releases mix up the tied weights there and give a layer
@@ -29,12 +32,15 @@ the weight of another. Of the releases run, 1.7.0, 1.8.0, 1.10.0, 1.13.0 and
 Only the CPU and the disk are exercised, and inference only.
 """
 
+import copy
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 import torch
+from accelerate import cpu_offload, dispatch_model
+from accelerate.hooks import ModelHook, SequentialHook, add_hook_to_module
 from accelerate.utils import OffloadedWeightsLoader
 from accelerate.utils.modeling import get_state_dict_offloaded_model
 from torch import Tensor
@@ -42,6 +48,8 @@ from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
 
 from dlmkit._methods.method import BoundMethod
 from dlmkit._methods.presets import diffusion_gemma_method
+from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.models import DiffusionLanguageModel
 from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 from dlmkit.samplers import DiffusionGemmaSampler
 from tests.models.ports import test_diffusion_gemma as port
@@ -224,3 +232,189 @@ def test_the_samples_are_those_of_the_model_read_whole(
     assert mine.nfe == expected.nfe
     assert torch.equal(state, expected_state)
     check_what_was_loaded(name, wrapper_of(bound).upstream, loads)
+
+
+# --- the token embeddings offloaded -----------------------------------------------
+
+EMBEDDINGS = (f"{ENCODER}.embed_tokens", f"{DECODER}.embed_tokens", "lm_head")
+REFUSAL = "token embedding is offloaded"
+
+
+def estimate_states() -> dict[str, Any]:
+    """A state without an estimate, one with an estimate in every row and one
+    with an estimate in the second row only."""
+    tokens = port._tokens(2, 5 + C, seed=63)
+    estimate = torch.randn(2, 5 + C, V, generator=torch.Generator().manual_seed(65))
+    mixed = estimate.clone()
+    mixed[0] = float("-inf")
+    return {
+        "none": port._state(tokens, 5),
+        "every row": port._state(tokens, 5, estimate),
+        "one row": port._state(tokens, 5, mixed),
+    }
+
+
+def wrapper_on_disk(path: Path) -> tuple[BoundMethod, BoundMethod]:
+    _, upstream, _ = pair(torch.float32)
+    upstream.save_pretrained(path / "model")
+    placed = disk_map(upstream, layers=False) | dict.fromkeys(EMBEDDINGS, "disk")
+    model = read(path / "model", device_map=placed, offload_folder=str(path / "off"))
+    return bind(model), bind(read(path / "model"))
+
+
+def chained(path: Path, times: int) -> tuple[BoundMethod, BoundMethod]:
+    """``wrapper_on_disk`` with ``times`` hooks that do nothing chained after
+    the hook that offloads the embedding: Accelerate nests the chains."""
+    bound, whole = wrapper_on_disk(path)
+    embedding = wrapper_of(bound).decoder.embed_tokens
+    for _ in range(times):
+        add_hook_to_module(embedding, ModelHook(), append=True)
+    assert isinstance(cast(Any, embedding)._hf_hook, SequentialHook)
+    assert embedding.weight.device.type == "meta"
+    return bound, whole
+
+
+def wrapper_with_a_chained_hook(path: Path) -> tuple[BoundMethod, BoundMethod]:
+    return chained(path, times=1)
+
+
+def wrapper_with_nested_chains(path: Path) -> tuple[BoundMethod, BoundMethod]:
+    return chained(path, times=2)
+
+
+def wrapper_in_cpu_memory(path: Path) -> tuple[BoundMethod, BoundMethod]:
+    """Every weight kept in the CPU's memory and loaded for each call, with
+    the CPU as the device the calls run on. It simulates the hooks Accelerate
+    puts on the modules a map leaves on the CPU when others are on a GPU; no
+    GPU is used."""
+    _, upstream, whole = pair(torch.float32)
+    model = copy.deepcopy(upstream)
+    cpu_offload(model, execution_device=torch.device("cpu"))
+    return bind(model), whole
+
+
+def composed_on_disk(
+    path: Path,
+) -> tuple[DiffusionLanguageModel, DiffusionLanguageModel]:
+    model, _, _ = pair(torch.float32)
+    model.save_pretrained(path / "model")
+    placed = dict.fromkeys(("process", "parameterization", "objective"), "cpu")
+    placed["network.lm_head"] = "disk"
+    for part in ("encoder", "decoder"):
+        for name, _ in model.get_submodule(f"network.{part}").named_children():
+            disk = name == "embed_tokens"
+            placed[f"network.{part}.{name}"] = "disk" if disk else "cpu"
+    offloaded = DiffusionLanguageModel.from_pretrained(
+        path / "model", device_map=placed, offload_folder=str(path / "off")
+    )
+    assert offloaded.hf_device_map == placed
+    whole = DiffusionLanguageModel.from_pretrained(path / "model")
+    for read_back in (offloaded, whole):
+        read_back.network.set_experts_implementation("eager")
+    return offloaded, whole
+
+
+@pytest.mark.parametrize(
+    "place",
+    [
+        wrapper_on_disk,
+        wrapper_with_a_chained_hook,
+        wrapper_with_nested_chains,
+        wrapper_in_cpu_memory,
+        composed_on_disk,
+    ],
+)
+def test_an_estimate_is_refused_while_the_embedding_is_offloaded(
+    place: Callable[[Path], tuple[Any, Any]], tmp_path: Path
+) -> None:
+    offloaded, whole = place(tmp_path)
+    found = estimate_states()
+    runs: list[object] = []
+    network = offloaded.network
+    for module in (network.encoder, network.decoder):
+        module.register_forward_pre_hook(lambda *_: runs.append(None))
+    with torch.no_grad():
+        for what in ("every row", "one row"):
+            with pytest.raises(IncompatibleComponentsError, match=REFUSAL):
+                offloaded.predict(found[what])
+        assert not runs  # refused before either stack ran
+        # Without an estimate the weight is read in the embedding's call only.
+        assert_same_prediction(
+            offloaded.predict(found["none"]), whole.predict(found["none"]), "none"
+        )
+    assert len(runs) == 2
+
+
+@pytest.mark.parametrize("prompt", [5, 13], ids=["inside", "beyond"])
+@pytest.mark.parametrize("place", [wrapper_on_disk, composed_on_disk])
+def test_a_refused_estimate_leaves_the_cache_unchanged(
+    place: Callable[[Path], tuple[Any, Any]], prompt: int, tmp_path: Path
+) -> None:
+    """A call that would only read the cache, and one that would write and
+    commit more clean positions; inside the window and beyond it, where a
+    write could not be cut back."""
+    offloaded, _ = place(tmp_path)
+    end = prompt + 2 + C
+    tokens = port._tokens(2, end, seed=67)
+    estimate = torch.randn(2, end, V, generator=torch.Generator().manual_seed(68))
+    cache = offloaded.network.new_cache()
+    with torch.no_grad():
+        state = port._state(tokens[:, : prompt + C], prompt)
+        offloaded.predict(state, cache=cache, commit_until=prompt)
+        before = probe._snapshot(cache)
+        for clean in (prompt, prompt + 2):
+            state = port._state(tokens[:, : clean + C], clean, estimate[:, : clean + C])
+            with pytest.raises(IncompatibleComponentsError, match=REFUSAL):
+                offloaded.predict(state, cache=cache, commit_until=clean)
+            probe._assert_unchanged(cache, before)
+
+
+def test_the_sampler_is_refused_when_it_feeds_back_an_estimate(
+    tmp_path: Path,
+) -> None:
+    """A canvas's first step has no estimate, so one step per canvas runs and
+    the second is refused."""
+    offloaded, whole = wrapper_on_disk(tmp_path)
+
+    def sample(model: BoundMethod, steps: int) -> Tensor:
+        sampler = DiffusionGemmaSampler(**port_sampler._options(steps))
+        return sampler.sample(
+            model,
+            prompt_ids=port._tokens(2, 5, seed=75),
+            seq_len=5 + C,
+            generator=torch.Generator().manual_seed(76),
+            device="cpu",
+        ).tokens
+
+    assert torch.equal(sample(offloaded, 1), sample(whole, 1))
+    with pytest.raises(IncompatibleComponentsError, match=REFUSAL):
+        sample(offloaded, 4)
+
+
+def test_a_decoder_loaded_whole_for_its_call_takes_an_estimate(
+    tmp_path: Path,
+) -> None:
+    """Accelerate's ``preload_module_classes`` loads every weight of the
+    decoder before its call: the embedding's weight is a placeholder outside
+    the call, and there when the decoder reads it."""
+    _, upstream, whole = pair(torch.float32)
+    model = copy.deepcopy(upstream)
+    model.tie_weights()
+    placed = {
+        name: device
+        for name, device in disk_map(model, layers=False).items()
+        if not name.startswith(f"{DECODER}.")
+    } | dict.fromkeys((DECODER, *EMBEDDINGS[::2]), "disk")
+    # The encoder's layers share the decoder's weights.
+    placed |= {f"{ENCODER}.layers.{index}": "disk" for index in range(LAYERS)}
+    dispatch_model(
+        model,
+        cast(Any, placed),
+        offload_dir=str(tmp_path / "off"),
+        preload_module_classes=["DiffusionGemmaDecoderModel"],
+    )
+    assert f"{DECODER}.embed_tokens.weight" in on_disk(model)
+    bound = bind(model)
+    with torch.no_grad():
+        for what, state in estimate_states().items():
+            assert_same_prediction(bound.predict(state), whole.predict(state), what)

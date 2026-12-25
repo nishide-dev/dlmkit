@@ -424,4 +424,4 @@ For the published model, `diffusion_gemma_method()` and `diffusion_gemma_sampler
 - The vision tower is loaded with the text network, although DLMKit does not use it.
 - Bind the wrapper, not transformers' model: `bind` does not refuse the bare model ([why](../concepts/plain-models.md#a-bare-transformers-model-is-not-refused-everywhere)).
 
-With `device_map`, keep the token embeddings off the disk: predictions are otherwise wrong without an error ([Known limitations](../concepts/plain-models.md#known-limitations)).
+With `device_map`, put the token embeddings and `lm_head` on the device the model runs on, not on `"disk"`, nor on `"cpu"` when other modules are on a GPU: predictions with a self-conditioning estimate, which the sampler makes, are otherwise refused with an `IncompatibleComponentsError` ([Known limitations](../concepts/plain-models.md#known-limitations)).
