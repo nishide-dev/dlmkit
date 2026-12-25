@@ -31,8 +31,9 @@ them (``torch_dtype`` is one here). They are handed to ``PreTrainedConfig``
 DLMKIT_FIELDS = frozenset({"shift_logits", "is_causal"})
 """DLMKit's own fields, which its save writes and a publisher's file lacks."""
 
-# Not stored: model_type is the class's, _name_or_path is set at loading.
-_NOT_STORED = frozenset({"model_type", "_name_or_path"})
+# Not stored: model_type is the class's, _name_or_path is set at loading, and
+# rope_scaling, which transformers deprecates, is None (checked).
+_NOT_STORED = frozenset({"model_type", "_name_or_path", "rope_scaling"})
 
 # A serialised configuration (one with a model_type: a file or to_dict()) is
 # read as the conversion of a published configuration reads one: these fields
@@ -93,10 +94,12 @@ class DreamConfig(Qwen2Config):
     transformers keeps the rotary embedding in ``rope_parameters`` and a type
     per layer in ``layer_types``, and its network reads them there. The
     publishers' files have neither, so ``to_dict()`` and the saved
-    ``config.json`` hold ``rope_theta`` and ``rope_scaling`` (None) instead,
-    and no ``layer_types``, which follow from the other fields. ``rope_theta``
-    reads and writes the value in ``rope_parameters``; ``rope_scaling`` as an
-    attribute is transformers' alias of ``rope_parameters``. Two more fields
+    ``config.json`` hold ``rope_theta`` instead, and no ``layer_types``, which
+    follow from the other fields. The publishers' ``rope_scaling`` (None) is
+    read and not written: transformers deprecates the field, and a file
+    without it means the same. ``rope_theta`` reads and writes the value in
+    ``rope_parameters``; ``rope_scaling`` as an attribute is transformers'
+    alias of ``rope_parameters``. Two more fields
     are transformers' to handle: ``torch_dtype`` is read as ``dtype``, saved
     under that name, and is the precision ``from_pretrained`` loads in unless
     its ``dtype`` argument gives another (the published files say
@@ -190,8 +193,7 @@ class DreamConfig(Qwen2Config):
             values.update(_SERIALISED_FALLBACKS)
         values.update(own)
         _check_own(values["shift_logits"], values["is_causal"])
-        # rope_scaling is None here (checked): transformers builds
-        # rope_parameters from rope_theta.
+        # transformers builds rope_parameters from rope_theta.
         values.update(
             {key: value for key, value in arguments.items() if key not in _NOT_STORED}
         )
@@ -212,19 +214,18 @@ class DreamConfig(Qwen2Config):
         self.rope_parameters = {**(self.rope_parameters or {}), "rope_theta": value}
 
     def to_dict(self) -> dict[str, Any]:
-        """The fields under the publishers' names: ``rope_theta`` and
-        ``rope_scaling`` for transformers' ``rope_parameters``, and
-        ``layer_types`` only when a layer has another type than full
-        attention. A state that the publishers' fields cannot describe is
-        kept visible (another rotary embedding in ``rope_scaling``), so that
-        it is refused when it is read or checked."""
+        """The fields under the publishers' names: ``rope_theta`` for
+        transformers' ``rope_parameters``, and ``layer_types`` only when a
+        layer has another type than full attention. A state that
+        the publishers' fields cannot describe is kept visible (another rotary
+        embedding in ``rope_scaling``), so that it is refused when it is read
+        or checked."""
         output = super().to_dict()
         rope = dict(output.pop("rope_parameters", None) or {})
         if "rope_theta" in rope:
             output["rope_theta"] = rope.pop("rope_theta")
-        output["rope_scaling"] = (
-            None if rope in ({}, {"rope_type": "default"}) else rope
-        )
+        if rope not in ({}, {"rope_type": "default"}):
+            output["rope_scaling"] = rope
         if all(kind == "full_attention" for kind in output.get("layer_types") or ()):
             output.pop("layer_types", None)
         return output
