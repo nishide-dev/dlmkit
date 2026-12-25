@@ -20,12 +20,15 @@ from dlmkit.models.nemotron_diffusion._plain_configuration import (
 from dlmkit.models.nemotron_diffusion._plain_modeling import (
     NemotronLabsDiffusionModel,
 )
+from dlmkit.models.nemotron_sigma._plain_configuration import NemotronLabsSigmaConfig
+from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
 
 PLAIN_MODELS: tuple[tuple[type[PreTrainedConfig], type[PreTrainedModel]], ...] = (
     (LLaDAConfig, LLaDAModelLM),
     (DreamConfig, DreamModel),
     (NemotronLabsDiffusionConfig, NemotronLabsDiffusionModel),
     (FlungConfig, FlungModel),
+    (NemotronLabsSigmaConfig, NemotronLabsSigmaModel),
 )
 """The publisher-named configuration and model classes, in pairs."""
 
