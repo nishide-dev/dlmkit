@@ -2,11 +2,12 @@
 DDiT family, with seeded random weights, and today's network with the same
 weights.
 
-Every layout is the set of names of the published files. Those of
-``mdlm-owt``, ``udlm-lm1b``, ``duo`` and the four BD3-LM files come from
-their safetensors headers; those of the two SEDD files (``sedd-small``
-without the prefix, ``sedd-noeos-owt`` with it and the two scalars) from what
-``dlmkit.models.conversion`` accepts and drops. The ``config.json`` of MDLM and
+The names of the ``mdlm-owt``, ``udlm-lm1b``, ``duo`` and four BD3-LM files
+come from their safetensors headers. Those of the two SEDD files
+(``sedd-small`` without the prefix, ``sedd-noeos-owt`` with it and the two
+scalars) are assumed from what ``dlmkit.models.conversion`` accepts and
+drops: no SEDD header was read, so that the published files have exactly
+these layouts is not verified. The ``config.json`` of MDLM and
 BD3-LM has the published fields at small widths. The other files have no
 ``config.json`` that this trial reads: theirs is written with the trial's own
 ``model_type``.

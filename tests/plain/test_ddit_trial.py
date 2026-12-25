@@ -3,9 +3,11 @@ names, by one body, with today's predictions?
 
 The classes are a prototype in ``tests/plain/ddit_trial`` (nothing in ``src/``
 uses them); the files are small, with random weights, in the published
-layouts. What is compared: the loading information of ``AutoModel``, the names
-and bits of the save, and the logits of today's ``DDiTModel`` with the same
-weights, on the CPU. No published weights are read.
+layouts (for SEDD, in layouts assumed from what today's conversion accepts:
+no published SEDD header was read). What is compared: the loading information
+of ``AutoModel``, the names and bits of the save, and the logits of today's
+``DDiTModel`` with the same weights, on the CPU. No published weights are
+read.
 """
 
 import itertools
@@ -20,6 +22,8 @@ from transformers import AutoConfig, AutoModel, DynamicCache, PreTrainedModel
 
 import dlmkit.models
 from dlmkit.models import DDiTModel, DiffusionLanguageModel
+from dlmkit.registry import to_config
+from dlmkit.schedules import ClippedUniformTimeSampler
 from tests.models.test_udlm_duo import _published_layout
 from tests.plain.ddit_trial import checks, files
 from tests.plain.ddit_trial.modeling import (
@@ -276,8 +280,10 @@ def test_the_stored_values_keep_their_bits_when_the_weights_change_dtype(
 
 def test_casting_the_module_rounds_the_stored_values(tmp_path: Path) -> None:
     """``Module.to(dtype)`` casts every floating-point buffer: the stored
-    range is rounded, while the predictions, which compute the frequencies,
-    stay today's."""
+    range is rounded, while the logits, which compute the frequencies, stay
+    today's. The range configures the time sampler of the BD3-LM method, so a
+    method built from the values after such a cast can have another time
+    distribution; the effect on training or generation is not measured."""
     tensors, network = files.write(tmp_path / "published", "bd3lm")
     model = checks.load(tmp_path / "published").to(torch.bfloat16)
     for name, value in model.named_buffers():
@@ -344,7 +350,10 @@ def test_the_thin_classes_coexist_in_every_registration_order(
     order: tuple[str, ...], tmp_path: Path
 ) -> None:
     """``today`` is what ``import dlmkit.models`` registers. Each file is read
-    with its own class; the composed model reads the BD3-LM file as before."""
+    with its own class. The composed model read from the BD3-LM file has the
+    same network output, process, objective (its block size and time
+    distribution included) and sampler as one read with no thin class
+    registered."""
     networks = {name: files.write(tmp_path / name, name) for name in ("mdlm", "bd3lm")}
     networks["mdlm"][1].save_pretrained(tmp_path / "today")
     with restored_auto_registry():
@@ -352,6 +361,9 @@ def test_the_thin_classes_coexist_in_every_registration_order(
 
         CONFIG_MAPPING._extra_content.clear()
         AutoModel._model_mapping._extra_content.clear()
+        with restored_auto_registry():
+            call_registration(dlmkit.models._register)
+            before = DiffusionLanguageModel.from_pretrained(tmp_path / "bd3lm")
         for name in order:
             if name == "today":
                 call_registration(dlmkit.models._register)
@@ -369,7 +381,18 @@ def test_the_thin_classes_coexist_in_every_registration_order(
                 model, network, files.VOCAB, time_conditioning=False
             )
         composed = DiffusionLanguageModel.from_pretrained(tmp_path / "bd3lm")
-        assert type(composed.network) is DDiTModel
+        assert type(composed.network) is type(before.network) is DDiTModel
+        checks.assert_same_predictions(
+            composed.network, before.network, files.VOCAB, time_conditioning=False
+        )
+        objective = to_config(composed.objective)
+        assert objective == to_config(before.objective)
+        assert objective["block_size"] == 4
+        assert objective["time_sampler"] == to_config(
+            ClippedUniformTimeSampler(*files.STORED_RANGE)
+        )
+        assert to_config(composed.process) == to_config(before.process)
+        assert composed.config.sampler == before.config.sampler
 
 
 def test_the_thin_configurations_keep_the_published_fields(tmp_path: Path) -> None:
