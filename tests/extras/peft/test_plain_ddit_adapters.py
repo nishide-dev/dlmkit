@@ -1,5 +1,5 @@
-"""TRIAL: PEFT's LoRA on the prototype DDiT with the published names
-(``tests/plain/ddit_trial``; nothing in ``src/`` uses it).
+"""PEFT's LoRA on the DDiT with the published names: MDLM's class, and a trial
+class (``tests/plain/ddit_layouts``) of the same body without the prefix.
 
 The adapters target layers of the blocks and the token table, whose only
 parameter is the raw ``embedding``. The reference is today's ``DDiTModel``
@@ -13,7 +13,7 @@ import torch
 from peft import LoraConfig, PeftModel, get_peft_model
 from torch import nn
 
-from tests.plain.ddit_trial import checks, files
+from tests.plain.ddit_layouts import checks, files
 from tests.support.bits import assert_same_bits, same_bits
 
 LINEAR = ["attn_qkv", "attn_out"]
@@ -34,7 +34,7 @@ def _loss(model: nn.Module, call: dict[str, torch.Tensor]) -> torch.Tensor:
 
 
 def _adapted(layout: str, directory: Path):
-    """The trial model and today's network with the same random adapters."""
+    """The model and today's network with the same random adapters."""
     tensors, network = files.write(directory, layout)
     model = checks.load(directory)
     adapted = get_peft_model(model, _lora([*LINEAR, "vocab_embed"])).eval()

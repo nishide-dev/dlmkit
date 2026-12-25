@@ -20,6 +20,7 @@ BOUND_LLADA = "tests/plain/test_llada_method.py::"
 BOUND_DIFFUSION_GEMMA = "tests/plain/test_diffusion_gemma_method.py::"
 BOUND_NEMOTRON = "tests/plain/test_nemotron_method.py::"
 BOUND_DREAM = "tests/plain/test_dream_method.py::"
+BOUND_BLOCK = "tests/plain/test_block_diffusion_method.py::"
 BOUND_EVALUATION = "tests/evaluation/test_plain_evaluation.py::"
 PLAIN_TRAINER = "tests/extras/accelerate/test_plain_trainer.py::"
 PLAIN_MODULE = "tests/extras/lightning/test_plain_module.py::"
@@ -81,6 +82,30 @@ BOUND_NEMOTRON_COMPARISONS = {
     "nemotron_sampler": [BOUND_NEMOTRON + "test_the_bound_samples_match_the_baseline"],
 }
 
+BOUND_BLOCK_COMPARISONS = {
+    **{
+        case: [
+            BOUND_BLOCK
+            + "test_the_bound_predictions_losses_and_gradients_match_the_baseline"
+            + f"[{family}-{form}]"
+            for form in ("checkpointed", "direct")
+        ]
+        for case, family in (
+            ("llada_block", "llada"),
+            ("nemotron_block", "nemotron"),
+            ("nemotron_block_causal", "nemotron_causal"),
+        )
+    },
+    **{
+        f"{family}_block_{kind}": [BOUND_BLOCK + f"{test}[{family}]"]
+        for family in ("llada", "nemotron")
+        for kind, test in (
+            ("sampler", "test_the_bound_samples_match_the_baseline"),
+            ("bound", "test_the_bound_likelihood_matches_the_baseline"),
+        )
+    },
+}
+
 BOUND_EVALUATION_COMPARISONS = {
     "evaluation": [BOUND_EVALUATION + "test_the_bound_evaluation_matches_the_baseline"],
     "llada_evaluation": [
@@ -133,6 +158,7 @@ def test_the_bound_comparisons_are_listed() -> None:
         | BOUND_DIFFUSION_GEMMA_COMPARISONS
         | BOUND_NEMOTRON_COMPARISONS
         | BOUND_DREAM_COMPARISONS
+        | BOUND_BLOCK_COMPARISONS
         | BOUND_EVALUATION_COMPARISONS
         | PLAIN_TRAINER_COMPARISONS
         | PLAIN_MODULE_COMPARISONS

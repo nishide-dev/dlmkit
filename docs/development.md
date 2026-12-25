@@ -75,8 +75,8 @@ that is not a promise for the versions in between. Other comparisons with
 goldens in the repository carry no marker and are not among the tests of the
 plain models. `tests/plain/test_recorded_environment.py` checks explicit
 lists: the manifest's comparisons, the current-class comparison and the FLUNG
-and Nemotron-Labs-Sigma comparisons carry the marker, and the four functions of the goldens and the
-LLaDA samples do not. It does not discover a new comparison with records.
+and Nemotron-Labs-Sigma comparisons carry the marker, and the five functions of
+the goldens and the LLaDA samples do not. It does not discover a new comparison with records.
 
 If raising a lower bound changes an exact LLaDA sample or moves a golden past
 its tolerance, the lower-bound check fails with an ordinary assertion failure.

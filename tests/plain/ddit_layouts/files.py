@@ -1,6 +1,5 @@
-"""TRIAL, not product code: small checkpoints in the published layouts of the
-DDiT family, with seeded random weights, and today's network with the same
-weights.
+"""Small checkpoints in the published layouts of the DDiT family, with seeded
+random weights, and today's network (``DDiTModel``) with the same weights.
 
 The names of the ``mdlm-owt``, ``udlm-lm1b``, ``duo`` and four BD3-LM files
 come from their safetensors headers. Those of the two SEDD files
@@ -9,7 +8,7 @@ scalars) are assumed from what ``dlmkit.models.conversion`` accepts and
 drops: no SEDD header was read, so that the published files have exactly
 these layouts is not verified. The ``config.json`` of MDLM and
 BD3-LM has the published fields at small widths. The other files have no
-``config.json`` that this trial reads: theirs is written with the trial's own
+``config.json`` that these tests read: theirs is written with a trial
 ``model_type``.
 """
 

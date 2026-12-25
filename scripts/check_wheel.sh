@@ -59,6 +59,7 @@ TESTS=(
     tests/extras/datasets/test_collator_datasets.py
     tests/evaluation/test_plain_evaluation.py
     tests/extras/accelerate/test_plain_device_map.py
+    tests/extras/accelerate/test_plain_ddit_device_map.py
     tests/extras/accelerate/test_plain_diffusion_gemma_device_map.py
     tests/extras/accelerate/test_plain_documented_examples.py
     tests/extras/accelerate/test_plain_evaluation_callback.py
@@ -69,6 +70,7 @@ TESTS=(
     tests/extras/lightning/test_plain_module.py
     tests/extras/lm-eval/test_plain_harness.py
     tests/extras/peft/test_plain_bound.py
+    tests/extras/peft/test_plain_ddit_adapters.py
     tests/extras/peft/test_plain_diffusion_gemma_adapters.py
     tests/extras/peft/test_plain_lora.py
     "tests/test_docs.py::test_documented_examples_run[docs/concepts/plain-models.md]"

@@ -9,7 +9,7 @@ and Nemotron-Labs-Sigma networks with the outputs recorded from their
 publishers' code. They skip unless every item of the record's environment is
 the same here.
 
-Four other comparisons of the plain models with records are listed here as
+Five other comparisons of the plain models with records are listed here as
 not carrying the marker: those with the goldens of the earlier
 implementation and with the recorded LLaDA samples. They compare in any
 environment, and the lower-bound run is meant to run them.
@@ -51,6 +51,7 @@ COMPARED_IN_ANY_ENVIRONMENT = [
     "tests/plain/test_transformer_mdlm.py::test_the_golden_losses",
     "tests/plain/test_transformer_mdlm.py::test_the_golden_samples",
     "tests/plain/test_llada_method.py::test_the_recorded_samples",
+    "tests/plain/test_mdlm_network.py::test_the_golden_network_outputs",
 ]
 """The comparisons with records that the lower-bound run selects, by test
 function. They pass at the declared lower bounds and at the locked versions;
