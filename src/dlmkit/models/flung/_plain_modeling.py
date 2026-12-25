@@ -16,6 +16,7 @@ import re
 from typing import Any
 
 import torch
+import torch.nn.functional as F
 from torch import Tensor, nn
 from transformers import initialization as init
 
@@ -38,6 +39,7 @@ from dlmkit.models.flung._network_call import (
 )
 from dlmkit.models.flung._plain_configuration import FlungConfig
 from dlmkit.models.flung.published import FLUNG_IGNORED_KEYS
+from dlmkit.models.presets import _FLUNG_8B_ROW_NORM
 
 
 class FlungTimeMLP(nn.Module):
@@ -149,6 +151,40 @@ class FlungBlock(FLUNGBlockCall):
         )
 
 
+class FlungTokenRepresentation(nn.Module):
+    """How the embedding table of a :class:`FlungModel` is read: what
+    :class:`~dlmkit.samplers.FLUNGBlockSampler` asks of a representation,
+    computed as :class:`~dlmkit.models.EmbeddingRepresentation` with
+    ``normalize`` computes it.
+
+    A view: ``embedding`` is the model's own table, called as a module (so
+    that its hooks apply), and the view holds no tensor of its own. A clean
+    state is a row rescaled to the norm 1.2, the published ``embed_scale``,
+    the only one :class:`FlungConfig` accepts."""
+
+    normalize = True
+
+    def __init__(self, embedding: nn.Module, vocab_size: int, width: int) -> None:
+        super().__init__()
+        self.embedding = embedding
+        self.vocab_size = vocab_size
+        self.embedding_dim = width
+
+    def _row_scale(self) -> float:
+        """The norm of the rows in use."""
+        return _FLUNG_8B_ROW_NORM
+
+    def _rows(self, device: torch.device) -> Tensor:
+        """The learned rows, ``[V, D]``, before any rescaling. The ids are
+        made on ``device``, the device of the computation, not read from the
+        weight, which an offloading hook may keep on the meta device."""
+        return self.embedding(torch.arange(self.vocab_size, device=device))
+
+    def encode(self, input_ids: Tensor) -> Tensor:
+        """The clean states of tokens, ``[B, L]`` long -> ``[B, L, D]``."""
+        return self._row_scale() * F.normalize(self.embedding(input_ids), dim=-1)
+
+
 class FlungModel(FLUNGNetworkCall, SDPAAttention, DiffusionNetwork):
     """The FLUNG 8B network with the publisher's parameter names and
     configuration (:class:`FlungConfig`, ``model_type`` ``"flung"``).
@@ -163,8 +199,9 @@ class FlungModel(FLUNGNetworkCall, SDPAAttention, DiffusionNetwork):
     The model holds the embedding table (``embed_table``), whose rows give
     the clean states. ``forward`` reads states and not the table; the table's
     rows are the learned ones, before the normalisation with which a clean
-    state is formed. A new table is drawn from ``N(0, 1)``, as the embedding
-    of :func:`~dlmkit.models.flung_8b_config`.
+    state is formed. ``token_representation`` declares how the table is read.
+    A new table is drawn from ``N(0, 1)``, as the embedding of
+    :func:`~dlmkit.models.flung_8b_config`.
 
     It does not hold the checkpoint's velocity head
     (``flow_velocity_head.{weight, bias}``), which the publisher's generation
@@ -211,6 +248,15 @@ class FlungModel(FLUNGNetworkCall, SDPAAttention, DiffusionNetwork):
             target_time_embedding=self.ref_time_embed,
             blocks=self.blocks,
             head=self.output_head.proj,
+        )
+
+    @property
+    def token_representation(self) -> FlungTokenRepresentation:
+        """The declaration of how the embedding table is read, which a method
+        bound to the model gives as its ``representation``: a view of the
+        table, made at each access and not a child of the model."""
+        return FlungTokenRepresentation(
+            self.embed_table, self.vocab_size, self.embedding_dim
         )
 
     def get_input_embeddings(self) -> nn.Module:

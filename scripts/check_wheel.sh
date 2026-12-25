@@ -72,6 +72,7 @@ TESTS=(
     tests/extras/peft/test_plain_bound.py
     tests/extras/peft/test_plain_ddit_adapters.py
     tests/extras/peft/test_plain_diffusion_gemma_adapters.py
+    tests/extras/peft/test_plain_flung_adapters.py
     tests/extras/peft/test_plain_lora.py
     "tests/test_docs.py::test_documented_examples_run[docs/concepts/plain-models.md]"
     "tests/test_docs.py::test_documented_examples_run[docs/guides/plain-models.md]"

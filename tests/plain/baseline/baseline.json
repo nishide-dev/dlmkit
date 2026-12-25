@@ -187,6 +187,12 @@
   ],
   "ddit_mdlm_sampler": [
    "tests/plain/test_mdlm_method.py::test_the_bound_samples_match_the_baseline"
+  ],
+  "flung": [
+   "tests/plain/test_flung_method.py::test_the_bound_predictions_match_the_baseline"
+  ],
+  "flung_sampler": [
+   "tests/plain/test_flung_method.py::test_the_bound_samples_match_the_baseline"
   ]
  }
 }
