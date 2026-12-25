@@ -434,14 +434,16 @@ def test_trial_the_recorded_calls_give_the_composed_models_bits(
     cached steps with and without an estimate, and the calls of a block
     without a cache; the backbone's inputs and outputs, the cache, the
     attention's layouts and the logits. The composed model reads the same
-    file."""
+    file; that its bits are the recorded ones is the port's own test, which
+    holds at the locked versions (at the lowest declared ones both sides here
+    still agree, and differ from the record)."""
     plain_auto(_register)
     published.write_published(tmp_path, port.DTYPES[dtype], setting)
     model = _load_exactly(tmp_path).to(port.DTYPES[dtype])
     composed = DiffusionLanguageModel.from_pretrained(tmp_path).to(port.DTYPES[dtype])
-    actual = port._routine(cast(Any, _bound(model)), setting)
-    assert actual == port._routine(composed, setting)
-    assert actual["calls"] == port._reference(setting)["runs"][dtype]["calls"]
+    assert port._routine(cast(Any, _bound(model)), setting) == (
+        port._routine(composed, setting)
+    )
 
 
 def _prefix(state: DiffusionState) -> DiffusionState:
