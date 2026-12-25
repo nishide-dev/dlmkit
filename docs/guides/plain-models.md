@@ -1,12 +1,12 @@
 # Train and sample a plain model
 
-This guide uses the plain form of a model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, with the diffusion method held outside it. You register the classes, build and save a small network, bind it to LLaDA's method, predict, compute the loss, sample, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. The last three sections do the same with Dream, Nemotron-Labs-Diffusion and transformers' DiffusionGemma, where they differ. The test-suite runs the code blocks of this page on the CPU and without downloads: the blocks of sections 1 to 6 and 9 to 11 in order, like the cells of a notebook, and each training block (sections 7 and 8, which need an extra) in a separate run after the blocks of sections 1 to 6.
+This guide uses the plain form of a model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, with the diffusion method held outside it. You register the classes, build and save a small network, bind it to LLaDA's method, predict, compute the loss, sample, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. The later sections do the same, where they differ, with Dream, Nemotron-Labs-Diffusion, transformers' DiffusionGemma, MDLM, BD3-LM, FLUNG 8B and Nemotron-Labs-Sigma. The test-suite runs the code blocks of this page on the CPU and without downloads: the blocks of sections 1 to 6 and 9 to 15 in order, like the cells of a notebook, and each training block (sections 7 and 8, which need an extra) in a separate run after the blocks of sections 1 to 6.
 
 Status: implemented, not public. The plain-model API used here (the method and its presets, the publisher-named models and their registration, the wrapper of DiffusionGemma, the two training entry points) is in private modules (names starting with an underscore), and the imports below name those modules; the samplers, objectives, evaluation functions and exceptions are DLMKit's public ones. The plain-model API is not part of DLMKit's public API: their public names and places are decided in a later stage of this work, and they may change until then. [Plain models and methods](../concepts/plain-models.md) describes the design and what was checked.
 
 ## 1. Register the classes and build a network
 
-Importing DLMKit registers no publisher-named class. One call registers the publisher-named configurations and networks of LLaDA (`model_type` `"llada"`), Dream and Nemotron-Labs-Diffusion with `AutoConfig` and `AutoModel` for this process. LLaDA's configuration takes the publishers' field names; transformers' standard names read the same fields.
+Importing DLMKit registers no publisher-named class. One call registers the publisher-named configurations and networks of LLaDA (`model_type` `"llada"`), Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, FLUNG 8B and Nemotron-Labs-Sigma with `AutoConfig` and `AutoModel` for this process. LLaDA's configuration takes the publishers' field names; transformers' standard names read the same fields.
 
 ```python
 import tempfile
@@ -425,3 +425,205 @@ For the published model, `diffusion_gemma_method()` and `diffusion_gemma_sampler
 - Bind the wrapper, not transformers' model: `bind` does not refuse the bare model ([why](../concepts/plain-models.md#a-bare-transformers-model-is-not-refused-everywhere)).
 
 With `device_map`, put the token embeddings and `lm_head` on the device the model runs on, not on `"disk"`, nor on `"cpu"` when other modules are on a GPU: predictions with a self-conditioning estimate, which the sampler makes, are otherwise refused with an `IncompatibleComponentsError` ([Known limitations](../concepts/plain-models.md#known-limitations)). The other plain models can have their token embeddings offloaded: a sampler without `device=` then takes the device from Accelerate's hooks (checked on small models on the CPU, not on a GPU or on several devices; [the rule and its limits](../concepts/plain-models.md#known-limitations)).
+
+## 12. MDLM
+
+`MDLMConfig` takes the field names of the published `config.json`, and `MDLM` holds the DDiT network under the published parameter names. Everything in sections 2 to 8 applies, with `mdlm_method` and `mdlm_sampler`. `mdlm_method` has no default mask token.
+
+```python
+from dlmkit._methods.presets import mdlm_sampler
+from dlmkit.models.ddit._plain_configuration import MDLMConfig
+from dlmkit.models.ddit._plain_modeling import MDLM
+from dlmkit.samplers import MaskedAncestralSampler
+from dlmkit.schedules import LinearTimeGrid
+
+ddit_sizes = {
+    "vocab_size": 64,
+    "hidden_dim": 32,
+    "n_blocks": 2,
+    "n_heads": 4,
+    "cond_dim": 16,
+    "model_length": 16,
+}
+mdlm = MDLM(MDLMConfig(**ddit_sizes))
+with tempfile.TemporaryDirectory() as directory:
+    mdlm.save_pretrained(directory)
+    mdlm = AutoModel.from_pretrained(directory)
+assert type(mdlm) is MDLM and not hasattr(mdlm, "generate")
+
+method = mdlm_method(mask_token_id=MASK)
+loss = method.loss(
+    mdlm, {"input_ids": clean}, generator=torch.Generator().manual_seed(1)
+).loss
+assert torch.isfinite(loss)
+
+assert mdlm_sampler().time_grid.num_steps == 1000
+short = MaskedAncestralSampler(LinearTimeGrid(8, t_end=1e-5), final_step="argmax")
+out = short.sample(
+    method.bind(mdlm),
+    batch_size=2,
+    seq_len=16,
+    generator=torch.Generator().manual_seed(0),
+)
+assert out.tokens.shape == (2, 16)
+```
+
+Two things differ from the composed model of `mdlm_config`:
+
+- The configuration states the length the network was trained on, `model_length` (1024 in the published file), and samplers refuse a longer canvas. The network itself has no such limit. [The length bound](../concepts/plain-models.md#the-length-bound) says where else it applies.
+- The stored rotary frequencies are read, kept and saved, but the network computes its own, so a file with other values loads without a message.
+
+```python
+try:
+    short.sample(method.bind(mdlm), batch_size=1, seq_len=17)
+except ValueError as error:
+    print(error)  # above the 16 positions of model_length
+else:
+    raise AssertionError("the canvas should have been refused")
+```
+
+The network has no gradient checkpointing: enabling it raises `ValueError`.
+
+## 13. BD3-LM
+
+A BD3-LM checkpoint holds two values of its method: the block length, in its configuration, and the range of training times, in two scalar tensors. The method does not look inside a model, so read them from the model and pass them to the presets. Read the range before casting the model: a cast rounds the two scalars, and `time_range()` refuses them while they are not float32.
+
+```python
+from dlmkit._methods.presets import bd3lm_method, bd3lm_sampler
+from dlmkit.models.ddit._plain_configuration import BD3LMConfig
+from dlmkit.models.ddit._plain_modeling import BD3LM
+
+bd3lm = BD3LM(
+    BD3LMConfig(
+        **ddit_sizes, block_size=4, sampling_eps_min=0.45, sampling_eps_max=0.95
+    )
+)
+with tempfile.TemporaryDirectory() as directory:
+    bd3lm.save_pretrained(directory)
+    bd3lm, info = AutoModel.from_pretrained(directory, output_loading_info=True)
+# A file without the two scalars loads too, with the configuration's range.
+assert type(bd3lm) is BD3LM and not info["missing_keys"]
+
+block_size, time_range = bd3lm.config.block_size, bd3lm.time_range()
+assert (block_size, time_range) == (4, (0.45, 0.95))
+method = bd3lm_method(mask_token_id=MASK, block_size=block_size, time_range=time_range)
+
+bd3lm.to(torch.bfloat16)
+try:
+    bd3lm.time_range()
+except ValueError as error:
+    print(error)  # read it before casting the model
+else:
+    raise AssertionError("a rounded range should have been refused")
+
+# The length of a training batch is a whole number of blocks (12 here).
+loss = method.loss(
+    bd3lm, {"input_ids": clean}, generator=torch.Generator().manual_seed(1)
+).loss
+assert torch.isfinite(loss)
+
+out = bd3lm_sampler(block_size=block_size).sample(
+    method.bind(bd3lm),
+    prompt_ids=prompt,
+    seq_len=12,
+    generator=torch.Generator().manual_seed(0),
+)
+assert torch.equal(out.tokens[:, :4], prompt)
+```
+
+A cast to a lower precision and back to float32 is not detected: the range is then the rounded one. Sections 7 and 8 apply to this model, with batches whose length is a whole number of blocks. The length bound and the missing gradient checkpointing are those of `MDLM`.
+
+## 14. FLUNG 8B
+
+The model is for inference only: its method refuses the loss. The network reads a continuous state and also holds the embedding table whose rows give the clean states; the bound object finds it through the model's own declaration, so there is nothing to pass. The preset sampler `flung_8b_sampler()` has the published tokenizer's ids; the small vocabulary here needs its own.
+
+```python
+from dlmkit._methods.presets import flung_8b_method, flung_8b_sampler
+from dlmkit.models.flung._plain_configuration import FlungConfig
+from dlmkit.models.flung._plain_modeling import FlungModel
+from dlmkit.samplers import FLUNGBlockSampler
+
+flung = FlungModel(FlungConfig(vocab_size=64, d_model=32, depth=2, n_heads=4))
+with tempfile.TemporaryDirectory() as directory:
+    flung.save_pretrained(directory)
+    flung = AutoModel.from_pretrained(directory)
+assert type(flung) is FlungModel and not hasattr(flung, "generate")
+
+bound = flung_8b_method().bind(flung)
+assert bound.representation.embedding is flung.embed_table
+
+assert flung_8b_sampler().eos_token_id == 151645
+out = FLUNGBlockSampler(4, max_new_tokens=8, eos_token_id=0, pad_token_id=0).sample(
+    bound,
+    prompt_ids=prompt,
+    seq_len=prompt.shape[1] + 8,  # the prompt and max_new_tokens
+    generator=torch.Generator().manual_seed(0),
+)
+assert torch.equal(out.tokens[:, :4], prompt)
+
+try:
+    flung_8b_method().loss(flung, {"input_ids": clean})
+except ValueError as error:
+    print(error)  # the method is for inference only
+else:
+    raise AssertionError("the loss should have been refused")
+```
+
+The weights are licensed for non-commercial use only ([Licence](../models/flung-8b.md#licence)).
+
+## 15. Nemotron-Labs-Sigma
+
+This model too is for inference only. A distilled checkpoint names the number of steps it was distilled for, `native_nfe`; read it from the configuration and pass it to `nemotron_sigma_distilled_sampler`, since the sampler refuses any other number. For the Base and Instruct checkpoints, which name none, use `nemotron_sigma_sampler()`.
+
+```python
+from dlmkit._methods.presets import (
+    nemotron_sigma_distilled_sampler,
+    nemotron_sigma_method,
+)
+from dlmkit.models.nemotron_sigma._plain_configuration import NemotronLabsSigmaConfig
+from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
+from dlmkit.samplers import NemotronSigmaSampler
+
+sigma = NemotronLabsSigmaModel(
+    NemotronLabsSigmaConfig(
+        vocab_size=64,
+        hidden_size=32,
+        intermediate_size=48,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        head_dim=8,
+        native_family="phased_dmd",  # a distilled checkpoint's two fields
+        native_nfe=4,
+    )
+)
+with tempfile.TemporaryDirectory() as directory:
+    sigma.save_pretrained(directory)
+    sigma = AutoModel.from_pretrained(directory)
+assert type(sigma) is NemotronLabsSigmaModel and not hasattr(sigma, "generate")
+
+bound = nemotron_sigma_method().bind(sigma)
+preset = nemotron_sigma_distilled_sampler(sigma.config.native_nfe)
+assert (preset.steps, preset.method, preset.block_length) == (4, "fresh_x0", 32)
+
+# The preset with fewer new tokens and shorter blocks.
+settings = {"block_length": 4, "score_temp": 1.0, "max_new_tokens": 8}
+out = NemotronSigmaSampler(4, method="fresh_x0", **settings).sample(
+    bound,
+    prompt_ids=prompt,
+    seq_len=prompt.shape[1] + 8,  # the prompt and max_new_tokens
+    generator=torch.Generator().manual_seed(0),
+)
+assert torch.equal(out.tokens[:, :4], prompt)
+
+try:
+    NemotronSigmaSampler(8, method="fresh_x0", **settings).check(bound)
+except IncompatibleComponentsError as error:
+    print(error)  # this checkpoint takes exactly 4 steps
+else:
+    raise AssertionError("another number of steps should have been refused")
+```
+
+`from_pretrained` without `dtype=` reads a published file in bfloat16 throughout, which rounds two tensors that the file stores in float32; saving that model writes them rounded. Pass `dtype=torch.float32` to keep the file's values. With `device_map`, keep the `replaid_*` modules and `gamma_bounds` on the device the model runs on ([Known limitations](../concepts/plain-models.md#known-limitations)).
+
+What was compared for these four models, and what was not, is in [What was checked](../concepts/plain-models.md#what-was-checked); their published weights are treated apart, in [The published weights of the four newer models](../concepts/plain-models.md#the-published-weights-of-mdlm-bd3-lm-flung-8b-and-nemotron-labs-sigma).
