@@ -181,7 +181,9 @@ class FlungModel(FLUNGNetworkCall, SDPAAttention, DiffusionNetwork):
     config: FlungConfig
     _no_split_modules = ["FlungBlock"]  # noqa: RUF012 - transformers reads and replaces it
     _keys_to_ignore_on_load_unexpected = [  # noqa: RUF012 - transformers reads and replaces it
-        rf"^{re.escape(key)}$" for key in FLUNG_IGNORED_KEYS
+        # \Z, not $, which also matches before a final newline.
+        rf"^{re.escape(key)}\Z"
+        for key in FLUNG_IGNORED_KEYS
     ]
     reads_tokens = False
 

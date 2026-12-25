@@ -167,7 +167,10 @@ def test_a_deviating_ignored_tensor_loads_unnoticed_and_fails_the_value_check(
     [
         "flow_velocity_head.extra",
         "x.flow_velocity_head.weight",
-        "blocks.9.mlp.0.weight",
+        # "$" in a regular expression also matches before a final newline.
+        "flow_velocity_head.weight\n",
+        "flow_velocity_head.bias\n",
+        "blocks.9.mlp.weight",
     ],
 )
 def test_only_the_two_tensors_of_the_velocity_head_are_ignored(
