@@ -188,6 +188,15 @@
   "ddit_mdlm_sampler": [
    "tests/plain/test_mdlm_method.py::test_the_bound_samples_match_the_baseline"
   ],
+  "bd3lm": [
+   "tests/plain/test_bd3lm_method.py::test_the_bound_predictions_losses_and_gradients_match_the_baseline"
+  ],
+  "bd3lm_sampler": [
+   "tests/plain/test_bd3lm_method.py::test_the_bound_samples_match_the_baseline"
+  ],
+  "bd3lm_bound": [
+   "tests/plain/test_bd3lm_method.py::test_the_bound_likelihood_matches_the_baseline"
+  ],
   "flung": [
    "tests/plain/test_flung_method.py::test_the_bound_predictions_match_the_baseline"
   ],

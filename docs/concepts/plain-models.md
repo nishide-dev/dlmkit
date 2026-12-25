@@ -31,12 +31,14 @@ Nothing about the method is stored with the model, and nothing chooses a method 
 | Function | Components | Equal to the components of |
 |---|---|---|
 | `mdlm_method(*, mask_token_id, schedule=None, objective=None)` | `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), mask_token_id)`, `SUBSParameterization()`, `MDLMObjective(UniformTimeSampler(eps=1e-3, independent_strata=True))` | `mdlm_config` |
+| `bd3lm_method(*, mask_token_id, block_size, time_range)` | `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), mask_token_id)`, `SUBSParameterization()`, `BlockDiffusionObjective(block_size, ClippedUniformTimeSampler(*time_range))`; with `time_range=None` the objective's own `UniformTimeSampler(eps=1e-3, independent_strata=True)` | `bd3lm_config` |
 | `llada_method(*, mask_token_id=126336, objective=None)` | `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), mask_token_id)`, `SoftmaxParameterization()`, `MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False))` | `llada_config` |
 | `dream_method(*, mask_token_id=151666, objective=None)` | Those of `llada_method`, with Dream's mask token | `dream_config` and `diffucoder_config` |
 | `nemotron_diffusion_method(*, mask_token_id=100, objective=None)` | Those of `llada_method`, with Nemotron-Labs-Diffusion's mask token | `nemotron_diffusion_config` |
 | `diffusion_gemma_method(*, vocab_size=262144)` | `UniformDiffusion(LogLinearInterpolatingSchedule(eps=0.0), vocab_size)`, `SoftmaxParameterization()`, `InferenceOnlyObjective()` | `diffusion_gemma_config`, but for the objective (there `D3PMObjective()`); both refuse the loss |
 | `flung_8b_method()` | `GaussianDiffusion(LinearGaussianSchedule())`, `SoftmaxParameterization()`, `InferenceOnlyObjective()` | `flung_8b_config`, but for the objective (there `GaussianCrossEntropyObjective`, which needs a representation); the loss is refused with both |
 | `mdlm_sampler()` | `MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5), final_step="argmax")` | `mdlm_config`'s `sampler` |
+| `bd3lm_sampler(*, block_size)` | `BlockDiffusionSampler(block_size)` | `bd3lm_config`'s `sampler` |
 | `llada_sampler()` | `LLaDASampler()` | `llada_config`'s `sampler` |
 | `dream_sampler()` | `DreamSampler()` | `dream_config`'s `sampler` |
 | `diffucoder_sampler()` | `DreamSampler(eps=1e-12)` | `diffucoder_config`'s `sampler` |
@@ -44,7 +46,7 @@ Nothing about the method is stored with the model, and nothing chooses a method 
 | `diffusion_gemma_sampler()` | `DiffusionGemmaSampler()` | No composed preset stores one |
 | `flung_8b_sampler()` | `FLUNGBlockSampler(eos_token_id=151645, pad_token_id=151643)` | `flung_8b_config`'s `sampler` |
 
-`mdlm_method` has no default mask token: the composed preset took it from the network's vocabulary, and the method is built apart from the network. The defaults of the other masked methods are the mask tokens of the published models. Each call builds new components, except that a `schedule` or `objective` passed in is used as it is, not copied (`swap`, by contrast, copies every component, the replacements included).
+`mdlm_method` and `bd3lm_method` have no default mask token: the composed presets took it from the network's vocabulary, and the method is built apart from the network. `bd3lm_method` also requires the block length and the range of training times (or `None`), which a published BD3-LM checkpoint holds: a method reads nothing from a model, so the caller reads them from the network under the publisher's names, `model.config.block_size` and `model.time_range()`, and passes them. The defaults of the other masked methods are the mask tokens of the published models. Each call builds new components, except that a `schedule` or `objective` passed in is used as it is, not copied (`swap`, by contrast, copies every component, the replacements included).
 
 ## Binding
 
