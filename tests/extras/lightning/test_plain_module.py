@@ -471,10 +471,15 @@ def fit_shuffled(
     make_loader: Callable[..., Any],
     max_steps: int,
     ckpt_path: Path | None = None,
+    losses: Losses | None = None,
 ) -> L.Trainer:
     """Fit on the examples in batches of two (four batches an epoch) from a
     loader that keeps its position in the checkpoint."""
-    trainer = make_trainer(max_steps=max_steps, limit_val_batches=0)
+    trainer = make_trainer(
+        max_steps=max_steps,
+        limit_val_batches=0,
+        callbacks=[] if losses is None else [losses],
+    )
     loader = ShuffledBatches(cases.examples(), 2, seed=5, collate_fn=cases.collator())
     trainer.fit(module, loader, make_loader(cases.batches()[:1]), ckpt_path=ckpt_path)
     return trainer
@@ -498,13 +503,25 @@ def test_a_resumed_run_gives_the_weights_of_an_uninterrupted_one(
         return DiffusionModule(plain, method, **options), plain, names
 
     straight, straight_model, names = module("plain")
-    fit_shuffled(straight, make_trainer, make_loader, 4)
+    straight_losses, resumed_losses = Losses(), Losses()
+    uninterrupted = fit_shuffled(
+        straight, make_trainer, make_loader, 4, losses=straight_losses
+    )
     first, first_model, _ = module("plain")
     path = tmp_path / "step-2.ckpt"
     fit_shuffled(first, make_trainer, make_loader, 2).save_checkpoint(path)
     resumed, resumed_model, _ = module("plain")
-    trainer = fit_shuffled(resumed, make_trainer, make_loader, 4, ckpt_path=path)
+    trainer = fit_shuffled(
+        resumed, make_trainer, make_loader, 4, ckpt_path=path, losses=resumed_losses
+    )
     assert trainer.global_step == 4
+    # The resumed run takes the last two steps, with their losses, and ends
+    # with the same state of the optimizer.
+    assert len(straight_losses.losses) == 4
+    assert same_values(resumed_losses.losses, straight_losses.losses[2:])
+    states = [t.optimizers[0].state_dict() for t in (trainer, uninterrupted)]
+    assert states[1]["state"]
+    assert same_values(*states)
     # Each run had a model, and a configuration, of its own.
     configs = [m.config for m in (straight_model, first_model, resumed_model)]
     assert len({id(config) for config in configs}) == 3

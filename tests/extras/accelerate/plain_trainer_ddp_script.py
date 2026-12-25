@@ -2,7 +2,8 @@
 in each process that torch's launcher started (CPU, gloo, two processes),
 and save, from each process, what the test compares: the Transformer with
 MDLM (``transformer``), or the publisher-named LLaDA (``llada``), Dream
-(``dream``), MDLM (``mdlm``), BD3-LM (``bd3lm``) or Nemotron-Labs-Diffusion (``nemotron``) with its method.
+(``dream``), MDLM (``mdlm``), BD3-LM (``bd3lm``) or Nemotron-Labs-Diffusion
+(``nemotron``) with its method.
 
 Usage: python -m torch.distributed.run --standalone --nproc_per_node 2
 plain_trainer_ddp_script.py MODEL OUTPUT_DIRECTORY. Each process writes

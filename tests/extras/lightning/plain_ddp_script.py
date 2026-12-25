@@ -1,14 +1,15 @@
 """Train the baseline's small Transformer with MDLM, or LLaDA, Dream,
-Nemotron-Labs-Diffusion, MDLM or BD3-LM with their methods, for three steps with Lightning's
-DDP on the CPU (gloo, two processes), through the module that holds a plain
-model and a method (``plain``) or the module of the composed model
-(``composed``), and save from each process what the test compares.
+Nemotron-Labs-Diffusion, MDLM or BD3-LM with their methods, for three
+steps with Lightning's DDP on the CPU (gloo, two processes), through the
+module that holds a plain model and a method (``plain``) or the module of the
+composed model (``composed``), and save from each process what the test
+compares.
 
 Usage: python plain_ddp_script.py OUTPUT_DIRECTORY KIND ENTRY, with KIND
 ``transformer``, ``llada``, ``dream``, ``nemotron``, ``mdlm`` or ``bd3lm`` and
-ENTRY ``plain`` or ``composed``. Lightning starts the second process by running this script
-again. Every process reads the same batches; the processes draw different
-numbers because the rank is part of each step's seed.
+ENTRY ``plain`` or ``composed``. Lightning starts the second process by
+running this script again. Every process reads the same batches; the processes
+draw different numbers because the rank is part of each step's seed.
 
 Each process writes ``rank<r>.pt``:
 
@@ -34,6 +35,7 @@ import dataclasses
 import sys
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
@@ -238,7 +240,7 @@ class Record(L.Callback):
 
 def main(output: Path, kind: str, entry: str) -> None:
     if kind == "bd3lm":
-        cases.examples = families.block_examples
+        mock.patch.object(cases, "examples", families.block_examples).start()
     composed, network, method = build(kind)
     module: L.LightningModule
     if entry == "plain":

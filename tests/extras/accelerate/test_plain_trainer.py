@@ -890,7 +890,10 @@ def resume_run(
     max_steps: int,
     checkpoint: str | None = None,
     model: nn.Module | None = None,
+    seen: dict[str, Any] | None = None,
 ) -> nn.Module:
+    """Train to ``max_steps``; ``seen`` is given the loss of every step taken
+    and the state of the optimizer at the end."""
     # A new model (with a configuration of its own) and a new method for
     # every run: a resumed run is given the method again, as it is given the
     # model.
@@ -904,12 +907,18 @@ def resume_run(
         data_collator=cases.collator(),
         callbacks=[StepSeedCallback()],
     )
+    losses = record.TrainingLosses(method.objective)
     # Resuming, transformers' Trainer also reads the checkpoint's config.json
     # as a bare PreTrainedConfig, which warns of a deprecated field in it.
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         trainer.train(resume_from_checkpoint=checkpoint)
     assert [str(warning.message) for warning in caught] == []
+    taken = losses.remove()
+    if seen is not None:
+        assert trainer.optimizer is not None
+        seen["losses"] = taken
+        seen["optimizer"] = trainer.optimizer.state_dict()
     return model
 
 
@@ -928,10 +937,18 @@ CHECKPOINT_FILES = {
 def test_a_resumed_run_gives_the_weights_of_an_uninterrupted_one(
     kind: str, tmp_path: Path
 ) -> None:
-    uninterrupted = resume_run(kind, tmp_path / "straight", 4)
+    straight: dict[str, Any] = {}
+    after: dict[str, Any] = {}
+    uninterrupted = resume_run(kind, tmp_path / "straight", 4, seen=straight)
     halfway = resume_run(kind, tmp_path / "first", 2)
     checkpoint = tmp_path / "first" / "checkpoint-2"
-    resumed = resume_run(kind, tmp_path / "first", 4, str(checkpoint))
+    resumed = resume_run(kind, tmp_path / "first", 4, str(checkpoint), seen=after)
+    # The resumed run takes the last two steps, with their losses, and ends
+    # with the same state of the optimizer.
+    assert len(straight["losses"]) == 4
+    mdlm.assert_same(after["losses"], straight["losses"][2:], "losses")
+    assert straight["optimizer"]["state"]
+    assert same_values(after["optimizer"], straight["optimizer"])
     expected = uninterrupted.state_dict()
     assert resumed.state_dict().keys() == expected.keys()
     for name, value in expected.items():
