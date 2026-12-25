@@ -406,14 +406,14 @@ class BoundMethod(nn.Module):
     def device(self) -> torch.device:
         """The device on which to create the inputs of the model inside its
         wrappers: its ``device``, or that of its first parameter, or the CPU;
-        while Accelerate offloads that parameter, the device its hooks run
-        the model on.
+        while Accelerate offloads that parameter, the execution device of the
+        first of its hooks that has one, on the wrappers or inside.
 
         Raises:
             IncompatibleComponentsError: If the model is on the meta device
                 and no Accelerate hook names the device its calls run on.
         """
-        return model_device(self.network)
+        return model_device(self.network, self.model)
 
     def get_input_embeddings(self) -> nn.Module:
         """The input embeddings of the model inside its wrappers."""

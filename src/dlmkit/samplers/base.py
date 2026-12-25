@@ -161,7 +161,7 @@ def sampling_mode(model: object) -> Generator[None]:
 def sampling_device(model: object, device: torch.device | str | None) -> torch.device:
     """The device to sample on: ``device``, or the model's ``device``, or the
     device of its first parameter, or the CPU; while Accelerate offloads that
-    parameter, the device its hooks run the model on.
+    parameter, the execution device of the first of its hooks that has one.
 
     Raises:
         IncompatibleComponentsError: If ``device`` is ``None``, the model is
