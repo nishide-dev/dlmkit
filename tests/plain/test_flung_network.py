@@ -1,0 +1,225 @@
+"""The outputs of the FLUNG 8B network under the publisher's names, at small
+sizes with seeded random weights, on the CPU.
+
+The model is loaded from a file in the published layout and called directly,
+as the publisher's generation routine calls its network: each call continues
+one cache, with no mask. The logits, the keys and values each call computes
+and the memory layouts at the attention must equal, bit for bit,
+
+- those of the composed port's network (``FLUNGModel``, loaded from the same
+  file) given the same calls in the same process, and
+- the references recorded from the publisher's own network
+  (``tests/models/ports/test_flung.py`` describes them and how they were
+  recorded), with float32 weights without autocast and bf16 weights under the
+  bf16 autocast, one intra-op thread.
+
+Further calls (a structured mask, a padding mask, no optional input) are
+compared with the composed port's network only.
+"""
+
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import torch
+from torch import Tensor, nn
+from transformers import DynamicCache
+
+from dlmkit.models import DiffusionLanguageModel
+from dlmkit.models.flung._plain_configuration import FlungConfig
+from dlmkit.models.flung._plain_modeling import FlungModel
+from tests.models.ports import flung_cases as cases
+from tests.models.ports.test_flung import (
+    DTYPES,
+    SETTINGS,
+    _attention_layouts,
+    _autocast,
+    _chunk_structure,
+    _described,
+    _reference,
+    _written,
+)
+from tests.models.ports.test_flung_published import published_config, write_published
+
+
+@pytest.fixture(autouse=True)
+def _one_thread() -> Iterator[None]:
+    """One intra-op thread, as the references were recorded with."""
+    threads = torch.get_num_threads()
+    torch.set_num_threads(1)
+    yield
+    torch.set_num_threads(threads)
+
+
+class _RecordedNames(nn.Module):
+    """A view of a plain model that gives its output projections under the
+    names ``_attention_layouts`` asks for."""
+
+    def __init__(self, model: FlungModel) -> None:
+        super().__init__()
+        self.blocks = nn.ModuleList(
+            nn.ModuleDict({"attention_out": block.get_submodule("attn.proj")})
+            for block in model.blocks
+        )
+
+
+def _pair(directory: Path) -> tuple[FlungModel, nn.Module]:
+    """The plain model and the composed port's network of one file."""
+    plain = FlungModel.from_pretrained(directory)
+    composed = DiffusionLanguageModel.from_pretrained(directory)
+    return plain.eval(), composed.network.eval()
+
+
+def _call(network: nn.Module, call: cases.Call, **options: Any) -> Tensor:
+    with torch.no_grad():
+        return network(
+            latents=call.x,
+            timestep=call.t,
+            target_time=call.target_time,
+            self_condition=call.self_condition,
+            position_ids=call.positions,
+            **options,
+        ).logits
+
+
+def _routine(
+    network: nn.Module, dtype: torch.dtype, setting: cases.Setting
+) -> dict[str, dict[str, Any]]:
+    """The routine's calls with one cache, each as the references record it."""
+    cache = DynamicCache()
+    named = _RecordedNames(network) if isinstance(network, FlungModel) else network
+    results: dict[str, dict[str, Any]] = {}
+    with _autocast(dtype), _attention_layouts(named, setting.layers) as attention:
+        for call in cases.calls(dtype, setting):
+            start = cache.get_seq_length()
+            attention.clear()
+            logits = _call(network, call, cache=cache)
+            results[call.name] = {
+                "logits": {
+                    **_described(logits),
+                    "argmax": logits.argmax(-1)[0].tolist(),
+                },
+                "cache": [
+                    {"keys": _described(keys), "values": _described(values)}
+                    for keys, values in _written(cache, start)
+                ],
+                "attention": list(attention),
+            }
+            if not call.keep:
+                cache.crop(start - cache.get_seq_length())
+                assert cache.get_seq_length() == start
+    return results
+
+
+def _logits(recorded: dict[str, Any]) -> dict[str, Any]:
+    """The recorded logits: their hash and argmax, without the few sampled
+    values the reference also lists for a reader."""
+    return {
+        key: recorded["logits"][key] for key in ("shape", "dtype", "sha256", "argmax")
+    }
+
+
+@pytest.mark.parametrize("name", sorted(DTYPES))
+@pytest.mark.parametrize("setting", sorted(SETTINGS))
+def test_the_routines_calls_give_the_composed_and_the_publishers_values(
+    tmp_path: Path, setting: str, name: str
+) -> None:
+    dtype, sizes = DTYPES[name], SETTINGS[setting]
+    write_published(tmp_path, dtype, sizes)
+    plain, composed = _pair(tmp_path)
+    assert plain.dtype == dtype
+    actual = _routine(plain, dtype, sizes)
+    assert actual == _routine(composed, dtype, sizes)
+    recorded = _reference(sizes)["runs"][name]["calls"]
+    assert list(actual) == list(recorded)
+    for call, result in actual.items():
+        assert result["logits"] == _logits(recorded[call]), call
+        for part in ("cache", "attention"):
+            assert result[part] == recorded[call][part], (call, part)
+
+
+@pytest.mark.parametrize("name", sorted(DTYPES))
+@pytest.mark.parametrize("setting", sorted(SETTINGS))
+def test_a_whole_state_with_one_time_per_row_gives_both_references(
+    tmp_path: Path, setting: str, name: str
+) -> None:
+    dtype, sizes = DTYPES[name], SETTINGS[setting]
+    write_published(tmp_path, dtype, sizes)
+    plain, composed = _pair(tmp_path)
+    call = cases.row_time_call(dtype, sizes)
+    with (
+        _autocast(dtype),
+        _attention_layouts(_RecordedNames(plain), sizes.layers) as attention,
+    ):
+        logits = _call(plain, call)
+        layouts = list(attention)
+        assert torch.equal(logits, _call(composed, call))
+    expected = _reference(sizes)["runs"][name]["whole_state"][call.name]
+    assert {**_described(logits), "argmax": logits.argmax(-1).tolist()} == (
+        _logits(expected)
+    )
+    assert layouts == expected["attention"]
+
+
+@pytest.mark.parametrize("name", ["float64", *sorted(DTYPES)])
+def test_the_other_forms_of_the_call_give_the_composed_networks_logits(
+    tmp_path: Path, name: str
+) -> None:
+    dtype = getattr(torch, name)
+    write_published(tmp_path)
+    plain, composed = (network.to(dtype) for network in _pair(tmp_path))
+    x = cases.row_time_call().x.to(dtype)
+    batch, length = x.shape[:2]
+    padding = torch.ones(batch, length, dtype=torch.bool)
+    padding[1, -5:] = False
+    time = torch.zeros(batch, length)
+    time[:, 10:] = 0.4
+    calls: dict[str, dict[str, Any]] = {
+        "clean": {"timestep": torch.zeros(batch)},
+        "one_time": {"timestep": torch.tensor(0.5), "target_time": torch.tensor(0.2)},
+        "padding": {
+            "timestep": torch.full((batch,), 0.5),
+            "target_time": torch.full((batch,), 0.25),
+            "attention_mask": padding,
+        },
+        "structure": {
+            "timestep": time,
+            "target_time": time / 2,
+            "self_condition": x.flip(1),
+            "attention_mask": _chunk_structure([10, length - 10]).expand(
+                batch, 1, length, length
+            ),
+        },
+    }
+    outputs = []
+    for form, options in calls.items():
+        with torch.no_grad():
+            logits = plain(latents=x, **options).logits
+            assert torch.equal(logits, composed(latents=x, **options).logits), form
+        assert logits.dtype == dtype
+        outputs.append(logits)
+    # The forms are different computations.
+    for index, logits in enumerate(outputs):
+        assert not any(torch.equal(logits, other) for other in outputs[:index])
+
+
+def test_the_errors_of_the_call_name_the_class() -> None:
+    model = FlungModel(FlungConfig.from_dict(published_config()))
+    x = torch.zeros(1, 4, cases.HIDDEN)
+    with pytest.raises(ValueError, match="FlungModel needs timestep"):
+        model(latents=x)
+    with pytest.raises(ValueError, match="FlungModel needs a target_time"):
+        model(latents=x, timestep=torch.ones(1))
+    with pytest.raises(ValueError, match="FlungModel reads continuous states"):
+        model(input_ids=torch.zeros(1, 4, dtype=torch.long), timestep=torch.ones(1))
+
+
+def test_the_output_does_not_read_the_embedding_table(tmp_path: Path) -> None:
+    write_published(tmp_path)
+    model = FlungModel.from_pretrained(tmp_path).eval()
+    call = cases.row_time_call()
+    before = _call(model, call)
+    with torch.no_grad():
+        model.embed_table.weight.fill_(torch.nan)
+    assert torch.equal(_call(model, call), before)

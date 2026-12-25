@@ -10,6 +10,8 @@ from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
 from dlmkit.models.dream._plain_configuration import DreamConfig
 from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models.flung._plain_configuration import FlungConfig
+from dlmkit.models.flung._plain_modeling import FlungModel
 from dlmkit.models.llada._plain_configuration import LLaDAConfig
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.models.nemotron_diffusion._plain_configuration import (
@@ -23,6 +25,7 @@ PLAIN_MODELS: tuple[tuple[type[PreTrainedConfig], type[PreTrainedModel]], ...] =
     (LLaDAConfig, LLaDAModelLM),
     (DreamConfig, DreamModel),
     (NemotronLabsDiffusionConfig, NemotronLabsDiffusionModel),
+    (FlungConfig, FlungModel),
 )
 """The publisher-named configuration and model classes, in pairs."""
 
