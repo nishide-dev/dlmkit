@@ -34,15 +34,14 @@ ownership, the refusals, and (in two processes, on the CPU) that the loss
 goes through the DDP wrapper.
 """
 
-import contextlib
 import copy
 import gc
 import importlib.util
 import os
 import sys
+import warnings
 import weakref
 from collections.abc import Callable
-from contextlib import AbstractContextManager
 from pathlib import Path
 from types import ModuleType
 from typing import Any, NamedTuple
@@ -841,17 +840,6 @@ def resume_arguments(work: Path, max_steps: int) -> TrainingArguments:
     )
 
 
-def resume_warning(kind: str, checkpoint: str | None) -> AbstractContextManager[Any]:
-    """transformers' ``Trainer`` reads the checkpoint's ``config.json`` as a
-    bare ``PreTrainedConfig`` (to compare the transformers version), which
-    warns that the key ``rope_scaling`` is deprecated. Dream's configuration
-    saves that key, as the publishers' files have it, so resuming Dream
-    warns: expected here, not filtered."""
-    if kind == "dream" and checkpoint is not None:
-        return pytest.warns(FutureWarning, match="`rope_scaling` is deprecated")
-    return contextlib.nullcontext()
-
-
 def resume_run(
     kind: str,
     work: Path,
@@ -872,8 +860,12 @@ def resume_run(
         data_collator=cases.collator(),
         callbacks=[StepSeedCallback()],
     )
-    with resume_warning(kind, checkpoint):
+    # Resuming, transformers' Trainer also reads the checkpoint's config.json
+    # as a bare PreTrainedConfig, which warns of a deprecated field in it.
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
         trainer.train(resume_from_checkpoint=checkpoint)
+    assert [str(warning.message) for warning in caught] == []
     return model
 
 

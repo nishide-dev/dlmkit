@@ -254,6 +254,8 @@ class DiffusionGemmaNetworkCall(nn.Module):
                 attention_mask=masks,
                 cache=cache,
                 position_ids=positions[None],
+                # The field below is read whatever config.return_dict says.
+                return_dict=True,
             ).last_hidden_state
             _check_written(cache, text.num_hidden_layers, clean)
             outputs.append(self._logits(hidden))
@@ -275,6 +277,7 @@ class DiffusionGemmaNetworkCall(nn.Module):
             decoder_position_ids=torch.arange(
                 clean, past + length, dtype=torch.int32, device=device
             )[None],
+            return_dict=True,
         ).last_hidden_state
         outputs.append(self._logits(hidden))
         return NetworkOutput(logits=torch.cat(outputs, dim=1))
