@@ -31,6 +31,7 @@ from torch import Tensor, nn
 from transformers import Cache
 from transformers import initialization as init
 
+from dlmkit._dtypes import shortest_decimal
 from dlmkit.models._layers import ZeroLinear
 from dlmkit.models._network import (
     DiffusionNetwork,
@@ -55,7 +56,6 @@ from dlmkit.models.ddit._plain_configuration import (
     MDLMConfig,
     PublishedDDiTConfig,
 )
-from dlmkit.models.ddit.published import _decimal
 
 
 class VocabEmbedding(nn.Embedding):
@@ -428,6 +428,5 @@ class BD3LM(DDiTWithBackbone):
                     f"{name} is {dtype}, not the torch.float32 the checkpoint "
                     "stores: the range may have been rounded"
                 )
-        return _decimal(float(self.sampling_eps_min)), _decimal(
-            float(self.sampling_eps_max)
-        )
+        low, high = float(self.sampling_eps_min), float(self.sampling_eps_max)
+        return shortest_decimal(low), shortest_decimal(high)
