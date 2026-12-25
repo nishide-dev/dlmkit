@@ -513,6 +513,28 @@ Neither is a rerun of a registered comparison. The registered tool reads the rou
 
 **Not verified.** DiffusionGemma in a whole run with the registered split, without the Hub kernel, on one GPU, on the CPU with the published weights (no comparison is registered), or with images; other GPU types, precisions and library releases; inputs, settings and generation lengths other than the recorded ones, batches with `generate` among them; training on these weights; the other DiffuCoder and Nemotron-Labs-Diffusion checkpoints.
 
+## The plain MDLM and BD3-LM models on the published files
+
+The plain `MDLM` and `BD3LM` classes ([Plain models and methods](../concepts/plain-models.md#mdlm-and-bd3-lm-under-the-publishers-names)) were run on the published `mdlm-owt` and the four published BD3-LM checkpoints. The API is private. On 26 December 2026, at commit `cb8a656` (Python 3.11.17, torch 2.15.0+cu132, transformers 5.26.0; float32 on the CPU with one thread, GPUs hidden), all 23 tests of `tests/models/ports/test_plain_published_ddit.py` passed, none skipped; 21 of them read the published files. The files were earlier local copies, read offline.
+
+| Check | `mdlm-owt` | BD3-LM, block sizes 4, 8, 16 and 1024 |
+|---|---|---|
+| `AutoModel` gives the plain class with `trust_remote_code=False`, with nothing missing, unexpected or mismatched, and the file's names and bits are the model's | Pass | Pass |
+| A save has the same names and bits, and the model read back predicts the same, bit for bit | Pass | Pass |
+| The stored rotary frequencies are those of the formula, within the tolerance of the composed reading | Pass | Pass |
+| `config.block_size`, and `time_range()` | Not stored | Pass: `(0.45, 0.95)`, `(0.35, 0.85)`, `(0.3, 0.8)` and `(0.001, 1.0)` |
+| Predictions equal to the composed model's from the same file, bit for bit: padding, a block structure and position ids; for BD3-LM also the two-stream input and block by block with and without the cache | Pass | Pass |
+| Recorded outputs | The earlier implementation's predictions at two times and its four-step samples in both forms, bit for bit | The publishers' network on three inputs for each checkpoint, twelve in all: the argmax at every position, the recorded subset of the logits exactly, and the full logits bit for bit, which meets the registered criterion (identical argmax, largest difference at most `1e-4`) |
+
+What this does and does not show:
+
+- For BD3-LM the reference is the publishers' network, on [the twelve recorded inputs](bd3lm.md) only. The publishers' full logits are not in the repository; without them the tests check the argmax and the recorded subset.
+- For `mdlm-owt` the reference is the output of DLMKit's earlier implementation, **not the publisher's code**. The equal samples are weak evidence: four steps and discrete tokens can hide small differences of the logits.
+- Each file's SHA-256 is checked before it is read. For the weights and for `mdlm-owt`'s `config.json` the expected values are the repository's earlier records for the pinned revisions. For the four BD3-LM `config.json` they were taken from the local copies, and were **not checked against the Hub's revision**.
+- The tests need the weights, are skipped without them, and do not run in CI, so a passing CI says nothing about the published files.
+
+**Not verified** on the published files: a GPU, bfloat16, the loss, gradients and training, BD3-LM's sampler, and the lower bounds of the dependencies.
+
 ## FLUNG 8B against the publisher's code on the published weights
 
 Status: **run once, passed.** The cases, the rule and the conditions below were fixed before any run on the published weights. The comparison then ran once, from the clean tree of commit `aded77c74ac3fb5caaf4960c41ed51d8d080f360`, and every one of its 189 registered items passed; the known checkpoint `flung-8b` is output-validated (`KnownCheckpoint.validated` is true). The port (`FLUNGModel` through `DiffusionLanguageModel.from_pretrained` and `model.predict`, and `FLUNGBlockSampler`) is judged against the publisher's code of `black-forest-labs/flung-8b` at the pinned revision `38e2406e4850e04e78f2032a7ad4c07e57ce81fe`: its `modeling_flung.py` and `generation_flung.py`, loaded by transformers' remote-code loading in a separate, disposable environment, run with the Hub library's offline mode on local files (not an isolation of the process from the network; see the conditions below), that has the same Python, torch, transformers, safetensors and tokenizers releases as this repository's lock file and no DLMKit. DLMKit does not contain or run that code (CC BY-NC 4.0); the reference script calls it as the publisher's own `generate` and `generate_chat` do. The scripts are in `tests/models/ports/`: `generate_flung_8b_references.py` (the publisher's side), `compare_flung_8b.py` (the port's side and the judgement) and `flung_validation.py` (the cases, the recording, the guards and the judgement). Their pure parts, and the comparison on a tiny seeded checkpoint on the CPU against a record made by the publisher's code, are tests (`test_flung_8b_validation.py`); the comparison on the published weights is not run by the test suite.
