@@ -1,7 +1,8 @@
 """A plain model read with ``device_map`` and bound to its method predicts
 as the same checkpoint read without one: DLMKit's Transformer with
-``mdlm_method``, and the publisher-named LLaDA, Dream and
-Nemotron-Labs-Diffusion with their methods.
+``mdlm_method``, and the publisher-named LLaDA, Dream,
+Nemotron-Labs-Diffusion, MDLM, BD3-LM, FLUNG 8B and Nemotron-Labs-Sigma with
+their methods.
 
 Two references, both in the same process, on the CPU, in float32 and eval
 mode: the same saved model read without ``device_map``, and the composed
@@ -17,7 +18,9 @@ model's under its names, the dtype and the mode.
 
 The last tests offload the first parameter, whose device transformers gives
 as the model's, and sample without naming a device, from the bound models and
-from the composed ones.
+from the composed ones. Nemotron-Labs-Sigma is not among them: it refuses to
+read some of its weights offloaded, and ``test_plain_sigma_offload.py`` tests
+which and its sampler.
 
 Only the CPU and the disk are exercised: this machine's tests see no GPU, so
 a map over GPUs, a method on another device than the model's first
@@ -45,13 +48,18 @@ from dlmkit._methods.presets import (
     nemotron_diffusion_method,
 )
 from dlmkit.models import DiffusionLanguageModel, TransformerModel
+from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM
 from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models.flung._plain_modeling import FlungModel
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.models.nemotron_diffusion._plain_modeling import (
     NemotronLabsDiffusionModel,
 )
+from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
 from dlmkit.samplers import (
+    BlockDiffusionSampler,
     DreamSampler,
+    FLUNGBlockSampler,
     LLaDASampler,
     MaskedAncestralSampler,
     NemotronDiffusionSampler,
@@ -60,10 +68,13 @@ from dlmkit.samplers import (
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
 from tests.plain import test_dream_method as dream
+from tests.plain import test_flung_method as flung
 from tests.plain import test_llada_method as llada
+from tests.plain import test_mdlm_method as published_mdlm
 from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases
+from tests.support import published_families as families
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -101,6 +112,17 @@ def plain_nemotron() -> tuple[DiffusionLanguageModel, PreTrainedModel, Diffusion
     return composed, nemotron.plain_of(bound), method
 
 
+def published(
+    pair: Callable[[], families.Pair],
+) -> tuple[DiffusionLanguageModel, PreTrainedModel, DiffusionMethod]:
+    """The composed model of a pair, the publisher-named one with its weights
+    and the method."""
+    composed, bound = pair()
+    model = bound.network
+    assert isinstance(model, PreTrainedModel)
+    return composed, model, bound.method
+
+
 MODELS: dict[
     str, Callable[[], tuple[DiffusionLanguageModel, PreTrainedModel, DiffusionMethod]]
 ] = {
@@ -108,6 +130,10 @@ MODELS: dict[
     "llada": plain_llada,
     "dream": plain_dream,
     "nemotron": plain_nemotron,
+    "mdlm": lambda: published(published_mdlm.pair),
+    "bd3lm": lambda: published(families.bd3lm_pair),
+    "flung": lambda: published(families.flung_pair),
+    "sigma": lambda: published(families.sigma_pair),
 }
 
 COMPOSED_NAMES: dict[str, Callable[[str], str]] = {
@@ -115,6 +141,10 @@ COMPOSED_NAMES: dict[str, Callable[[str], str]] = {
     "llada": lambda name: f"network.{llada.port_name(name)}",
     "dream": lambda name: f"network.{name}",
     "nemotron": lambda name: f"network.{nemotron.port_name(name)}",
+    "mdlm": lambda name: f"network.{families.ddit_network_name(name)}",
+    "bd3lm": lambda name: f"network.{families.ddit_network_name(name)}",
+    "flung": flung.composed_name,
+    "sigma": lambda name: f"network.{families.sigma_network_name(name)}",
 }
 """The composed model's name of a plain model's tensor."""
 
@@ -123,6 +153,10 @@ CLASSES: dict[str, type[PreTrainedModel]] = {
     "llada": LLaDAModelLM,
     "dream": DreamModel,
     "nemotron": NemotronLabsDiffusionModel,
+    "mdlm": MDLM,
+    "bd3lm": BD3LM,
+    "flung": FlungModel,
+    "sigma": NemotronLabsSigmaModel,
 }
 
 STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
@@ -130,10 +164,27 @@ STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
     "llada": llada.states,
     "dream": dream.shifted_states,
     "nemotron": nemotron.states,
+    "mdlm": llada.states,
+    "bd3lm": llada.states,
+    "flung": families.flung_states,
+    "sigma": families.sigma_states,
 }
 
 # One block on the disk, every other module on the CPU (the blocks are the
 # units of each model's _no_split_modules).
+DDIT_MAP = {
+    "backbone.vocab_embed": "cpu",
+    "backbone.rotary_emb": "cpu",
+    "backbone.sigma_map": "cpu",
+    "backbone.blocks.0": "cpu",
+    "backbone.blocks.1": "disk",
+    "backbone.output_layer": "cpu",
+}
+SCALARS = {"sampling_eps_min": "cpu", "sampling_eps_max": "cpu"}
+"""BD3-LM's range, held by the model itself and not by a module. A map with
+several places has to name it, and Accelerate warns of names that are not
+modules' (:func:`read_with_map`)."""
+
 DISK_MAPS: dict[str, dict[str, str]] = {
     "transformer": {
         "embedding": "cpu",
@@ -167,6 +218,30 @@ DISK_MAPS: dict[str, dict[str, str]] = {
         "encoder.rotary_emb": "cpu",
         "diffusion_head": "cpu",
     },
+    "mdlm": DDIT_MAP,
+    "bd3lm": DDIT_MAP | SCALARS,
+    "flung": {
+        "embed_table": "cpu",
+        "self_cond_proj": "cpu",
+        "time_embed": "cpu",
+        "ref_time_embed": "cpu",
+        "blocks.0": "cpu",
+        "blocks.1": "disk",
+        "output_head": "cpu",
+    },
+    "sigma": {
+        "encoder.embed_tokens": "cpu",
+        "encoder.layers.0": "cpu",
+        "encoder.layers.1": "disk",
+        "encoder.norm": "cpu",
+        "encoder.rotary_emb": "cpu",
+        "diffusion_head": "cpu",
+        "replaid_input_linear": "cpu",
+        "replaid_selfcond_linear": "cpu",
+        "replaid_gamma_linear": "cpu",
+        "replaid_embedding_matrix": "cpu",
+        "gamma_bounds": "cpu",
+    },
 }
 
 BLOCKS = {
@@ -174,6 +249,10 @@ BLOCKS = {
     "llada": "LLaDABlock",
     "dream": "Qwen2DecoderLayer",
     "nemotron": "Ministral3DecoderLayer",
+    "mdlm": "DDiTBlock",
+    "bd3lm": "DDiTBlock",
+    "flung": "FlungBlock",
+    "sigma": "Ministral3DecoderLayer",
 }
 
 
@@ -185,9 +264,28 @@ def saved(kind: str, path: Path) -> tuple[DiffusionLanguageModel, DiffusionMetho
     return composed.eval(), method
 
 
+def read_with_map(
+    cls: type[PreTrainedModel], path: Path, placed: dict[str, str], offload: Path
+) -> PreTrainedModel:
+    """The saved model read with a map of several places. The one warning is
+    of BD3-LM's names in :data:`SCALARS`."""
+    options: dict[str, Any] = {"device_map": placed, "offload_folder": str(offload)}
+    if cls is not BD3LM:
+        return cls.from_pretrained(path, **options)
+    with pytest.warns(UserWarning, match="do not match any submodules") as caught:
+        model = cls.from_pretrained(path, **options)
+    (warning,) = caught
+    assert all(name in str(warning.message) for name in SCALARS)
+    return model
+
+
 def weights(model: nn.Module) -> dict[str, Tensor]:
-    """The model's weights, those offloaded to the disk read back."""
-    return get_state_dict_offloaded_model(model)
+    """The model's weights, those offloaded to the disk read back.
+    Accelerate gives the modules' tensors and leaves out those that the model
+    itself holds, which are never offloaded here."""
+    own = {n: v for n, v in model.state_dict().items() if "." not in n}
+    assert not any(value.is_meta for value in own.values())
+    return own | get_state_dict_offloaded_model(model)
 
 
 def assert_alike(
@@ -201,11 +299,14 @@ def assert_alike(
     theirs = composed.state_dict()
     rename = COMPOSED_NAMES[kind]
     assert sorted(actual) == sorted(expected)
-    assert sorted(rename(name) for name in expected) == sorted(theirs)
+    # MDLM and BD3-LM also store tensors that the composed model does not hold.
+    shared = families.ddit_shared(expected)
+    assert sorted(rename(name) for name in shared) == sorted(theirs)
     for name, value in expected.items():
         assert actual[name].dtype == value.dtype == torch.float32, name
         assert torch.equal(actual[name].cpu(), value), name
-        mdlm.assert_same(theirs[rename(name)], value, name)
+        if name in shared:
+            mdlm.assert_same(theirs[rename(name)], value, name)
     for model in (mapped, whole, composed):
         assert not any(module.training for module in model.modules())
 
@@ -261,10 +362,8 @@ def test_a_block_offloaded_to_the_disk_predicts_as_the_model_read_whole(
     composed, method = saved(kind, tmp_path / "model")
     whole = CLASSES[kind].from_pretrained(tmp_path / "model")
     assert BLOCKS[kind] in (whole._no_split_modules or ())
-    offloaded = CLASSES[kind].from_pretrained(
-        tmp_path / "model",
-        device_map=DISK_MAPS[kind],
-        offload_folder=str(tmp_path / "offload"),
+    offloaded = read_with_map(
+        CLASSES[kind], tmp_path / "model", DISK_MAPS[kind], tmp_path / "offload"
     )
     # transformers sets the attribute when it loads with a device map.
     placed = cast(dict[str, str], offloaded.hf_device_map)
@@ -288,6 +387,16 @@ SAMPLERS: dict[str, Callable[[], Sampler]] = {
     "llada": lambda: LLaDASampler(num_steps=4, block_length=4),
     "dream": lambda: DreamSampler(num_steps=4),
     "nemotron": lambda: NemotronDiffusionSampler(4, use_cache=True),
+    "mdlm": lambda: MaskedAncestralSampler(LinearTimeGrid(4)),
+    "bd3lm": lambda: BlockDiffusionSampler(cases.BLOCK, use_cache=True),
+    # It reads the table, which is offloaded too, through the module.
+    "flung": lambda: FLUNGBlockSampler(
+        3,
+        stable_stop=0,
+        max_new_tokens=8,
+        eos_token_id=cases.ABSENT,
+        pad_token_id=cases.PAD,
+    ),
 }
 
 
@@ -305,11 +414,11 @@ def first_on_disk(model: PreTrainedModel, path: Path) -> PreTrainedModel:
                 placed[prefix + name] = "disk" if prefix + name == first else "cpu"
 
     place(model, "")
+    # What the model itself holds (BD3-LM's range).
+    placed |= {name: "cpu" for name in model.state_dict() if "." not in name}
     assert placed[first] == "disk"
     model.save_pretrained(path / "model")
-    return type(model).from_pretrained(
-        path / "model", device_map=placed, offload_folder=str(path / "offload")
-    )
+    return read_with_map(type(model), path / "model", placed, path / "offload")
 
 
 def in_cpu_memory(model: PreTrainedModel, path: Path) -> PreTrainedModel:
@@ -348,7 +457,7 @@ def sample(kind: str, model: Any) -> tuple[Tensor, int | None, Tensor]:
 
 @pytest.mark.parametrize("place", [first_on_disk, in_cpu_memory, in_chains])
 @pytest.mark.parametrize("form", ["bound", "composed"])
-@pytest.mark.parametrize("kind", sorted(MODELS))
+@pytest.mark.parametrize("kind", sorted(SAMPLERS))
 def test_a_sampler_without_a_device_runs_with_the_first_parameter_offloaded(
     kind: str,
     form: str,

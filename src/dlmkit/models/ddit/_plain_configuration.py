@@ -30,6 +30,11 @@ not among them: it is checked."""
 # Not stored: model_type is the class's, _name_or_path is set at loading.
 _NOT_STORED = frozenset({"model_type", "_name_or_path"})
 
+# Stored and not read. transformers' Trainer sets use_cache on the
+# configuration of any model it is given, so its checkpoints state it; whether
+# a call of these networks has a cache is the caller's.
+_IGNORED = frozenset({"use_cache"})
+
 
 class PublishedDDiTConfig(PreTrainedConfig):
     """The fields the published DDiT networks share, under the publishers'
@@ -58,8 +63,10 @@ class PublishedDDiTConfig(PreTrainedConfig):
     and not a field: it is not saved, and giving it is refused.
 
     The fields of transformers' own configuration
-    (:data:`TRANSFORMERS_FIELDS`) go to ``PreTrainedConfig``. Any other
-    argument is refused, since it may change the network.
+    (:data:`TRANSFORMERS_FIELDS`) go to ``PreTrainedConfig``. ``use_cache``,
+    which transformers' ``Trainer`` sets on any model's configuration, is kept
+    and not read. Any other argument is refused, since it may change the
+    network.
 
     The checks run when a configuration is built and when a network is built
     from it (:meth:`check`, which the network calls first), since a
@@ -122,7 +129,7 @@ class PublishedDDiTConfig(PreTrainedConfig):
         """Refuse the fields ``values`` (transformers' own left out) unless
         the network implements them."""
         check_published(
-            values, frozenset(self._defaults), self._checked, frozenset(_NOT_STORED)
+            values, frozenset(self._defaults), self._checked, _NOT_STORED | _IGNORED
         )
         check_widths(
             vocab_size=values["vocab_size"],
