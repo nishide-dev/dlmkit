@@ -141,19 +141,25 @@ def _deviating(values: Tensor) -> dict[str, Tensor]:
 
 
 @pytest.mark.parametrize("case", ["all", "one_value", "nan"])
-def test_deviating_frequencies_load_unnoticed_and_fail_the_value_check(
+def test_deviating_frequencies_load_and_save_unnoticed_and_fail_the_check(
     tmp_path: Path, plain_auto: Register, case: str
 ) -> None:
     """The load itself cannot tell: that is why the values are checked."""
     plain_auto(register_plain_models)
-    tensors, network = files.write(tmp_path, "mdlm")
+    tensors, network = files.write(tmp_path / "published", "mdlm")
     tensors[FREQUENCIES] = _deviating(tensors[FREQUENCIES])[case]
-    file = _rewrite(tmp_path, tensors)
-    model = checks.load(tmp_path)
+    file = _rewrite(tmp_path / "published", tensors)
+    model = checks.load(tmp_path / "published")
     checks.assert_same_tensors(model.state_dict(), tensors)
-    checks.assert_same_predictions(model, network, files.VOCAB, time_conditioning=False)
-    with pytest.raises(ValueError, match=r"inv_freq deviates"):
-        check_stored_frequencies(file, FREQUENCIES, HEAD_DIM)
+    # The save writes the deviating values as they are, and they read back.
+    again = checks.assert_saves_as_published(model, tmp_path / "saved", tensors)
+    for read in (model, again):
+        checks.assert_same_predictions(
+            read, network, files.VOCAB, time_conditioning=False
+        )
+    for checked in (file, tmp_path / "saved" / "model.safetensors"):
+        with pytest.raises(ValueError, match=r"inv_freq deviates"):
+            check_stored_frequencies(checked, FREQUENCIES, HEAD_DIM)
 
 
 def test_the_value_check_refuses_another_dtype_or_shape_and_a_missing_tensor(
