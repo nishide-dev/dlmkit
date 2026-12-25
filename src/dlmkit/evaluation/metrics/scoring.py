@@ -10,6 +10,7 @@ import torch.nn.functional as F
 from torch import Tensor
 from transformers import GPT2LMHeadModel
 
+from dlmkit._devices import model_device
 from dlmkit.evaluation.metrics.scorer import Scorer
 
 PADDING_ID = -1
@@ -106,7 +107,7 @@ def _check_arguments(
         raise TypeError("every text must be a string")
     if any(p.dtype != torch.float32 for p in model.parameters()):
         raise ValueError("the scorer's model must be float32")
-    return next(model.parameters()).device
+    return model_device(model)
 
 
 def _encode(scorer: Scorer, texts: Sequence[str]) -> list[list[int]]:

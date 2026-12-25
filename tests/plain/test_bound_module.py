@@ -22,7 +22,10 @@ from torch.nn.parallel import DataParallel, DistributedDataParallel
 from dlmkit._methods.method import BoundMethod, DiffusionMethod, unwrapped
 from dlmkit._methods.presets import mdlm_method
 from dlmkit.evaluation import HeldOutBatchOneLoss, masked_diffusion_nelbo
+from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import DiffusionLanguageModel, TransformerModel
+from dlmkit.samplers import MaskedAncestralSampler
+from dlmkit.schedules import LinearTimeGrid
 from tests.plain.baseline import cases
 from tests.support.bound_methods import (
     Counter,
@@ -270,8 +273,22 @@ def test_the_device_is_the_inner_models() -> None:
     inner = network()
     bound = mdlm_method(mask_token_id=cases.MASK).bind(DataParallel(inner))
     assert bound.device == inner.device == torch.device("cpu")
-    meta = TransformerModel(cases.transformer_network()).to("meta")
-    assert mdlm_method(mask_token_id=cases.MASK).bind(meta).device.type == "meta"
+
+
+def test_a_model_without_weights_has_no_device_to_run_on() -> None:
+    """On the meta device, without an Accelerate hook that names another: the
+    error says so, and a sampler raises it before it builds a canvas."""
+    composed = cases.transformer_mdlm(seed=0).to("meta")
+    network = TransformerModel(cases.transformer_network()).to("meta")
+    bound = mdlm_method(mask_token_id=cases.MASK).bind(network)
+    with pytest.raises(
+        IncompatibleComponentsError, match="no device to run TransformerModel on"
+    ):
+        _ = bound.device
+    sampler = MaskedAncestralSampler(LinearTimeGrid(2))
+    for model in (bound, composed):
+        with pytest.raises(IncompatibleComponentsError, match="no device to run"):
+            sampler.sample(model, batch_size=1, seq_len=4)
 
 
 def test_the_bound_object_is_a_child_like_any_module() -> None:
@@ -340,7 +357,7 @@ def test_moving_the_model_leaves_the_method_moving_the_bound_object_moves_both()
     method = buffered_method()
     bound = method.bind(model)
     model.to("meta")
-    assert bound.device.type == "meta"
+    assert next(bound.parameters()).device.type == "meta"
     assert table_of(method).device.type == "cpu"
     bound.to("meta")
     assert table_of(method).device.type == "meta"

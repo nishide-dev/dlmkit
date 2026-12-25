@@ -15,17 +15,24 @@ tests check that the weights (the offloaded ones read back through
 Accelerate) are the same as the model's read whole and as the composed
 model's under its names, the dtype and the mode.
 
+The last tests offload the first parameter, whose device transformers gives
+as the model's, and sample without naming a device, from the bound models and
+from the composed ones.
+
 Only the CPU and the disk are exercised: this machine's tests see no GPU, so
 a map over GPUs, a method on another device than the model's first
 parameter and ``device_map="auto"`` across accelerators are not.
 """
 
+import copy
 from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import pytest
 import torch
+from accelerate import cpu_offload
+from accelerate.hooks import ModelHook, SequentialHook, add_hook_to_module
 from accelerate.utils.modeling import get_state_dict_offloaded_model
 from torch import Tensor, nn
 from transformers import PreTrainedModel
@@ -43,6 +50,14 @@ from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.models.nemotron_diffusion._plain_modeling import (
     NemotronLabsDiffusionModel,
 )
+from dlmkit.samplers import (
+    DreamSampler,
+    LLaDASampler,
+    MaskedAncestralSampler,
+    NemotronDiffusionSampler,
+    Sampler,
+)
+from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
 from tests.plain import test_dream_method as dream
 from tests.plain import test_llada_method as llada
@@ -264,3 +279,94 @@ def test_a_block_offloaded_to_the_disk_predicts_as_the_model_read_whole(
     }
     assert_alike(kind, offloaded, whole, composed)
     assert_same_predictions(kind, method, offloaded, whole, composed)
+
+
+# --- the first parameter offloaded --------------------------------------------------
+
+SAMPLERS: dict[str, Callable[[], Sampler]] = {
+    "transformer": lambda: MaskedAncestralSampler(LinearTimeGrid(4)),
+    "llada": lambda: LLaDASampler(num_steps=4, block_length=4),
+    "dream": lambda: DreamSampler(num_steps=4),
+    "nemotron": lambda: NemotronDiffusionSampler(4, use_cache=True),
+}
+
+
+def first_on_disk(model: PreTrainedModel, path: Path) -> PreTrainedModel:
+    """``model`` saved and read with the module of its first parameter (the
+    token embedding) on the disk and every other module on the CPU."""
+    first = next(name for name, _ in model.named_parameters()).rpartition(".")[0]
+    placed: dict[str, str] = {}
+
+    def place(module: nn.Module, prefix: str) -> None:
+        for name, child in module.named_children():
+            if first.startswith(f"{prefix}{name}."):
+                place(child, f"{prefix}{name}.")
+            else:
+                placed[prefix + name] = "disk" if prefix + name == first else "cpu"
+
+    place(model, "")
+    assert placed[first] == "disk"
+    model.save_pretrained(path / "model")
+    return type(model).from_pretrained(
+        path / "model", device_map=placed, offload_folder=str(path / "offload")
+    )
+
+
+def in_cpu_memory(model: PreTrainedModel, path: Path) -> PreTrainedModel:
+    """Every weight kept in the CPU's memory and loaded for each call, with
+    the CPU as the device the calls run on. It simulates the hooks Accelerate
+    puts on the modules a map leaves on the CPU when others are on a GPU; no
+    GPU is used."""
+    del path
+    model = copy.deepcopy(model)
+    cpu_offload(model, execution_device=torch.device("cpu"))
+    return model
+
+
+def in_chains(model: PreTrainedModel, path: Path) -> PreTrainedModel:
+    """``in_cpu_memory`` with a hook that does nothing chained after each of
+    Accelerate's, twice: Accelerate nests the chains."""
+    model = in_cpu_memory(model, path)
+    for module in model.modules():
+        if hasattr(module, "_hf_hook"):
+            for _ in range(2):
+                add_hook_to_module(module, ModelHook(), append=True)
+            assert isinstance(module._hf_hook, SequentialHook)
+    return model
+
+
+def sample(kind: str, model: Any) -> tuple[Tensor, int | None, Tensor]:
+    generator = torch.Generator().manual_seed(5)
+    out = SAMPLERS[kind]().sample(
+        model,
+        prompt_ids=torch.tensor([[3, 1, 4, 2]]),
+        seq_len=12,
+        generator=generator,
+    )
+    return out.tokens, out.nfe, generator.get_state()
+
+
+@pytest.mark.parametrize("place", [first_on_disk, in_cpu_memory, in_chains])
+@pytest.mark.parametrize("form", ["bound", "composed"])
+@pytest.mark.parametrize("kind", sorted(MODELS))
+def test_a_sampler_without_a_device_runs_with_the_first_parameter_offloaded(
+    kind: str,
+    form: str,
+    place: Callable[[PreTrainedModel, Path], PreTrainedModel],
+    tmp_path: Path,
+) -> None:
+    composed, plain, method = MODELS[kind]()
+    whole = (plain if form == "bound" else composed).eval()
+    offloaded = place(whole, tmp_path)
+    # What transformers gives as the device: the first parameter's placeholder.
+    assert offloaded.device.type == "meta"
+    model, reference = offloaded, whole
+    if form == "bound":
+        model, reference = method.bind(offloaded), method.bind(whole)
+        assert model.device == torch.device("cpu")
+    tokens, nfe, state = sample(kind, model)
+    expected, expected_nfe, expected_state = sample(kind, reference)
+    assert torch.equal(tokens, expected)
+    assert nfe == expected_nfe
+    assert torch.equal(state, expected_state)
+    assert offloaded.device.type == "meta"

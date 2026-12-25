@@ -11,6 +11,7 @@ import torch
 from torch import Tensor, nn
 from transformers.utils import ModelOutput
 
+from dlmkit._devices import model_device
 from dlmkit._validation import positive_int
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.parameterizations.base import Parameterization
@@ -159,16 +160,20 @@ def sampling_mode(model: object) -> Generator[None]:
 
 def sampling_device(model: object, device: torch.device | str | None) -> torch.device:
     """The device to sample on: ``device``, or the model's ``device``, or the
-    device of its first parameter, or the CPU."""
+    device of its first parameter, or the CPU; while Accelerate offloads that
+    parameter, the execution device of the first of its hooks that has one.
+
+    Raises:
+        IncompatibleComponentsError: If ``device`` is ``None``, the model is
+            on the meta device and no Accelerate hook names the device its
+            calls run on.
+    """
     if device is not None:
         return torch.device(device)
-    found = getattr(model, "device", None)
-    if isinstance(found, torch.device):
-        return found
     if isinstance(model, nn.Module):
-        for parameter in model.parameters():
-            return parameter.device
-    return torch.device("cpu")
+        return model_device(model)
+    found = getattr(model, "device", None)
+    return found if isinstance(found, torch.device) else torch.device("cpu")
 
 
 def same_device(first: torch.device, second: torch.device) -> bool:
