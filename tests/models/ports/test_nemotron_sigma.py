@@ -703,6 +703,41 @@ def test_the_cached_and_the_uncached_prediction_agree() -> None:
         torch.testing.assert_close(cached, full[:, PREFIX:])
 
 
+def test_the_call_does_not_depend_on_return_dict() -> None:
+    """transformers' backbone returns a tuple under ``return_dict=False``
+    unless it is asked for an output with names: the call without a cache,
+    the write of a prefix and the call that reads it."""
+    model = _small()
+    state = _fields_state()
+    assert state.attention_structure is not None
+    assert state.position_ids is not None
+    assert state.self_condition is not None
+    assert state.clean_tokens is not None
+    assert state.log_snr is not None
+    prefix = DiffusionState(
+        x=state.x[:, :PREFIX],
+        t=state.t[:, :PREFIX],
+        attention_structure=state.attention_structure[:, :, :PREFIX, :PREFIX],
+        position_ids=state.position_ids[:, :PREFIX],
+        self_condition=state.self_condition[:, :PREFIX],
+        clean_tokens=state.clean_tokens[:, :PREFIX],
+        log_snr=state.log_snr[:, :PREFIX],
+    )
+    outputs = []
+    for return_dict in (True, False):
+        _network(model).config.return_dict = return_dict
+        cache = DynamicCache()
+        outputs.append(
+            (
+                _logits(model, state),
+                _logits(model, prefix, cache=cache, commit_until=PREFIX),
+                _logits(model, state, cache=cache),
+            )
+        )
+    for named, unnamed in zip(*outputs, strict=True):
+        assert _bits_equal(unnamed, named)
+
+
 def _noisy_prefix_state() -> DiffusionState:
     state = _fields_state()
     t = state.t.clone()

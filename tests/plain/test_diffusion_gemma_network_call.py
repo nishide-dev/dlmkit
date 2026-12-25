@@ -141,6 +141,32 @@ SUBSTITUTIONS: dict[str, tuple[tuple[str, str], ...]] = {
 """,
             "",
         ),
+        # The encoder and the decoder are asked for an output with names, also
+        # under a configuration with return_dict=False (each returned a tuple,
+        # and the call failed).
+        (
+            """\
+                position_ids=positions[None],
+                # The field below is read whatever config.return_dict says.
+                return_dict=True,
+            ).last_hidden_state
+""",
+            """\
+                position_ids=positions[None],
+            ).last_hidden_state
+""",
+        ),
+        (
+            """\
+            )[None],
+            return_dict=True,
+        ).last_hidden_state
+""",
+            """\
+            )[None],
+        ).last_hidden_state
+""",
+        ),
     ),
 }
 """The only edits of the moved text, by function: each pair is (now,
