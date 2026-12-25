@@ -378,6 +378,28 @@ def test_diffusion_gemma_without_a_cache_has_the_gradients_without_checkpointing
     _assert_same_gradients(results[1], results[0])
 
 
+@pytest.mark.parametrize("form", ["composed", "plain", "transformers_alone"])
+def test_diffusion_gemma_backward_raises_under_reentrant_checkpointing(
+    form: str,
+) -> None:
+    """Four decoder layers, every parameter trainable, no cache given and a
+    loss on the canvas only: the backward pass raises, for transformers' own
+    forward too. Other configurations are not covered here. A fix in
+    transformers is expected to make this test fail; the documented limit
+    should then be reviewed."""
+    owner, model = _gemma("composed" if form == "composed" else "plain")
+    owner.activation_checkpointing_enable({"use_reentrant": True})
+    owner.train()
+    if form == "transformers_alone":
+        tokens = cases.tokens(2, 11, seed=5)
+        scores = owner(input_ids=tokens[:, :5], decoder_input_ids=tokens[:, 5:]).logits
+    else:
+        model.train()
+        scores = model.predict(_gemma_state()).log_probs[:, 5:]
+    with pytest.raises(RuntimeError, match="backward through the graph a second time"):
+        scores.sum().backward()
+
+
 @pytest.mark.parametrize("family", [*PAIRS, "gemma"])
 @pytest.mark.parametrize("side", [0, 1], ids=["composed", "plain"])
 def test_later_calls_with_the_cache_do_not_change_the_gradients(
