@@ -1,10 +1,13 @@
-"""TRIAL: can the published DDiT files be read and written under their own
-names, by one body, with today's predictions?
+"""The shared body of the published DDiT networks, in both arrangements.
 
-The classes are a prototype in ``tests/plain/ddit_trial`` (nothing in ``src/``
-uses them); the files are small, with random weights, in the published
-layouts (for SEDD, in layouts assumed from what today's conversion accepts:
-no published SEDD header was read). What is compared: the loading information
+One body reads and writes the layouts with and without the prefix
+``backbone.``, with either expression of the rotary frequencies and with or
+without time conditioning. MDLM's class has tests of its own
+(``test_mdlm_*.py``); the other layouts (BD3-LM, SEDD, UDLM, Duo) are read by
+trial classes over the same body (``tests/plain/ddit_layouts``), which record
+that it can take them unchanged. The files are small, with random weights
+(for SEDD, in layouts assumed from what today's conversion accepts: no
+published SEDD header was read). What is compared: the loading information
 of ``AutoModel``, the names and bits of the save, and the logits of today's
 ``DDiTModel`` with the same weights, on the CPU. No published weights are
 read.
@@ -22,26 +25,22 @@ from transformers import AutoConfig, AutoModel, DynamicCache, PreTrainedModel
 
 import dlmkit.models
 from dlmkit.models import DDiTModel, DiffusionLanguageModel
+from dlmkit.models.ddit._plain_modeling import MDLM, DDiTBody, VocabEmbedding
 from dlmkit.registry import to_config
 from dlmkit.schedules import ClippedUniformTimeSampler
-from tests.models.test_udlm_duo import _published_layout
-from tests.plain.ddit_trial import checks, files
-from tests.plain.ddit_trial.modeling import (
+from tests.plain.ddit_layouts import checks, files
+from tests.plain.ddit_layouts.trial_modeling import (
     CLIPPING,
     TrialBD3LM,
     TrialDDiT,
     TrialDDiTConfig,
-    TrialMDLM,
-    TrialMDLMConfig,
     TrialPrefixedDDiT,
     TrialPrefixedDDiTConfig,
-    VocabEmbedding,
 )
 from tests.support.auto_registry import call_registration, restored_auto_registry
 from tests.support.bits import assert_same_bits, same_bits
 
 CLASSES = {
-    "mdlm": TrialMDLM,
     "bd3lm": TrialBD3LM,
     "sedd_small": TrialDDiT,
     "sedd_noeos": TrialPrefixedDDiT,
@@ -58,7 +57,7 @@ def registered(plain_auto) -> None:
 # --- one body, with and without the prefix -------------------------------------
 
 
-@pytest.mark.parametrize("layout", list(files.LAYOUTS))
+@pytest.mark.parametrize("layout", list(CLASSES))
 def test_a_layout_is_read_saved_and_read_back_with_todays_predictions(
     layout: str, tmp_path: Path
 ) -> None:
@@ -92,14 +91,10 @@ def test_the_same_body_is_under_both_arrangements(tmp_path: Path) -> None:
     files.write(tmp_path / "with", "mdlm")
     files.write(tmp_path / "without", "sedd_small")
     prefixed, bare = checks.load(tmp_path / "with"), checks.load(tmp_path / "without")
-    assert type(prefixed.backbone) is type(bare) is TrialDDiT
-
-
-def test_the_published_sizes_give_the_published_names_and_shapes() -> None:
-    with torch.device("meta"):
-        model = TrialMDLM(TrialMDLMConfig())
-    shapes = {name: tuple(value.shape) for name, value in model.state_dict().items()}
-    assert shapes == _published_layout(50258)
+    assert type(prefixed.backbone) is DDiTBody
+    assert isinstance(bare, DDiTBody)
+    body = set(prefixed.backbone.state_dict())
+    assert body == set(bare.state_dict())
 
 
 def test_one_class_reads_the_other_arrangement_but_saves_its_own(
@@ -140,7 +135,7 @@ def test_one_class_reads_the_other_arrangement_but_saves_its_own(
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16], ids=str)
 @pytest.mark.parametrize("time_conditioning", [False, True])
 @pytest.mark.parametrize("expression", ["negative_power", "reciprocal"])
-@pytest.mark.parametrize("layout", ["mdlm", "sedd_small"])
+@pytest.mark.parametrize("layout", ["duo", "sedd_small"])
 def test_predictions_equal_todays_in_both_expressions_and_time_settings(
     layout: str,
     expression: str,
@@ -164,18 +159,16 @@ def test_predictions_equal_todays_in_both_expressions_and_time_settings(
 
 
 def test_the_comparison_separates_the_two_expressions(tmp_path: Path) -> None:
-    _, network = files.write(tmp_path / "published", "mdlm")
+    settings = {"rotary_frequencies": "negative_power", "time_conditioning": False}
+    _, network = files.write(tmp_path / "published", "duo", **settings)
     other = checks.load(tmp_path / "published", rotary_frequencies="reciprocal")
     call = next(iter(checks.inputs(files.VOCAB, time_conditioning=False)))
     with torch.no_grad():
         assert not same_bits(other(**call).logits, network(**call).logits)
 
 
-@pytest.mark.parametrize("layout", ["mdlm", "bd3lm"])
-def test_the_cached_prefix_gives_todays_predictions(
-    layout: str, tmp_path: Path
-) -> None:
-    _, network = files.write(tmp_path / "published", layout)
+def test_the_cached_prefix_gives_todays_predictions(tmp_path: Path) -> None:
+    _, network = files.write(tmp_path / "published", "bd3lm")
     model = checks.load(tmp_path / "published")
     tokens = next(iter(checks.inputs(files.VOCAB, time_conditioning=False)))
     clean, rest = tokens["input_ids"][:, :8], tokens["input_ids"][:, 8:]
@@ -197,7 +190,7 @@ def _gradients(model: torch.nn.Module) -> dict[str, torch.Tensor]:
     return found
 
 
-@pytest.mark.parametrize("layout", ["mdlm", "sedd_small"])
+@pytest.mark.parametrize("layout", ["duo", "sedd_small"])
 def test_gradients_equal_todays(layout: str, tmp_path: Path) -> None:
     _, network = files.write(tmp_path / "published", layout)
     spec = files.LAYOUTS[layout]
@@ -295,19 +288,6 @@ def test_casting_the_module_rounds_the_stored_values(tmp_path: Path) -> None:
     )
 
 
-def test_deviating_frequencies_are_carried_and_not_noticed(tmp_path: Path) -> None:
-    """A buffer is read and saved whatever it holds, and the computation does
-    not read it: a check of the values has to be written separately."""
-    tensors, network = files.write(tmp_path / "published", "mdlm")
-    tensors["backbone.rotary_emb.inv_freq"] *= 1.01
-    save_file(
-        tensors, tmp_path / "published" / "model.safetensors", metadata={"format": "pt"}
-    )
-    model = checks.load(tmp_path / "published")
-    checks.assert_saves_as_published(model, tmp_path / "saved", tensors)
-    checks.assert_same_predictions(model, network, files.VOCAB, time_conditioning=False)
-
-
 def test_a_file_without_the_stored_values_takes_the_configured_ones(
     tmp_path: Path,
 ) -> None:
@@ -370,7 +350,7 @@ def test_the_thin_classes_coexist_in_every_registration_order(
             else:
                 checks.register(name)
         for name, expected in (
-            ("mdlm", TrialMDLM),
+            ("mdlm", MDLM),
             ("bd3lm", TrialBD3LM),
             ("today", DDiTModel),
         ):
@@ -395,16 +375,30 @@ def test_the_thin_classes_coexist_in_every_registration_order(
         assert composed.config.sampler == before.config.sampler
 
 
-def test_the_thin_configurations_keep_the_published_fields(tmp_path: Path) -> None:
-    for name in ("mdlm", "bd3lm"):
-        files.write(tmp_path / name, name)
-        published = json.loads((tmp_path / name / "config.json").read_text())
-        checks.load(tmp_path / name).save_pretrained(tmp_path / f"{name}-saved")
-        saved = json.loads((tmp_path / f"{name}-saved" / "config.json").read_text())
-        assert saved["model_type"] == name
-        for field in {*files.SIZES, "time_conditioning"} | (
-            {"block_size", "cross_attn", "var_min", *CLIPPING}
-            if name == "bd3lm"
-            else set()
-        ):
-            assert saved[field] == published[field], field
+def test_the_thin_configuration_keeps_the_published_fields(tmp_path: Path) -> None:
+    files.write(tmp_path / "bd3lm", "bd3lm")
+    published = json.loads((tmp_path / "bd3lm" / "config.json").read_text())
+    checks.load(tmp_path / "bd3lm").save_pretrained(tmp_path / "saved")
+    saved = json.loads((tmp_path / "saved" / "config.json").read_text())
+    assert saved["model_type"] == "bd3lm"
+    for field in {*files.SIZES, "time_conditioning", "block_size", "cross_attn"} | {
+        "var_min",
+        *CLIPPING,
+    }:
+        assert saved[field] == published[field], field
+
+
+# --- the calls that are refused ----------------------------------------------------
+
+
+def test_the_call_with_time_conditioning_is_checked(tmp_path: Path) -> None:
+    files.write(tmp_path / "published", "sedd_small")
+    model = checks.load(tmp_path / "published")
+    tokens = torch.zeros(2, 4, dtype=torch.long)
+    assert model.capabilities == ("attention_structure", "position_ids")
+    with pytest.raises(ValueError, match=r"TrialDDiT with .* needs timestep"):
+        model(tokens)
+    with pytest.raises(ValueError, match="one time per row"):
+        model(tokens, torch.zeros(2, 4))
+    with pytest.raises(ValueError, match="does not take a cache"):
+        model(tokens, torch.zeros(2), cache=DynamicCache())

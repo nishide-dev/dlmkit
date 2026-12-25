@@ -1,5 +1,5 @@
-"""TRIAL, not product code: registration, loading and comparisons shared by
-the trial's tests."""
+"""Registration, loading and comparisons shared by the tests of the published
+DDiT layouts: MDLM's class, and the trial classes of the layouts without one."""
 
 from collections.abc import Iterator
 from pathlib import Path
@@ -10,20 +10,20 @@ from safetensors.torch import load_file
 from torch import Tensor, nn
 from transformers import AutoConfig, AutoModel, PreTrainedModel
 
-from tests.plain.ddit_trial.modeling import (
+from dlmkit.models.ddit._plain_configuration import MDLMConfig
+from dlmkit.models.ddit._plain_modeling import MDLM
+from tests.plain.ddit_layouts.trial_modeling import (
     TrialBD3LM,
     TrialBD3LMConfig,
     TrialDDiT,
     TrialDDiTConfig,
-    TrialMDLM,
-    TrialMDLMConfig,
     TrialPrefixedDDiT,
     TrialPrefixedDDiTConfig,
 )
 from tests.support.bits import assert_same_bits
 
 PAIRS = {
-    "mdlm": (TrialMDLMConfig, TrialMDLM),
+    "mdlm": (MDLMConfig, MDLM),
     "bd3lm": (TrialBD3LMConfig, TrialBD3LM),
     "ddit": (TrialDDiTConfig, TrialDDiT),
     "prefixed_ddit": (TrialPrefixedDDiTConfig, TrialPrefixedDDiT),

@@ -8,6 +8,8 @@ when it is called.
 from transformers import AutoConfig, AutoModel, PreTrainedConfig, PreTrainedModel
 from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
+from dlmkit.models.ddit._plain_configuration import MDLMConfig
+from dlmkit.models.ddit._plain_modeling import MDLM
 from dlmkit.models.dream._plain_configuration import DreamConfig
 from dlmkit.models.dream._plain_modeling import DreamModel
 from dlmkit.models.flung._plain_configuration import FlungConfig
@@ -26,6 +28,7 @@ PLAIN_MODELS: tuple[tuple[type[PreTrainedConfig], type[PreTrainedModel]], ...] =
     (DreamConfig, DreamModel),
     (NemotronLabsDiffusionConfig, NemotronLabsDiffusionModel),
     (FlungConfig, FlungModel),
+    (MDLMConfig, MDLM),
 )
 """The publisher-named configuration and model classes, in pairs."""
 

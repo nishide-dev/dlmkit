@@ -29,6 +29,7 @@ from dlmkit.models._layers import (
     rotary_angles,
 )
 from dlmkit.models._prefix_cache import network_prefix_length
+from dlmkit.models.ddit.configuration_ddit import ROTARY_FREQUENCIES
 
 TIME_FEATURES = 256
 TIME_MAX_PERIOD = 10_000.0
@@ -166,7 +167,16 @@ def rotary_frequencies(
     head_dim: int, expression: str, device: torch.device | None = None
 ) -> Tensor:
     """``ROPE_BASE^(-2i / d)``, or ``1 / ROPE_BASE^(2i / d)`` with the
-    ``"reciprocal"`` expression, ``[d/2]`` float32."""
+    ``"reciprocal"`` expression, ``[d/2]`` float32.
+
+    Raises:
+        ValueError: If ``expression`` is not one of ``ROTARY_FREQUENCIES``.
+    """
+    if expression not in ROTARY_FREQUENCIES:
+        raise ValueError(
+            f"rotary_frequencies must be one of {ROTARY_FREQUENCIES}, "
+            f"got {expression!r}"
+        )
     half = head_dim // 2
     exponents = torch.arange(half, device=device, dtype=torch.float32) / half
     if expression == "reciprocal":
