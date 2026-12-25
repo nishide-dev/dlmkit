@@ -1122,11 +1122,21 @@ def nemotron_diffusion_config(
     code's bidirectional paradigm, LLaDA's (a mask ratio drawn uniformly from
     ``[1e-3, 1]``, the masked tokens' cross-entropy weighted by its inverse).
 
-    No default sampler (``config.sampler`` is None): the publishers decode
+    No default sampler (``config.sampler`` is None). The publishers decode
     block by block with a causal cache of the prefix, a first token of each
     block predicted autoregressively, threshold unmasking and an early stop
-    at the end-of-sequence token, which DLMKit does not reproduce yet. A
-    masked sampler over the whole canvas runs on this network
+    at the end-of-sequence token;
+    :class:`~dlmkit.samplers.NemotronDiffusionSampler` follows that routine
+    with its default ``causal_context=True``, without its thinking budget or
+    self-speculation. Single-row runs on the published 8B Instruct weights
+    were compared with the routine: the first CPU set and the first GPU
+    confirmation set are recorded as fails, which stand; after changes to the
+    port, a second set of each passed in the cached form
+    (``use_cache=True``). ``docs/validation/published-ports.md`` gives the
+    criteria, the results (an exploratory GPU set without a verdict among
+    them) and what was not compared.
+
+    A masked sampler over the whole canvas also runs on this network
     (``sampler.sample(model, ...)``), but it is not the publishers' routine
     and the quality of its outputs is unverified.
 

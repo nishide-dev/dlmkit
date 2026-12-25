@@ -66,6 +66,7 @@ import hashlib
 import importlib.metadata
 import inspect
 import json
+import os
 import platform
 import re
 import subprocess
@@ -109,6 +110,9 @@ LIBRARIES = (
 )
 """The libraries whose installed versions are part of the environment (torch
 is recorded with its build)."""
+MIXED_PRECISION_VARIABLE = "ACCELERATE_MIXED_PRECISION"
+"""The environment variable from which ``Trainer`` takes its mixed precision
+when its arguments name none (``accelerate launch`` sets it)."""
 TRAINING_STEPS = 3
 UNRECORDED = ("seconds",)
 """Entries of an evaluation record's ``conditions["training"]`` that are not
@@ -167,13 +171,19 @@ def environment() -> dict[str, Any]:
     """The conditions on which bitwise agreement depends: Python, torch's
     full version (with its build tag) and build commit, the library versions,
     the intra-op and inter-op thread counts, the BLAS and parallel libraries,
-    the CPU's vector capability and torch's numerical settings."""
+    the CPU's vector capability and torch's numerical settings.
+
+    :data:`MIXED_PRECISION_VARIABLE` is an item only where it is set to
+    something other than ``"no"``, the value ``Trainer`` uses when it is
+    unset: a record without the item was compared equal with it unset, and
+    differs from an environment that has it."""
     versions: dict[str, str | None] = {}
     for name in LIBRARIES:
         try:
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
             versions[name] = None
+    mixed_precision = os.environ.get(MIXED_PRECISION_VARIABLE, "no")
     return {
         "python": platform.python_version(),
         "torch": torch.__version__,
@@ -190,6 +200,11 @@ def environment() -> dict[str, Any]:
         "sdp_mem_efficient": torch.backends.cuda.mem_efficient_sdp_enabled(),
         "sdp_math": torch.backends.cuda.math_sdp_enabled(),
         "sdp_cudnn": torch.backends.cuda.cudnn_sdp_enabled(),
+        **(
+            {MIXED_PRECISION_VARIABLE: mixed_precision}
+            if mixed_precision != "no"
+            else {}
+        ),
     }
 
 
