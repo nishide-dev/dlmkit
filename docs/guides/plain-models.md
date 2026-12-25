@@ -624,6 +624,6 @@ else:
     raise AssertionError("another number of steps should have been refused")
 ```
 
-`from_pretrained` without `dtype=` reads a published file in bfloat16 throughout, which rounds two tensors that the file stores in float32; saving that model writes them rounded. Pass `dtype=torch.float32` to keep the file's values. With `device_map`, keep the `replaid_*` modules and `gamma_bounds` on the device the model runs on ([Known limitations](../concepts/plain-models.md#known-limitations)).
+The published files are in bfloat16 but for a few float32 tensors. `from_pretrained` without `dtype=` reads a file of this layout in bfloat16 throughout, which rounds two of them; saving that model writes them rounded. Pass `dtype=torch.float32` to keep the file's values. With `device_map`, keep the `replaid_*` modules and `gamma_bounds` on the device the model runs on ([Known limitations](../concepts/plain-models.md#known-limitations)).
 
 What was compared for these four models, and what was not, is in [What was checked](../concepts/plain-models.md#what-was-checked); their published weights are treated apart, in [The published weights of the four newer models](../concepts/plain-models.md#the-published-weights-of-mdlm-bd3-lm-flung-8b-and-nemotron-labs-sigma).
