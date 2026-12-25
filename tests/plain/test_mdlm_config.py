@@ -12,8 +12,12 @@ import torch
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
 from dlmkit.models._plain_registry import register_plain_models
-from dlmkit.models.ddit._plain_configuration import TRANSFORMERS_FIELDS, MDLMConfig
-from dlmkit.models.ddit._plain_modeling import MDLM
+from dlmkit.models.ddit._plain_configuration import (
+    TRANSFORMERS_FIELDS,
+    BD3LMConfig,
+    MDLMConfig,
+)
+from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM
 from tests.plain.ddit_layouts import files
 
 Register = Callable[[Callable[[], object]], None]
@@ -188,6 +192,26 @@ def test_a_field_of_transformers_is_accepted(
     plain_auto(register_plain_models)
     small = {**PUBLISHED, **files.SIZES}
     MDLM(_from_file(tmp_path, {**small, field: value}))
+
+
+@pytest.mark.parametrize("name", ["mdlm", "bd3lm"])
+def test_the_field_that_trainer_writes_is_kept_and_read_back(
+    tmp_path: Path, name: str
+) -> None:
+    """transformers' ``Trainer`` sets ``use_cache`` on the configuration of any
+    model it is given, so its checkpoints state it. The network does not read
+    it: whether a call has a cache is the caller's."""
+    model = (
+        MDLM(MDLMConfig(**files.SIZES))
+        if name == "mdlm"
+        else BD3LM(BD3LMConfig(**files.SIZES))
+    )
+    model.config.use_cache = False
+    model.save_pretrained(tmp_path)
+    assert json.loads((tmp_path / "config.json").read_text())["use_cache"] is False
+    again = type(model).from_pretrained(tmp_path)
+    assert again.config.use_cache is False
+    assert _comparable(again.config) == _comparable(model.config)
 
 
 def test_the_standard_names_read_and_write_the_publishers_fields(
