@@ -783,6 +783,25 @@ def test_the_kept_records_give_the_manifest() -> None:
     assert reference["weights"]["sha256"] == v.WEIGHT_SHA256
 
 
+@pytest.mark.experiment_records
+def test_the_kept_reference_gives_the_ignored_tensors_digests() -> None:
+    """Those that ``compare_plain_8b.py`` pins."""
+    from tests.experiment_records import VARIABLE, mismatches
+
+    (entry,) = (e for e in _manifest()["files"] if e["role"] == "reference")
+    base = Path(os.environ[VARIABLE])
+    assert mismatches(base, [entry]) == []
+    reference = json.loads((base / entry["path"]).read_text())
+    held = {"flung-8b": reference["tensors"]}
+    file = Path(__file__).parent / "references" / "plain-8b.ignored-tensors.json"
+    kept = json.loads(file.read_text())["families"]["flung"]
+    assert kept["source"]["sha256"] == entry["sha256"]
+    assert set(kept["checkpoints"]) == set(held)
+    for key, tensors in kept["checkpoints"].items():
+        for name, pin in tensors.items():
+            assert held[key][name] == pin["bfloat16_sha256"]
+
+
 def _drop_step(run: dict[str, Any], port: bool) -> None:
     """Remove the last step call of the first block (and on the port's
     side one function evaluation), leaving the estimates as they are."""
