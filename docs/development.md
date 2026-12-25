@@ -64,6 +64,10 @@ declared torch. Each skips unless every item its references record (the library
 versions and the number of threads among them; the CPU capability for FLUNG
 only) is the one here. The comparisons with the composed ports in the same
 process run in the lower-bound check.
+The comparisons of the publisher-named BD3-LM with its publishers' recorded logits
+(`tests/models/ports/test_published_plain_ddit.py`) carry the marker too; they
+need the published weights (marker `published_ports`) and are not among the
+tests of the lower-bound check.
 
 The lower-bound check runs the plain models' other comparisons with records:
 those with the goldens of `tests/golden` (bit for bit under the recorded torch
@@ -74,8 +78,8 @@ exactly). They pass at the declared lower bounds and at the locked versions;
 that is not a promise for the versions in between. Other comparisons with
 goldens in the repository carry no marker and are not among the tests of the
 plain models. `tests/plain/test_recorded_environment.py` checks explicit
-lists: the manifest's comparisons, the current-class comparison and the FLUNG
-and Nemotron-Labs-Sigma comparisons carry the marker, and the eight functions of
+lists: the manifest's comparisons, the current-class comparison and the BD3-LM,
+FLUNG and Nemotron-Labs-Sigma comparisons carry the marker, and the eight functions of
 the goldens and the LLaDA samples do not. It does not discover a new comparison with records.
 
 If raising a lower bound changes an exact LLaDA sample or moves a golden past

@@ -35,6 +35,10 @@ MANIFEST = ROOT / "tests" / "plain" / "baseline" / "baseline.json"
 MARKER = "recorded_environment"
 
 OTHER_RECORDED = [
+    "tests/models/ports/test_published_plain_ddit.py"
+    "::test_bd3lms_logits_are_the_publishers_bit_for_bit",
+    "tests/models/ports/test_published_plain_ddit.py"
+    "::test_bd3lm_meets_the_registered_criterion_over_the_full_logits",
     "tests/plain/test_flung_method.py::test_the_tokens_and_calls_are_the_publishers",
     "tests/plain/test_baseline.py::test_the_current_classes_match_the_baseline",
     "tests/plain/test_flung_network.py"
@@ -44,7 +48,8 @@ OTHER_RECORDED = [
     "tests/plain/test_sigma_method.py::test_the_generation_gives_the_publishers_bits",
 ]
 """The marked comparisons that the manifest's ``comparisons`` does not list, by
-test function: one with the baseline, and those of the publisher-named FLUNG 8B
+test function: one with the baseline, those of the publisher-named BD3-LM read
+from the published files, and those of the publisher-named FLUNG 8B
 and Nemotron-Labs-Sigma networks, and of their samplers on the bound models,
 with the outputs recorded from their publishers' code."""
 
