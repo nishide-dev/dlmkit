@@ -531,6 +531,32 @@ def assert_ddit_record(
     )
 
 
+def test_the_stored_buffers_leave_a_record_only_with_their_dtypes_and_counts() -> None:
+    """The right number of elements under another dtype, or beside another
+    buffer's, is refused and stays in the record."""
+    _, bound = families.bd3lm_pair()
+    frequencies = bound.network.get_buffer("backbone.rotary_emb.inv_freq")
+    count = frequencies.numel()
+    # The two ends of the range of times, one of them in another dtype.
+    bound.network.sampling_eps_min = bound.network.sampling_eps_min.double()
+    stored = {"float32": count + 1, "float64": 1}
+    for wrong in (
+        {"float32": count + 2},
+        {"bfloat16": count + 2},
+        {"float32": count + 1, "bfloat16": 1},
+        {"float32": count, "float64": 2},
+        {**stored, "int64": 1},
+        {},
+    ):
+        identity: dict[str, Any] = {"buffer_dtypes": dict(wrong)}
+        with pytest.raises(AssertionError):
+            families.without_stored_buffers([identity], bound.network)
+        assert identity == {"buffer_dtypes": wrong}
+    identity = {"buffer_dtypes": dict(stored)}
+    families.without_stored_buffers([identity], bound.network)
+    assert identity == {"buffer_dtypes": {}}
+
+
 def test_every_task_gives_the_composed_record_of_the_published_mdlm() -> None:
     """The likelihood bound, the held-out loss, generation without and with
     prompts, and a user's loss task."""

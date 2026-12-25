@@ -46,16 +46,20 @@ def ddit_shared(state: dict[str, Tensor]) -> dict[str, Tensor]:
 
 def without_stored_buffers(identities: list[dict[str, Any]], network: Any) -> None:
     """In the ``conditions["model"]`` of evaluation records of a plain model
-    that is MDLM or BD3-LM, check that the buffers counted are those of
-    :data:`DDIT_ONLY` that ``network`` holds, and leave none, as in the
-    composed model's record. Nothing for the other families."""
+    that is MDLM or BD3-LM, check that the numbers of elements by dtype are
+    exactly those of the buffers of :data:`DDIT_ONLY` that ``network`` holds,
+    and leave none, as in the composed model's record. Nothing for the other
+    families."""
     if not isinstance(network, MDLM | BD3LM):
         return
-    held = [value for name, value in network.named_buffers() if name in DDIT_ONLY]
+    held: dict[str, int] = {}
+    for name, value in network.named_buffers():
+        if name in DDIT_ONLY:
+            dtype = str(value.dtype).removeprefix("torch.")
+            held[dtype] = held.get(dtype, 0) + value.numel()
     assert identities and held
     for identity in identities:
-        (count,) = identity["buffer_dtypes"].values()
-        assert count == sum(value.numel() for value in held)
+        assert identity["buffer_dtypes"] == held
         identity["buffer_dtypes"] = {}
 
 
