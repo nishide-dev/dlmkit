@@ -299,9 +299,10 @@ class BoundMethod(nn.Module):
 
     What objectives, samplers and evaluation take, as they take the composed
     model: ``process``, ``parameterization``, ``objective`` (the method's),
-    ``representation`` (``None``), ``predict(state)`` and, as ``forward``,
-    the training loss. The prediction and the loss are computed by the same
-    functions as the composed model's.
+    ``representation`` (the model's own, when it declares one, else
+    ``None``), ``predict(state)`` and, as ``forward``, the training loss. The
+    prediction and the loss are computed by the same functions as the
+    composed model's.
 
     It is an ``nn.Module`` whose two children are the objects given to
     ``bind``, not copies: ``model`` (as given, a wrapper included) and
@@ -369,9 +370,13 @@ class BoundMethod(nn.Module):
         return self.method.time_input
 
     @property
-    def representation(self) -> None:
-        """Always ``None``: the method has no representation."""
-        return None
+    def representation(self) -> nn.Module | None:
+        """How the embedding table that the model holds is read, where the
+        model inside its wrappers declares it (its ``token_representation``),
+        for the samplers that read it; else ``None``. The method has no
+        representation: an objective that requires one is refused when the
+        method is built, whatever the model declares."""
+        return getattr(self.network, "token_representation", None)
 
     def call(self, network: nn.Module, inputs: dict[str, Any]) -> Any:
         """The network's output for ``inputs``, computed by calling ``model``
