@@ -1,12 +1,14 @@
-"""A cache given to a network whose layers would drop it is refused.
+"""A cache given to a network whose layers are checkpointed is refused.
 
 transformers' ``GradientCheckpointingLayer`` runs a checkpointed layer
 without the cache it is given (in training mode, with gradients enabled),
 because the recomputation in the backward pass would write to it a second
 time. The rest of the call does not know: the positions given would be
-predicted without their prefix. So the networks refuse such a call before
-their backbone runs, through ``predict`` and called directly, and keep using
-the cache wherever transformers does.
+predicted without their prefix. DiffusionGemma's checkpointed layers only read
+the cache and keep it, but read it again in the backward pass, when it may
+have been cut back or extended. So the networks refuse such a call before
+their backbone runs, through ``predict`` and called directly, and use the
+cache where nothing is checkpointed.
 """
 
 import logging
@@ -22,7 +24,7 @@ from transformers.modeling_layers import GradientCheckpointingLayer
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import NemotronSigmaConfig, NemotronSigmaModel
-from dlmkit.models._prefix_cache import refuse_dropped_cache
+from dlmkit.models._prefix_cache import refuse_checkpointed_cache
 from tests.plain import test_diffusion_gemma_method as gemma
 from tests.plain import test_dream_method as dream
 from tests.plain import test_llada_method as llada
@@ -224,7 +226,7 @@ class _Layer(GradientCheckpointingLayer):
     ("enabled", "training", "gradients", "reads_only"),
     list(product([False, True], repeat=4)),
 )
-def test_the_refusal_is_exactly_where_transformers_drops_the_cache(
+def test_one_layer_is_refused_where_transformers_drops_its_cache(
     enabled: bool, training: bool, gradients: bool, reads_only: bool
 ) -> None:
     layer = _Layer(reads_only)
@@ -233,13 +235,34 @@ def test_the_refusal_is_exactly_where_transformers_drops_the_cache(
     refused = False
     with torch.set_grad_enabled(gradients):
         try:
-            refuse_dropped_cache(backbone)
+            refuse_checkpointed_cache(backbone)
         except IncompatibleComponentsError as error:
             refused = True
             assert "_Layer" in str(error)
         layer(torch.zeros(1), cache=DynamicCache())
     assert layer.kept is not None
     assert refused is not layer.kept
+
+
+def test_a_layer_that_only_reads_the_cache_is_refused_on_request() -> None:
+    layer = _Layer(reads_only=True)
+    refuse_checkpointed_cache(layer, readers=True)
+    layer.gradient_checkpointing = True
+    refuse_checkpointed_cache(layer)
+    with pytest.raises(IncompatibleComponentsError, match="backward pass"):
+        refuse_checkpointed_cache(layer, readers=True)
+
+
+def test_a_checkpointed_layer_inside_another_module_is_refused_unrun() -> None:
+    """The check does not know which layers will run: a layer nested in one
+    that keeps its cache is enough."""
+    outer, inner = _Layer(reads_only=True), _Layer(reads_only=False)
+    outer.add_module("inner", inner)
+    outer.gradient_checkpointing = inner.gradient_checkpointing = True
+    with pytest.raises(IncompatibleComponentsError, match="without the cache"):
+        refuse_checkpointed_cache(outer)
+    outer(torch.zeros(1), cache=DynamicCache())
+    assert outer.kept is True and inner.kept is None
 
 
 @pytest.mark.parametrize("prefix", [0, 4])
@@ -279,27 +302,108 @@ def test_the_sigma_network_refuses_it_too(prefix: int) -> None:
     assert cache.get_seq_length() == prefix
 
 
-@pytest.mark.parametrize("prefix", [0, 5])
-@pytest.mark.parametrize("form", ["composed", "plain"])
-def test_diffusion_gemma_keeps_the_cache_and_is_not_refused(
-    form: str, prefix: int, transformers_messages: list[str]
-) -> None:
-    """Its encoder layers, which write the cache, are not checkpointed, and
-    transformers lets its decoder layers, which only read it, keep it."""
+def _gemma(form: str) -> tuple[Any, Any]:
+    """The module on which checkpointing is enabled, and the model."""
     composed, upstream, bound = gemma.pair()
-    owner, model = (composed, composed) if form == "composed" else (upstream, bound)
+    return (composed, composed) if form == "composed" else (upstream, bound)
+
+
+def _gemma_state(clean: int = 5) -> Any:
+    return cases.canvas_state(cases.tokens(2, 11, seed=5), clean)
+
+
+def _gradients_of(prediction: Any, model: Any) -> dict[str, Tensor]:
+    """The gradients of a seeded random projection of the last 4 positions."""
+    scores = prediction.log_probs[:, -4:]
+    generator = torch.Generator().manual_seed(6)
+    weights = torch.randn(scores.shape, generator=generator, dtype=scores.dtype)
+    (scores * weights).sum().backward()
+    gradients = {
+        name: parameter.grad
+        for name, parameter in model.network.named_parameters()
+        if parameter.grad is not None
+    }
+    assert gradients
+    return gradients
+
+
+def _assert_same_gradients(
+    actual: dict[str, Tensor], expected: dict[str, Tensor]
+) -> None:
+    assert actual.keys() == expected.keys()
+    for name, gradient in expected.items():
+        assert torch.equal(actual[name], gradient), name
+
+
+@pytest.mark.parametrize("commit_until", [None, 5])
+@pytest.mark.parametrize("prefix", [0, 2, 5])
+@pytest.mark.parametrize("form", ["composed", "plain"])
+def test_diffusion_gemma_refuses_a_cache_its_layers_would_read_again(
+    form: str, prefix: int, commit_until: int | None
+) -> None:
+    """Its decoder layers would read the cache in the backward pass, after
+    ``predict`` cut back what the call did not commit or a later call
+    appended to it."""
+    owner, model = _gemma(form)
     owner.activation_checkpointing_enable()
-    state = cases.canvas_state(cases.tokens(2, 11, seed=5), 5)
-    model = cast(Any, model)
-    predictions = []
-    for training in (False, True):
-        cache = model.network.new_cache()
-        model.eval()
+    cache = model.network.new_cache()
+    model.eval()
+    with torch.no_grad():
         if prefix:
+            model.predict(_gemma_state(prefix), cache=cache, commit_until=prefix)
+    model.train()
+    calls = _record_layer_calls(model.network.decoder)
+    with pytest.raises(IncompatibleComponentsError, match="backward pass"):
+        model.predict(_gemma_state(), cache=cache, commit_until=commit_until)
+    assert calls == []
+    assert cache.get_seq_length() == prefix
+    with torch.no_grad():
+        model.predict(_gemma_state(), cache=cache, commit_until=5)
+    assert cache.get_seq_length() == 5
+
+
+@pytest.mark.parametrize("form", ["composed", "plain"])
+def test_diffusion_gemma_without_a_cache_has_the_gradients_without_checkpointing(
+    form: str,
+) -> None:
+    """The network's own cache of such a call is not changed before the
+    backward pass."""
+    results = []
+    for checkpointed in (False, True):
+        owner, model = _gemma(form)
+        if checkpointed:
+            owner.activation_checkpointing_enable()
+        model.train()
+        results.append(_gradients_of(model.predict(_gemma_state()), model))
+    _assert_same_gradients(results[1], results[0])
+
+
+@pytest.mark.parametrize("family", [*PAIRS, "gemma"])
+@pytest.mark.parametrize("side", [0, 1], ids=["composed", "plain"])
+def test_later_calls_with_the_cache_do_not_change_the_gradients(
+    family: str, side: int
+) -> None:
+    """In evaluation mode with gradients, checkpointing enabled: a prediction
+    that is cut back, then a later call that extends the cache before the
+    backward pass, against a prediction whose cache is left alone."""
+    results = []
+    for extend in (False, True):
+        if family == "gemma":
+            owner, model = _gemma(["composed", "plain"][side])
+            owner.activation_checkpointing_enable()
+            cache = model.network.new_cache()
+            state, later = _gemma_state(), _gemma_state()
+            commit, end = (None, 5) if extend else (5, 5)
+        else:
+            model = _checkpointed(family, side)
+            state = later = _states()[2]
+            cache = _prefilled(model, state, 4)
+            commit, end = (None, 12) if extend else (12, 12)
+        model.eval()
+        prediction = model.predict(state, cache=cache, commit_until=commit)
+        if extend:
             with torch.no_grad():
-                model.predict(state, cache=cache, commit_until=prefix)
-        model.train(training)
-        predictions.append(model.predict(state, cache=cache, commit_until=5))
-        assert cache.get_seq_length() == 5
-    assert_same_prediction(predictions[1], predictions[0])
-    assert transformers_messages == []
+                model.predict(later, cache=cache, commit_until=end)
+        assert cache.get_seq_length() == end
+        results.append(_gradients_of(prediction, model))
+    _assert_same_gradients(results[1], results[0])

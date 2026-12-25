@@ -28,7 +28,11 @@ from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
 
 from dlmkit.models._layers import checked_attention_mask, checked_position_ids
 from dlmkit.models._network import NetworkOutput, check_inputs
-from dlmkit.models._prefix_cache import layer_lengths, network_prefix_length
+from dlmkit.models._prefix_cache import (
+    layer_lengths,
+    network_prefix_length,
+    refuse_checkpointed_cache,
+)
 
 _CACHE_ROPE_TYPES = ("default", "proportional")
 """The rotary embeddings under which this network takes the cache, one of
@@ -186,6 +190,10 @@ class DiffusionGemmaNetworkCall(nn.Module):
                 layer, each reporting the clean prefix's length and holding
                 the keys and values transformers' layer keeps of it.
             TypeError: If ``cache`` is not a ``DynamicCache``.
+            IncompatibleComponentsError: If a ``cache`` is given in training
+                mode with gradients enabled while gradient checkpointing is
+                on: the checkpointed decoder layers would read it again in
+                the backward pass, when it may hold other positions.
         """
         tokens = check_inputs(self, input_ids, latents)
         name = type(self).__name__
@@ -196,6 +204,10 @@ class DiffusionGemmaNetworkCall(nn.Module):
             _check_cache_rope(self.config, name)
             past = network_prefix_length(cache, text.num_hidden_layers, name)
             self._check_cache_form(cast(DynamicCache, cache))
+            # The decoder's layers read the cache and would read it again in
+            # the backward pass; the cache this call builds itself (without
+            # one given) is not changed afterwards.
+            refuse_checkpointed_cache(self.decoder, readers=True)
         clean = _clean_length(timestep, batch, length, past)
         _check_structure(
             checked_attention_mask(attention_mask, tokens.shape, past),

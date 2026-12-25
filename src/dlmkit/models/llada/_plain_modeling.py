@@ -30,7 +30,7 @@ from dlmkit.models._network import (
 )
 from dlmkit.models._prefix_cache import (
     network_prefix_length,
-    refuse_dropped_cache,
+    refuse_checkpointed_cache,
 )
 from dlmkit.models.llada._plain_configuration import LLaDAConfig
 from dlmkit.models.llada._rotary import LLaDARotary
@@ -287,7 +287,7 @@ class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionNetwork):
                 hidden = block(hidden, sin, cos, bias)
             return NetworkOutput(logits=transformer.ff_out(transformer.ln_f(hidden)))
         past = network_prefix_length(cache, self.config.n_layers, type(self).__name__)
-        refuse_dropped_cache(self)
+        refuse_checkpointed_cache(self)
         mask = network_mask(attention_mask, tokens.shape, past)
         positions = checked_position_ids(position_ids, tokens.shape)
         if positions is None:
