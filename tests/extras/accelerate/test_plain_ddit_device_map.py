@@ -17,7 +17,7 @@ from safetensors.torch import load_file
 from transformers import PreTrainedModel
 
 from dlmkit.models import DDiTModel
-from dlmkit.models.ddit._plain_modeling import VocabEmbedding
+from dlmkit.models.ddit._plain_modeling import BD3LM, VocabEmbedding
 from tests.plain.ddit_layouts import checks, files
 from tests.plain.ddit_layouts.trial_modeling import CLIPPING
 
@@ -104,6 +104,23 @@ def test_a_table_and_a_block_on_the_disk_predict_and_save_as_published(
     assert isinstance(table, VocabEmbedding)
     assert table.embedding.device == torch.device("meta")
     _assert_as_today(model, layout, tensors, network, tmp_path / "saved")
+
+
+def test_a_map_has_to_name_the_two_scalars_only_when_the_model_has_them(
+    tmp_path: Path,
+) -> None:
+    places = {k: v for k, v in _disk_map("bd3lm").items() if k not in CLIPPING}
+    options: dict[str, Any] = {
+        "device_map": places,
+        "offload_folder": str(tmp_path / "offload"),
+    }
+    files.write(tmp_path / "with", "bd3lm")
+    with pytest.raises(ValueError, match="does not give any device") as refused:
+        checks.load(tmp_path / "with", **options)
+    assert all(name in str(refused.value) for name in CLIPPING)
+    files.write(tmp_path / "without", "bd3lm", var_min=False)
+    model = BD3LM.from_pretrained(tmp_path / "without", **options)
+    assert model.time_range() is None
 
 
 @pytest.mark.parametrize("layout", LAYOUTS)
