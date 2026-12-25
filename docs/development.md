@@ -55,14 +55,15 @@ lists, and the comparison of the current classes with it. They are bit for
 bit, and they run only when every item of the record's environment (library
 versions, torch's build, the BLAS and parallel libraries, the CPU capability)
 is the one here, and skip otherwise; bitwise equality is not expected across
-torch versions. The lower-bound check deselects them. The comparison of the
-publisher-named FLUNG 8B network with the outputs recorded from the
-publisher's code (`tests/plain/test_flung_network.py`) carries the marker for
-the same reason: its hashes were not reproduced under the lowest declared
-torch. It skips unless every item its references record (the library versions,
-the number of threads and the CPU capability among them) is the one here. The
-comparison with the composed port's network in the same process runs in the
-lower-bound check.
+torch versions. The lower-bound check deselects them. The comparisons
+of the publisher-named FLUNG 8B and Nemotron-Labs-Sigma networks with the
+outputs recorded from their publishers' code
+(`tests/plain/test_flung_network.py`, `tests/plain/test_sigma_network.py`) carry
+the marker for the same reason: the hashes were not reproduced under the lowest
+declared torch. Each skips unless every item its references record (the library
+versions and the number of threads among them; the CPU capability for FLUNG
+only) is the one here. The comparisons with the composed ports in the same
+process run in the lower-bound check.
 
 The lower-bound check runs the plain models' other comparisons with records:
 those with the goldens of `tests/golden` (bit for bit under the recorded torch
@@ -74,7 +75,7 @@ that is not a promise for the versions in between. Other comparisons with
 goldens in the repository carry no marker and are not among the tests of the
 plain models. `tests/plain/test_recorded_environment.py` checks explicit
 lists: the manifest's comparisons, the current-class comparison and the FLUNG
-comparison carry the marker, and the four functions of the goldens and the
+and Nemotron-Labs-Sigma comparisons carry the marker, and the four functions of the goldens and the
 LLaDA samples do not. It does not discover a new comparison with records.
 
 If raising a lower bound changes an exact LLaDA sample or moves a golden past

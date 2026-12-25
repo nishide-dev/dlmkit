@@ -4,9 +4,10 @@ another environment (the lowest declared dependencies,
 ``scripts/check_wheel.sh --lowest --tests``) deselects them instead of
 skipping them: the comparison of the current
 classes with the baseline, every comparison of another code path that the
-baseline's manifest lists, and the comparison of the publisher-named FLUNG 8B
-network with the outputs recorded from the publisher's code. They skip unless
-every item of the record's environment is the same here.
+baseline's manifest lists, and the comparisons of the publisher-named FLUNG 8B
+and Nemotron-Labs-Sigma networks with the outputs recorded from their
+publishers' code. They skip unless every item of the record's environment is
+the same here.
 
 Four other comparisons of the plain models with records are listed here as
 not carrying the marker: those with the goldens of the earlier
@@ -37,10 +38,13 @@ OTHER_RECORDED = [
     "tests/plain/test_baseline.py::test_the_current_classes_match_the_baseline",
     "tests/plain/test_flung_network.py"
     "::test_the_calls_give_the_publishers_values_and_layouts",
+    "tests/plain/test_sigma_network.py"
+    "::test_the_calls_give_the_publishers_values_and_layouts",
 ]
 """The marked comparisons that the manifest's ``comparisons`` does not list, by
-test function: one with the baseline, and the publisher-named FLUNG 8B
-network's with the outputs recorded from the publisher's code."""
+test function: one with the baseline, and those of the publisher-named FLUNG 8B
+and Nemotron-Labs-Sigma networks with the outputs recorded from their
+publishers' code."""
 
 COMPARED_IN_ANY_ENVIRONMENT = [
     "tests/plain/test_transformer_mdlm.py::test_the_golden_predictions",
