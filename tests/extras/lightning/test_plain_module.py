@@ -1,7 +1,8 @@
 """The Lightning module that trains a plain model with a diffusion method
 (``DiffusionModule``) trains as the module of the composed model
 (``DiffusionLanguageModule``) does, for the Transformer with MDLM and for
-LLaDA, Dream and Nemotron-Labs-Diffusion with their methods.
+LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM and BD3-LM with their methods
+(BD3-LM on examples of whole blocks, ``block_examples``).
 
 The references, and which of them are independent of the code the two
 modules share:
@@ -19,8 +20,8 @@ modules share:
   ``llada_lightning_muon``, and Muon's groups and steps in ``muon`` and
   ``llada_muon``), compared only where the environment is the recorded one
   (else skipped as not run): independent of the shared code. It has no
-  training case of Dream or Nemotron-Labs-Diffusion, whose training is
-  compared with the composed module's only;
+  training case of Dream, Nemotron-Labs-Diffusion, MDLM or BD3-LM, whose
+  training is compared with the composed module's only;
 - for the identity fields of the evaluation records, direct computations
   (the class, configuration and weights hashes of the network);
 - for a resumed run, the uninterrupted one and the composed module's;
@@ -65,15 +66,24 @@ from dlmkit.training._seeds import seeded_step
 from tests.evaluation import test_plain_evaluation as plain_evaluation
 from tests.plain import test_dream_method as dream
 from tests.plain import test_llada_method as llada
+from tests.plain import test_mdlm_method as published_mdlm
 from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases, record
+from tests.support import published_families as families
 from tests.support.bits import same_values
 from tests.support.bound_methods import TableSchedule, network, table_of
 from tests.support.sessions import run_sessions
 
 Names = Callable[[str], str]
 OptimizerName = Literal["adamw", "muon"]
+
+
+@pytest.fixture(autouse=True)
+def _whole_blocks(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    families.give_bd3lm_whole_blocks(request, monkeypatch)
 
 
 # --- the models -------------------------------------------------------------------
@@ -112,6 +122,13 @@ def models(
         def names(name: str) -> str:
             return f"network.{nemotron.port_name(name)}"
 
+    elif kind in ("mdlm", "bd3lm"):
+        build = published_mdlm.pair if kind == "mdlm" else families.bd3lm_pair
+        composed, bound = build(seed=seed, dropout=0.1)
+
+        def names(name: str) -> str:
+            return f"network.{families.ddit_network_name(name)}"
+
     else:
         raise ValueError(kind)
     plain = bound.network
@@ -120,12 +137,22 @@ def models(
     assert plain.config is not composed.get_submodule("network").config
     if frozen:
         record.frozen_embedding(composed)
-        plain.get_input_embeddings().weight.requires_grad_(False)
+        table_parameter(plain).requires_grad_(False)
     return composed, plain, bound.method, names
 
 
+def table_parameter(plain: nn.Module) -> nn.Parameter:
+    """The one parameter of the input embedding (a DDiT's is not called
+    ``weight``)."""
+    assert isinstance(plain, PreTrainedModel)
+    (table,) = plain.get_input_embeddings().parameters()
+    return table
+
+
 def renamed(weights: dict[str, Tensor], names: Names) -> dict[str, Tensor]:
-    return {names(name): value for name, value in weights.items()}
+    """The weights under the composed module's names, without the tensors
+    that MDLM and BD3-LM only store."""
+    return {names(name): v for name, v in families.ddit_shared(weights).items()}
 
 
 # --- the procedure of the recorded Lightning cases, with the plain module ----------
@@ -212,6 +239,9 @@ def plain_lightning(
                 )
         outputs.values["evaluation_step"] = evaluation.latest_step
         outputs.values["evaluation"] = record.evaluation_values(evaluation.latest)
+        families.without_stored_buffers(
+            plain_evaluation.models_in(outputs.values["evaluation"]), plain
+        )
     return record.finish(outputs)
 
 
@@ -243,15 +273,15 @@ LIGHTNING_CASES: dict[str, tuple[str, OptimizerName, bool]] = {
 """The recorded Lightning cases: the kind, the optimizer, and whether the
 callbacks run (the Transformer's cases only)."""
 UNRECORDED_CASES: dict[str, tuple[str, OptimizerName, bool]] = {
-    f"{kind}_lightning{suffix}": (kind, optimizer, False)
-    for kind in ("dream", "nemotron")
+    f"{kind}_lightning{suffix}": (kind, optimizer, kind == "mdlm")
+    for kind in ("dream", "nemotron", "mdlm", "bd3lm")
     for suffix, optimizer in (("", "adamw"), ("_muon", "muon"))
 }
 """The same procedure on the models whose training the baseline does not
 hold: compared with the composed module only."""
 COMPOSED_CASES = LIGHTNING_CASES | UNRECORDED_CASES
-KINDS = ["transformer", "llada", "dream", "nemotron"]
-SEEDS = {"transformer": 3, "llada": 6, "dream": 6, "nemotron": 6}
+KINDS = ["transformer", "llada", "dream", "nemotron", "mdlm", "bd3lm"]
+SEEDS = {"transformer": 3, **dict.fromkeys(KINDS[1:], 6)}
 """The weights' seed of each kind (in the recorded Lightning cases, for the
 kinds that have one)."""
 
@@ -407,7 +437,7 @@ def test_the_muon_groups_and_settings_are_the_composed_modules(kind: str) -> Non
             composed_names[id(p)] for p in reference["params"]
         ]
     # The frozen embedding table is in neither.
-    table = plain.get_input_embeddings().weight
+    table = table_parameter(plain)
     assert all(p is not table for g in mine.param_groups for p in g["params"])
 
 

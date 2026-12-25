@@ -1,12 +1,12 @@
-"""Train the baseline's small Transformer with MDLM, or LLaDA, Dream or
-Nemotron-Labs-Diffusion with their methods, for three steps with Lightning's
+"""Train the baseline's small Transformer with MDLM, or LLaDA, Dream,
+Nemotron-Labs-Diffusion, MDLM or BD3-LM with their methods, for three steps with Lightning's
 DDP on the CPU (gloo, two processes), through the module that holds a plain
 model and a method (``plain``) or the module of the composed model
 (``composed``), and save from each process what the test compares.
 
 Usage: python plain_ddp_script.py OUTPUT_DIRECTORY KIND ENTRY, with KIND
-``transformer``, ``llada``, ``dream`` or ``nemotron`` and ENTRY ``plain`` or
-``composed``. Lightning starts the second process by running this script
+``transformer``, ``llada``, ``dream``, ``nemotron``, ``mdlm`` or ``bd3lm`` and
+ENTRY ``plain`` or ``composed``. Lightning starts the second process by running this script
 again. Every process reads the same batches; the processes draw different
 numbers because the rank is part of each step's seed.
 
@@ -53,9 +53,11 @@ from dlmkit.training._lightning import DiffusionModule  # noqa: E402
 from dlmkit.types import DiffusionState  # noqa: E402
 from tests.plain import test_dream_method as dream  # noqa: E402
 from tests.plain import test_llada_method as llada  # noqa: E402
+from tests.plain import test_mdlm_method as published_mdlm  # noqa: E402
 from tests.plain import test_nemotron_method as nemotron  # noqa: E402
 from tests.plain import test_transformer_mdlm as mdlm  # noqa: E402
 from tests.plain.baseline import cases, record  # noqa: E402
+from tests.support import published_families as families  # noqa: E402
 
 SEED = 61
 STEPS = 3
@@ -72,13 +74,19 @@ def build(kind: str) -> tuple[nn.Module, nn.Module, DiffusionMethod]:
         composed, bound = dream.pair(seed=6)
     elif kind == "nemotron":
         composed, bound = nemotron.pair(seed=6)
+    elif kind == "mdlm":
+        composed, bound = published_mdlm.pair(seed=6, dropout=0.1)
+    elif kind == "bd3lm":
+        composed, bound = families.bd3lm_pair(seed=6, dropout=0.1)
     else:
         raise ValueError(f"unknown kind {kind!r}")
     return composed, bound.network, bound.method
 
 
 def batch(step: int) -> dict[str, Tensor]:
-    """The batch of an optimizer step (the same in every process)."""
+    """The batch of an optimizer step (the same in every process), of
+    ``cases.examples``: BD3-LM's are replaced in this process by ``main``, and
+    in the test's by its fixture."""
     return cases.batches()[step % 2]
 
 
@@ -229,6 +237,8 @@ class Record(L.Callback):
 
 
 def main(output: Path, kind: str, entry: str) -> None:
+    if kind == "bd3lm":
+        cases.examples = families.block_examples
     composed, network, method = build(kind)
     module: L.LightningModule
     if entry == "plain":
