@@ -1,9 +1,9 @@
 {
- "commit": "ff729110814da539b277cd40b29b34ac7b7a974f",
+ "commit": "0b04cbf77dba75f8c6555e986f6f2c52cec029f2",
  "parts": [
   {
-   "name": "ff729110814d-1",
-   "json_sha256": "6ccca83d85d0f78d272c2d31513269f5c82a1b944c9f26adcd3fc9100be7fcf0",
+   "name": "0b04cbf77dba-1",
+   "json_sha256": "a483fc90786f2c7ccdb7aba7210624f18d56fa202109dcd1782b7a0e3d9f5d05",
    "tensors_sha256": "fc950f856f3a56a30fc2e90e4bce96692a1f93e493dc7dda4e674d2485b55aef",
    "cases": [
     "collator",
@@ -19,8 +19,8 @@
    ]
   },
   {
-   "name": "ff729110814d-2",
-   "json_sha256": "d325ec3a2887b157708bb44099749c63eced561fef816bb6181de5103b4d866a",
+   "name": "0b04cbf77dba-2",
+   "json_sha256": "5e1cb3e0b75871466ebcc1fa3482e5fe2a189e6642f62f02fba977f141c8c29e",
    "tensors_sha256": "335906470ea1ce60b161c5bdf29ba6c19dc1cb73e5d508597a11217159d2c2c8",
    "cases": [
     "llada_evaluation",
@@ -34,8 +34,8 @@
    ]
   },
   {
-   "name": "ff729110814d-3",
-   "json_sha256": "c85f413b5c49d07176263254ccb3c79fabfe069af93af3d5ae8ea8088eb294ab",
+   "name": "0b04cbf77dba-3",
+   "json_sha256": "ef484a187f6bcd2a3130f9ba93d0134eb3c757712a7b987f6cad1ca824ab8d00",
    "tensors_sha256": "6ed925d5fc99800e6c6ee333272d6dca5df8b298701020fcb571f669cb2cf112",
    "cases": [
     "diffusion_gemma",
@@ -46,6 +46,29 @@
     "dream_unshifted",
     "nemotron",
     "nemotron_sampler"
+   ]
+  },
+  {
+   "name": "0b04cbf77dba-4",
+   "json_sha256": "c7d947a4a02a0628e67699b97e6d7cf848092768ba4e06512476fdb31704934f",
+   "tensors_sha256": "ab09a563a7157ee926cc4bbb948c50d9073e2391e63841b1bb224b6b34db3de4",
+   "cases": [
+    "bd3lm",
+    "bd3lm_bound",
+    "bd3lm_sampler",
+    "ddit_mdlm",
+    "ddit_mdlm_sampler",
+    "flung",
+    "flung_sampler",
+    "llada_block",
+    "llada_block_bound",
+    "llada_block_sampler",
+    "nemotron_block",
+    "nemotron_block_bound",
+    "nemotron_block_causal",
+    "nemotron_block_sampler",
+    "sigma",
+    "sigma_sampler"
    ]
   }
  ],
