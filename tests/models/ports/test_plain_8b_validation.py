@@ -586,6 +586,38 @@ def test_the_pins_are_those_read_from_the_registered_reference(family: str) -> N
     assert pins == kept["checkpoints"]
 
 
+@pytest.mark.parametrize("family", FAMILIES)
+def test_the_records_manifest_lists_the_kept_records(family: str) -> None:
+    """The records of the run on the published weights."""
+    entry = plain.FAMILIES[family]
+    name = entry.tool.v.NAME
+    path = PINS_FILE.with_name(f"plain-{name}.records-manifest.json")
+    manifest = json.loads(path.read_text())
+    assert set(manifest) == {"code_commit", "description", "summary", "files"}
+    assert len(manifest["code_commit"]) == 40
+    assert {file["role"]: file["path"] for file in manifest["files"]} == {
+        "reference": f"outputs/{name}/reference/reference.json",
+        "composed_port": f"outputs/{name}/comparison/port.json",
+        "composed_comparison": f"outputs/{name}/comparison/comparison.json",
+        "plain_port": f"outputs/{name}/plain/port.json",
+        "plain_comparison": f"outputs/{name}/plain/comparison.json",
+        "plain": f"outputs/{name}/plain/plain.json",
+    }
+    for file in manifest["files"]:
+        assert set(file) == {"path", "role", "sha256", "size"}
+        assert plain.flung.v.digest_well_formed(file["sha256"])
+        assert file["size"] > 0
+    summary = manifest["summary"]
+    total = entry.tool.v.registered_total(tiny=False)
+    for part in ("composed", "plain_registered_items"):
+        counts = summary[part]
+        assert counts["judged"] == counts["passed"] == counts["registered"] == total
+    entrance = summary["plain_entrance"]
+    count = len(plain.ENTRANCE_ITEMS) * len(entry.checkpoints)
+    assert entrance["judged"] == entrance["passed"] == count
+    assert {part["verdict"] for part in summary.values()} == {"pass"}
+
+
 def test_a_checkpoint_that_was_not_loaded_is_inconclusive() -> None:
     assert _failed("sigma", None, {}) == set()
     items = plain.entrance_items("distilled", None, (), {}, tiny=False)

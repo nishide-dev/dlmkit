@@ -1,0 +1,71 @@
+{
+ "code_commit": "0dd9abe7a40819189103156b32d7f45a46a79944",
+ "description": "The records of one run that compared two models of FLUNG 8B with the publisher's code on the published weights, on one GPU: generate_flung_8b_references.py wrote the reference (the publisher's side), compare_flung_8b.py compared the composed port with it (composed_port, composed_comparison), and compare_plain_8b.py compared FlungModel bound to its method with the same reference (plain_port, plain_comparison, plain). The scripts are in tests/models/ports/. code_commit is the commit whose clean tree wrote every record. summary holds the total of the composed comparison (composed), that of the registered items for the plain model (plain_registered_items), that of the items about its loading (plain_entrance), and the verdict of the plain model's result file (overall). files lists each record's path as the commands wrote it under outputs/, its role, its SHA-256 and its size in bytes. The records are kept outside the repository; the commands' standard output is not kept.",
+ "summary": {
+  "composed": {
+   "judged": 189,
+   "passed": 189,
+   "failed": 0,
+   "observations": 8,
+   "verdict": "pass",
+   "registered": 189
+  },
+  "plain_registered_items": {
+   "judged": 189,
+   "passed": 189,
+   "failed": 0,
+   "observations": 8,
+   "verdict": "pass",
+   "registered": 189
+  },
+  "plain_entrance": {
+   "judged": 3,
+   "passed": 3,
+   "failed": 0,
+   "inconclusive": 0,
+   "observations": 0,
+   "verdict": "pass"
+  },
+  "overall": {
+   "verdict": "pass"
+  }
+ },
+ "files": [
+  {
+   "path": "outputs/flung-8b/reference/reference.json",
+   "role": "reference",
+   "sha256": "d9ba44f6df43aeca44743b45ae35333688f38bd65a32090b2f0318d0478f5f73",
+   "size": 7305325
+  },
+  {
+   "path": "outputs/flung-8b/comparison/port.json",
+   "role": "composed_port",
+   "sha256": "d3fca2982a6a1a2a20667bf0abae9a5a50bdef1170f423a8ced8b26f628bbabd",
+   "size": 7748303
+  },
+  {
+   "path": "outputs/flung-8b/comparison/comparison.json",
+   "role": "composed_comparison",
+   "sha256": "d9e9585da861a689d64d505d0ca87b21676fb2b57a67ac167f3970f51a4a6c0f",
+   "size": 100437
+  },
+  {
+   "path": "outputs/flung-8b/plain/port.json",
+   "role": "plain_port",
+   "sha256": "c5152e2040965dbcefdb6739edbec671f37145238301584f3238a706026de917",
+   "size": 7748407
+  },
+  {
+   "path": "outputs/flung-8b/plain/comparison.json",
+   "role": "plain_comparison",
+   "sha256": "0333fdec65304061bb4ac53fd0deff4ec2e551b90a6ac26102bd55cb9890c21a",
+   "size": 100708
+  },
+  {
+   "path": "outputs/flung-8b/plain/plain.json",
+   "role": "plain",
+   "sha256": "5e827cb0d9608af13221f4a64625355babfd216fb790ed18e6c7f8a03e7019ca",
+   "size": 3042
+  }
+ ]
+}

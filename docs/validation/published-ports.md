@@ -513,6 +513,25 @@ Neither is a rerun of a registered comparison. The registered tool reads the rou
 
 **Not verified.** DiffusionGemma in a whole run with the registered split, without the Hub kernel, on one GPU, on the CPU with the published weights (no comparison is registered), or with images; other GPU types, precisions and library releases; inputs, settings and generation lengths other than the recorded ones, batches with `generate` among them; training on these weights; the other DiffuCoder and Nemotron-Labs-Diffusion checkpoints.
 
+### The plain FLUNG 8B and Nemotron-Labs-Sigma 8B models against the publishers' code
+
+Status: **run once, passed.** `FlungModel` and `NemotronLabsSigmaModel`, each bound to its method, were compared with the publishers' code on the published weights, by the items, the rule and the refusals of the two registered comparisons of the composed ports ([FLUNG 8B](#flung-8b-against-the-publishers-code-on-the-published-weights), [Nemotron-Labs-Sigma 8B](#nemotron-labs-sigma-8b-against-the-publishers-code-on-the-published-weights)). For each family the publisher's code was run again, and its one record served two comparisons: the registered tool on the composed port, and `tests/models/ports/compare_plain_8b.py` on the plain model. The three steps were separate processes, one after the other on one GPU, each from the clean tree of commit `0dd9abe7a40819189103156b32d7f45a46a79944`.
+
+| Compared with the publisher's code | Registered items passed | Items about the loading passed | Verdict |
+|---|---|---|---|
+| FLUNG 8B, composed | 189 of 189 | not part of it | pass |
+| FLUNG 8B, plain | 189 of 189 | 3 of 3 | pass |
+| Nemotron-Labs-Sigma 8B Instruct and distilled (one comparison), composed | 39 of 39 | not part of it | pass |
+| Nemotron-Labs-Sigma 8B Instruct and distilled (one comparison), plain | 39 of 39 | 6 of 6 | pass |
+
+No item failed, and none of the Sigma items was inconclusive (the FLUNG tool has no such outcome for the registered items). The items about the loading are three per checkpoint: `AutoModel` gives the plain class with no missing, unexpected or mismatched key and no error; the names in the files are those of the model and of the ignored tensors; and the ignored tensors (`flow_velocity_head.weight` and `.bias`; `noise_schedule.increment_values`; and the distilled model's `ar_head.weight`) have, in bfloat16, the values of the publisher's loaded model and the registered ones.
+
+- **Environment.** One NVIDIA RTX 6000 Ada Generation, CUDA 13.2, cuDNN 9.26.0, Python 3.11.17, torch 2.15.0, transformers 5.26.0, safetensors 0.8.0, tokenizers 0.23.3 and, compared for Sigma only, jinja2 3.1.6; weights in bfloat16. The publisher's side ran in a disposable environment without DLMKit, with the releases of this repository's lock file.
+- **Largest memory allocated on the GPU** (`peak_memory`): FLUNG 29,484,364,288 bytes on the publisher's side and 29,920,707,584 bytes for each of the two models; Sigma 19,158,319,616 bytes and 24,791,151,104 bytes.
+- **Records.** Kept outside the repository. `tests/models/ports/references/plain-flung-8b.records-manifest.json` and `plain-nemotron-labs-sigma-8b.records-manifest.json` list each with its SHA-256 and size and hold the totals above.
+
+**What this does not show.** The agreement is with the publishers' code on these items, in this run, on this GPU model and with these releases. The composed ports' results were not compared with the records of their earlier registered runs. Not verified: saving the published weights from the plain models and reading them back; the unrounded float32 values of `noise_schedule.increment_values` other than through the SHA-256 of the whole file; and everything the two registered comparisons list as not verified.
+
 ## FLUNG 8B against the publisher's code on the published weights
 
 Status: **run once, passed.** The cases, the rule and the conditions below were fixed before any run on the published weights. The comparison then ran once, from the clean tree of commit `aded77c74ac3fb5caaf4960c41ed51d8d080f360`, and every one of its 189 registered items passed; the known checkpoint `flung-8b` is output-validated (`KnownCheckpoint.validated` is true). The port (`FLUNGModel` through `DiffusionLanguageModel.from_pretrained` and `model.predict`, and `FLUNGBlockSampler`) is judged against the publisher's code of `black-forest-labs/flung-8b` at the pinned revision `38e2406e4850e04e78f2032a7ad4c07e57ce81fe`: its `modeling_flung.py` and `generation_flung.py`, loaded by transformers' remote-code loading in a separate, disposable environment, run with the Hub library's offline mode on local files (not an isolation of the process from the network; see the conditions below), that has the same Python, torch, transformers, safetensors and tokenizers releases as this repository's lock file and no DLMKit. DLMKit does not contain or run that code (CC BY-NC 4.0); the reference script calls it as the publisher's own `generate` and `generate_chat` do. The scripts are in `tests/models/ports/`: `generate_flung_8b_references.py` (the publisher's side), `compare_flung_8b.py` (the port's side and the judgement) and `flung_validation.py` (the cases, the recording, the guards and the judgement). Their pure parts, and the comparison on a tiny seeded checkpoint on the CPU against a record made by the publisher's code, are tests (`test_flung_8b_validation.py`); the comparison on the published weights is not run by the test suite.
@@ -594,7 +613,7 @@ CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \
 **Not verified:**
 
 - Other GPU models, more than one GPU, other Python, torch, CUDA, cuDNN, transformers, safetensors or tokenizers releases, float32 or float16 weights, and the CPU with the published weights.
-- A second run: the comparison ran once; the GPU kernels are not made deterministic, and the agreement is between the two sides of that run (with each side's determinism probe in its own process).
+- That two runs give the same values: the registered comparison ran once, and a later run of both sides ([above](#the-plain-flung-8b-and-nemotron-labs-sigma-8b-models-against-the-publishers-code)) was not compared with its records; the GPU kernels are not made deterministic, and the agreement is between the two sides of that run (with each side's determinism probe in its own process).
 - Several rows, padded prompts, conversations of several turns or with a system message, other prompts, seeds and settings than the registered ones (temperature, top-p and the budget at their defaults only), and prompts longer than 16,100 tokens.
 - The publisher's update past the last noisy level (the velocity head's output), which its fixed grid never reaches, and self-conditioning guidance, which its fixed settings turn off.
 - `torch.compile`, quantised weights, attention implementations other than SDPA, SDPA kernels other than the flash-attention kernel chosen here, and training (the preset is for inference only).
@@ -726,7 +745,7 @@ The whole pipeline runs on the CPU with the tiny checkpoints (the publisher's si
 
 - The other ten known checkpoints (the 8B Base, the 3B models and the other distilled ones): they are read by the same code, but their outputs were not compared. The self-speculative distilled checkpoints are not supported.
 - Other GPU models, more than one GPU, other Python, torch, CUDA, cuDNN, transformers, safetensors, tokenizers or jinja2 releases, float32 or float16 weights, and the CPU with the published weights.
-- A second run: the comparison ran once; the GPU kernels are not made deterministic, and the agreement is between the two sides of that run (with each side's determinism probes in its own process).
+- That two runs give the same values: the registered comparison ran once, and a later run of both sides ([above](#the-plain-flung-8b-and-nemotron-labs-sigma-8b-models-against-the-publishers-code)) was not compared with its records; the GPU kernels are not made deterministic, and the agreement is between the two sides of that run (with each side's determinism probes in its own process).
 - Several rows, padded prompts, conversations of several turns, stop strings, other prompts, seeds and settings than the registered ones, and prompts longer than the registered ones in a generation run (40 to 79 tokens; the generation runs reach at most 335 positions).
 - The publisher's grid `"edm_sigma"`, its softmax readout of the last step and its self-speculative decoding.
 - The network case's states and estimates are synthetic, so it does not show that a state of the publisher's routine at that length would agree; positions between `max_position_embeddings` and the original context (16,384) on the published weights.
