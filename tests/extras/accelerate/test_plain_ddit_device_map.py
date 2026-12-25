@@ -1,5 +1,6 @@
-"""TRIAL: ``device_map`` on the prototype DDiT with the published names
-(``tests/plain/ddit_trial``; nothing in ``src/`` uses it).
+"""``device_map`` on the DDiT with the published names: MDLM's class, and trial
+classes (``tests/plain/ddit_layouts``) of the same body in BD3-LM's layout and
+without the prefix.
 
 The published files are read onto the CPU, with the raw table, the stored
 frequencies and a block put on the disk, and with ``"auto"`` under a CPU
@@ -16,8 +17,9 @@ from safetensors.torch import load_file
 from transformers import PreTrainedModel
 
 from dlmkit.models import DDiTModel
-from tests.plain.ddit_trial import checks, files
-from tests.plain.ddit_trial.modeling import CLIPPING, VocabEmbedding
+from dlmkit.models.ddit._plain_modeling import VocabEmbedding
+from tests.plain.ddit_layouts import checks, files
+from tests.plain.ddit_layouts.trial_modeling import CLIPPING
 
 LAYOUTS = ["mdlm", "bd3lm", "sedd_small"]
 

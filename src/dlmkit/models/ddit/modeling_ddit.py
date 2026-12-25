@@ -52,160 +52,27 @@ float32 parameters this is the computation of the recorded reference
 outputs, bit for bit.
 """
 
-import math
-
 import torch
-import torch.nn.functional as F
 from torch import Tensor, nn
 from transformers import Cache
-from transformers import initialization as init
 
-from dlmkit.models._layers import (
-    ZeroLinear,
-    checked_position_ids,
-    input_dtype,
-    network_mask,
-    rotary_angles,
-)
 from dlmkit.models._network import (
     BackboneNetwork,
     NetworkOutput,
     SDPAAttention,
     check_inputs,
 )
-from dlmkit.models._prefix_cache import network_prefix_length
+from dlmkit.models.ddit._network_call import (
+    BackboneLayers,
+    DDiTBlock,
+    _OutputLayer,
+    _TimeEmbedding,
+    network_capabilities,
+    rotary_frequencies,
+    run_backbone,
+    run_network,
+)
 from dlmkit.models.ddit.configuration_ddit import ROTARY_FREQUENCIES, DDiTConfig
-
-TIME_FEATURES = 256
-TIME_MAX_PERIOD = 10_000.0
-ROPE_BASE = 10_000.0
-MLP_RATIO = 4
-NORM_EPS = 1e-5
-
-
-def _time_features(t: Tensor) -> Tensor:
-    """Sinusoidal features of time, ``[B]`` -> ``[B, 256]`` float32.
-
-    ``features[:, i] = cos(t * f_i)`` and ``features[:, 128 + i] = sin(t * f_i)``
-    for ``i = 0, ..., 127``, with ``f_i = 10000^(-i / 128)`` and ``t`` unscaled.
-    """
-    half = TIME_FEATURES // 2
-    exponents = torch.arange(half, device=t.device, dtype=torch.float32) / half
-    freqs = torch.exp(-math.log(TIME_MAX_PERIOD) * exponents)
-    angles = t.float()[:, None] * freqs[None, :]
-    return torch.cat([torch.cos(angles), torch.sin(angles)], dim=-1)
-
-
-def _rotate(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
-    """Rotate each pair ``(x[..., i], x[..., i + d/2])`` of ``x`` ``[..., L, d]``
-    by the angles whose cosines and sines are ``[L, d/2]``; float32 inside."""
-    first, second = x.float().chunk(2, dim=-1)
-    rotated = torch.cat(
-        [first * cos - second * sin, second * cos + first * sin], dim=-1
-    )
-    return rotated.to(x.dtype)
-
-
-class _TimeEmbedding(nn.Module):
-    def __init__(self, cond_dim: int) -> None:
-        super().__init__()
-        self.mlp = nn.Sequential(
-            nn.Linear(TIME_FEATURES, cond_dim),
-            nn.SiLU(),
-            nn.Linear(cond_dim, cond_dim),
-        )
-
-    def forward(self, t: Tensor) -> Tensor:
-        return self.mlp(_time_features(t).to(input_dtype(self.mlp[0])))
-
-
-class _Norm(nn.Module):
-    """Layer norm with a weight and no bias, in float32 whatever the autocast,
-    rounded back to the dtype of the input."""
-
-    def __init__(self, hidden_size: int) -> None:
-        super().__init__()
-        self.weight = nn.Parameter(torch.ones(hidden_size))
-
-    def reset_parameters(self) -> None:
-        init.ones_(self.weight)
-
-    def forward(self, x: Tensor) -> Tensor:
-        with torch.autocast(x.device.type, enabled=False):
-            normed = F.layer_norm(x.float(), (x.shape[-1],), eps=NORM_EPS)
-            return (normed * self.weight.float()).to(x.dtype)
-
-
-class DDiTBlock(nn.Module):
-    """One adaLN-Zero block of the DDiT network."""
-
-    def __init__(
-        self, hidden_size: int, num_heads: int, cond_dim: int, dropout: float
-    ) -> None:
-        super().__init__()
-        self.num_heads = num_heads
-        self.norm1 = _Norm(hidden_size)
-        self.attn_qkv = nn.Linear(hidden_size, 3 * hidden_size, bias=False)
-        self.attn_out = nn.Linear(hidden_size, hidden_size, bias=False)
-        self.norm2 = _Norm(hidden_size)
-        self.mlp = nn.Sequential(
-            nn.Linear(hidden_size, MLP_RATIO * hidden_size),
-            nn.GELU(approximate="tanh"),
-            nn.Linear(MLP_RATIO * hidden_size, hidden_size),
-        )
-        self.branch_dropout = nn.Dropout(dropout)
-        self.adaLN_modulation = ZeroLinear(cond_dim, 6 * hidden_size)
-
-    def forward(
-        self,
-        h: Tensor,
-        cond: Tensor,
-        rotary: tuple[Tensor, Tensor],
-        key_mask: Tensor | None,
-        *,
-        cache: Cache | None = None,
-        layer_index: int = 0,
-    ) -> Tensor:
-        modulation = self.adaLN_modulation(cond)[:, None, :]
-        shift1, scale1, gate1, shift2, scale2, gate2 = modulation.chunk(6, dim=-1)
-        x = self.norm1(h) * (1 + scale1) + shift1
-        attention = self._attention(x, rotary, key_mask, cache, layer_index)
-        h = h + gate1 * self.branch_dropout(attention)
-        x = self.norm2(h) * (1 + scale2) + shift2
-        return h + gate2 * self.branch_dropout(self.mlp(x))
-
-    def _attention(
-        self,
-        x: Tensor,
-        rotary: tuple[Tensor, Tensor],
-        key_mask: Tensor | None,
-        cache: Cache | None = None,
-        layer_index: int = 0,
-    ) -> Tensor:
-        batch, length, hidden = x.shape
-        head_dim = hidden // self.num_heads
-        # Rows of the fused projection: [3 (q, k, v), heads, head_dim].
-        qkv = self.attn_qkv(x).reshape(batch, length, 3, self.num_heads, head_dim)
-        q, k, v = qkv.permute(2, 0, 3, 1, 4).unbind(0)  # each [B, heads, L, d]
-        cos, sin = rotary
-        q, k = _rotate(q, cos, sin), _rotate(k, cos, sin)
-        if cache is not None:
-            # The cached positions' keys (rotated at their positions) and
-            # values come first, then this call's.
-            k, v = cache.update(k, v, layer_index)
-        out = F.scaled_dot_product_attention(q, k, v, attn_mask=key_mask)
-        return self.attn_out(out.transpose(1, 2).reshape(batch, length, hidden))
-
-
-class _OutputLayer(nn.Module):
-    def __init__(self, hidden_size: int, cond_dim: int) -> None:
-        super().__init__()
-        self.norm_final = _Norm(hidden_size)
-        self.adaLN_modulation = ZeroLinear(cond_dim, 2 * hidden_size)
-
-    def forward(self, h: Tensor, cond: Tensor) -> Tensor:
-        shift, scale = self.adaLN_modulation(cond)[:, None, :].chunk(2, dim=-1)
-        return self.norm_final(h) * (1 + scale) + shift
 
 
 class DDiTBackbone(nn.Module):
@@ -257,46 +124,21 @@ class DDiTBackbone(nn.Module):
         *,
         cache: Cache | None = None,
     ) -> Tensor:
-        if not self.time_conditioning:
-            # The time is replaced by 0 per row; a time per position by 0 per
-            # row too, since the network does not read it.
-            t = torch.zeros_like(t) if t.dim() == 1 else t.new_zeros(h.shape[0])
-        # SiLU before every adaLN regression, as in DiT; computed once and shared.
-        cond = F.silu(self.sigma_map(t))
-        if position_ids is None:
-            rotary = self._rotary(h.shape[1], h.device)
-        else:
-            angles = rotary_angles(position_ids, self._inv_freq(h.device))
-            rotary = (torch.cos(angles), torch.sin(angles))
-        if attention_mask is None:
-            key_mask = None
-        elif attention_mask.dim() == 4:
-            key_mask = attention_mask
-        else:
-            key_mask = attention_mask[:, None, None, :]
-        if cache is None:
-            for block in self.blocks:
-                h = block(h, cond, rotary, key_mask)
-        else:
-            for index, block in enumerate(self.blocks):
-                h = block(h, cond, rotary, key_mask, cache=cache, layer_index=index)
-        return self.output_layer(h, cond)
+        return run_backbone(
+            BackboneLayers(self.sigma_map, self.blocks, self.output_layer),
+            h,
+            t,
+            attention_mask,
+            position_ids,
+            cache,
+            time_conditioning=self.time_conditioning,
+            frequencies=self._inv_freq,
+        )
 
     def _inv_freq(self, device: torch.device) -> Tensor:
-        """``ROPE_BASE^(-2i / d)``, or ``1 / ROPE_BASE^(2i / d)`` with the
-        reciprocal expression, ``[d/2]`` float32."""
-        half = self.head_dim // 2
-        exponents = torch.arange(half, device=device, dtype=torch.float32) / half
-        if self.rotary_frequencies == "reciprocal":
-            return 1.0 / ROPE_BASE**exponents
-        return ROPE_BASE ** (-exponents)
-
-    def _rotary(self, length: int, device: torch.device) -> tuple[Tensor, Tensor]:
-        """Cosines and sines of ``position * f_i`` (``_inv_freq``), ``[L, d/2]``."""
-        inv_freq = self._inv_freq(device)
-        positions = torch.arange(length, device=device, dtype=torch.float32)
-        angles = positions[:, None] * inv_freq[None, :]
-        return torch.cos(angles), torch.sin(angles)
+        """The rotary frequencies ``[d/2]``, float32, in the backbone's
+        expression."""
+        return rotary_frequencies(self.head_dim, self.rotary_frequencies, device)
 
 
 class DDiTModel(SDPAAttention, BackboneNetwork):
@@ -347,15 +189,7 @@ class DDiTModel(SDPAAttention, BackboneNetwork):
         this class with ``forward``, so a subclass that overrides ``forward``
         has none unless it redeclares them. With ``self_condition`` in the
         configuration, also ``"self_condition"``."""
-        if self.config.time_conditioning:
-            names: tuple[str, ...] = ("attention_structure", "position_ids")
-        else:
-            names = (
-                "attention_structure",
-                "position_ids",
-                "positionwise_time",
-                "prefix_cache",
-            )
+        names = network_capabilities(time_conditioning=self.config.time_conditioning)
         return (*names, "self_condition") if self.config.self_condition else names
 
     def forward(
@@ -415,51 +249,15 @@ class DDiTModel(SDPAAttention, BackboneNetwork):
         """
         state = check_inputs(self, input_ids, latents)
         state = self.self_conditioned(state, self_condition)
-        if timestep is None:
-            if self.config.time_conditioning:
-                raise ValueError("DDiTModel with time conditioning needs timestep")
-            timestep = torch.zeros(state.shape[0], device=state.device)
-        elif self.config.time_conditioning and timestep.dim() != 1:
-            raise ValueError(
-                f"DDiTModel with time conditioning reads one time per row, "
-                f"timestep [B]; got {tuple(timestep.shape)}"
-            )
-        if cache is not None:
-            return NetworkOutput(
-                logits=self._run_cached(
-                    state, timestep, attention_mask, position_ids, cache
-                )
-            )
-        mask = network_mask(attention_mask, state.shape)
-        positions = checked_position_ids(position_ids, state.shape)
-        # The three-argument call of 0.1 without position ids, so that a
-        # subclass overriding run_ends(state, time, mask) keeps working.
-        if positions is None:
-            logits = self.run_ends(state, timestep, mask)
-        else:
-            logits = self.run_ends(state, timestep, mask, positions)
+        logits = run_network(
+            self.run_ends,
+            state,
+            timestep,
+            attention_mask,
+            position_ids,
+            cache,
+            name="DDiTModel",
+            num_layers=self.config.num_layers,
+            time_conditioning=self.config.time_conditioning,
+        )
         return NetworkOutput(logits=logits)
-
-    def _run_cached(
-        self,
-        state: Tensor,
-        timestep: Tensor,
-        attention_mask: Tensor | None,
-        position_ids: Tensor | None,
-        cache: Cache,
-    ) -> Tensor:
-        """The call after the positions ``cache`` holds (see ``forward``)."""
-        if self.config.time_conditioning:
-            raise ValueError(
-                "DDiTModel with time conditioning does not take a cache: the "
-                "time of the row conditions every position, so cached keys and "
-                "values would not be those of a call at another time"
-            )
-        past = network_prefix_length(cache, self.config.num_layers, "DDiTModel")
-        batch, length = int(state.shape[0]), int(state.shape[1])
-        mask = network_mask(attention_mask, state.shape, past)
-        positions = checked_position_ids(position_ids, state.shape)
-        if positions is None:
-            positions = torch.arange(past, past + length, device=state.device)
-            positions = positions[None].expand(batch, length)
-        return self.run_ends(state, timestep, mask, positions, cache=cache)
