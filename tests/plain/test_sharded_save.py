@@ -1,5 +1,6 @@
 """A plain model saved in shards reads back whole: DLMKit's Transformer and
-the publisher-named LLaDA, Dream and Nemotron-Labs-Diffusion, and transformers'
+the publisher-named LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, FLUNG
+8B and Nemotron-Labs-Sigma, and transformers'
 DiffusionGemma under DLMKit's wrapper (its own test, below).
 
 ``save_pretrained(d, max_shard_size=<less than the weights>)`` writes two or
@@ -33,9 +34,11 @@ from dlmkit.types import DiffusionState
 from tests.plain import test_diffusion_gemma_method as gemma
 from tests.plain import test_dream_method as dream
 from tests.plain import test_llada_method as llada
+from tests.plain import test_mdlm_method as published_mdlm
 from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases
+from tests.support import published_families as families
 from tests.support.bits import assert_same_bits
 from tests.support.bound_methods import network
 
@@ -67,11 +70,25 @@ def plain_nemotron() -> tuple[PreTrainedModel, DiffusionMethod]:
     return nemotron.plain_of(bound).eval(), method
 
 
+def published(
+    pair: Callable[[], families.Pair],
+) -> tuple[PreTrainedModel, DiffusionMethod]:
+    """The plain model of a pair, and its method."""
+    _, bound = pair()
+    model = bound.network
+    assert isinstance(model, PreTrainedModel)
+    return model.eval(), bound.method
+
+
 MODELS: dict[str, Callable[[], tuple[PreTrainedModel, DiffusionMethod]]] = {
     "transformer": transformer,
     "llada": plain_llada,
     "dream": plain_dream,
     "nemotron": plain_nemotron,
+    "mdlm": lambda: published(published_mdlm.pair),
+    "bd3lm": lambda: published(families.bd3lm_pair),
+    "flung": lambda: published(families.flung_pair),
+    "sigma": lambda: published(families.sigma_pair),
 }
 
 STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
@@ -79,6 +96,10 @@ STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
     "llada": llada.states,
     "dream": dream.shifted_states,
     "nemotron": nemotron.states,
+    "mdlm": llada.states,
+    "bd3lm": llada.states,
+    "flung": families.flung_states,
+    "sigma": families.sigma_states,
 }
 
 
