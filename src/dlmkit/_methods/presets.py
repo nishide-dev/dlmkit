@@ -1,5 +1,5 @@
 """The methods and samplers of MDLM, LLaDA, Dream, DiffusionGemma,
-Nemotron-Labs-Diffusion and FLUNG 8B, without a network.
+Nemotron-Labs-Diffusion, FLUNG 8B and Nemotron-Labs-Sigma, without a network.
 
 Each method has the components of the composed model's preset
 (:func:`dlmkit.models.mdlm_config`, :func:`dlmkit.models.llada_config`,
@@ -24,8 +24,10 @@ from dlmkit.samplers import (
     LLaDASampler,
     MaskedAncestralSampler,
     NemotronDiffusionSampler,
+    NemotronSigmaSampler,
 )
 from dlmkit.schedules import (
+    CosineGaussianSchedule,
     InterpolatingSchedule,
     LinearGaussianSchedule,
     LinearTimeGrid,
@@ -241,6 +243,53 @@ def nemotron_diffusion_sampler(
         eos_token_id=eos_token_id,
         pad_token_id=pad_token_id,
         use_cache=use_cache,
+    )
+
+
+def nemotron_sigma_method() -> DiffusionMethod:
+    """Nemotron-Labs-Sigma (NVIDIA, 2026, arXiv:2610.02665), for inference
+    only: Gaussian diffusion of token embeddings with the network's logits.
+
+    The components of :func:`dlmkit.models.nemotron_sigma_config`:
+    ``GaussianDiffusion(CosineGaussianSchedule())``, a nominal process (the
+    publisher's generation has only noise levels, and the network reads the
+    time only to tell the clean positions from the noisy ones),
+    ``SoftmaxParameterization()`` and ``InferenceOnlyObjective()``, which
+    refuses the loss: the publisher's training is not implemented.
+
+    The method holds nothing of a checkpoint: the embedding table and the
+    ends of the noise level are the network's, and the sampler reads them
+    there.
+    """
+    return DiffusionMethod(
+        GaussianDiffusion(CosineGaussianSchedule()),
+        SoftmaxParameterization(),
+        InferenceOnlyObjective(),
+    )
+
+
+def nemotron_sigma_sampler() -> NemotronSigmaSampler:
+    """The sampler that :func:`dlmkit.models.nemotron_sigma_config` stores:
+    ``NemotronSigmaSampler()``, the defaults of the publisher's generation
+    (the ancestral method, 32 steps, blocks of 64, score temperature 0.75, no
+    guidance, 128 new tokens). A distilled checkpoint refuses it: use
+    :func:`nemotron_sigma_distilled_sampler`."""
+    return NemotronSigmaSampler()
+
+
+def nemotron_sigma_distilled_sampler(steps: int) -> NemotronSigmaSampler:
+    """The generation of the distilled Nemotron-Labs-Sigma checkpoints:
+    ``NemotronSigmaSampler(steps, method="fresh_x0", block_length=32,
+    score_temp=1.0)``, as a composed model read from such a checkpoint stores
+    it.
+
+    Args:
+        steps: The number of steps the checkpoint is distilled for
+            (``native_nfe`` of its configuration: 2, 4, 8 or 16). The sampler
+            refuses a network whose configuration names another.
+    """
+    return NemotronSigmaSampler(
+        steps, method="fresh_x0", block_length=32, score_temp=1.0
     )
 
 

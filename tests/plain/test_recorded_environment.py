@@ -5,9 +5,9 @@ another environment (the lowest declared dependencies,
 skipping them: the comparison of the current
 classes with the baseline, every comparison of another code path that the
 baseline's manifest lists, and the comparisons of the publisher-named FLUNG 8B
-and Nemotron-Labs-Sigma networks, and of the FLUNG 8B sampler on the bound
-model, with the outputs recorded from their publishers' code. They skip unless
-every item of the record's environment is the same here.
+and Nemotron-Labs-Sigma networks, and of their samplers on the bound models,
+with the outputs recorded from their publishers' code. They skip unless every
+item of the record's environment is the same here.
 
 Eight other comparisons of the plain models with records are listed here as
 not carrying the marker: those with the goldens of the earlier
@@ -41,11 +41,12 @@ OTHER_RECORDED = [
     "::test_the_calls_give_the_publishers_values_and_layouts",
     "tests/plain/test_sigma_network.py"
     "::test_the_calls_give_the_publishers_values_and_layouts",
+    "tests/plain/test_sigma_method.py::test_the_generation_gives_the_publishers_bits",
 ]
 """The marked comparisons that the manifest's ``comparisons`` does not list, by
 test function: one with the baseline, and those of the publisher-named FLUNG 8B
-and Nemotron-Labs-Sigma networks, and of the FLUNG 8B sampler on the bound
-model, with the outputs recorded from their publishers' code."""
+and Nemotron-Labs-Sigma networks, and of their samplers on the bound models,
+with the outputs recorded from their publishers' code."""
 
 COMPARED_IN_ANY_ENVIRONMENT = [
     "tests/plain/test_transformer_mdlm.py::test_the_golden_predictions",
