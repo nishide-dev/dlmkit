@@ -492,9 +492,9 @@ def test_gradient_checkpointing_recomputes_and_gives_the_same_gradients(
     assert transformers_messages == []
 
 
-# transformers' checkpointed layers run without the cache they are given (in
-# training mode with gradients), and the rest of the call does not know. What
-# follows depends on the call, and is the composed model's on both sides.
+# With a cache, the calls whose layers transformers would run without it are
+# refused (``tests/plain/test_cache_under_checkpointing.py``, for every family);
+# the calls below checkpoint nothing.
 
 
 def _prefilled(model: Any, state: DiffusionState, prefix: int) -> DynamicCache:
@@ -512,81 +512,6 @@ def _checkpointed_unshifted_pair() -> tuple[DiffusionLanguageModel, BoundMethod]
     composed.activation_checkpointing_enable()
     plain_of(bound).activation_checkpointing_enable()
     return composed, bound
-
-
-def test_a_checkpointed_call_ignores_a_cached_prefix_every_query_sees(
-    transformers_messages: list[str],
-) -> None:
-    """The last block of a block-causal state sees the whole prefix, so the
-    call has no mask and nothing fails: the prediction is silently that of
-    the block alone at its positions, not that of the block after its
-    prefix. The composed model and the plain one give the same wrong
-    prediction and the same gradients, and transformers logs that it drops
-    the cache."""
-    composed, bound = _checkpointed_unshifted_pair()
-    state = cases.block_states(cases.tokens(2, 12, seed=109), 4, seed=110)[2]
-    alone = DiffusionState(
-        x=state.x[:, 8:], t=state.t[:, 8:], position_ids=torch.arange(8, 12)[None]
-    )
-    models: list[Any] = [composed, bound]
-    predictions, caches = [], []
-    for model in models:
-        cache = _prefilled(model, state, 8)
-        with torch.no_grad():
-            right = model.predict(state, cache=cache)
-            block_alone = model.predict(alone)
-        model.train()
-        transformers_messages.clear()
-        prediction = model.predict(state, cache=cache)
-        assert any(
-            "incompatible with gradient checkpointing" in message
-            for message in transformers_messages
-        )
-        assert_same_prediction(prediction, block_alone)
-        assert not torch.allclose(prediction.log_probs, right.log_probs, atol=1e-3)
-        assert cache.get_seq_length() == 8
-        prediction.log_probs[..., 0].sum().backward()
-        predictions.append(prediction)
-        caches.append(cache)
-    assert_same_prediction(predictions[1], predictions[0])
-    _assert_same_caches(caches[1], caches[0])
-    port = _gradients(composed.network)
-    for name, gradient in _gradients(bound.network).items():
-        assert_same(gradient, port[name], name)
-
-
-REFUSED_CALLS: dict[str, tuple[int, int, int | None, str]] = {
-    # The number of tokens in the state, the cached prefix, commit_until, and
-    # the error: nothing was written to commit, or the mask covers cached keys
-    # that the layers no longer have.
-    "commit_from_an_empty_cache": (8, 0, 4, "ValueError"),
-    "commit_after_a_prefix": (8, 4, 8, "ValueError"),
-    "a_mask_over_the_prefix": (12, 4, None, "RuntimeError"),
-}
-
-
-@pytest.mark.parametrize("name", list(REFUSED_CALLS))
-def test_a_checkpointed_call_that_needs_the_cache_fails_alike(name: str) -> None:
-    """The error is the composed model's, and the cache is left as it was."""
-    length, prefix, commit_until, error = REFUSED_CALLS[name]
-    composed, bound = _checkpointed_unshifted_pair()
-    states = cases.block_states(cases.tokens(2, 12, seed=109), 4, seed=110)
-    state = states[length // 4 - 1]
-    models: list[Any] = [composed, bound]
-    outcomes = []
-    for model in models:
-        cache = _prefilled(model, state, prefix)
-        model.train()
-        outcomes.append(
-            _outcome(
-                lambda model=model, cache=cache: model.predict(
-                    state, cache=cache, commit_until=commit_until
-                )
-            )
-        )
-        assert cache.get_seq_length() == prefix
-    assert outcomes[0] is not None and outcomes[0][0] == error
-    assert outcomes[1] == outcomes[0]
 
 
 @pytest.mark.parametrize("mode", ["eval", "no_grad"])

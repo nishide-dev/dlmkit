@@ -104,6 +104,26 @@ SUBSTITUTIONS: dict[str, tuple[tuple[str, str], ...]] = {
             "                the keys and values transformers' layer keeps of it.\n",
             "each reporting the clean prefix's length.\n",
         ),
+        # The refusal of a cache under gradient checkpointing, added after the
+        # move: the decoder's layers would read it again in the backward pass.
+        (
+            """\
+            # The decoder's layers read the cache and would read it again in
+            # the backward pass; the cache this call builds itself (without
+            # one given) is not changed afterwards.
+            refuse_checkpointed_cache(self.decoder, readers=True)
+""",
+            "",
+        ),
+        (
+            """\
+            IncompatibleComponentsError: If a ``cache`` is given in training
+                mode with gradients enabled while gradient checkpointing is
+                on: the checkpointed decoder layers would read it again in
+                the backward pass, when it may hold other positions.
+""",
+            "",
+        ),
     ),
 }
 """The only edits of the moved text, by function: each pair is (now,
