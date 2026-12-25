@@ -488,6 +488,10 @@ class NemotronSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
                 cache holds positions in another number of layers than the
                 network's, or in layers of different lengths.
             TypeError: If ``cache`` is not a ``DynamicCache``.
+            IncompatibleComponentsError: If a ``cache`` is given in training
+                mode with gradients enabled while gradient checkpointing is
+                on: transformers would run the checkpointed layers without
+                it.
         """
         name = type(self).__name__
         config = self.config

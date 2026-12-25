@@ -28,7 +28,10 @@ from dlmkit.models._network import (
     SDPAAttention,
     check_inputs,
 )
-from dlmkit.models._prefix_cache import network_prefix_length
+from dlmkit.models._prefix_cache import (
+    network_prefix_length,
+    refuse_checkpointed_cache,
+)
 from dlmkit.models.llada._plain_configuration import LLaDAConfig
 from dlmkit.models.llada._rotary import LLaDARotary
 from dlmkit.models.llada.modeling_llada import _rotate_half
@@ -284,6 +287,7 @@ class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionNetwork):
                 hidden = block(hidden, sin, cos, bias)
             return NetworkOutput(logits=transformer.ff_out(transformer.ln_f(hidden)))
         past = network_prefix_length(cache, self.config.n_layers, type(self).__name__)
+        refuse_checkpointed_cache(self)
         mask = network_mask(attention_mask, tokens.shape, past)
         positions = checked_position_ids(position_ids, tokens.shape)
         if positions is None:
