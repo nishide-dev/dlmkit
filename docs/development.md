@@ -55,7 +55,12 @@ lists, and the comparison of the current classes with it. They are bit for
 bit, and they run only when every item of the record's environment (library
 versions, torch's build, the BLAS and parallel libraries, the CPU capability)
 is the one here, and skip otherwise; bitwise equality is not expected across
-torch versions. The lower-bound check deselects them.
+torch versions. The lower-bound check deselects them. The comparison of the
+publisher-named FLUNG 8B network with the outputs recorded from the
+publisher's code (`tests/plain/test_flung_network.py`) carries the marker for
+the same reason: its hashes were not reproduced under the lowest declared
+torch. It does not skip elsewhere, and the comparison with the composed port's
+network in the same process runs in the lower-bound check.
 
 The lower-bound check runs the plain models' other comparisons with records:
 those with the goldens of `tests/golden` (bit for bit under the recorded torch

@@ -120,46 +120,55 @@ def _logits(recorded: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _rows(
+    network: nn.Module, dtype: torch.dtype, setting: cases.Setting
+) -> dict[str, Any]:
+    """The whole-state call with one time per row, as the references record
+    it."""
+    named = _RecordedNames(network) if isinstance(network, FlungModel) else network
+    with _autocast(dtype), _attention_layouts(named, setting.layers) as attention:
+        logits = _call(network, cases.row_time_call(dtype, setting))
+    return {
+        "logits": {**_described(logits), "argmax": logits.argmax(-1).tolist()},
+        "attention": list(attention),
+    }
+
+
 @pytest.mark.parametrize("name", sorted(DTYPES))
 @pytest.mark.parametrize("setting", sorted(SETTINGS))
-def test_the_routines_calls_give_the_composed_and_the_publishers_values(
+def test_the_calls_give_the_composed_networks_values_and_layouts(
     tmp_path: Path, setting: str, name: str
 ) -> None:
     dtype, sizes = DTYPES[name], SETTINGS[setting]
     write_published(tmp_path, dtype, sizes)
     plain, composed = _pair(tmp_path)
     assert plain.dtype == dtype
-    actual = _routine(plain, dtype, sizes)
-    assert actual == _routine(composed, dtype, sizes)
-    recorded = _reference(sizes)["runs"][name]["calls"]
-    assert list(actual) == list(recorded)
-    for call, result in actual.items():
-        assert result["logits"] == _logits(recorded[call]), call
-        for part in ("cache", "attention"):
-            assert result[part] == recorded[call][part], (call, part)
+    assert _routine(plain, dtype, sizes) == _routine(composed, dtype, sizes)
+    assert _rows(plain, dtype, sizes) == _rows(composed, dtype, sizes)
 
 
+# Bit for bit, the references hold for the torch release they were recorded
+# with, not for every one that the package declares.
+@pytest.mark.recorded_environment
 @pytest.mark.parametrize("name", sorted(DTYPES))
 @pytest.mark.parametrize("setting", sorted(SETTINGS))
-def test_a_whole_state_with_one_time_per_row_gives_both_references(
+def test_the_calls_give_the_publishers_values_and_layouts(
     tmp_path: Path, setting: str, name: str
 ) -> None:
     dtype, sizes = DTYPES[name], SETTINGS[setting]
     write_published(tmp_path, dtype, sizes)
-    plain, composed = _pair(tmp_path)
-    call = cases.row_time_call(dtype, sizes)
-    with (
-        _autocast(dtype),
-        _attention_layouts(_RecordedNames(plain), sizes.layers) as attention,
-    ):
-        logits = _call(plain, call)
-        layouts = list(attention)
-        assert torch.equal(logits, _call(composed, call))
-    expected = _reference(sizes)["runs"][name]["whole_state"][call.name]
-    assert {**_described(logits), "argmax": logits.argmax(-1).tolist()} == (
-        _logits(expected)
-    )
-    assert layouts == expected["attention"]
+    plain = FlungModel.from_pretrained(tmp_path).eval()
+    recorded = _reference(sizes)["runs"][name]
+    actual = _routine(plain, dtype, sizes)
+    assert list(actual) == list(recorded["calls"])
+    for call, result in actual.items():
+        assert result["logits"] == _logits(recorded["calls"][call]), call
+        for part in ("cache", "attention"):
+            assert result[part] == recorded["calls"][call][part], (call, part)
+    (expected,) = recorded["whole_state"].values()
+    rows = _rows(plain, dtype, sizes)
+    assert rows["logits"] == _logits(expected)
+    assert rows["attention"] == expected["attention"]
 
 
 @pytest.mark.parametrize("name", ["float64", *sorted(DTYPES)])
