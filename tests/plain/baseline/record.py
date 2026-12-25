@@ -51,13 +51,19 @@ manifest with the reason and the new name as the replacement (its entry
 stays in its record file). A record file that is not yet merged may be
 recorded again as a whole.
 
-To move the pin to another commit, record every case of :data:`CASES` there
-into new parts (their names carry the commit), replace the manifest's commit
-and parts and remove the parts of the earlier commit: this is the only time
-recorded parts are replaced. First record the same cases into a scratch
-directory and compare them with the earlier parts, and explain each
-difference by a change between the two commits: the new parts take whatever
-the new pin computes as the expected values, an unintended change included.
+To move the pin to another commit (the only time recorded parts are
+replaced):
+
+1. Record every case of :data:`CASES` at the new commit into a scratch
+   directory, as the parts that are to be committed.
+2. Compare those files with the parts of the earlier commit, case by case:
+   the tensors' bits, the values and the procedure hashes. Explain each
+   difference by a change between the two commits: the new parts become the
+   expected values, an unintended change included.
+3. Copy the compared files, unchanged, next to the manifest. Do not record
+   again: another recording would not be the one that was compared.
+4. Replace the manifest's commit and parts (with the hashes of the copied
+   files), and only then remove the parts of the earlier commit.
 
 ``tests/plain/test_baseline.py`` runs the same functions (:data:`CASES`) on
 the branch, in the same environment, and compares. This module imports only
