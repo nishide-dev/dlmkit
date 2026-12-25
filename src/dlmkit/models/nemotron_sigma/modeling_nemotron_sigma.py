@@ -518,7 +518,9 @@ class NemotronSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
         past = 0
         if cache is not None:
             past = network_prefix_length(cache, config.num_hidden_layers, name)
-        mask = self._mask(attention_mask, (batch, length), past, cache is not None)
+        mask = self._mask(
+            attention_mask, (batch, length), past, cache is not None, state.device
+        )
         positions = checked_position_ids(position_ids, (batch, length))
         if positions is None:
             positions = torch.arange(past, past + length, device=state.device)
@@ -704,10 +706,11 @@ class NemotronSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
         shape: tuple[int, int],
         past: int,
         cached: bool,
+        device: torch.device,
     ) -> Tensor | None:
-        """The boolean mask ``[B, 1, L, p + L]`` given to the attention, or
-        None for a call without a cache in which every key is allowed to
-        every query."""
+        """The boolean mask ``[B, 1, L, p + L]`` given to the attention (on
+        ``device``, the state's, when the call gives none), or None for a call
+        without a cache in which every key is allowed to every query."""
         batch, length = shape
         mask = checked_attention_mask(attention_mask, shape, past)
         if mask is not None and mask.dim() == 2:
@@ -718,6 +721,6 @@ class NemotronSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
             return _fresh(mask)
         if mask is None:
             mask = torch.ones(
-                batch, 1, length, past + length, dtype=torch.bool, device=self.device
+                batch, 1, length, past + length, dtype=torch.bool, device=device
             )
         return _fresh(mask)

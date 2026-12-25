@@ -28,6 +28,7 @@ from torch import Tensor, nn
 from torch.nn.parallel import DataParallel, DistributedDataParallel
 from transformers import DynamicCache
 
+from dlmkit._devices import model_device
 from dlmkit.models import _prediction
 from dlmkit.models._layers import bool_mask
 from dlmkit.models.diffusion_language_model import (
@@ -403,15 +404,16 @@ class BoundMethod(nn.Module):
 
     @property
     def device(self) -> torch.device:
-        """The device of the model inside its wrappers (its ``device``, or
-        that of its first parameter, or the CPU)."""
-        network = self.network
-        found = getattr(network, "device", None)
-        if isinstance(found, torch.device):
-            return found
-        for parameter in network.parameters():
-            return parameter.device
-        return torch.device("cpu")
+        """The device on which to create the inputs of the model inside its
+        wrappers: its ``device``, or that of its first parameter, or the CPU;
+        while Accelerate offloads that parameter, the device its hooks run
+        the model on.
+
+        Raises:
+            IncompatibleComponentsError: If the model is on the meta device
+                and no Accelerate hook names the device its calls run on.
+        """
+        return model_device(self.network)
 
     def get_input_embeddings(self) -> nn.Module:
         """The input embeddings of the model inside its wrappers."""

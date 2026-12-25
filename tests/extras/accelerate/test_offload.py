@@ -1,20 +1,35 @@
 """``from_pretrained(device_map="auto")`` with parts offloaded to the CPU and
 to the disk gives the same outputs as the model loaded whole."""
 
+import copy
+import dataclasses
 from pathlib import Path
+from typing import TypeVar
 
+import pytest
 import torch
+from accelerate import cpu_offload
+from torch import nn
+from transformers import DynamicCache
 from transformers.models.t5.configuration_t5 import T5Config
 
+from dlmkit.evaluation import GPT2_LARGE, Scorer, score_texts
+from dlmkit.integrations.diffusers import PipelineModel
 from dlmkit.models import (
     DiffusionLanguageModel,
     DiffusionLanguageModelConfig,
+    NemotronSigmaModel,
     elf_config,
     mdlm_config,
 )
 from dlmkit.objectives import MDLMObjective
 from dlmkit.registry import register
-from dlmkit.schedules import TimeSampler
+from dlmkit.samplers import ELFSampler, MaskedAncestralSampler, Sampler
+from dlmkit.schedules import LinearTimeGrid, TimeSampler
+from tests.evaluation.test_scorer import EOS_ID, build_model, build_tokenizer
+from tests.samplers import test_nemotron_sigma_sampler as sigma
+
+M = TypeVar("M", bound=nn.Module)
 
 TINY_T5 = T5Config(
     vocab_size=64, d_model=16, d_kv=4, d_ff=32, num_layers=2, num_heads=4,
@@ -131,3 +146,79 @@ def test_only_the_hooks_of_components_without_tensors_are_removed(
     assert not hasattr(offloaded.parameterization, "_hf_hook")
     # A component that holds tensors keeps the hook that places them.
     assert hasattr(offloaded.objective, "_hf_hook")
+
+
+# --- the first parameter offloaded --------------------------------------------------
+
+
+def _in_cpu_memory(model: M) -> M:
+    """Every weight kept in the CPU's memory and loaded for each call: the
+    first parameter, whose device transformers gives as the model's, is a
+    placeholder on the meta device."""
+    model = copy.deepcopy(model)
+    cpu_offload(model, execution_device=torch.device("cpu"))
+    assert next(model.parameters()).device.type == "meta"
+    return model
+
+
+@pytest.mark.parametrize("name", ["mdlm", "elf"])
+def test_a_sampler_without_a_device_gives_the_samples_of_the_model_in_memory(
+    name: str, tmp_path: Path
+) -> None:
+    whole = DiffusionLanguageModel.from_pretrained(_saved(tmp_path, name))
+    sampler: Sampler = (
+        MaskedAncestralSampler(LinearTimeGrid(4))
+        if name == "mdlm"
+        else ELFSampler(4, gamma=1.5, guidance_scale=3.0)
+    )
+    tokens = [
+        sampler.sample(
+            model, batch_size=2, seq_len=8, generator=torch.Generator().manual_seed(4)
+        ).tokens
+        for model in (_in_cpu_memory(whole), whole)
+    ]
+    assert torch.equal(*tokens)
+
+
+def test_the_scorer_and_the_pipeline_model_take_inputs_on_the_execution_device(
+    tmp_path: Path,
+) -> None:
+    whole = DiffusionLanguageModel.from_pretrained(_saved(tmp_path / "model"))
+    pipeline = PipelineModel(_in_cpu_memory(whole))
+    assert pipeline.device == torch.device("cpu")
+    ids = torch.randint(0, 60, (2, 8), generator=torch.Generator().manual_seed(2))
+    with torch.no_grad():
+        actual, expected = pipeline(ids).logits, PipelineModel(whole)(ids).logits
+    assert actual is not None and expected is not None
+    assert torch.equal(actual, expected)
+
+    tokenizer = build_tokenizer()
+    loaded = Scorer(GPT2_LARGE, build_model(), tokenizer, EOS_ID)
+    offloaded = dataclasses.replace(loaded, model=_in_cpu_memory(loaded.model))
+    texts = ["hello", "a"]
+    assert torch.equal(
+        score_texts(offloaded, texts, eos_targets="exclude", max_length=16).nll_sum,
+        score_texts(loaded, texts, eos_targets="exclude", max_length=16).nll_sum,
+    )
+
+
+def test_nemotron_sigmas_cached_call_makes_its_mask_where_the_state_is() -> None:
+    """A cached call without a mask, with only the token embedding offloaded
+    (the network reads other weights outside their modules' calls, where they
+    cannot be offloaded)."""
+    whole = sigma._model().network
+    network = copy.deepcopy(whole)
+    assert isinstance(network, NemotronSigmaModel)
+    cpu_offload(network.model.embed_tokens, execution_device=torch.device("cpu"))
+    assert network.device.type == "meta"
+    ids = torch.arange(1, 6)[None]
+    states = torch.zeros(1, 5, network.embedding_dim)
+    with torch.no_grad():
+        actual, expected = (
+            model(
+                latents=states, timestep=torch.zeros(1, 5), clean_tokens=ids,
+                cache=DynamicCache(config=whole.model.config),
+            ).logits
+            for model in (network, whole)
+        )  # fmt: skip
+    assert torch.equal(actual, expected)

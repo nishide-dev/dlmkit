@@ -391,12 +391,39 @@ def test_the_sampler_is_refused_when_it_feeds_back_an_estimate(
         sample(offloaded, 4)
 
 
-def test_a_decoder_loaded_whole_for_its_call_takes_an_estimate(
-    tmp_path: Path,
+def sample_without_a_device(model: Any, steps: int) -> tuple[Tensor, Tensor]:
+    generator = torch.Generator().manual_seed(76)
+    output = DiffusionGemmaSampler(**port_sampler._options(steps)).sample(
+        model, prompt_ids=port._tokens(2, 5, seed=75), seq_len=5 + 2 * C,
+        generator=generator,
+    )  # fmt: skip
+    return output.tokens, generator.get_state()
+
+
+@pytest.mark.parametrize(
+    "place", [wrapper_on_disk, wrapper_in_cpu_memory, composed_on_disk]
+)
+def test_a_sampler_without_a_device_runs_until_it_feeds_back_an_estimate(
+    place: Callable[[Path], tuple[Any, Any]], tmp_path: Path
 ) -> None:
-    """Accelerate's ``preload_module_classes`` loads every weight of the
-    decoder before its call: the embedding's weight is a placeholder outside
-    the call, and there when the decoder reads it."""
+    """The first parameter is the offloaded embedding. Two canvases of one
+    step each make no estimate; a second step on a canvas is refused for the
+    estimate, not for the device."""
+    offloaded, whole = place(tmp_path)
+    assert next(offloaded.parameters()).device.type == "meta"
+    for mine, expected in zip(
+        sample_without_a_device(offloaded, 1),
+        sample_without_a_device(whole, 1),
+        strict=True,
+    ):
+        assert torch.equal(mine, expected)
+    with pytest.raises(IncompatibleComponentsError, match=REFUSAL):
+        sample_without_a_device(offloaded, 4)
+
+
+def wrapper_with_a_preloaded_decoder(path: Path) -> tuple[BoundMethod, BoundMethod]:
+    """The embeddings and the whole decoder on the disk, the decoder's weights
+    all loaded before its call by Accelerate's ``preload_module_classes``."""
     _, upstream, whole = pair(torch.float32)
     model = copy.deepcopy(upstream)
     model.tie_weights()
@@ -410,11 +437,34 @@ def test_a_decoder_loaded_whole_for_its_call_takes_an_estimate(
     dispatch_model(
         model,
         cast(Any, placed),
-        offload_dir=str(tmp_path / "off"),
+        offload_dir=str(path / "off"),
         preload_module_classes=["DiffusionGemmaDecoderModel"],
     )
     assert f"{DECODER}.embed_tokens.weight" in on_disk(model)
-    bound = bind(model)
+    return bind(model), whole
+
+
+def test_a_decoder_loaded_whole_for_its_call_takes_an_estimate(
+    tmp_path: Path,
+) -> None:
+    """Accelerate's ``preload_module_classes`` loads every weight of the
+    decoder before its call: the embedding's weight is a placeholder outside
+    the call, and there when the decoder reads it."""
+    bound, whole = wrapper_with_a_preloaded_decoder(tmp_path)
     with torch.no_grad():
         for what, state in estimate_states().items():
             assert_same_prediction(bound.predict(state), whole.predict(state), what)
+
+
+def test_a_sampler_without_a_device_runs_with_a_preloaded_decoder(
+    tmp_path: Path,
+) -> None:
+    """Several steps per canvas: estimates are taken on this placement."""
+    bound, whole = wrapper_with_a_preloaded_decoder(tmp_path)
+    assert next(bound.parameters()).device.type == "meta"
+    for mine, expected in zip(
+        sample_without_a_device(bound, 4),
+        sample_without_a_device(whole, 4),
+        strict=True,
+    ):
+        assert torch.equal(mine, expected)

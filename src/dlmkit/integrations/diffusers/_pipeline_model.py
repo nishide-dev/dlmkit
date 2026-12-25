@@ -11,6 +11,7 @@ import torch
 from torch import Tensor, nn
 from transformers.utils import ModelOutput
 
+from dlmkit._devices import model_device
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.protocols import HasMaskingSchedule, check_required_structure, satisfies
 from dlmkit.samplers.base import SamplingModel, predicted, sampling_mode
@@ -80,9 +81,10 @@ class PipelineModel(nn.Module):
 
     @property
     def device(self) -> torch.device:
-        """The device of the model's first parameter (the pipeline reads it
-        to choose its execution device)."""
-        return next(self.model.parameters()).device
+        """The model's device, or the device Accelerate's hooks run it on
+        while they offload its first parameter (the pipeline reads it to
+        choose its execution device)."""
+        return model_device(self.model)
 
     @property
     def dtype(self) -> torch.dtype:
