@@ -69,7 +69,8 @@ class _SigmaConfig(Protocol):
 
 
 class _SigmaNetwork(Protocol):
-    """What the sampler reads of the network (a ``NemotronSigmaModel``)."""
+    """What the sampler reads of the network (a network class with the shared
+    call ``NemotronSigmaNetworkCall``)."""
 
     config: _SigmaConfig
 
@@ -430,7 +431,8 @@ class NemotronSigmaSampler(Sampler):
 
     def check(self, model: SamplingModel) -> None:
         """The declarations (:meth:`Sampler.check`), then a
-        ``NemotronSigmaModel`` network, the process
+        Nemotron-Labs-Sigma network (``NemotronSigmaModel``, or the class
+        with the publisher's parameter names), the process
         ``GaussianDiffusion(CosineGaussianSchedule())``, a parameterization
         that guarantees ``"positionwise"``, and what the publisher's
         generation refuses by the network's configuration: for a distilled
@@ -441,14 +443,14 @@ class NemotronSigmaSampler(Sampler):
             IncompatibleComponentsError: If the model's components do not
                 provide what this sampler requires.
         """
-        from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import (
-            NemotronSigmaModel,
+        from dlmkit.models.nemotron_sigma._network_call import (
+            NemotronSigmaNetworkCall,
         )
 
         super().check(model)
         name = type(self).__name__
         network = getattr(model, "network", None)
-        if not isinstance(network, NemotronSigmaModel):
+        if not isinstance(network, NemotronSigmaNetworkCall):
             raise IncompatibleComponentsError(
                 f"{name} is the generation of the Nemotron-Labs-Sigma network and "
                 "reads its embedding table and noise-level ends; the model's "
