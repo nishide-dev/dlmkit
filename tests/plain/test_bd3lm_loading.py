@@ -246,9 +246,13 @@ def test_a_cast_to_bfloat16_and_back_rounds_the_range_unnoticed(
 def test_reading_the_file_in_another_dtype_keeps_the_stored_values(
     tmp_path: Path, plain_auto: Register, dtype: torch.dtype | None
 ) -> None:
-    """transformers' loader gives a stored tensor the dtype the model declares
-    for it, float32 for these buffers whatever ``dtype`` the weights take.
-    Without ``dtype`` the weights have the file's, float32 too."""
+    """An ordinary load (not quantized, nothing offloaded) in the dtypes
+    listed. For bfloat16 and float16, transformers' loader applies the
+    class's list of names to keep in float32; for a tensor without such an
+    entry it takes the dtype of the model's own tensor, float32 for these
+    buffers. The two agree here, so this does not tell which one acted. Other
+    ways to load are not tested. Without ``dtype`` the weights have the
+    file's, float32 too."""
     plain_auto(register_plain_models)
     tensors, _ = files.write(tmp_path, "bd3lm")
     options = {} if dtype is None else {"dtype": dtype}
