@@ -62,7 +62,11 @@ outputs recorded from their publishers' code
 the marker for the same reason: the hashes were not reproduced under the lowest
 declared torch. Each skips unless every item its references record (the library
 versions and the number of threads among them; the CPU capability for FLUNG
-only) is the one here. The comparisons with the composed ports in the same
+only) is the one here. So do the tiny runs of the tool that compares the two
+models with their publishers' code on the published weights
+(`tests/models/ports/test_plain_8b_validation.py`; the library versions, the
+CPU capability and the default dtype), which were not tried under other
+versions. The comparisons with the composed ports in the same
 process run in the lower-bound check.
 
 The lower-bound check runs the plain models' other comparisons with records:
