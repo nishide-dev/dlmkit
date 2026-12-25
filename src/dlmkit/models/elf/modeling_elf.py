@@ -645,9 +645,9 @@ class ELFRepresentation(OwnNamesOnSave):
             raise RuntimeError(self._random_encoder_message())
         mask = None if attention_mask is None else attention_mask.long()
         with torch.no_grad():
-            hidden = self.encoder(
-                input_ids=input_ids, attention_mask=mask
-            ).last_hidden_state
+            # The last hidden state, by position: under config.return_dict False
+            # transformers' T5 encoder gives a tuple whatever it is asked for.
+            hidden = self.encoder(input_ids=input_ids, attention_mask=mask)[0]
         return (hidden - self.latent_mean) / self.latent_std
 
     def _random_encoder_message(self) -> str:

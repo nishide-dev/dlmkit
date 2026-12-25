@@ -11,6 +11,7 @@ file read by ``AutoConfig.from_pretrained``.
 """
 
 import json
+import warnings
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,7 @@ from typing import Any
 import pytest
 import torch
 from huggingface_hub.errors import StrictDataclassError
-from transformers import AutoConfig, AutoModel
+from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
 from dlmkit.models import DreamConfig as PortedConfig
 from dlmkit.models._plain_registry import register_plain_models
@@ -134,11 +135,14 @@ def test_the_published_files_are_accepted_by_both_with_the_same_network(
     assert type(new) is DreamConfig
     assert _network_fields(new) == _network_fields(dream_config_from_published(config))
     # Every field of the file is kept under its name and value, but for the
-    # precision, which transformers keeps as dtype.
+    # precision, which transformers keeps as dtype, and rope_scaling (None),
+    # which transformers deprecates.
     fields = new.to_dict()
     for key, value in config.items():
         if key == "torch_dtype":
             assert fields["dtype"] == value
+        elif key == "rope_scaling":
+            assert value is None and key not in fields
         elif key not in ("_name_or_path", "transformers_version"):
             assert fields[key] == value, key
 
@@ -258,16 +262,61 @@ def test_the_save_writes_the_published_file_and_the_listed_fields(
     config.save_pretrained(tmp_path / "config")
     for name in ("model", "config"):
         saved = _saved(tmp_path / name)
-        # transformers renames torch_dtype to dtype; nothing else is lost,
-        # and rope_parameters and layer_types are not written.
-        assert set(published) - set(saved) == {"torch_dtype"}
+        # transformers renames torch_dtype to dtype, and rope_scaling, None in
+        # the file, is deprecated by transformers and left out; nothing else
+        # is lost, and rope_parameters and layer_types are not written.
+        assert published["rope_scaling"] is None
+        assert set(published) - set(saved) == {"torch_dtype", "rope_scaling"}
         assert set(saved) - set(published) == DLMKIT_FIELDS | {"dtype"}
         for key, value in published.items():
-            if key not in ("torch_dtype", "transformers_version"):
+            if key not in ("torch_dtype", "rope_scaling", "transformers_version"):
                 assert saved[key] == value, key
         assert saved["model_type"] == "Dream"
         assert saved["shift_logits"] is True
         assert saved["is_causal"] is False
+
+
+def test_a_save_is_read_as_a_bare_configuration_without_a_warning(
+    tmp_path: Path,
+) -> None:
+    """As transformers' ``Trainer`` reads a checkpoint's ``config.json`` when
+    it resumes. The publishers' file itself warns there."""
+    published = _tiny_dream_published()
+    with pytest.warns(FutureWarning, match="`rope_scaling` is deprecated"):
+        PreTrainedConfig.from_json_file(
+            _write(tmp_path / "published", published) / "config.json"
+        )
+    DreamConfig.from_dict(published).save_pretrained(tmp_path / "saved")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        PreTrainedConfig.from_json_file(tmp_path / "saved" / "config.json")
+    assert [str(warning.message) for warning in caught] == []
+
+
+def test_the_publishers_file_is_read_without_transformers_rope_scaling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """transformers announces the removal of ``rope_scaling``. Simulated here
+    by a transformers without the alias that treats the field as one it does
+    not know: the publishers' file gives the same configuration and save."""
+    published = _tiny_dream_published()
+    expected = DreamConfig.from_dict(dict(published))
+    standard = PreTrainedConfig.convert_rope_params_to_dict
+
+    def without_rope_scaling(self: Any, **kwargs: Any) -> dict[str, Any]:
+        unknown = {k: kwargs.pop(k) for k in ("rope_scaling",) if k in kwargs}
+        return standard(self, **kwargs) | unknown
+
+    monkeypatch.setattr(
+        PreTrainedConfig, "convert_rope_params_to_dict", without_rope_scaling
+    )
+    monkeypatch.delattr(PreTrainedConfig, "rope_scaling")
+    config = DreamConfig.from_dict(dict(published))
+    assert not hasattr(config, "rope_scaling")
+    assert _network_fields(config) == _network_fields(expected)
+    assert config.to_dict() == expected.to_dict()
+    DreamModel(config).config.save_pretrained(tmp_path)
+    assert "rope_scaling" not in _saved(tmp_path)
 
 
 def test_a_configuration_built_in_code_saves_only_known_fields(tmp_path: Path) -> None:
