@@ -14,6 +14,7 @@ Nothing here reads the published weights.
 import copy
 import dataclasses
 import json
+import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -554,6 +555,11 @@ def test_a_published_ignored_tensor_other_than_the_pinned_one_fails(key: str) ->
 
 
 PINS_FILE = Path(__file__).parent / "references" / "plain-8b.ignored-tensors.json"
+VALIDATION_PAGE = plain.ROOT / "docs" / "validation" / "published-ports.md"
+RUN_HEADING = (
+    "\n### The plain FLUNG 8B and Nemotron-Labs-Sigma 8B models against the "
+    "publishers' code\n"
+)
 MANIFESTS = {
     "flung": "flung-8b.records-manifest.json",
     "sigma": "nemotron-labs-sigma-8b-validation.records-manifest.json",
@@ -584,6 +590,60 @@ def test_the_pins_are_those_read_from_the_registered_reference(family: str) -> N
         for key in plain.FAMILIES[family].checkpoints
     }
     assert pins == kept["checkpoints"]
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_the_records_manifest_has_its_form_and_totals(family: str) -> None:
+    """A check of the form and the totals of the manifest of the run on the
+    published weights, within itself and against the registered numbers and
+    the commit the documentation names. It does not check the SHA-256 or the
+    sizes against the records, which are kept outside the repository, and
+    does not judge the records again."""
+    entry = plain.FAMILIES[family]
+    name = entry.tool.v.NAME
+    path = PINS_FILE.with_name(f"plain-{name}.records-manifest.json")
+    manifest = json.loads(path.read_text())
+    assert set(manifest) == {"code_commit", "description", "summary", "files"}
+    commit = manifest["code_commit"]
+    assert re.fullmatch(r"[0-9a-f]{40}", commit)
+    section = VALIDATION_PAGE.read_text().split(RUN_HEADING)[1].split("\n## ")[0]
+    assert re.findall(r"commit `([0-9a-f]+)`", section) == [commit]
+    assert len(manifest["files"]) == 6
+    assert len({file["role"] for file in manifest["files"]}) == 6
+    assert {file["role"]: file["path"] for file in manifest["files"]} == {
+        "reference": f"outputs/{name}/reference/reference.json",
+        "composed_port": f"outputs/{name}/comparison/port.json",
+        "composed_comparison": f"outputs/{name}/comparison/comparison.json",
+        "plain_port": f"outputs/{name}/plain/port.json",
+        "plain_comparison": f"outputs/{name}/plain/comparison.json",
+        "plain": f"outputs/{name}/plain/plain.json",
+    }
+    for file in manifest["files"]:
+        assert set(file) == {"path", "role", "sha256", "size"}
+        assert plain.flung.v.digest_well_formed(file["sha256"])
+        assert file["size"] > 0
+    # The fields are those of the tools' summaries: the FLUNG tool has no
+    # inconclusive outcome for the registered items.
+    v = entry.tool.v
+    expected = dict(v.judge({}, {}, tiny=False)["summary"]["overall"])
+    total = v.registered_total(tiny=False)
+    assert expected["judged"] == total
+    assert ("inconclusive" in expected) is (family == "sigma")
+    expected.update(passed=total, failed=0, verdict="pass")
+    count = len(plain.ENTRANCE_ITEMS) * len(entry.checkpoints)
+    assert manifest["summary"] == {
+        "composed": expected,
+        "plain_registered_items": expected,
+        "plain_entrance": {
+            "judged": count,
+            "passed": count,
+            "failed": 0,
+            "inconclusive": 0,
+            "observations": 0,
+            "verdict": "pass",
+        },
+        "overall": {"verdict": "pass"},
+    }
 
 
 def test_a_checkpoint_that_was_not_loaded_is_inconclusive() -> None:

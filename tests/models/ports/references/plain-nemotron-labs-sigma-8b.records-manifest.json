@@ -1,0 +1,73 @@
+{
+ "code_commit": "0dd9abe7a40819189103156b32d7f45a46a79944",
+ "description": "The records of one run that compared two models of Nemotron-Labs-Sigma 8B (Instruct and distilled) with the publisher's code on the published weights, on one GPU: generate_sigma_8b_references.py wrote the reference (the publisher's side), compare_sigma_8b.py compared the composed port with it (composed_port, composed_comparison), and compare_plain_8b.py compared NemotronLabsSigmaModel bound to its method with the same reference (plain_port, plain_comparison, plain). The scripts are in tests/models/ports/. code_commit is the commit whose clean tree wrote every record. summary holds the total of the composed comparison (composed), that of the registered items for the plain model (plain_registered_items), that of the items about its loading (plain_entrance), and the verdict of the plain model's result file (overall). files lists each record's path as the commands wrote it under outputs/, its role, its SHA-256 and its size in bytes. The records are kept outside the repository; the commands' standard output is not kept.",
+ "summary": {
+  "composed": {
+   "judged": 39,
+   "passed": 39,
+   "failed": 0,
+   "inconclusive": 0,
+   "observations": 1,
+   "verdict": "pass",
+   "registered": 39
+  },
+  "plain_registered_items": {
+   "judged": 39,
+   "passed": 39,
+   "failed": 0,
+   "inconclusive": 0,
+   "observations": 1,
+   "verdict": "pass",
+   "registered": 39
+  },
+  "plain_entrance": {
+   "judged": 6,
+   "passed": 6,
+   "failed": 0,
+   "inconclusive": 0,
+   "observations": 0,
+   "verdict": "pass"
+  },
+  "overall": {
+   "verdict": "pass"
+  }
+ },
+ "files": [
+  {
+   "path": "outputs/nemotron-labs-sigma-8b/reference/reference.json",
+   "role": "reference",
+   "sha256": "fc18d4d5d105537cc64f94b70d34d33bcafdc28b473d7f248b5c2231e64e4d00",
+   "size": 2913571
+  },
+  {
+   "path": "outputs/nemotron-labs-sigma-8b/comparison/port.json",
+   "role": "composed_port",
+   "sha256": "b9511f823ff9b41da6822345507b0c1cc25d7aab0d5a3b145cc5ed54b8970f74",
+   "size": 2913586
+  },
+  {
+   "path": "outputs/nemotron-labs-sigma-8b/comparison/comparison.json",
+   "role": "composed_comparison",
+   "sha256": "fba646f15790ddb5223d56bba9315063431f8e0271344cee7113c43350b77282",
+   "size": 20376
+  },
+  {
+   "path": "outputs/nemotron-labs-sigma-8b/plain/port.json",
+   "role": "plain_port",
+   "sha256": "77045390153e118376584a2b8597569a9f7f395207007c3a7cba6bb91fe6efa4",
+   "size": 2913798
+  },
+  {
+   "path": "outputs/nemotron-labs-sigma-8b/plain/comparison.json",
+   "role": "plain_comparison",
+   "sha256": "48b27e75a9a0fcaf984e2c74a965a33ba23dd5fea91efdb1e25631bb9a01ab10",
+   "size": 20755
+  },
+  {
+   "path": "outputs/nemotron-labs-sigma-8b/plain/plain.json",
+   "role": "plain",
+   "sha256": "11b49c9f20cbd61b38af85a4f10bade84be82c05339d161749ccc48a1ddbff86",
+   "size": 4645
+  }
+ ]
+}
