@@ -94,7 +94,8 @@ def test_the_extras_of_the_tests_at_the_lower_bounds_each_have_one_lower_bound()
 # that run; its declared lowest version (0.18.0) cannot be imported with the
 # lowest torch declared (2.7). CI runs the file in its separate torchao step.
 #
-# The others test the harnesses of the comparisons with published weights.
+# The files named test_plain_gate*.py test the harnesses of the comparisons with
+# published weights.
 # Before loading, each harness compares the installed torch and transformers
 # with the versions in uv.lock, and on a difference it loads nothing and gives
 # every comparison as `not_run`. The tests replace the references (and the
@@ -105,12 +106,17 @@ def test_the_extras_of_the_tests_at_the_lower_bounds_each_have_one_lower_bound()
 #   (`2.7.0+cpu`), and the harness compares it with the version without one.
 # - test_plain_gate_families.py has a test that needs dlmkit imported from the
 #   repository's files, not from an installed wheel.
+#
+# test_plain_published_ddit.py needs the published weights of MDLM and BD3-LM,
+# which are not distributed: without them its tests skip, and that run fails on
+# a skipped test.
 NOT_AT_THE_LOWER_BOUNDS = {
     "tests/extras/torchao/test_plain_torchao.py",
     "tests/models/ports/test_plain_gate.py",
     "tests/models/ports/test_plain_gate_diffusion_gemma.py",
     "tests/models/ports/test_plain_gate_families.py",
     "tests/models/ports/test_plain_gate_gpu.py",
+    "tests/models/ports/test_plain_published_ddit.py",
 }
 
 
