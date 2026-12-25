@@ -17,6 +17,7 @@ MANIFEST = manifest.load(BASELINE)
 
 BOUND_MDLM = "tests/plain/test_transformer_mdlm.py::"
 BOUND_PUBLISHED_MDLM = "tests/plain/test_mdlm_method.py::"
+BOUND_BD3LM = "tests/plain/test_bd3lm_method.py::"
 BOUND_LLADA = "tests/plain/test_llada_method.py::"
 BOUND_DIFFUSION_GEMMA = "tests/plain/test_diffusion_gemma_method.py::"
 BOUND_NEMOTRON = "tests/plain/test_nemotron_method.py::"
@@ -50,6 +51,14 @@ BOUND_PUBLISHED_MDLM_COMPARISONS = {
     "ddit_mdlm_sampler": [
         BOUND_PUBLISHED_MDLM + "test_the_bound_samples_match_the_baseline"
     ],
+}
+BOUND_BD3LM_COMPARISONS = {
+    case: [BOUND_BD3LM + f"test_the_bound_{what}_the_baseline"]
+    for case, what in (
+        ("bd3lm", "predictions_losses_and_gradients_match"),
+        ("bd3lm_sampler", "samples_match"),
+        ("bd3lm_bound", "likelihood_matches"),
+    )
 }
 BOUND_LLADA_COMPARISONS = {
     "llada": [
@@ -177,6 +186,7 @@ def test_the_bound_comparisons_are_listed() -> None:
     assert MANIFEST["comparisons"] == (
         BOUND_MDLM_COMPARISONS
         | BOUND_PUBLISHED_MDLM_COMPARISONS
+        | BOUND_BD3LM_COMPARISONS
         | BOUND_LLADA_COMPARISONS
         | BOUND_DIFFUSION_GEMMA_COMPARISONS
         | BOUND_NEMOTRON_COMPARISONS

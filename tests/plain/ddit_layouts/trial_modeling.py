@@ -3,11 +3,11 @@
 (``dlmkit.models.ddit._plain_modeling``).
 
 They exist to check that the body, unchanged, reads and writes these layouts
-(BD3-LM, SEDD, UDLM, Duo) in both of its arrangements, with either
+(SEDD, UDLM, Duo) in both of its arrangements, with either
 expression of the rotary frequencies and with or without time conditioning.
 Nothing in ``src/`` uses them, nothing registers them on import, and their
 names are not an interface: a class built for use replaces its trial here.
-MDLM has one (``MDLM``), and so no trial.
+MDLM and BD3-LM have one (``MDLM``, ``BD3LM``), and so no trial.
 """
 
 from typing import Any, ClassVar
@@ -52,27 +52,6 @@ class TrialPrefixedDDiTConfig(TrialDDiTConfig):
         super().__init__(**kwargs)
 
 
-class TrialBD3LMConfig(TrialDDiTConfig):
-    """The published ``model_type`` of BD3-LM: the reciprocal expression,
-    and the clipping range when the file's ``var_min`` says it is stored."""
-
-    model_type = "bd3lm"
-    _defaults: ClassVar[dict[str, Any]] = {
-        **TrialDDiTConfig._defaults,
-        "rotary_frequencies": "reciprocal",
-        "adaln": True,
-        "attn_backend": "flex",
-        "block_size": 4,
-        "causal": False,
-        "cross_attn": True,
-        "var_min": True,
-    }
-
-    def __init__(self, **kwargs: Any) -> None:
-        kwargs["stores_clipping"] = kwargs.get("var_min", True)
-        super().__init__(**kwargs)
-
-
 class TrialDDiT(DDiTBody):
     """The layout without the prefix."""
 
@@ -103,7 +82,3 @@ class TrialPrefixedDDiT(DDiTWithBackbone):
         if isinstance(module, TrialPrefixedDDiT) and module.config.stores_clipping:
             for name in CLIPPING:
                 init.constant_(getattr(module, name), getattr(module.config, name))
-
-
-class TrialBD3LM(TrialPrefixedDDiT):
-    config_class = TrialBD3LMConfig

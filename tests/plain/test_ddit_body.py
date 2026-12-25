@@ -2,8 +2,9 @@
 
 One body reads and writes the layouts with and without the prefix
 ``backbone.``, with either expression of the rotary frequencies and with or
-without time conditioning. MDLM's class has tests of its own
-(``test_mdlm_*.py``); the other layouts (BD3-LM, SEDD, UDLM, Duo) are read by
+without time conditioning. The classes of MDLM and BD3-LM have tests of their
+own (``test_mdlm_*.py``, ``test_bd3lm_*.py``); BD3-LM's is also compared here
+with the other layouts. Those (SEDD, UDLM, Duo) are read by
 trial classes over the same body (``tests/plain/ddit_layouts``), which record
 that it can take them unchanged. The files are small, with random weights
 (for SEDD, in layouts assumed from what today's conversion accepts: no
@@ -25,13 +26,17 @@ from transformers import AutoConfig, AutoModel, DynamicCache, PreTrainedModel
 
 import dlmkit.models
 from dlmkit.models import DDiTModel, DiffusionLanguageModel
-from dlmkit.models.ddit._plain_modeling import MDLM, DDiTBody, VocabEmbedding
+from dlmkit.models.ddit._plain_modeling import (
+    BD3LM,
+    MDLM,
+    DDiTBody,
+    VocabEmbedding,
+)
 from dlmkit.registry import to_config
 from dlmkit.schedules import ClippedUniformTimeSampler
 from tests.plain.ddit_layouts import checks, files
 from tests.plain.ddit_layouts.trial_modeling import (
     CLIPPING,
-    TrialBD3LM,
     TrialDDiT,
     TrialDDiTConfig,
     TrialPrefixedDDiT,
@@ -41,7 +46,7 @@ from tests.support.auto_registry import call_registration, restored_auto_registr
 from tests.support.bits import assert_same_bits, same_bits
 
 CLASSES = {
-    "bd3lm": TrialBD3LM,
+    "bd3lm": BD3LM,
     "sedd_small": TrialDDiT,
     "sedd_noeos": TrialPrefixedDDiT,
     "udlm": TrialPrefixedDDiT,
@@ -351,7 +356,7 @@ def test_the_thin_classes_coexist_in_every_registration_order(
                 checks.register(name)
         for name, expected in (
             ("mdlm", MDLM),
-            ("bd3lm", TrialBD3LM),
+            ("bd3lm", BD3LM),
             ("today", DDiTModel),
         ):
             model = checks.load(tmp_path / name)

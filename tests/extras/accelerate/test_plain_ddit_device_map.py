@@ -1,6 +1,6 @@
-"""``device_map`` on the DDiT with the published names: MDLM's class, and trial
-classes (``tests/plain/ddit_layouts``) of the same body in BD3-LM's layout and
-without the prefix.
+"""``device_map`` on the DDiT with the published names: the classes of
+MDLM and BD3-LM, and a trial class (``tests/plain/ddit_layouts``) of the same
+body without the prefix.
 
 The published files are read onto the CPU, with the raw table, the stored
 frequencies and a block put on the disk, and with ``"auto"`` under a CPU
