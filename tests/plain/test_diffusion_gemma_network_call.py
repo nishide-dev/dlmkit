@@ -107,7 +107,8 @@ SUBSTITUTIONS: dict[str, tuple[tuple[str, str], ...]] = {
         # The refusal of a cache under gradient checkpointing, added after the
         # move: the decoder's layers would read it again in the backward pass.
         (
-            """            # The decoder's layers read the cache and would read it again in
+            """\
+            # The decoder's layers read the cache and would read it again in
             # the backward pass; the cache this call builds itself (without
             # one given) is not changed afterwards.
             refuse_checkpointed_cache(self.decoder, readers=True)
@@ -115,7 +116,8 @@ SUBSTITUTIONS: dict[str, tuple[tuple[str, str], ...]] = {
             "",
         ),
         (
-            """            IncompatibleComponentsError: If a ``cache`` is given in training
+            """\
+            IncompatibleComponentsError: If a ``cache`` is given in training
                 mode with gradients enabled while gradient checkpointing is
                 on: the checkpointed decoder layers would read it again in
                 the backward pass, when it may hold other positions.
