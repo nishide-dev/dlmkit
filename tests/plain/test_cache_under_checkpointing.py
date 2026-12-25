@@ -378,6 +378,28 @@ def test_diffusion_gemma_without_a_cache_has_the_gradients_without_checkpointing
     _assert_same_gradients(results[1], results[0])
 
 
+@pytest.mark.parametrize("form", ["composed", "plain", "transformers_alone"])
+def test_diffusion_gemma_has_no_backward_under_reentrant_checkpointing(
+    form: str,
+) -> None:
+    """The decoder layers read the keys and values the encoder wrote in the
+    same call, which are not arguments of the checkpointed function. Reentrant
+    checkpointing runs one backward pass per layer: the first one goes on
+    through the encoder and frees its graph, which the next one needs. It is
+    an error, not a wrong gradient, and transformers' own forward has it too."""
+    owner, model = _gemma("composed" if form == "composed" else "plain")
+    owner.activation_checkpointing_enable({"use_reentrant": True})
+    owner.train()
+    if form == "transformers_alone":
+        tokens = cases.tokens(2, 11, seed=5)
+        scores = owner(input_ids=tokens[:, :5], decoder_input_ids=tokens[:, 5:]).logits
+    else:
+        model.train()
+        scores = model.predict(_gemma_state()).log_probs[:, 5:]
+    with pytest.raises(RuntimeError, match="backward through the graph a second time"):
+        scores.sum().backward()
+
+
 @pytest.mark.parametrize("family", [*PAIRS, "gemma"])
 @pytest.mark.parametrize("side", [0, 1], ids=["composed", "plain"])
 def test_later_calls_with_the_cache_do_not_change_the_gradients(
