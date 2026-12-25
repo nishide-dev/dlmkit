@@ -363,9 +363,9 @@ class BD3LM(DDiTWithBackbone):
     with their bits, when the file is read with
     ``from_pretrained(..., dtype=torch.bfloat16)``, but
     ``model.to(torch.bfloat16)`` casts them with the weights:
-    :meth:`time_range` refuses while they are not float32. A cast to a lower precision and back to float32 leaves a rounded
-    range that nothing detects, and so does a file saved after a cast and
-    read again.
+    :meth:`time_range` refuses while they are not float32. A cast to a lower
+    precision and back to float32 leaves a rounded range that nothing
+    detects, and so does a file saved after a cast and read again.
 
     The model does not generate (it has no ``generate``): sampling is a
     sampler's.
