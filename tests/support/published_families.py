@@ -9,7 +9,8 @@ FLUNG's MLP has the width that the published rule gives, so that the plain
 model reads back what it saved.
 """
 
-from typing import Any, cast
+from functools import cache
+from typing import Any
 
 import pytest
 import torch
@@ -159,20 +160,25 @@ def sigma_pair(seed: int = 1) -> Pair:
     return composed, sigma.bound_of(composed)
 
 
-def sigma_composed_names(composed: DiffusionLanguageModel) -> dict[str, str]:
-    """The composed model's name of each tensor of the plain model."""
+@cache
+def _sigma_network_names() -> dict[str, str]:
+    composed, _ = sigma_pair()
     return {
-        sigma_cases.published_name(name): f"network.{name}"
-        for name in composed.network.state_dict()
+        sigma_cases.published_name(name): name for name in composed.network.state_dict()
     }
+
+
+def sigma_network_name(name: str) -> str:
+    """The name in the composed model's network of a tensor of the plain
+    model."""
+    return _sigma_network_names()[name]
 
 
 def sigma_states() -> dict[str, DiffusionState]:
     """The calls of a block generation (without a cache) and the
     unconditional call of the guidance."""
-    calls = cases.sigma_states(
-        cast(Tensor, cases.tokens(2, 11, seed=250)), 3, cases.BLOCK, seed=251
-    )
+    clean = cases.tokens(2, 11, seed=250)
+    calls = cases.sigma_states(clean, prompt=3, block=cases.BLOCK, seed=251)
     return {
         **{name: state for name, state, _ in calls},
         "alone": cases.sigma_block_state(2, 3, cases.BLOCK, seed=252),
