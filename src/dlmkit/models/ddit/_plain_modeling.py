@@ -1,5 +1,6 @@
 """The published DDiT networks under the publishers' parameter names
-(private): the body they share, in its two arrangements, and MDLM's class.
+(private): the body they share, in its two arrangements, and the classes of
+MDLM and BD3-LM.
 
 The published names, after an optional leading ``backbone.``, are
 ``vocab_embed.embedding``, ``rotary_emb.inv_freq``, ``sigma_map.mlp.{0, 2}``,
@@ -17,12 +18,13 @@ publishers'; the code is DLMKit's own.
 
 Two classes, because one could not write both layouts back: transformers adds
 or strips ``base_model_prefix`` when it reads a file and not when it saves
-one. The class of a publisher's ``model_type`` (:class:`MDLM`) is one of the
-two with its configuration.
+one. The class of a publisher's ``model_type`` (:class:`MDLM`,
+:class:`BD3LM`) is one of the two with its configuration.
 """
 
 import math
-from typing import Any
+from collections.abc import Callable
+from typing import Any, Self
 
 import torch
 from torch import Tensor, nn
@@ -48,7 +50,12 @@ from dlmkit.models.ddit._network_call import (
     run_backbone,
     run_network,
 )
-from dlmkit.models.ddit._plain_configuration import MDLMConfig, PublishedDDiTConfig
+from dlmkit.models.ddit._plain_configuration import (
+    BD3LMConfig,
+    MDLMConfig,
+    PublishedDDiTConfig,
+)
+from dlmkit.models.ddit.published import _decimal
 
 
 class VocabEmbedding(nn.Embedding):
@@ -329,3 +336,98 @@ class MDLM(DDiTWithBackbone):
     """
 
     config_class = MDLMConfig
+
+
+_RANGE = ("sampling_eps_min", "sampling_eps_max")
+
+
+class BD3LM(DDiTWithBackbone):
+    """BD3-LM's DDiT (Arriola et al., 2025) with the publisher's parameter
+    names and configuration (:class:`BD3LMConfig`, ``model_type``
+    ``"bd3lm"``).
+
+    The published checkpoints' layout is read with ``from_pretrained`` as it
+    is, and ``save_pretrained`` writes the same names. The network does not
+    read the time, and the stored rotary frequencies are carried as in
+    :class:`MDLM`.
+
+    What a checkpoint says of its method is read from the model by the
+    caller, who passes it to a method or a sampler; the network computes with
+    neither value:
+
+    - the block length: ``model.config.block_size``;
+    - the range of training times: :meth:`time_range`. The files hold it in
+      the scalar tensors ``sampling_eps_min`` and ``sampling_eps_max``, which
+      are persistent float32 buffers here when ``config.var_min`` is True.
+
+    The two scalars stay float32, with their bits, when the file is read in
+    another ``dtype`` and also when the module is cast (``model.to(dtype)``,
+    alone or inside another module): a cast to bfloat16 would change the
+    range, and a cast back would not show it. A file whose scalars were
+    rounded before it was saved holds the rounded range; the model cannot
+    tell.
+
+    The model does not generate (it has no ``generate``): sampling is a
+    sampler's.
+    """
+
+    config_class = BD3LMConfig
+    _keep_in_fp32_modules_strict = ["inv_freq", *_RANGE]  # noqa: RUF012 - transformers reads and replaces it
+    sampling_eps_min: Tensor
+    sampling_eps_max: Tensor
+
+    def __init__(self, config: BD3LMConfig) -> None:
+        super().__init__(config)
+        if config.var_min:
+            for name in _RANGE:
+                value = torch.tensor(getattr(config, name), dtype=torch.float32)
+                self.register_buffer(name, value)
+        self.post_init()
+
+    def _init_weights(self, module: nn.Module) -> None:
+        super()._init_weights(module)
+        # The scalars are registered on the network itself.
+        if isinstance(module, BD3LM) and module.config.var_min:
+            for name in _RANGE:
+                init.constant_(getattr(module, name), getattr(module.config, name))
+
+    def _apply(self, fn: Callable[[Tensor], Tensor], recurse: bool = True) -> Self:
+        """Move the scalars with the module, and keep their dtype."""
+        kept = {name: getattr(self, name) for name in _RANGE if name in self._buffers}
+        super()._apply(fn, recurse)
+        for name, value in kept.items():
+            applied = getattr(self, name)
+            if applied.dtype != value.dtype:
+                setattr(self, name, value.to(applied.device))
+        return self
+
+    def time_range(self) -> tuple[float, float] | None:
+        """The smallest and the largest training time the checkpoint stores,
+        or ``None`` when it stores none (``config.var_min`` is False).
+
+        Each is the shortest decimal that rounds to the stored float32: 0.45
+        for a stored 0.449999988. Rounded to float32 it is the stored value
+        exactly, and it is what the composed model's reading of the format
+        gives its time sampler.
+
+        A model that was not read from a file, or whose file lacks the
+        tensors (which the loading information reports as missing), holds the
+        configuration's range.
+
+        Raises:
+            ValueError: If a scalar is not float32 (one put in place by
+                ``load_state_dict(..., assign=True)``, for example): it may
+                have been rounded.
+        """
+        if not all(name in self._buffers for name in _RANGE):
+            return None
+        for name in _RANGE:
+            dtype = getattr(self, name).dtype
+            if dtype != torch.float32:
+                raise ValueError(
+                    f"{name} is {dtype}, not the torch.float32 the checkpoint "
+                    "stores: the range may have been rounded"
+                )
+        return _decimal(float(self.sampling_eps_min)), _decimal(
+            float(self.sampling_eps_max)
+        )

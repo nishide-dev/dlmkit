@@ -1,5 +1,5 @@
 """The configurations of the published DDiT networks under the publishers'
-field names (private): what they share, and MDLM's."""
+field names (private): what they share, MDLM's and BD3-LM's."""
 
 from typing import Any, ClassVar
 
@@ -178,3 +178,83 @@ class MDLMConfig(PublishedDDiTConfig):
     # transformers would generate an __init__ that does not set the fields.
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
+
+
+class BD3LMConfig(PublishedDDiTConfig):
+    """The configuration of BD3-LM's DDiT (Arriola et al., 2025) under the
+    publisher's field names (``model_type`` ``"bd3lm"``), as in the
+    ``config.json`` of the ``kuleshov-group/bd3lm-owt-block_size*`` models.
+    The defaults are the values of the block-size-4 model.
+
+    See :class:`PublishedDDiTConfig` for the shared fields and checks. The
+    others are:
+
+    - ``block_size``: the positions per block the network was trained with.
+      The network does not read it (a call's ``attention_mask`` gives the
+      structure); a method and a sampler take it as an argument. It must
+      divide ``model_length``;
+    - ``cross_attn``: whether the training is the two-stream one; checked: True
+      exactly when ``block_size`` is less than ``model_length``;
+    - ``var_min``: whether the file stores the range of training times in the
+      tensors ``sampling_eps_min`` and ``sampling_eps_max``;
+    - ``sampling_eps_min`` and ``sampling_eps_max``: the range a new model
+      starts with. For a model read from a file that stores its own, these
+      fields are not that range (the published files keep 0.001 and 0.999
+      here): read :meth:`~dlmkit.models.ddit._plain_modeling.BD3LM.time_range`;
+    - ``attn_backend``: the attention kernel of the publisher's code. Kept and
+      not read, whatever its value: the network runs SDPA;
+    - ``adaln`` (True), ``causal`` (False) and ``time_conditioning`` (False)
+      must have the published values.
+
+    The rotary frequencies are computed as ``1 / 10000^(2j / d)`` in float32,
+    the publisher's expression; the class fixes it.
+
+    Raises:
+        ValueError: Also if ``block_size`` does not divide ``model_length``,
+            ``cross_attn`` does not match it, or the range is not
+            ``0 < sampling_eps_min <= sampling_eps_max <= 1``.
+    """
+
+    model_type = "bd3lm"
+    _defaults: ClassVar[dict[str, Any]] = {
+        **PublishedDDiTConfig._defaults,
+        "block_size": 4,
+        "cross_attn": True,
+        "var_min": True,
+        "sampling_eps_min": 1e-3,
+        "sampling_eps_max": 0.999,
+        "attn_backend": "flex",
+    }
+    _checked: ClassVar[dict[str, object]] = {
+        **PublishedDDiTConfig._checked,
+        "adaln": True,
+        "causal": False,
+        "time_conditioning": False,
+    }
+    rotary_frequencies: ClassVar[str] = "reciprocal"
+
+    # transformers would generate an __init__ that does not set the fields.
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+
+    def _check(self, values: dict[str, Any]) -> None:
+        super()._check(values)
+        block_size, length = values["block_size"], values["model_length"]
+        positive_int("block_size", block_size)
+        if length % block_size:
+            raise ValueError(
+                f"model_length {length} is not a whole number of blocks of "
+                f"block_size {block_size}"
+            )
+        if values["cross_attn"] != (block_size < length):
+            raise ValueError(
+                f"cross_attn is {values['cross_attn']!r} with block_size "
+                f"{block_size} and model_length {length}: it must be True for "
+                "blocks smaller than model_length and False for one block"
+            )
+        low, high = values["sampling_eps_min"], values["sampling_eps_max"]
+        if not 0 < low <= high <= 1:
+            raise ValueError(
+                "the range must satisfy 0 < sampling_eps_min <= sampling_eps_max "
+                f"<= 1, got {low} and {high}"
+            )
