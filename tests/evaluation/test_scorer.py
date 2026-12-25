@@ -5,9 +5,10 @@ them as the three pinned files and loads them back; nothing is fetched.
 """
 
 import hashlib
+import json
 import math
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 import huggingface_hub
@@ -19,10 +20,12 @@ from transformers import GPT2Config, GPT2LMHeadModel, PreTrainedTokenizerFast
 
 from dlmkit.evaluation import (
     GPT2_LARGE,
+    Scorer,
     ScorerPin,
     load_scorer,
     perplexity_from_nll,
     score_texts,
+    text_features,
 )
 
 EOS = "<|endoftext|>"
@@ -248,6 +251,23 @@ def test_loads_the_pinned_files(files: Files) -> None:
     assert model.lm_head.weight is model.transformer.wte.weight
     for key, value in reference.state_dict().items():
         assert torch.equal(model.state_dict()[key], value), key
+
+
+def test_the_loaded_config_returns_named_outputs_whatever_the_file_says(
+    write: Callable[..., Files],
+) -> None:
+    model = build_model()
+    model.config.return_dict = False
+    files = write(model=model)
+    stored = (files.directory / "config.json").read_bytes()
+    assert json.loads(stored)["return_dict"] is False
+
+    scorer = load_scorer(files.pin, files.directory)
+
+    # Only the loaded configuration differs: the pinned file is as it was.
+    assert scorer.model.config.return_dict is True
+    assert scorer.model.transformer.config.return_dict is True
+    assert (files.directory / "config.json").read_bytes() == stored
 
 
 def test_the_scoring_head_is_the_loaded_input_embedding(files: Files) -> None:
@@ -775,6 +795,54 @@ def test_nll_is_minus_log_softmax_of_the_previous_position(files: Files) -> None
     assert len(set(expected[1:])) > 1  # the predictions are not uniform
     masked = scored.nll[0][scored.mask[0]]
     assert scored.nll_sum[0].item() == pytest.approx(masked.sum().item(), rel=1e-12)
+
+
+def test_a_config_with_return_dict_false_scores_the_same(
+    write: Callable[..., Files],
+) -> None:
+    texts = ["hello", "a", "", "ab" + EOS + "cd"]
+    named = write("named")
+    model = build_model()
+    model.config.return_dict = False
+    tuples = write("tuples", model)
+    settings = json.loads((tuples.directory / "config.json").read_text("utf-8"))
+    assert settings["return_dict"] is False
+
+    result, expected = (
+        score_texts(
+            load_scorer(files.pin, files.directory),
+            texts,
+            max_length=N_POSITIONS,
+            eos_targets="first",
+        )
+        for files in (tuples, named)
+    )
+
+    assert expected.count.tolist() == [4, 0, 0, 4]
+    for field in fields(expected):
+        # nan marks the unscored positions of nll.
+        torch.testing.assert_close(
+            getattr(result, field.name),
+            getattr(expected, field.name),
+            rtol=0,
+            atol=0,
+            equal_nan=True,
+        )
+
+
+def test_a_model_of_the_caller_with_return_dict_false_is_refused() -> None:
+    # A scorer can be put together by hand; its model's configuration belongs
+    # to the caller and is not changed.
+    model = build_model()
+    model.config.return_dict = False
+    scorer = Scorer(GPT2_LARGE, model, build_tokenizer(), EOS_ID)
+
+    with pytest.raises(ValueError, match="return_dict=False"):
+        score_texts(scorer, ["ab"], max_length=N_POSITIONS, eos_targets="first")
+    with pytest.raises(ValueError, match="return_dict=False"):
+        text_features(scorer, ["ab"], max_length=N_POSITIONS)
+
+    assert model.config.return_dict is False
 
 
 def test_each_text_is_scored_alone(files: Files) -> None:

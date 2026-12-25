@@ -89,8 +89,8 @@ def _scoring(model: GPT2LMHeadModel, device: torch.device) -> Generator[None]:
 def _check_arguments(
     scorer: Scorer, texts: Sequence[str], max_length: int
 ) -> torch.device:
-    """The model's device once ``max_length``, ``texts`` and the model's
-    precision are valid for scoring."""
+    """The model's device once ``max_length``, ``texts``, the model's
+    precision and its output form are valid for scoring."""
     model = scorer.model
     limit = model.config.n_positions
     if (
@@ -107,6 +107,14 @@ def _check_arguments(
         raise TypeError("every text must be a string")
     if any(p.dtype != torch.float32 for p in model.parameters()):
         raise ValueError("the scorer's model must be float32")
+    if not model.config.return_dict:
+        # load_scorer never gives such a model. One that the caller built is
+        # refused, not changed: its configuration is the caller's.
+        raise ValueError(
+            "the scorer's model has return_dict=False in its configuration, but "
+            "scoring reads its outputs by name; set "
+            "scorer.model.config.return_dict = True"
+        )
     return model_device(model)
 
 
@@ -159,7 +167,9 @@ def score_texts(
 
     Raises:
         ValueError: If ``eos_targets`` is unknown, ``max_length`` is not an
-            integer in ``[1, n_positions]``, or the model is not float32.
+            integer in ``[1, n_positions]``, the model is not float32, or its
+            configuration has ``return_dict=False`` (possible only for a
+            model that :func:`load_scorer` did not give as it is).
         TypeError: If ``texts`` is a string or holds a non-string.
     """
     if eos_targets not in ("exclude", "first"):
@@ -286,8 +296,9 @@ def text_features(
     Raises:
         ValueError: If ``max_length`` is not an integer in
             ``[1, n_positions]``, ``batch_size`` is not a positive integer,
-            the model is not float32, or a text has no scorer id (it has no
-            last token).
+            the model is not float32 or its configuration has
+            ``return_dict=False`` (as in :func:`score_texts`), or a text has
+            no scorer id (it has no last token).
         TypeError: If ``texts`` is a string or holds a non-string.
     """
     model = scorer.model

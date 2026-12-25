@@ -7,6 +7,7 @@ and loaded back; nothing is fetched.
 """
 
 from collections.abc import Callable
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
@@ -30,10 +31,9 @@ from tests.evaluation.test_scorer import (
 )
 
 
-@pytest.fixture
-def scorer(tmp_path: Path) -> Scorer:
-    """The tiny scorer, written as its three pinned files and loaded."""
+def _load(tmp_path: Path, *, return_dict: bool = True) -> Scorer:
     model = build_model()
+    model.config.return_dict = return_dict
     model.config.to_json_file(tmp_path / "config.json")
     tensors = model.transformer.state_dict()
     save_file(
@@ -42,6 +42,12 @@ def scorer(tmp_path: Path) -> Scorer:
     )
     (tmp_path / "tokenizer.json").write_text(build_tokenizer().to_str(), "utf-8")
     return load_scorer(pin_of(tmp_path), tmp_path)
+
+
+@pytest.fixture
+def scorer(tmp_path: Path) -> Scorer:
+    """The tiny scorer, written as its three pinned files and loaded."""
+    return _load(tmp_path)
 
 
 TEXTS = ["hello", "a", "abcdefg" + EOS + "xy", "zz" + EOS, "the" + EOS + "end"]
@@ -110,6 +116,25 @@ def test_batches_give_each_row_its_own_last_token(
     assert torch.equal(batched.lengths, alone.lengths)
     gap = (alone.features[0] - alone.features[1]).abs().max()
     assert gap > 1e-2
+
+
+@pytest.mark.parametrize("batch_size", [1, 3])
+def test_a_config_with_return_dict_false_gives_the_same_features(
+    scorer: Scorer, tmp_path: Path, batch_size: int
+) -> None:
+    # One text alone and a padded batch call the base model separately.
+    directory = tmp_path / "tuples"
+    directory.mkdir()
+    tuples = _load(directory, return_dict=False)
+
+    result, expected = (
+        text_features(each, TEXTS, max_length=6, batch_size=batch_size)
+        for each in (tuples, scorer)
+    )
+
+    assert expected.truncated.tolist() == [False, False, True, False, True]
+    for field in fields(expected):
+        assert torch.equal(getattr(result, field.name), getattr(expected, field.name))
 
 
 def test_truncation_keeps_the_first_max_length_ids(scorer: Scorer) -> None:
