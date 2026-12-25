@@ -1,5 +1,6 @@
 """Registration, loading and comparisons shared by the tests of the published
-DDiT layouts: MDLM's class, and the trial classes of the layouts without one."""
+DDiT layouts: the classes of MDLM and BD3-LM, and the trial classes of the
+layouts without one."""
 
 from collections.abc import Iterator
 from pathlib import Path
@@ -10,11 +11,9 @@ from safetensors.torch import load_file
 from torch import Tensor, nn
 from transformers import AutoConfig, AutoModel, PreTrainedModel
 
-from dlmkit.models.ddit._plain_configuration import MDLMConfig
-from dlmkit.models.ddit._plain_modeling import MDLM
+from dlmkit.models.ddit._plain_configuration import BD3LMConfig, MDLMConfig
+from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM
 from tests.plain.ddit_layouts.trial_modeling import (
-    TrialBD3LM,
-    TrialBD3LMConfig,
     TrialDDiT,
     TrialDDiTConfig,
     TrialPrefixedDDiT,
@@ -24,7 +23,7 @@ from tests.support.bits import assert_same_bits
 
 PAIRS = {
     "mdlm": (MDLMConfig, MDLM),
-    "bd3lm": (TrialBD3LMConfig, TrialBD3LM),
+    "bd3lm": (BD3LMConfig, BD3LM),
     "ddit": (TrialDDiTConfig, TrialDDiT),
     "prefixed_ddit": (TrialPrefixedDDiTConfig, TrialPrefixedDDiT),
 }
