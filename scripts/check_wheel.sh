@@ -62,6 +62,7 @@ TESTS=(
     tests/extras/accelerate/test_plain_diffusion_gemma_device_map.py
     tests/extras/accelerate/test_plain_documented_examples.py
     tests/extras/accelerate/test_plain_evaluation_callback.py
+    tests/extras/accelerate/test_plain_sigma_offload.py
     tests/extras/accelerate/test_plain_trainer.py
     tests/extras/lightning/test_plain_callback_types.py
     tests/extras/lightning/test_plain_documented_examples.py
