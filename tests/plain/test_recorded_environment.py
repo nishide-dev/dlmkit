@@ -35,6 +35,10 @@ MANIFEST = ROOT / "tests" / "plain" / "baseline" / "baseline.json"
 MARKER = "recorded_environment"
 
 OTHER_RECORDED = [
+    "tests/models/ports/test_plain_8b_validation.py"
+    "::test_every_item_passes_on_the_publishers_tiny_record",
+    "tests/models/ports/test_plain_8b_validation.py"
+    "::test_a_changed_weight_fails_the_comparison",
     "tests/plain/test_flung_method.py::test_the_tokens_and_calls_are_the_publishers",
     "tests/plain/test_baseline.py::test_the_current_classes_match_the_baseline",
     "tests/plain/test_flung_network.py"
@@ -45,8 +49,9 @@ OTHER_RECORDED = [
 ]
 """The marked comparisons that the manifest's ``comparisons`` does not list, by
 test function: one with the baseline, and those of the publisher-named FLUNG 8B
-and Nemotron-Labs-Sigma networks, and of their samplers on the bound models,
-with the outputs recorded from their publishers' code."""
+and Nemotron-Labs-Sigma networks, of their samplers on the bound models, and of
+the tool of their published comparisons on tiny checkpoints, with the outputs
+recorded from their publishers' code."""
 
 COMPARED_IN_ANY_ENVIRONMENT = [
     "tests/plain/test_transformer_mdlm.py::test_the_golden_predictions",

@@ -75,6 +75,7 @@ TESTS=(
     tests/extras/peft/test_plain_flung_adapters.py
     tests/extras/peft/test_plain_lora.py
     tests/extras/peft/test_plain_sigma_adapters.py
+    tests/models/ports/test_plain_8b_validation.py
     "tests/test_docs.py::test_documented_examples_run[docs/concepts/plain-models.md]"
     "tests/test_docs.py::test_documented_examples_run[docs/guides/plain-models.md]"
 )
