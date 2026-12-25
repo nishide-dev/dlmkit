@@ -5,6 +5,7 @@ them as the three pinned files and loads them back; nothing is fetched.
 """
 
 import hashlib
+import json
 import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields
@@ -19,10 +20,12 @@ from transformers import GPT2Config, GPT2LMHeadModel, PreTrainedTokenizerFast
 
 from dlmkit.evaluation import (
     GPT2_LARGE,
+    Scorer,
     ScorerPin,
     load_scorer,
     perplexity_from_nll,
     score_texts,
+    text_features,
 )
 
 EOS = "<|endoftext|>"
@@ -248,6 +251,23 @@ def test_loads_the_pinned_files(files: Files) -> None:
     assert model.lm_head.weight is model.transformer.wte.weight
     for key, value in reference.state_dict().items():
         assert torch.equal(model.state_dict()[key], value), key
+
+
+def test_the_loaded_config_returns_named_outputs_whatever_the_file_says(
+    write: Callable[..., Files],
+) -> None:
+    model = build_model()
+    model.config.return_dict = False
+    files = write(model=model)
+    stored = (files.directory / "config.json").read_bytes()
+    assert json.loads(stored)["return_dict"] is False
+
+    scorer = load_scorer(files.pin, files.directory)
+
+    # Only the loaded configuration differs: the pinned file is as it was.
+    assert scorer.model.config.return_dict is True
+    assert scorer.model.transformer.config.return_dict is True
+    assert (files.directory / "config.json").read_bytes() == stored
 
 
 def test_the_scoring_head_is_the_loaded_input_embedding(files: Files) -> None:
@@ -780,26 +800,24 @@ def test_nll_is_minus_log_softmax_of_the_previous_position(files: Files) -> None
 def test_a_config_with_return_dict_false_scores_the_same(
     write: Callable[..., Files],
 ) -> None:
-    # The language model reads its base model's output by name inside its own
-    # forward, where the configuration decides between an object and a tuple.
     texts = ["hello", "a", "", "ab" + EOS + "cd"]
     named = write("named")
     model = build_model()
     model.config.return_dict = False
-    plain = write("plain", model)
-    scorer = load_scorer(plain.pin, plain.directory)
-    base = scorer.model.transformer
-    hooks = dict(base._forward_pre_hooks)
-    assert scorer.model.config.return_dict is False
+    tuples = write("tuples", model)
+    settings = json.loads((tuples.directory / "config.json").read_text("utf-8"))
+    assert settings["return_dict"] is False
 
-    result = score_texts(scorer, texts, max_length=N_POSITIONS, eos_targets="first")
-
-    expected = score_texts(
-        load_scorer(named.pin, named.directory),
-        texts,
-        max_length=N_POSITIONS,
-        eos_targets="first",
+    result, expected = (
+        score_texts(
+            load_scorer(files.pin, files.directory),
+            texts,
+            max_length=N_POSITIONS,
+            eos_targets="first",
+        )
+        for files in (tuples, named)
     )
+
     assert expected.count.tolist() == [4, 0, 0, 4]
     for field in fields(expected):
         # nan marks the unscored positions of nll.
@@ -810,10 +828,21 @@ def test_a_config_with_return_dict_false_scores_the_same(
             atol=0,
             equal_nan=True,
         )
-    # The scorer is left as it was loaded.
-    assert scorer.model.config.return_dict is False
-    assert dict(base._forward_pre_hooks) == hooks
-    assert isinstance(base(input_ids=torch.tensor([[0]])), tuple)
+
+
+def test_a_model_of_the_caller_with_return_dict_false_is_refused() -> None:
+    # A scorer can be put together by hand; its model's configuration belongs
+    # to the caller and is not changed.
+    model = build_model()
+    model.config.return_dict = False
+    scorer = Scorer(GPT2_LARGE, model, build_tokenizer(), EOS_ID)
+
+    with pytest.raises(ValueError, match="return_dict=False"):
+        score_texts(scorer, ["ab"], max_length=N_POSITIONS, eos_targets="first")
+    with pytest.raises(ValueError, match="return_dict=False"):
+        text_features(scorer, ["ab"], max_length=N_POSITIONS)
+
+    assert model.config.return_dict is False
 
 
 def test_each_text_is_scored_alone(files: Files) -> None:

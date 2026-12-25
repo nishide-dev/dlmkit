@@ -7,6 +7,7 @@ and loaded back; nothing is fetched.
 """
 
 from collections.abc import Callable
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
@@ -125,15 +126,15 @@ def test_a_config_with_return_dict_false_gives_the_same_features(
     directory = tmp_path / "tuples"
     directory.mkdir()
     tuples = _load(directory, return_dict=False)
-    assert tuples.model.config.return_dict is False
 
-    result = text_features(tuples, TEXTS, max_length=N_POSITIONS, batch_size=batch_size)
-
-    expected = text_features(
-        scorer, TEXTS, max_length=N_POSITIONS, batch_size=batch_size
+    result, expected = (
+        text_features(each, TEXTS, max_length=6, batch_size=batch_size)
+        for each in (tuples, scorer)
     )
-    assert torch.equal(result.features, expected.features)
-    assert tuples.model.config.return_dict is False
+
+    assert expected.truncated.tolist() == [False, False, True, False, True]
+    for field in fields(expected):
+        assert torch.equal(getattr(result, field.name), getattr(expected, field.name))
 
 
 def test_truncation_keeps_the_first_max_length_ids(scorer: Scorer) -> None:

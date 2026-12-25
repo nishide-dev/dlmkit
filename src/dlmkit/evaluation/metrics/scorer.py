@@ -112,6 +112,9 @@ def _config(data: bytes) -> GPT2Config:
             "config.json sets tie_word_embeddings to false, but the pinned files "
             "hold no output projection of their own"
         )
+    # Scoring, and the language model's own forward, read outputs by name;
+    # with return_dict=False the base model would return a tuple.
+    config.return_dict = True
     return config
 
 
@@ -192,7 +195,9 @@ def load_scorer(
 
     Each file's size and SHA-256 are checked against the pin before anything
     is parsed, and only the bytes that were checked are used: the config
-    builds a ``GPT2Config`` (as ``GPT2Config.from_json_file`` would), the
+    builds a ``GPT2Config`` (as ``GPT2Config.from_json_file`` would, except
+    that ``return_dict`` is always ``True``, whatever the file says: scoring
+    reads the model's outputs by name, and the values are the same), the
     weights are read with safetensors into a new float32 ``GPT2LMHeadModel``
     whose output projection is tied to the input embedding, and the
     tokenizer is ``tokenizers.Tokenizer`` of the pinned ``tokenizer.json``.
