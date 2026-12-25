@@ -4,8 +4,9 @@ as its real attribute names?
 The classes here are a prototype that answers this question and nothing else.
 They are not DLMKit's network under the publisher's names: they borrow the
 computation of ``NemotronSigmaModel`` through two read-only properties, their
-configuration refuses no unknown field, and nothing outside this file may use
-them. Delete the file once a network under these names has its own tests.
+configuration drops unknown fields and two null ones before the conversion
+instead of validating them, and nothing outside this file may use them. Delete
+the file once a network under these names has its own tests.
 
 What is established, on small checkpoints with seeded random weights written in
 the publisher's layout (``tests/models/ports/sigma_cases.py``: the names,
@@ -19,7 +20,9 @@ shapes and dtypes of the published tensors, no published weight), on the CPU:
   reads back the same (a file in bf16 with some tensors in float32, as the
   published ones, needs one more declaration: see its test);
 - the predictions are those of the composed model, bit for bit, for the calls
-  of the recorded references.
+  of the recorded references. The computation is shared, so this shows that
+  the names, the loading and the binding agree, not that the algorithm is
+  right.
 
 The names of the real checkpoints are compared through their recorded SHA-256,
 and the 8B network's sizes with the number of values its files hold.
@@ -124,8 +127,8 @@ class TrialSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
     base_model_prefix = "encoder"
     _no_split_modules = ["Ministral3DecoderLayer"]  # noqa: RUF012 - transformers reads and replaces it
     _keys_to_ignore_on_load_unexpected = [  # noqa: RUF012 - transformers reads and replaces it
-        r"^noise_schedule\.increment_values$",
-        r"^ar_head\.weight$",
+        r"^noise_schedule\.increment_values\Z",
+        r"^ar_head\.weight\Z",
     ]
     capabilities = NemotronSigmaModel.capabilities
 
@@ -291,7 +294,15 @@ def test_trial_the_tensors_the_network_does_not_hold_are_exactly_the_declared_on
     assert set(info["unexpected_keys"]) == expected == set(state) - set(_held(state))
 
 
-@pytest.mark.parametrize("name", ["encoder.extra.weight", "ar_head.weight.extra"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "encoder.extra.weight",
+        "ar_head.weight.extra",
+        "ar_head.weight\n",
+        "noise_schedule.increment_values\n",
+    ],
+)
 def test_trial_the_declaration_hides_no_other_tensor(tmp_path: Path, name: str) -> None:
     state = published.write_published(tmp_path, distilled=True)
     save_file({**state, name: torch.zeros(2)}, tmp_path / "model.safetensors")
@@ -382,9 +393,9 @@ def test_trial_a_bf16_files_float32_tensors_need_a_declaration_to_stay_exact(
     """The published files hold bf16 tensors but for three in float32, two of
     which the network holds. transformers reads a file in the one dtype it
     names, which rounds these two (as in the composed model); a save then does
-    not keep the file's values. ``_keep_in_fp32_modules_strict`` keeps them,
-    and after ``.to(torch.bfloat16)``, as the model card converts the network,
-    the calls give the same bits either way."""
+    not keep the file's values. ``_keep_in_fp32_modules_strict`` keeps them.
+    The predictions then differ from the composed model's, unless the network
+    is converted with ``.to(torch.bfloat16)`` as the model card does."""
     source = tmp_path / "published"
     state = _held(published.write_published(source, torch.bfloat16))
     kept = {"gamma_bounds.endpoint_values", "replaid_embedding_matrix.matrix"}
@@ -413,13 +424,31 @@ def test_trial_a_bf16_files_float32_tensors_need_a_declaration_to_stay_exact(
     _assert_same_tensors(_file_tensors(tmp_path / "saved"), state)
     again, _ = _load(tmp_path / "saved", TrialSigmaModel)
     _assert_same_tensors(again.state_dict(), state)
-    routines = [
-        port._routine(
-            cast(Any, _bound(cast(Any, model.to(torch.bfloat16)))), cases.BASE
-        )
-        for model in (rounded, exact, again)
-    ]
-    assert routines[1] == routines[0] and routines[2] == routines[0]
+
+    def routine(model: Any) -> dict[str, Any]:
+        bound = model if isinstance(model, DiffusionLanguageModel) else _bound(model)
+        return port._routine(cast(Any, bound), cases.BASE)
+
+    # Without a conversion, the exact table and ends are not the composed
+    # model's, nor are the logits of any step, which add the output prior. The
+    # writes of clean tokens read neither.
+    composed = DiffusionLanguageModel.from_pretrained(source)
+    expected = routine(composed)
+    assert routine(rounded) == expected
+    for model in (exact, again):
+        actual = routine(model)
+        for name in ("normalized_embedding_matrix", "gamma_endpoints"):
+            assert actual[name] != expected[name], name
+        for call in cases.calls(cases.BASE):
+            got, held = actual["calls"][call.name], expected["calls"][call.name]
+            if call.kind == "write":
+                assert got == held, call.name
+            else:
+                assert got["logits"]["sha256"] != held["logits"]["sha256"], call.name
+    # With it, all are the same.
+    expected = routine(composed.to(torch.bfloat16))
+    for model in (rounded, exact, again):
+        assert routine(cast(Any, model).to(torch.bfloat16)) == expected
 
 
 # --- the predictions ---------------------------------------------------------
