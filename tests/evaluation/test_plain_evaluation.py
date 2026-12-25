@@ -24,6 +24,11 @@ DiffusionGemma is transformers' model in the private wrapper, which has no
 loss and holds a vision tower that the composed network lacks, so it runs
 the prompted task only and its identity is checked on its own.
 
+The publisher-named MDLM, BD3-LM, FLUNG 8B and Nemotron-Labs-Sigma are also
+compared with their composed models in the same process only: MDLM on every
+task, BD3-LM on the block-diffusion bound and on generation, the other two,
+which have no loss, on the prompted task.
+
 The composed model and the bound object run the same evaluation code, so
 the same-process comparison does not catch a regression of that code; the
 baseline does.
@@ -46,9 +51,11 @@ from dlmkit.evaluation import (
     CountdownPrompted,
     EvaluationResult,
     GenerationTask,
+    MaskedLikelihoodBound,
     ModelScoringTask,
     SamplerSweep,
     TaskScores,
+    UnconditionalGeneration,
     evaluate,
     make_task,
     registered_tasks,
@@ -62,17 +69,22 @@ from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 from dlmkit.samplers import (
     DiffusionGemmaSampler,
     DreamSampler,
+    FLUNGBlockSampler,
     MaskedAncestralSampler,
     NemotronDiffusionSampler,
+    NemotronSigmaSampler,
 )
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.training._evaluation import ScheduledEvaluation
 from tests.plain import test_diffusion_gemma_upstream as diffusion_gemma
 from tests.plain import test_dream_method as dream
+from tests.plain import test_flung_method as flung
 from tests.plain import test_llada_method as llada
+from tests.plain import test_mdlm_method as published_mdlm
 from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases, record
+from tests.support import published_families as families
 from tests.support.bound_methods import TableSchedule
 from tests.support.task_registry import restored_task_registry
 
@@ -197,7 +209,8 @@ def assert_bound_identity(
         assert identity["weights_sha256"] is None
     assert identity[BOUND_ONLY] == method_identity(bound.method, hashed=hashed)
     if composed is not None:
-        mine = tensor_hashes(inner.state_dict())
+        # MDLM and BD3-LM also store tensors that the composed model lacks.
+        mine = tensor_hashes(families.ddit_shared(inner.state_dict()))
         theirs = tensor_hashes(composed.network.state_dict())
         assert {composed_name(name): value for name, value in mine.items()} == theirs
 
@@ -489,6 +502,158 @@ def test_the_prompted_task_gives_the_composed_diffusion_gemmas_record(
     for part in ("process", "parameterization"):
         assert mine["components"][part] == theirs["components"][part], part
     assert mine["components"]["objective"] != theirs["components"]["objective"]
+
+
+# --- MDLM, BD3-LM, FLUNG 8B and Nemotron-Labs-Sigma -----------------------------------
+
+
+def assert_ddit_record(
+    actual: dict[str, Any],
+    expected: dict[str, Any],
+    bound: BoundMethod,
+    composed: DiffusionLanguageModel,
+) -> None:
+    """The plain DDiT's record is the composed model's but for the identity
+    fields, and names the model inside; the buffers it only stores are
+    counted."""
+    identity = actual["conditions"]["model"]
+    assert_bound_identity(
+        identity,
+        bound,
+        composed,
+        hashed=True,
+        composed_name=families.ddit_network_name,
+    )
+    families.without_stored_buffers([identity], bound.network)
+    assert actual["per_example"] and actual["metrics"]
+    assert without_identity(actual, bound=True) == without_identity(
+        expected, bound=False
+    )
+
+
+def test_every_task_gives_the_composed_record_of_the_published_mdlm() -> None:
+    """The likelihood bound, the held-out loss, generation without and with
+    prompts, and a user's loss task."""
+    composed, bound = published_mdlm.pair(seed=5)
+    theirs, mine = evaluations(composed), evaluations(bound)
+    assert list(mine) == list(theirs) == list(cases.evaluation_tasks())
+    for label, result in mine.items():
+        assert_ddit_record(result.to_dict(), theirs[label].to_dict(), bound, composed)
+    _, other = published_mdlm.pair(seed=6)
+    for label, result in evaluations(other).items():
+        field = "per_example" if result.tokens is None else "tokens"
+        assert getattr(result, field) != getattr(mine[label], field), label
+
+
+def block_tasks() -> dict[str, Any]:
+    """BD3-LM's: the block-diffusion bound on sequences that the task pads to
+    whole blocks, and generation without and with prompts (one of them ends
+    inside a block)."""
+    return {
+        "bound": MaskedLikelihoodBound(
+            cases.evaluation_sequences(),
+            num_time_samples=2,
+            num_replicates=2,
+            block_size=cases.BLOCK,
+        ),
+        "uncond": UnconditionalGeneration(num_samples=3, seq_len=12),
+        "prompted": cases.PromptedCopy([[3, 4], [5, 6, 7, 8, 9], [8, 9]], seq_len=12),
+    }
+
+
+def block_evaluations(model: Any, sampler: str) -> dict[str, dict[str, Any]]:
+    return {
+        label: evaluate(
+            model,
+            task,
+            generator=record.seeded(80 + index),
+            sampler=cases.block_samplers()[sampler]
+            if isinstance(task, GenerationTask)
+            else None,
+            batch_size=2,
+            keep_tokens=isinstance(task, GenerationTask),
+            weights_sha256=True,
+        ).to_dict()
+        for index, (label, task) in enumerate(block_tasks().items())
+    }
+
+
+@pytest.mark.parametrize("sampler", list(cases.block_samplers()))
+def test_the_block_tasks_give_the_composed_record_of_bd3lm(sampler: str) -> None:
+    composed, bound = families.bd3lm_pair(seed=5)
+    theirs = block_evaluations(composed, sampler)
+    mine = block_evaluations(bound, sampler)
+    assert list(mine) == list(theirs) == list(block_tasks())
+    arguments = mine["bound"]["conditions"]["task"]["arguments"]
+    assert arguments["block_size"] == cases.BLOCK
+    for label, result in mine.items():
+        assert_ddit_record(result, theirs[label], bound, composed)
+    _, other = families.bd3lm_pair(seed=6)
+    for label, result in block_evaluations(other, sampler).items():
+        field = "per_example" if label == "bound" else "tokens"
+        assert result[field] != mine[label][field], label
+
+
+GENERATED: dict[str, tuple[Callable[..., families.Pair], Any]] = {
+    "flung": (
+        families.flung_pair,
+        FLUNGBlockSampler(
+            4,
+            stable_stop=0,
+            max_new_tokens=12,
+            eos_token_id=cases.ABSENT,
+            pad_token_id=cases.PAD,
+            temperature=1.0,
+            top_p=1.0,
+        ),
+    ),
+    "sigma": (
+        families.sigma_pair,
+        NemotronSigmaSampler(
+            4, block_length=cases.BLOCK, guidance_scale=1.5, max_new_tokens=12
+        ),
+    ),
+}
+"""The two families without a loss: the pair and the sampler, whose
+``max_new_tokens`` is the task's ``gen_length``."""
+
+
+@pytest.mark.parametrize("family", list(GENERATED))
+def test_the_prompted_task_gives_the_composed_record_of_a_continuous_family(
+    family: str,
+) -> None:
+    pair, sampler = GENERATED[family]
+    composed, bound = pair(seed=8)
+    with record.one_thread():
+        expected = prompted_with(composed, sampler)
+        actual = prompted_with(bound, sampler)
+        other = prompted_with(pair(seed=9)[1], sampler)
+    assert actual["tokens"] and actual["per_example"]
+    assert other["tokens"] != actual["tokens"]
+    assert_bound_identity(actual["conditions"]["model"], bound, None, hashed=True)
+    # Every tensor is the composed model's (FLUNG's table is in its
+    # representation, not in its network).
+    names: dict[str, Callable[[str], str]] = {
+        "flung": flung.composed_name,
+        "sigma": lambda name: f"network.{families.sigma_network_name(name)}",
+    }
+    mine = tensor_hashes(bound.network.state_dict())
+    assert {names[family](name): value for name, value in mine.items()} == (
+        tensor_hashes(composed.state_dict())
+    )
+    without, reference = (
+        without_identity(actual, bound=True),
+        without_identity(expected, bound=False),
+    )
+    if family == "flung":
+        # The composed preset's objective needs a representation, which a
+        # method does not hold: the method's refuses the loss instead.
+        objectives = [
+            r["conditions"]["model"]["components"].pop("objective")
+            for r in (without, reference)
+        ]
+        assert objectives[0] != objectives[1]
+    assert without == reference
 
 
 def test_the_identity_names_the_model_inside_its_wrappers() -> None:
