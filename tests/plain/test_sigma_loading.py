@@ -6,9 +6,11 @@ one file or shards, under the publisher's tensor names, with DLMKit's seeded
 weights) is read with ``from_pretrained`` alone: no renaming, no conversion.
 The loading information is checked explicitly to be empty; the two tensors the
 model does not hold are checked by value against the files; the save writes the
-published names and values of all the others, and reading it back is again
-empty and equal. The checkpoints have the published mix of dtypes (bf16 but
-for three float32 tensors), or float32 throughout.
+published names of all the others with the model's values, and reading it back
+is again empty and equal. The checkpoints have the published mix of dtypes (bf16
+but for three float32 tensors), or float32 throughout. The first are read in
+bf16 throughout, as the composed port reads them, so the two of the three that
+the model holds are rounded; read in float32, they keep the file's values.
 """
 
 import hashlib
@@ -103,6 +105,12 @@ def _held(state: Mapping[str, Tensor]) -> dict[str, Tensor]:
     return {k: v for k, v in state.items() if k not in NEMOTRON_SIGMA_IGNORED_KEYS}
 
 
+def _as_read(state: Mapping[str, Tensor], dtype: str) -> dict[str, Tensor]:
+    """The model's tensors after a load without a dtype: every one in the dtype
+    that the configuration names."""
+    return {name: value.to(DTYPES[dtype]) for name, value in _held(state).items()}
+
+
 def _files(directory: Path) -> dict[Path, dict[str, Tensor]]:
     """The tensors of each safetensors file of the checkpoint."""
     files: dict[Path, dict[str, Tensor]] = {}
@@ -166,8 +174,7 @@ def test_a_published_checkpoint_loads_with_nothing_missing_unexpected_or_mismatc
         tmp_path, DTYPES[dtype], setting, distilled=distilled, shards=shards
     )
     model = _load_clean(tmp_path, AutoModel)
-    # The file's names, dtypes and values.
-    _assert_same(model.state_dict(), _held(state))
+    _assert_same(model.state_dict(), _as_read(state, dtype))
     assert not model.training
     # Real attributes: every module and parameter has one name.
     modules = [module for _, module in model.named_modules(remove_duplicate=False)]
@@ -255,7 +262,7 @@ def test_a_deviating_ignored_tensor_loads_unnoticed_and_fails_the_value_check(
         last = changed.view(-1)[-1:]
         last.copy_(torch.nextafter(last, torch.full_like(last, torch.inf)))
         save_file({**tensors, name: changed}, file, metadata={"format": "pt"})
-        _assert_same(_load_clean(tmp_path).state_dict(), _held(state))
+        _assert_same(_load_clean(tmp_path).state_dict(), _as_read(state, dtype))
         with pytest.raises(AssertionError, match=re.escape(name)):
             _check_ignored(tmp_path, held, expected)
         # Another dtype or shape, and a tensor that is not there.
@@ -310,7 +317,7 @@ def test_the_8b_sizes_are_those_of_the_published_files() -> None:
 
 @EVERY_DTYPE
 @LAYOUTS
-def test_a_save_keeps_the_published_names_values_and_predictions(
+def test_a_save_keeps_the_published_names_and_the_models_values_and_predictions(
     tmp_path: Path,
     plain_auto: Register,
     setting: cases.Setting,
@@ -318,7 +325,8 @@ def test_a_save_keeps_the_published_names_values_and_predictions(
     shards: int,
     dtype: str,
 ) -> None:
-    """Also for the published mix of bf16 and float32 tensors, as read."""
+    """The values are the file's, but for the float32 tensors of a bf16 file,
+    which the load has rounded."""
     plain_auto(register_plain_models)
     source, target = tmp_path / "published", tmp_path / "saved"
     state = write_published(
@@ -326,7 +334,7 @@ def test_a_save_keeps_the_published_names_values_and_predictions(
     )
     model = _load_clean(source, AutoModel)
     model.save_pretrained(target)
-    _assert_same(_file_tensors(target), _held(state))
+    _assert_same(_file_tensors(target), _as_read(state, dtype))
     again = _load_clean(target, AutoModel)
     _assert_same(again.state_dict(), model.state_dict())
     assert again.config.to_dict() | {"_name_or_path": None} == (
@@ -350,71 +358,65 @@ def test_the_save_writes_the_published_names_in_either_format(
     _load_clean(tmp_path / "published").save_pretrained(
         tmp_path / "saved", save_original_format=original_format
     )
-    _assert_same(_file_tensors(tmp_path / "saved"), _held(state))
+    _assert_same(_file_tensors(tmp_path / "saved"), _as_read(state, "bfloat16"))
 
 
 # --- the two float32 tensors of a bf16 file ----------------------------------------
 
 
-def test_a_bf16_file_keeps_its_float32_tensors_and_the_others_dtype(
+def test_a_load_without_a_dtype_gives_the_composed_models_values_and_predictions(
     tmp_path: Path,
 ) -> None:
+    """With nothing converted after the load on either side: the two tensors are
+    rounded as the composed port's are, and every value of the publisher's calls
+    is the same. So it is after ``.to(torch.bfloat16)`` on both, as in the
+    publisher's model card."""
     state = _held(write_published(tmp_path, torch.bfloat16))
     assert {k for k, v in state.items() if v.dtype == torch.float32} == FLOAT32_HELD
     model = _load_clean(tmp_path)
-    _assert_same(model.state_dict(), state)
-    assert model.dtype == torch.bfloat16
-    # Rounding would have changed both.
-    for name in FLOAT32_HELD:
-        assert not torch.equal(state[name].to(torch.bfloat16).float(), state[name])
-    # A dtype asked for at loading: the two stay float32 in a half precision
-    # and follow a wider one.
-    half = _load_clean(tmp_path, dtype=torch.float16).state_dict()
-    wide = _load_clean(tmp_path, dtype=torch.float32).state_dict()
-    for name, value in state.items():
-        kept = name in FLOAT32_HELD
-        assert_same_bits(half[name], value if kept else value.to(torch.float16), name)
-        assert_same_bits(wide[name], value.float(), name)
-
-
-def test_the_exact_tensors_change_the_predictions_until_the_model_is_converted(
-    tmp_path: Path,
-) -> None:
-    """The composed port reads the two in bf16. As read, this model's
-    normalised table and ends differ from its, and so do the logits of every
-    step, which add the output prior; the writes of clean tokens read neither.
-    With ``.to(torch.bfloat16)`` on both, as in the publisher's model card,
-    everything is the same."""
-    write_published(tmp_path, torch.bfloat16)
-    model = _load_clean(tmp_path)
     composed = DiffusionLanguageModel.from_pretrained(tmp_path)
-    actual, expected = _routine(model), _routine(composed)
-    for name in ("normalized_embedding_matrix", "gamma_endpoints"):
-        assert actual[name] != expected[name], name
-    for call in cases.calls(cases.BASE):
-        got, other = actual["calls"][call.name], expected["calls"][call.name]
-        if call.kind == "write":
-            assert got == other, call.name
-        else:
-            assert got["logits"]["sha256"] != other["logits"]["sha256"], call.name
+    network = composed.network.state_dict()
+    _assert_same(
+        model.state_dict(),
+        {cases.published_name(name): value for name, value in network.items()},
+    )
+    assert {value.dtype for value in model.state_dict().values()} == {torch.bfloat16}
+    assert _routine(model) == _routine(composed)
     assert _routine(_bf16(model)) == _routine(_bf16(composed))
 
 
-def test_a_converted_model_saves_the_rounded_values_and_reads_back_the_same(
+def test_a_load_in_float32_keeps_the_files_values_through_a_save_and_a_reload(
     tmp_path: Path,
 ) -> None:
-    """The file's float32 values are gone. The save holds the two tensors in
-    bf16; read back, they are float32 with the same rounded values."""
     state = _held(write_published(tmp_path / "published", torch.bfloat16))
-    model = _bf16(_load_clean(tmp_path / "published"))
+    model = _load_clean(tmp_path / "published", dtype=torch.float32)
+    # Exact for the bf16 tensors, and the file's own bits for the two others.
+    wide = {name: value.float() for name, value in state.items()}
+    _assert_same(model.state_dict(), wide)
     model.save_pretrained(tmp_path / "saved")
-    rounded = {name: value.to(torch.bfloat16) for name, value in state.items()}
-    _assert_same(_file_tensors(tmp_path / "saved"), rounded)
+    _assert_same(_file_tensors(tmp_path / "saved"), wide)
     again = _load_clean(tmp_path / "saved")
-    for name, value in again.state_dict().items():
-        kept = name in FLOAT32_HELD
-        assert_same_bits(value, rounded[name].float() if kept else rounded[name], name)
-    assert _routine(_bf16(again)) == _routine(model)
+    _assert_same(again.state_dict(), wide)
+    for name in FLOAT32_HELD:
+        assert_same_bits(again.state_dict()[name], state[name], name)
+    assert _routine(again) == _routine(model)
+
+
+def test_a_load_without_a_dtype_and_a_save_round_the_two_tensors(
+    tmp_path: Path,
+) -> None:
+    """The cost of reading as the composed port does."""
+    state = _held(write_published(tmp_path / "published", torch.bfloat16))
+    _load_clean(tmp_path / "published").save_pretrained(tmp_path / "saved")
+    saved = _file_tensors(tmp_path / "saved")
+    changed = {
+        name
+        for name in state
+        if not torch.equal(saved[name].float(), state[name].float())
+    }
+    assert changed == FLOAT32_HELD
+    for name in FLOAT32_HELD:
+        assert_same_bits(saved[name], state[name].to(torch.bfloat16), name)
 
 
 # --- the class ------------------------------------------------------------------
@@ -459,8 +461,6 @@ def test_the_declarations_of_the_network() -> None:
         assert getattr(NemotronLabsSigmaModel, name) == (
             getattr(NemotronSigmaModel, name)
         )
-    # The composed port's dtypes are unchanged.
-    assert NemotronSigmaModel._keep_in_fp32_modules_strict is None
     model = _tiny()
     assert not model.reads_tokens
     assert (model.vocab_size, model.embedding_dim) == (97, cases.EMBED_DIM)

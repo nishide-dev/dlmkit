@@ -44,19 +44,13 @@ class NemotronLabsSigmaModel(
     Precision. The published files are bf16 but for three float32 tensors, of
     which the model holds the embedding table
     (``replaid_embedding_matrix.matrix``) and the ends of the noise level
-    (``gamma_bounds.endpoint_values``). ``from_pretrained`` in bf16 or float16
-    (bf16 is the published files' own, taken when no dtype is given) keeps
-    these two in float32, so the model has the file's values and a save writes
-    them back.
-
-    This changes predictions. :class:`~dlmkit.models.NemotronSigmaModel` read
-    from the same file rounds the two to bf16, and the publisher's model
-    card converts the whole network with ``.to(torch.bfloat16)``, which rounds
-    them too. The exact values give another output prior and other ends of the
-    noise level, so without a conversion the logits at the noisy positions
-    differ from both. After ``.to(torch.bfloat16)`` they are those of the
-    other class converted in the same way; the file's float32 values are then
-    gone from the model, and a save writes the rounded ones.
+    (``gamma_bounds.endpoint_values``). ``from_pretrained`` without a dtype
+    reads every tensor in bf16, which rounds these two. The default follows
+    :class:`~dlmkit.models.NemotronSigmaModel` and the publisher's model card,
+    whose ``.to(torch.bfloat16)`` rounds them too. The cost is that loading a
+    published file and saving it writes the two rounded, not with the file's
+    values. Loaded with ``dtype=torch.float32``, the model has the file's values,
+    and a save keeps them.
 
     The model does not hold two of the checkpoints' tensors, which the
     publisher's generation does not use: the increments of the noise schedule
@@ -75,10 +69,6 @@ class NemotronLabsSigmaModel(
     config_class = NemotronLabsSigmaConfig
     base_model_prefix = "encoder"
     _no_split_modules = ["Ministral3DecoderLayer"]  # noqa: RUF012 - transformers reads and replaces it
-    _keep_in_fp32_modules_strict = [  # noqa: RUF012 - transformers reads and replaces it
-        "replaid_embedding_matrix",
-        "gamma_bounds",
-    ]
     _keys_to_ignore_on_load_unexpected = [  # noqa: RUF012 - transformers reads and replaces it
         # \Z, not $, which also matches before a final newline.
         rf"^{re.escape(key)}\Z"

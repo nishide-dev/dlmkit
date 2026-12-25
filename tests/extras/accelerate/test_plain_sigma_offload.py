@@ -97,7 +97,6 @@ def test_the_called_modules_can_be_offloaded(tmp_path: Path) -> None:
     model = _on_disk(tmp_path, CALLED)
     assert model.device.type == "meta"
     assert torch.equal(_call(model), _call(whole))
-    # The two tensors that a bf16 file holds in float32 are read so here too.
     assert torch.equal(
         model.normalized_embedding_matrix(), whole.normalized_embedding_matrix()
     )
