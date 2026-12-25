@@ -3,7 +3,7 @@
 from collections.abc import Generator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal
 
 import torch
 import torch.nn.functional as F
@@ -84,6 +84,27 @@ def _scoring(model: GPT2LMHeadModel, device: torch.device) -> Generator[None]:
     finally:
         for module, training in modes:
             module.train(training)
+
+
+def _named_output(
+    module: torch.nn.Module, args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> tuple[tuple[Any, ...], dict[str, Any]]:
+    return args, {**kwargs, "return_dict": True}
+
+
+@contextmanager
+def _named_base_outputs(model: GPT2LMHeadModel) -> Generator[None]:
+    # The language model reads its base model's output by name but does not
+    # pass return_dict on to it, so under a configuration with
+    # return_dict=False its own forward fails. A hook asks the base model for
+    # the named output; the configuration is not changed.
+    handle = model.transformer.register_forward_pre_hook(
+        _named_output, with_kwargs=True
+    )
+    try:
+        yield
+    finally:
+        handle.remove()
 
 
 def _check_arguments(
@@ -176,7 +197,7 @@ def score_texts(
     mask = torch.zeros((count, width), dtype=torch.bool)
     lengths = torch.zeros(count, dtype=torch.int64)
     truncated = torch.zeros(count, dtype=torch.bool)
-    with _scoring(model, device):
+    with _scoring(model, device), _named_base_outputs(model):
         _score_rows(
             model,
             encoded,
@@ -229,7 +250,7 @@ def _score_rows(
         if length < 2:
             continue
         inputs = torch.tensor([kept], device=device)
-        logits = model(input_ids=inputs, use_cache=False).logits[0]
+        logits = model(input_ids=inputs, use_cache=False, return_dict=True).logits[0]
         losses = F.cross_entropy(logits[:-1], inputs[0, 1:], reduction="none")
         nll[i, 1:length] = losses.to(device="cpu", dtype=torch.float64)
 
@@ -326,7 +347,7 @@ def _final_states(
     # [len(rows), D] on the CPU: each row's final hidden state at its last id.
     if len(rows) == 1:
         inputs = torch.tensor(rows, device=device)
-        states = model.transformer(input_ids=inputs, use_cache=False)
+        states = model.transformer(input_ids=inputs, use_cache=False, return_dict=True)
         return states.last_hidden_state[0, -1:].to("cpu")
     width = max(len(row) for row in rows)
     # Right padding: the real ids keep positions 0, 1, ...; the padding id is
@@ -339,6 +360,6 @@ def _final_states(
     )
     last = torch.tensor([len(row) - 1 for row in rows], device=device)
     states = model.transformer(
-        input_ids=inputs, attention_mask=attention, use_cache=False
+        input_ids=inputs, attention_mask=attention, use_cache=False, return_dict=True
     ).last_hidden_state
     return states[torch.arange(len(rows), device=device), last].to("cpu")

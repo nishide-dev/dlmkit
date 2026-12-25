@@ -7,7 +7,7 @@ them as the three pinned files and loads them back; nothing is fetched.
 import hashlib
 import math
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 
 import huggingface_hub
@@ -775,6 +775,45 @@ def test_nll_is_minus_log_softmax_of_the_previous_position(files: Files) -> None
     assert len(set(expected[1:])) > 1  # the predictions are not uniform
     masked = scored.nll[0][scored.mask[0]]
     assert scored.nll_sum[0].item() == pytest.approx(masked.sum().item(), rel=1e-12)
+
+
+def test_a_config_with_return_dict_false_scores_the_same(
+    write: Callable[..., Files],
+) -> None:
+    # The language model reads its base model's output by name inside its own
+    # forward, where the configuration decides between an object and a tuple.
+    texts = ["hello", "a", "", "ab" + EOS + "cd"]
+    named = write("named")
+    model = build_model()
+    model.config.return_dict = False
+    plain = write("plain", model)
+    scorer = load_scorer(plain.pin, plain.directory)
+    base = scorer.model.transformer
+    hooks = dict(base._forward_pre_hooks)
+    assert scorer.model.config.return_dict is False
+
+    result = score_texts(scorer, texts, max_length=N_POSITIONS, eos_targets="first")
+
+    expected = score_texts(
+        load_scorer(named.pin, named.directory),
+        texts,
+        max_length=N_POSITIONS,
+        eos_targets="first",
+    )
+    assert expected.count.tolist() == [4, 0, 0, 4]
+    for field in fields(expected):
+        # nan marks the unscored positions of nll.
+        torch.testing.assert_close(
+            getattr(result, field.name),
+            getattr(expected, field.name),
+            rtol=0,
+            atol=0,
+            equal_nan=True,
+        )
+    # The scorer is left as it was loaded.
+    assert scorer.model.config.return_dict is False
+    assert dict(base._forward_pre_hooks) == hooks
+    assert isinstance(base(input_ids=torch.tensor([[0]])), tuple)
 
 
 def test_each_text_is_scored_alone(files: Files) -> None:
