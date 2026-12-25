@@ -16,6 +16,7 @@ ROOT = BASELINE.parents[2]
 MANIFEST = manifest.load(BASELINE)
 
 BOUND_MDLM = "tests/plain/test_transformer_mdlm.py::"
+BOUND_PUBLISHED_MDLM = "tests/plain/test_mdlm_method.py::"
 BOUND_LLADA = "tests/plain/test_llada_method.py::"
 BOUND_DIFFUSION_GEMMA = "tests/plain/test_diffusion_gemma_method.py::"
 BOUND_NEMOTRON = "tests/plain/test_nemotron_method.py::"
@@ -37,6 +38,15 @@ BOUND_MDLM_COMPARISONS = {
     "transformer_mdlm_sampler": [
         BOUND_MDLM + "test_the_bound_samples_match_the_baseline[loop]",
         BOUND_MDLM + "test_the_bound_samples_match_the_baseline[step]",
+    ],
+}
+BOUND_PUBLISHED_MDLM_COMPARISONS = {
+    "ddit_mdlm": [
+        BOUND_PUBLISHED_MDLM
+        + "test_the_bound_predictions_losses_and_gradients_match_the_baseline"
+    ],
+    "ddit_mdlm_sampler": [
+        BOUND_PUBLISHED_MDLM + "test_the_bound_samples_match_the_baseline"
     ],
 }
 BOUND_LLADA_COMPARISONS = {
@@ -154,6 +164,7 @@ PLAIN_TRAINER_COMPARISONS = {
 def test_the_bound_comparisons_are_listed() -> None:
     assert MANIFEST["comparisons"] == (
         BOUND_MDLM_COMPARISONS
+        | BOUND_PUBLISHED_MDLM_COMPARISONS
         | BOUND_LLADA_COMPARISONS
         | BOUND_DIFFUSION_GEMMA_COMPARISONS
         | BOUND_NEMOTRON_COMPARISONS
