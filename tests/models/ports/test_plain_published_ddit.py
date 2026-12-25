@@ -11,7 +11,8 @@ For each file:
   publisher's code is imported. Nothing is missing, unexpected or mismatched,
   and, because transformers leaves some names out of that report, the names
   and bits in the file are those of the model's state;
-- the save: the same names and bits, read back the same;
+- the save: the same names and bits, read back the same, and the model read
+  back predicts bit for bit what the first one does;
 - the values the network does not compute with: the stored rotary frequencies,
   and for BD3-LM the stored range of training times, which is also what
   ``time_range()`` returns, and the block length;
@@ -24,10 +25,19 @@ Against records:
 
 - ``mdlm-owt``: every tensor recorded from the earlier implementation (not
   the publisher's code), predictions and samples, by the goldens' rule;
-- BD3-LM: the twelve cases recorded from the publishers' network, bit for bit
-  by the committed SHA-256 of the whole logits, and by the registered
-  criterion (the argmax everywhere and a largest absolute difference of at
-  most ``1e-4``) over the publishers' full logits.
+- BD3-LM: the twelve cases recorded from the publishers' network, compared as
+  ``test_published_bd3lm.py`` compares the composed port with the same
+  records, with its guards, criteria and bounds: unconditionally the shapes
+  and the argmax at every position, and at the coordinates of the committed
+  summaries (a subset of the logits, not the registered criterion) twice the
+  largest difference measured for the composed port, which is 0; and, only
+  when the publishers' full logits are available locally, the registered
+  criterion over the full tensors (the argmax everywhere and a largest
+  absolute difference of at most ``1e-4``), the same bound, and the
+  publishers' bit patterns (``-0.0`` and ``0.0`` differ). As there, the
+  environment is not compared with the recorded one (the publishers' code ran
+  with transformers 4.49.0): in an environment whose arithmetic differs, the
+  exact checks fail rather than skip.
 
 The files are not distributed and are never downloaded here. ``mdlm-owt`` is
 marked ``golden_published`` and read from ``DLMKIT_PUBLISHED_WEIGHTS`` (see
@@ -43,7 +53,6 @@ import os
 import sys
 from collections.abc import Callable
 from functools import cache
-from importlib import metadata
 from pathlib import Path
 from typing import Any, cast
 
@@ -75,7 +84,6 @@ from tests.golden import golden
 from tests.models.ports import test_published_bd3lm as composed_bd3lm
 from tests.models.ports.test_published_ports import (
     REFERENCES,
-    _sha256,
     _weights,
     one_thread,  # noqa: F401 (a fixture)
 )
@@ -151,12 +159,16 @@ DIGESTS = {
         ),
     },
 }
-"""The SHA-256 of the files at the pinned revisions. Those of the weights, and
-of ``mdlm-owt``'s configuration, are the ones the repository's earlier records
-hold (``tests/golden/published/manifest.json``,
-``experiments/bd3lm_table4/config.json``); those of the four BD3-LM
-configurations were taken from the local copies these tests first read, and
-no earlier record of them was found."""
+"""The SHA-256 the files must have, of two strengths:
+
+- the five weights and ``mdlm-owt``'s configuration: the values that earlier
+  records of the repository hold for the pinned revisions
+  (``tests/golden/published/manifest.json``,
+  ``experiments/bd3lm_table4/config.json``);
+- the four BD3-LM configurations: taken from the local copies that these tests
+  first read; no earlier record was found. They detect a later change of the
+  copy, and do not establish that it is the publisher's file at the pinned
+  revision."""
 
 BD3LMS = [pytest.param(name, marks=pytest.mark.published_ports) for name in BLOCK_SIZES]
 EVERY = [pytest.param("mdlm-owt", marks=pytest.mark.golden_published), *BD3LMS]
@@ -186,11 +198,22 @@ def published_directory(name: str) -> Path:
     return directory
 
 
-def test_another_file_is_refused(tmp_path: Path) -> None:
-    for file in DIGESTS["mdlm-owt"]:
-        (tmp_path / file).write_bytes(b"{}")
-    with pytest.raises(AssertionError, match=r"mdlm-owt: config\.json has SHA-256"):
-        _check_digests("mdlm-owt", tmp_path)
+@pytest.mark.parametrize("changed", ["config.json", "model.safetensors"])
+def test_a_changed_file_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed: str
+) -> None:
+    """On small files in the place of the published ones."""
+    contents = {"config.json": b"{}", "model.safetensors": b"weights"}
+    digests = {f: hashlib.sha256(data).hexdigest() for f, data in contents.items()}
+    monkeypatch.setitem(DIGESTS, "mdlm-owt", digests)
+    for name in ("same", "other"):
+        (tmp_path / name).mkdir()
+        for file, data in contents.items():
+            (tmp_path / name / file).write_bytes(data)
+    _check_digests("mdlm-owt", tmp_path / "same")
+    (tmp_path / "other" / changed).write_bytes(contents[changed] + b" ")
+    with pytest.raises(AssertionError, match=f"mdlm-owt: {changed} has SHA-256"):
+        _check_digests("mdlm-owt", tmp_path / "other")
 
 
 def _bound(name: str, directory: Path) -> BoundMethod:
@@ -218,7 +241,10 @@ def _composed(name: str, directory: Path) -> DiffusionLanguageModel:
 
 @pytest.mark.parametrize("name", EVERY)
 def test_the_file_is_read_and_saved_as_it_is(
-    tmp_path: Path, plain_auto: Register, name: str
+    tmp_path: Path,
+    plain_auto: Register,
+    name: str,
+    one_thread: None,  # noqa: F811
 ) -> None:
     directory = published_directory(name)
     file = directory / "model.safetensors"
@@ -249,7 +275,9 @@ def test_the_file_is_read_and_saved_as_it_is(
     checks.assert_same_tensors(model.state_dict(), tensors)
     saved = tmp_path / "saved"
     try:
-        checks.assert_saves_as_published(model, saved, tensors)
+        again = checks.assert_saves_as_published(model, saved, tensors)
+        # Plain, padded, structured and with position ids.
+        checks.assert_same_predictions(again, model, VOCAB, time_conditioning=False)
         for checked in (file, saved / "model.safetensors"):
             check_stored_frequencies(checked, FREQUENCIES, HEAD_DIM)
             if block_size is not None:
@@ -400,6 +428,10 @@ def test_mdlms_recorded_predictions(published_golden) -> None:
 @pytest.mark.golden_published
 @pytest.mark.parametrize("form", ["loop", "step"])
 def test_mdlms_recorded_samples(published_golden, form: str) -> None:
+    """Not evidence that generation detects a small numerical regression: four
+    steps and the choice of discrete tokens can hide small differences of the
+    logits. With the other float32 expression of the rotary frequencies the
+    recorded predictions changed and these samples did not."""
     recorded = published_golden("mdlm-owt")
     bound = _bound("mdlm-owt", published_directory("mdlm-owt"))
     sampler = PUBLISHED_SAMPLERS["mdlm-owt"]()
@@ -424,83 +456,44 @@ def test_mdlms_recorded_samples(published_golden, form: str) -> None:
 # --- BD3-LM against the publishers' network -----------------------------------------
 
 
-def _environment() -> dict[str, Any]:
-    """The recorded items that bear on DLMKit's arithmetic, here. The
-    references also record the Python and the libraries that ran the
-    publishers' code (transformers 4.49.0 among them), which are not this
-    package's."""
-    return {
-        "torch": metadata.version("torch").split("+", 1)[0],
-        "threads": torch.get_num_threads(),
-        "cpu_capability": torch.backends.cpu.get_cpu_capability(),
-        "deterministic_algorithms": torch.are_deterministic_algorithms_enabled(),
-        "flash_sdp": torch.backends.cuda.flash_sdp_enabled(),
-        "mem_efficient_sdp": torch.backends.cuda.mem_efficient_sdp_enabled(),
-        "math_sdp": torch.backends.cuda.math_sdp_enabled(),
-    }
-
-
-def _skip_in_another_environment(recorded: dict[str, Any]) -> None:
-    differences = [
-        f"{name}: recorded {recorded[name]!r}, here {value!r}"
-        for name, value in _environment().items()
-        if recorded[name] != value
-    ]
-    if differences:
-        pytest.skip(
-            "not run: the environment differs from the recorded one ("
-            + "; ".join(differences)
-            + ")"
-        )
-
-
-def _reference(name: str) -> dict[str, Any]:
-    return json.loads((REFERENCES / f"{name}.cpu.json").read_text())
-
-
-@pytest.mark.parametrize("name", list(BLOCK_SIZES))
-def test_another_environment_skips_and_names_what_differs(
-    name: str,
-    one_thread: None,  # noqa: F811
-) -> None:
-    here = _environment()
-    assert here.keys() <= _reference(name)["environment"].keys()
-    _skip_in_another_environment(here)
-    for item in here:
-        with pytest.raises(pytest.skip.Exception, match=f"{item}: recorded 'another'"):
-            _skip_in_another_environment({**here, item: "another"})
-
-
-def _publisher_cases(name: str) -> dict[str, tuple[Tensor, dict[str, Any]]]:
-    """The logits of the plain network for each recorded call, and the
-    record's summary of the publishers'."""
-    reference = _reference(name)
-    _skip_in_another_environment(reference["environment"])
+def _compare(name: str) -> dict[str, tuple[Tensor, dict[str, Any]]]:
+    """Each case's logits of the plain network and the summary of the
+    publishers', after the unconditional checks."""
+    directory = published_directory(name)
+    reference = json.loads((REFERENCES / f"{name}.cpu.json").read_text())
     assert list(reference["inputs"]) == list(composed_bd3lm.CASES)
-    bound = _bound(name, published_directory(name))
-    # The calls of the composed port's comparison read the network and the
-    # objective's block length only, which the bound method has too.
-    model = cast(DiffusionLanguageModel, bound)
+    # The composed port's calls read the network and the objective's block
+    # length only, which the bound method has too.
+    model = cast(DiffusionLanguageModel, _bound(name, directory))
+    out = {}
     with torch.no_grad():
-        return {
-            case: (composed_bd3lm._logits(model, inputs), reference["logits"][case])
-            for case, inputs in reference["inputs"].items()
-        }
+        for case, inputs in reference["inputs"].items():
+            expected = reference["logits"][case]
+            logits = composed_bd3lm._logits(model, inputs)
+            assert list(logits.shape) == expected["shape"], case
+            assert logits.argmax(-1).tolist() == expected["argmax"], case
+            out[case] = (logits, expected)
+    return out
 
 
-@pytest.mark.recorded_environment
 @pytest.mark.parametrize("name", BD3LMS)
-def test_bd3lms_logits_are_the_publishers_bit_for_bit(
+def test_bd3lms_argmax_and_recorded_subset_are_the_publishers(
     name: str,
     one_thread: None,  # noqa: F811
 ) -> None:
-    for case, (logits, expected) in _publisher_cases(name).items():
-        assert list(logits.shape) == expected["shape"], case
-        assert logits.argmax(-1).tolist() == expected["argmax"], case
-        assert _sha256(logits) == expected["sha256"], case
+    for case, (logits, expected) in _compare(name).items():
+        largest = logits.max(-1).values[0]
+        differences = [
+            abs(float(largest[position]) - value)
+            for position, value in enumerate(expected["max_logit"][0])
+        ] + [
+            abs(float(logits[b, position, token]) - value)
+            for b, position, token, value in expected["samples"]
+        ]
+        bound = 2 * composed_bd3lm.RECORDED_SUBSET[name][case]
+        assert max(differences) <= bound, (case, max(differences), bound)
 
 
-@pytest.mark.recorded_environment
 @pytest.mark.parametrize("name", BD3LMS)
 def test_bd3lm_meets_the_registered_criterion_over_the_full_logits(
     name: str,
@@ -511,9 +504,13 @@ def test_bd3lm_meets_the_registered_criterion_over_the_full_logits(
     if not directory:
         pytest.skip(f"{variable} is not set (the publishers' logits)")
     full = torch.load(Path(directory).expanduser() / f"{name}.cpu.pt")
-    for case, (logits, expected) in _publisher_cases(name).items():
+    largest = {}
+    for case, (logits, _) in _compare(name).items():
         theirs = full[case]
-        assert _sha256(theirs) == expected["sha256"], case
         assert torch.equal(logits.argmax(-1), theirs.argmax(-1)), case
-        largest = float((logits - theirs).abs().max())
-        assert largest <= composed_bd3lm.CRITERION, (case, largest)
+        assert torch.equal(logits.view(torch.int32), theirs.view(torch.int32)), case
+        largest[case] = float((logits - theirs).abs().max())
+        bound = 2 * composed_bd3lm.RECORDED_FULL[name][case]
+        assert largest[case] <= bound, (case, largest[case], bound)
+    missed = {c: v for c, v in largest.items() if v > composed_bd3lm.CRITERION}
+    assert not missed, missed
