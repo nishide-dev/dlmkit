@@ -107,6 +107,7 @@ context.
 
 import contextlib
 import math
+import operator
 from typing import Any
 
 import torch
@@ -121,6 +122,7 @@ from transformers.models.ministral3.modeling_ministral3 import (
 )
 
 from dlmkit._time_shapes import classify_time
+from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models._layers import (
     checked_attention_mask,
     checked_position_ids,
@@ -408,12 +410,42 @@ class NemotronSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
         """Refused (:func:`~dlmkit.models._network.refuse_resizing`)."""
         refuse_resizing(self)
 
+    def _in_place(self, name: str) -> Tensor:
+        """The parameter ``name``, one that the network reads outside the call
+        of the module that holds it.
+
+        A hook of that module that loads an offloaded weight does not run
+        then: the parameter is a placeholder on the meta device, and torch's
+        product of a CPU tensor with it is uninitialised memory, without an
+        error. A hook that loads the weights for the whole network's call
+        (Accelerate's ``preload_module_classes``) has replaced the placeholder
+        by then, inside that call only.
+
+        Raises:
+            IncompatibleComponentsError: If the parameter is a placeholder.
+        """
+        parameter = operator.attrgetter(name)(self)
+        if parameter.device.type == "meta":
+            raise IncompatibleComponentsError(
+                f"{type(self).__name__} cannot read {name} while it is offloaded: "
+                "it reads the weight outside the call of the module that holds "
+                "it, where Accelerate has not loaded it, and the result would be "
+                "wrong. Load the model with a device_map that puts the replaid_* "
+                "modules and gamma_bounds on the device the model runs on (not on "
+                "'disk', nor on 'cpu' when other modules are on a GPU)"
+            )
+        return parameter
+
     def normalized_embedding_matrix(self) -> Tensor:
         """The embedding table with its rows on the unit sphere, ``[V, E]``
         float32: the stored table made float32, divided by its row norms
         (``torch.linalg.norm``) plus ``1e-8``. The output prior uses it, and a
-        sampler forms its estimates of the clean embedding with it."""
-        table = self.replaid_embedding_matrix.matrix.float()
+        sampler forms its estimates of the clean embedding with it.
+
+        Raises:
+            IncompatibleComponentsError: If the table is offloaded.
+        """
+        table = self._in_place("replaid_embedding_matrix.matrix").float()
         return table / (
             torch.linalg.norm(table, dim=1, keepdim=True) + EMBEDDING_NORM_EPS
         )
@@ -421,8 +453,12 @@ class NemotronSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
     def gamma_endpoints(self) -> tuple[Tensor, Tensor]:
         """The learned ends of the noise level ``gamma`` (the negative log
         signal-to-noise ratio), as two float64 scalars made from the stored
-        values (in their stored dtype): the clean end, then the noisy end."""
-        values = self.gamma_bounds.endpoint_values
+        values (in their stored dtype): the clean end, then the noisy end.
+
+        Raises:
+            IncompatibleComponentsError: If the ends are offloaded.
+        """
+        values = self._in_place("gamma_bounds.endpoint_values")
         return values[0].double(), values[1].double()
 
     def forward(
@@ -546,6 +582,9 @@ class NemotronSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
         inputs: Tensor | None = None
         if any_noisy:
             assert gamma is not None
+            # Refused here, before the backbone writes to the cache, rather than
+            # when the output prior reads the table.
+            self._in_place("replaid_embedding_matrix.matrix")
             z = torch.where(noisy[..., None], state, 0.0)
             h = self._noisy_input(z, gamma, self_condition, estimate)
             inputs = h.to(dtype)
@@ -682,16 +721,17 @@ class NemotronSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
         # standard deviation gives the projection inputs of unit scale.
         spread = (signal / width + noise).sqrt()
         unit = (z / spread.unsqueeze(-1)).float()
-        h = F.linear(unit, self.replaid_input_linear.weight.float())
+        h = F.linear(unit, self._in_place("replaid_input_linear.weight").float())
         if self_condition is not None and estimate is not None and bool(estimate.any()):
             chosen = torch.where(estimate[..., None], self_condition, 0.0)
             added = F.linear(
                 chosen.float() * math.sqrt(width),
-                self.replaid_selfcond_linear.weight.float(),
+                self._in_place("replaid_selfcond_linear.weight").float(),
             )
             h = torch.where(estimate[..., None], h + added, h)
         condition = F.linear(
-            _gamma_features(gamma.float()), self.replaid_gamma_linear.weight.float()
+            _gamma_features(gamma.float()),
+            self._in_place("replaid_gamma_linear.weight").float(),
         )
         return h + condition
 

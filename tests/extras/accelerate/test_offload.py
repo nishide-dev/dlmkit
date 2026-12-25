@@ -3,8 +3,9 @@ to the disk gives the same outputs as the model loaded whole."""
 
 import copy
 import dataclasses
+from collections.abc import Collection
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 
 import pytest
 import torch
@@ -14,6 +15,7 @@ from transformers import DynamicCache
 from transformers.models.t5.configuration_t5 import T5Config
 
 from dlmkit.evaluation import GPT2_LARGE, Scorer, score_texts
+from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.integrations.diffusers import PipelineModel
 from dlmkit.models import (
     DiffusionLanguageModel,
@@ -222,3 +224,110 @@ def test_nemotron_sigmas_cached_call_makes_its_mask_where_the_state_is() -> None
             for model in (network, whole)
         )  # fmt: skip
     assert torch.equal(actual, expected)
+
+
+# --- Nemotron-Labs-Sigma, which reads weights outside their modules' calls ---------
+
+DIRECT = (
+    "replaid_input_linear",
+    "replaid_selfcond_linear",
+    "replaid_gamma_linear",
+    "replaid_embedding_matrix",
+    "gamma_bounds",
+)
+
+
+def _sigma_tokens(
+    model: DiffusionLanguageModel, bounds: tuple[float, float] | None, **options: Any
+) -> torch.Tensor:
+    sampler = sigma._small(sampling_gamma_bounds=bounds)
+    return sigma._sample(sampler, model, **options).tokens
+
+
+def _sigma_on_disk(
+    path: Path, disk: Collection[str]
+) -> tuple[DiffusionLanguageModel, DiffusionLanguageModel]:
+    """The small model read with the modules ``disk`` of its network on the
+    disk and every other module on the CPU, and the model in memory."""
+    whole = sigma._model()
+    whole.save_pretrained(path / "model")
+    placed = dict.fromkeys(("process", "parameterization", "objective"), "cpu")
+    network = whole.network
+    assert isinstance(network, NemotronSigmaModel)
+    names = ["lm_head", *DIRECT]
+    names += [f"model.{name}" for name, _ in network.model.named_children()]
+    assert set(disk) <= set(names)
+    placed |= {f"network.{n}": "disk" if n in disk else "cpu" for n in names}
+    offloaded = DiffusionLanguageModel.from_pretrained(
+        path / "model", device_map=placed, offload_folder=str(path / "offload")
+    )
+    assert offloaded.hf_device_map == placed
+    return offloaded, whole
+
+
+@pytest.mark.parametrize("device", [None, "cpu"], ids=["default", "explicit"])
+@pytest.mark.parametrize("name", DIRECT)
+def test_nemotron_sigma_refuses_an_offloaded_weight_that_it_reads_directly(
+    name: str, device: str | None, tmp_path: Path
+) -> None:
+    """The token embedding, the first parameter, is offloaded too, so that
+    the default device is the hooks'. torch multiplies by a placeholder on the
+    CPU without an error: the tokens would be wrong."""
+    offloaded, _ = _sigma_on_disk(tmp_path, ("model.embed_tokens", name))
+    assert offloaded.device.type == "meta"
+    # The learned ends are read only when no bounds are given.
+    bounds = None if name == "gamma_bounds" else (-5.0, 5.0)
+    with pytest.raises(IncompatibleComponentsError, match=f"{name}.*offloaded"):
+        _sigma_tokens(offloaded, bounds, device=device)
+
+
+def test_nemotron_sigma_samples_with_the_weights_of_its_called_modules_offloaded(
+    tmp_path: Path,
+) -> None:
+    """And with the learned ends, which are not read when bounds are given."""
+    offloaded, whole = _sigma_on_disk(
+        tmp_path, ("model.embed_tokens", "model.layers", "lm_head", "gamma_bounds")
+    )
+    bounds = (-5.0, 5.0)
+    assert torch.equal(_sigma_tokens(offloaded, bounds), _sigma_tokens(whole, bounds))
+
+
+def _sigma_call(network: nn.Module, cache: DynamicCache | None = None) -> torch.Tensor:
+    """The network on two clean positions and three noisy ones with an
+    estimate."""
+    assert isinstance(network, NemotronSigmaModel)
+    generator = torch.Generator().manual_seed(3)
+    states, estimate = torch.randn(2, 1, 5, network.embedding_dim, generator=generator)
+    time = torch.tensor([[0.0, 0.0, 0.5, 0.5, 0.5]])
+    with torch.no_grad():
+        logits = network(
+            latents=states, timestep=time, clean_tokens=torch.arange(1, 6)[None],
+            log_snr=torch.zeros(1, 5), self_condition=estimate, cache=cache,
+        ).logits  # fmt: skip
+    assert logits is not None
+    return logits
+
+
+@pytest.mark.parametrize("name", DIRECT[:-1])
+def test_nemotron_sigmas_refusal_leaves_the_cache_unchanged(name: str) -> None:
+    network = sigma._model().network
+    assert isinstance(network, NemotronSigmaModel)
+    cpu_offload(network.get_submodule(name), execution_device=torch.device("cpu"))
+    cache = DynamicCache(config=network.model.config)
+    with pytest.raises(IncompatibleComponentsError, match=f"{name}.*offloaded"):
+        _sigma_call(network, cache)
+    assert cache.get_seq_length() == 0
+
+
+def test_nemotron_sigma_takes_weights_that_a_hook_loads_for_the_whole_call() -> None:
+    """Accelerate's ``preload_module_classes`` loads every weight before the
+    network's call: a placeholder outside the call is there when it is read."""
+    whole = sigma._model().network
+    network = copy.deepcopy(whole)
+    cpu_offload(
+        network,
+        execution_device=torch.device("cpu"),
+        preload_module_classes=["NemotronSigmaModel"],
+    )
+    assert {p.device.type for p in network.parameters()} == {"meta"}
+    assert torch.equal(_sigma_call(network), _sigma_call(whole))
