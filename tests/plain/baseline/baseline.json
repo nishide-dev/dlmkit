@@ -181,6 +181,12 @@
   "nemotron_block_causal": [
    "tests/plain/test_block_diffusion_method.py::test_the_bound_predictions_losses_and_gradients_match_the_baseline[nemotron_causal-checkpointed]",
    "tests/plain/test_block_diffusion_method.py::test_the_bound_predictions_losses_and_gradients_match_the_baseline[nemotron_causal-direct]"
+  ],
+  "sigma": [
+   "tests/plain/test_sigma_method.py::test_the_bound_procedures_match_the_baseline[sigma]"
+  ],
+  "sigma_sampler": [
+   "tests/plain/test_sigma_method.py::test_the_bound_procedures_match_the_baseline[sigma_sampler]"
   ]
  }
 }
