@@ -361,6 +361,37 @@ def test_the_save_writes_the_published_names_in_either_format(
     _assert_same(_file_tensors(tmp_path / "saved"), _as_read(state, "bfloat16"))
 
 
+def test_the_composed_model_refuses_a_save_that_is_not_distilled(
+    tmp_path: Path, plain_auto: Register
+) -> None:
+    """The save states the distilled checkpoints' two fields as null, which the
+    composed reading refuses, while it takes the file that lacks them and the
+    save of a distilled checkpoint. Pins today's behaviour, which is a known
+    limitation and not intended. The class and ``AutoModel`` read the save."""
+    plain_auto(register_plain_models)
+    saved = {}
+    for name, distilled in (("base", False), ("distilled", True)):
+        source, target = tmp_path / name, tmp_path / f"{name}-saved"
+        write_published(source, distilled=distilled)
+        DiffusionLanguageModel.from_pretrained(source)
+        _load_clean(source).save_pretrained(target)
+        saved[name] = json.loads((target / "config.json").read_text())
+    fields = ("native_family", "native_nfe")
+    before = json.loads((tmp_path / "base" / "config.json").read_text())
+    assert not set(fields) & set(before)
+    assert {key: saved["base"][key] for key in fields} == dict.fromkeys(fields)
+    assert saved["distilled"]["native_family"] == "phased_dmd"
+    assert saved["distilled"]["native_nfe"] == 4
+
+    with pytest.raises(ValueError, match="native_family = None; the port accepts only"):
+        DiffusionLanguageModel.from_pretrained(tmp_path / "base-saved")
+    DiffusionLanguageModel.from_pretrained(tmp_path / "distilled-saved")
+    _load_clean(tmp_path / "base-saved")
+    assert type(AutoModel.from_pretrained(tmp_path / "base-saved")) is (
+        NemotronLabsSigmaModel
+    )
+
+
 # --- the two float32 tensors of a bf16 file ----------------------------------------
 
 
