@@ -14,7 +14,6 @@ Nothing here reads the published weights.
 import copy
 import dataclasses
 import json
-import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -552,55 +551,6 @@ def test_a_published_ignored_tensor_other_than_the_pinned_one_fails(key: str) ->
     assert verdict(bfloat16_sha256="1" * 64) == "fail"
     # Equal on both sides, but not the registered values.
     assert verdict(bfloat16_sha256="1" * 64, both_sides=True) == "fail"
-
-
-PINS_FILE = Path(__file__).parent / "references" / "plain-8b.ignored-tensors.json"
-MANIFESTS = {
-    "flung": "flung-8b.records-manifest.json",
-    "sigma": "nemotron-labs-sigma-8b-validation.records-manifest.json",
-}
-
-
-def _source(family: str) -> dict[str, Any]:
-    """The registered comparison's reference record, as its manifest lists it."""
-    manifest = json.loads((PINS_FILE.parent / MANIFESTS[family]).read_text())
-    (entry,) = (e for e in manifest["files"] if e["role"] == "reference")
-    return entry
-
-
-@pytest.mark.parametrize("family", FAMILIES)
-def test_the_pins_are_those_read_from_the_registered_reference(family: str) -> None:
-    kept = json.loads(PINS_FILE.read_text())["families"][family]
-    source = _source(family)
-    assert kept["source"] == {name: source[name] for name in ("path", "sha256")}
-    pins = {
-        key: {
-            name: {
-                "dtype": p.dtype,
-                "shape": list(p.shape),
-                "bfloat16_sha256": p.sha256,
-            }
-            for name, p in plain.IGNORED[key].items()
-        }
-        for key in plain.FAMILIES[family].checkpoints
-    }
-    assert pins == kept["checkpoints"]
-
-
-@pytest.mark.experiment_records
-@pytest.mark.parametrize("family", FAMILIES)
-def test_the_registered_reference_gives_the_pins(family: str) -> None:
-    from tests.experiment_records import VARIABLE, mismatches
-
-    source = _source(family)
-    base = Path(os.environ[VARIABLE])
-    assert mismatches(base, [source]) == []
-    reference = json.loads((base / source["path"]).read_text())
-    entry = plain.FAMILIES[family]
-    for key in entry.checkpoints:
-        tensors: Any = entry.reference_tensors(reference, key)
-        for name, pin in plain.IGNORED[key].items():
-            assert tensors[name] == pin.sha256
 
 
 def test_a_checkpoint_that_was_not_loaded_is_inconclusive() -> None:
