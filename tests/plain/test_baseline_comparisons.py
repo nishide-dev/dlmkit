@@ -20,6 +20,7 @@ BOUND_LLADA = "tests/plain/test_llada_method.py::"
 BOUND_DIFFUSION_GEMMA = "tests/plain/test_diffusion_gemma_method.py::"
 BOUND_NEMOTRON = "tests/plain/test_nemotron_method.py::"
 BOUND_DREAM = "tests/plain/test_dream_method.py::"
+BOUND_FLUNG = "tests/plain/test_flung_method.py::"
 BOUND_BLOCK = "tests/plain/test_block_diffusion_method.py::"
 BOUND_SIGMA = "tests/plain/test_sigma_method.py::"
 BOUND_EVALUATION = "tests/evaluation/test_plain_evaluation.py::"
@@ -107,6 +108,11 @@ BOUND_BLOCK_COMPARISONS = {
     },
 }
 
+BOUND_FLUNG_COMPARISONS = {
+    "flung": [BOUND_FLUNG + "test_the_bound_predictions_match_the_baseline"],
+    "flung_sampler": [BOUND_FLUNG + "test_the_bound_samples_match_the_baseline"],
+}
+
 BOUND_SIGMA_COMPARISONS = {
     case: [BOUND_SIGMA + f"test_the_bound_procedures_match_the_baseline[{case}]"]
     for case in ("sigma", "sigma_sampler")
@@ -165,6 +171,7 @@ def test_the_bound_comparisons_are_listed() -> None:
         | BOUND_NEMOTRON_COMPARISONS
         | BOUND_DREAM_COMPARISONS
         | BOUND_BLOCK_COMPARISONS
+        | BOUND_FLUNG_COMPARISONS
         | BOUND_SIGMA_COMPARISONS
         | BOUND_EVALUATION_COMPARISONS
         | PLAIN_TRAINER_COMPARISONS

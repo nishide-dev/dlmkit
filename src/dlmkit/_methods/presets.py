@@ -1,13 +1,13 @@
 """The methods and samplers of MDLM, LLaDA, Dream, DiffusionGemma,
-Nemotron-Labs-Diffusion and Nemotron-Labs-Sigma, without a network.
+Nemotron-Labs-Diffusion, FLUNG 8B and Nemotron-Labs-Sigma, without a network.
 
 Each method has the components of the composed model's preset
 (:func:`dlmkit.models.mdlm_config`, :func:`dlmkit.models.llada_config`,
 :func:`dlmkit.models.dream_config`), and each sampler is the one those presets
-store as ``config.sampler``; the docstrings of DiffusionGemma's and
-Nemotron-Labs-Diffusion's say where they differ. The network is chosen apart
-from the method: the mask token of MDLM, which the composed preset took from
-the network's vocabulary, is an argument without a default.
+store as ``config.sampler``; the docstrings of DiffusionGemma's,
+Nemotron-Labs-Diffusion's and FLUNG 8B's say where they differ. The network is
+chosen apart from the method: the mask token of MDLM, which the composed preset
+took from the network's vocabulary, is an argument without a default.
 """
 
 from collections.abc import Sequence
@@ -20,6 +20,7 @@ from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusio
 from dlmkit.samplers import (
     DiffusionGemmaSampler,
     DreamSampler,
+    FLUNGBlockSampler,
     LLaDASampler,
     MaskedAncestralSampler,
     NemotronDiffusionSampler,
@@ -28,6 +29,7 @@ from dlmkit.samplers import (
 from dlmkit.schedules import (
     CosineGaussianSchedule,
     InterpolatingSchedule,
+    LinearGaussianSchedule,
     LinearTimeGrid,
     LogLinearInterpolatingSchedule,
     UniformTimeSampler,
@@ -336,3 +338,39 @@ def diffucoder_sampler() -> DreamSampler:
     ``DreamSampler(eps=1e-12)``, :func:`dream_sampler` with the time grid
     ending where DiffuCoder's published routine ends it."""
     return DreamSampler(eps=1e-12)
+
+
+def flung_8b_method() -> DiffusionMethod:
+    """FLUNG 8B (Abdessaied et al., 2026, "Towards Training Your Language Flow
+    Model from Scratch"; ``black-forest-labs/flung-8b``), for inference only:
+    a flow over the embedding table, with the network's logits.
+
+    The process and the parameterization of
+    :func:`dlmkit.models.flung_8b_config`:
+    ``GaussianDiffusion(LinearGaussianSchedule())`` (the path ``x_t = (1 - t)
+    x_0 + t noise``) and ``SoftmaxParameterization()``. The objective is
+    ``InferenceOnlyObjective()``, which refuses the loss with its own message
+    before anything is computed. The composed preset has
+    ``GaussianCrossEntropyObjective``, which needs a representation among the
+    components, so a method refuses it; its loss is refused by the network,
+    for want of a target time.
+
+    The table is the model's: bound to ``FlungModel``
+    (``dlmkit.models.flung._plain_modeling``), the method's
+    ``representation`` is the model's declaration of how its table is read.
+    """
+    return DiffusionMethod(
+        GaussianDiffusion(LinearGaussianSchedule()),
+        SoftmaxParameterization(),
+        InferenceOnlyObjective(),
+    )
+
+
+def flung_8b_sampler() -> FLUNGBlockSampler:
+    """The sampler that :func:`dlmkit.models.flung_8b_config` stores:
+    ``FLUNGBlockSampler(eos_token_id=151645, pad_token_id=151643)``, the
+    publisher's generation routine with its default settings (64 steps, an
+    early stop after 4 unchanged steps, temperature 0.3, top-p 0.9, at most
+    2048 new tokens); the ids are those of the published tokenizer's
+    ``<|im_end|>`` and the published configuration's padding."""
+    return FLUNGBlockSampler(eos_token_id=151645, pad_token_id=151643)
