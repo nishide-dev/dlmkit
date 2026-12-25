@@ -17,7 +17,9 @@ Further calls (a structured mask, a padding mask, no optional input) are
 compared with the composed port's network only.
 """
 
+import platform
 from collections.abc import Iterator
+from importlib import metadata
 from pathlib import Path
 from typing import Any
 
@@ -147,8 +149,49 @@ def test_the_calls_give_the_composed_networks_values_and_layouts(
     assert _rows(plain, dtype, sizes) == _rows(composed, dtype, sizes)
 
 
-# Bit for bit, the references hold for the torch release they were recorded
-# with, not for every one that the package declares.
+def _environment() -> dict[str, Any]:
+    """The items of the environment that the references record, here."""
+    return {
+        "python": platform.python_version(),
+        **{n: metadata.version(n) for n in ("torch", "transformers", "safetensors")},
+        "threads": torch.get_num_threads(),
+        "cpu_capability": torch.backends.cpu.get_cpu_capability(),
+        "default_dtype": str(torch.get_default_dtype()).removeprefix("torch."),
+        "deterministic_algorithms": torch.are_deterministic_algorithms_enabled(),
+    }
+
+
+def _skip_in_another_environment(recorded: dict[str, Any]) -> None:
+    """Skip the test, naming what differs, unless every recorded item is the
+    same here."""
+    here = _environment()
+    differences = [
+        f"{name}: recorded {recorded.get(name)!r}, here {here.get(name)!r}"
+        for name in sorted(set(recorded) | set(here))
+        if recorded.get(name) != here.get(name)
+    ]
+    if differences:
+        pytest.skip(
+            "not run: the environment differs from the recorded one ("
+            + "; ".join(differences)
+            + ")"
+        )
+
+
+@pytest.mark.parametrize("setting", sorted(SETTINGS))
+def test_another_environment_skips_and_names_what_differs(setting: str) -> None:
+    recorded = _reference(SETTINGS[setting])["environment"]
+    # Every recorded item is looked at.
+    assert set(recorded) == set(_environment())
+    _skip_in_another_environment(_environment())
+    for name in recorded:
+        other = {**_environment(), name: "another"}
+        with pytest.raises(pytest.skip.Exception, match=f"{name}: recorded 'another'"):
+            _skip_in_another_environment(other)
+
+
+# Bit for bit, the references hold for the environment they were recorded in,
+# not for every torch release that the package declares.
 @pytest.mark.recorded_environment
 @pytest.mark.parametrize("name", sorted(DTYPES))
 @pytest.mark.parametrize("setting", sorted(SETTINGS))
@@ -156,6 +199,7 @@ def test_the_calls_give_the_publishers_values_and_layouts(
     tmp_path: Path, setting: str, name: str
 ) -> None:
     dtype, sizes = DTYPES[name], SETTINGS[setting]
+    _skip_in_another_environment(_reference(sizes)["environment"])
     write_published(tmp_path, dtype, sizes)
     plain = FlungModel.from_pretrained(tmp_path).eval()
     recorded = _reference(sizes)["runs"][name]
