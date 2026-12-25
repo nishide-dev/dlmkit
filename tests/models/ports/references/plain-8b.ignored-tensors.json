@@ -1,0 +1,64 @@
+{
+ "description": "The tensors of the published files that FlungModel and NemotronLabsSigmaModel ignore. bfloat16_sha256 is the SHA-256 of the tensor's bfloat16 values in the publisher's loaded model, read from the reference record (source) of the registered comparison of the composed port; the record is kept outside the repository, and source has the path and the SHA-256 its records manifest lists. dtype and shape are those in the headers of the published safetensors files; the records do not hold them.",
+ "families": {
+  "flung": {
+   "source": {
+    "path": "outputs/flung-8b/reference/reference.json",
+    "sha256": "8c6ba9eee860fb4c5bd5bdfeabf6bb65e85f5237df1995f8994d32d92b5b6d79"
+   },
+   "checkpoints": {
+    "flung-8b": {
+     "flow_velocity_head.weight": {
+      "dtype": "bfloat16",
+      "shape": [
+       3584,
+       3584
+      ],
+      "bfloat16_sha256": "cff6ad37bba6e75c5dee9e55c1ff63d17717ec0dba9b5997e8ed1ddac7fe5a16"
+     },
+     "flow_velocity_head.bias": {
+      "dtype": "bfloat16",
+      "shape": [
+       3584
+      ],
+      "bfloat16_sha256": "1aae2dda4016febd2765e64d20dd992319d388cc8a8690f1ae5f7984a4734dd3"
+     }
+    }
+   }
+  },
+  "sigma": {
+   "source": {
+    "path": "outputs/nemotron-labs-sigma-8b/reference/reference.json",
+    "sha256": "af470b635872013a40aa9f67216e625cfb770c8e6f66da699f5dcfec2332f35e"
+   },
+   "checkpoints": {
+    "instruct": {
+     "noise_schedule.increment_values": {
+      "dtype": "float32",
+      "shape": [
+       32
+      ],
+      "bfloat16_sha256": "f0758e052579ad08a463f76d1cb5e3560a435eaa22a7fccc2d3352ad307361d2"
+     }
+    },
+    "distilled": {
+     "noise_schedule.increment_values": {
+      "dtype": "float32",
+      "shape": [
+       32
+      ],
+      "bfloat16_sha256": "f0758e052579ad08a463f76d1cb5e3560a435eaa22a7fccc2d3352ad307361d2"
+     },
+     "ar_head.weight": {
+      "dtype": "bfloat16",
+      "shape": [
+       131072,
+       4096
+      ],
+      "bfloat16_sha256": "787df1cf6e8bcc3a55a541046a2278cb128df241b16c41871d7c7242740224cd"
+     }
+    }
+   }
+  }
+ }
+}

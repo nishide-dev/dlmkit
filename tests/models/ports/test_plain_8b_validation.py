@@ -14,6 +14,7 @@ Nothing here reads the published weights.
 import copy
 import dataclasses
 import json
+import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -206,11 +207,22 @@ def test_the_registered_tools_own_check_of_the_tree_still_runs(
     launch: Launch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     changed = {"commit": COMMIT, "clean": False}
-    monkeypatch.setattr(plain.sigma.v, "check_clean", lambda _: dict(changed))
+    for module in (plain.flung.v, plain.sigma.v):
+        monkeypatch.setattr(module, "code_state", lambda: dict(changed))
+    check = plain.sigma.v.check_clean
+    calls = []
+
+    def all_but_the_first(allow: bool) -> dict[str, Any]:
+        """This tool's own check comes first, and passes here."""
+        calls.append(allow)
+        return dict(changed) if len(calls) == 1 else check(allow)
+
+    monkeypatch.setattr(plain.sigma.v, "check_clean", all_but_the_first)
+    # Compares the commits, and would refuse the changed tree first.
     monkeypatch.setattr(plain.sigma.v, "check_same_code", lambda _: None)
-    monkeypatch.setattr(plain.flung.v, "code_state", lambda: dict(changed))
-    if launch.family == "flung":
-        launch.refused("differs from its commit", tiny=False)
+    launch.refused("differs from its commit", tiny=False)
+    # The registered FLUNG tool has a function of its own.
+    assert len(calls) == {"flung": 1, "sigma": 2}[launch.family]
 
 
 def test_another_commit_than_the_references_is_refused(launch: Launch) -> None:
@@ -507,7 +519,7 @@ def test_an_incomplete_loading_information_or_another_class_fails(
 
 
 @pytest.mark.parametrize("key", sorted(plain.IGNORED))
-def test_the_published_ignored_tensors_are_the_registered_ones(key: str) -> None:
+def test_a_published_ignored_tensor_other_than_the_pinned_one_fails(key: str) -> None:
     pins = plain.IGNORED[key]
     ignored = plain.FAMILIES["flung" if key == plain.FLUNG_KEY else "sigma"].ignored
     assert set(pins) <= set(ignored)
@@ -540,6 +552,55 @@ def test_the_published_ignored_tensors_are_the_registered_ones(key: str) -> None
     assert verdict(bfloat16_sha256="1" * 64) == "fail"
     # Equal on both sides, but not the registered values.
     assert verdict(bfloat16_sha256="1" * 64, both_sides=True) == "fail"
+
+
+PINS_FILE = Path(__file__).parent / "references" / "plain-8b.ignored-tensors.json"
+MANIFESTS = {
+    "flung": "flung-8b.records-manifest.json",
+    "sigma": "nemotron-labs-sigma-8b-validation.records-manifest.json",
+}
+
+
+def _source(family: str) -> dict[str, Any]:
+    """The registered comparison's reference record, as its manifest lists it."""
+    manifest = json.loads((PINS_FILE.parent / MANIFESTS[family]).read_text())
+    (entry,) = (e for e in manifest["files"] if e["role"] == "reference")
+    return entry
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_the_pins_are_those_read_from_the_registered_reference(family: str) -> None:
+    kept = json.loads(PINS_FILE.read_text())["families"][family]
+    source = _source(family)
+    assert kept["source"] == {name: source[name] for name in ("path", "sha256")}
+    pins = {
+        key: {
+            name: {
+                "dtype": p.dtype,
+                "shape": list(p.shape),
+                "bfloat16_sha256": p.sha256,
+            }
+            for name, p in plain.IGNORED[key].items()
+        }
+        for key in plain.FAMILIES[family].checkpoints
+    }
+    assert pins == kept["checkpoints"]
+
+
+@pytest.mark.experiment_records
+@pytest.mark.parametrize("family", FAMILIES)
+def test_the_registered_reference_gives_the_pins(family: str) -> None:
+    from tests.experiment_records import VARIABLE, mismatches
+
+    source = _source(family)
+    base = Path(os.environ[VARIABLE])
+    assert mismatches(base, [source]) == []
+    reference = json.loads((base / source["path"]).read_text())
+    entry = plain.FAMILIES[family]
+    for key in entry.checkpoints:
+        tensors: Any = entry.reference_tensors(reference, key)
+        for name, pin in plain.IGNORED[key].items():
+            assert tensors[name] == pin.sha256
 
 
 def test_a_checkpoint_that_was_not_loaded_is_inconclusive() -> None:
@@ -591,6 +652,66 @@ def _records(output: Path) -> dict[str, dict[str, Any]]:
     }
 
 
+def _check_marks(family: str, output: Path) -> None:
+    """The registered tool's records do not read as those of a composed port,
+    nor as the verdict of the whole."""
+    v = plain.FAMILIES[family].tool.v
+    for kind in ("port", "comparison"):
+        with pytest.raises(SystemExit, match=f"'plain-.*' record, not a {kind} one"):
+            v.load_record(output / f"{kind}.json", kind)
+    comparison = json.loads((output / "comparison.json").read_text())
+    assert "plain.json" in comparison["plain"]["partial"]
+    assert not {"summary", "verdict"} & set(comparison)
+
+
+@pytest.fixture
+def passing(launch: Launch, monkeypatch: pytest.MonkeyPatch) -> Launch:
+    """A launch whose registered comparison passes, without a model."""
+    v = launch.tool.v
+
+    def compare(args: Any) -> Path:
+        head = {"schema": v.SCHEMA, "name": v.NAME, "mode": "tiny"}
+        v.write_json(args.output / "port.json", {**head, "kind": "port"})
+        overall = {"judged": 1, "passed": 1, "registered": 1, "verdict": "pass"}
+        comparison = {
+            **head,
+            "kind": "comparison",
+            "environment": {},
+            "summary": {"overall": overall},
+        }
+        v.write_json(args.output / "comparison.json", comparison)
+        return args.output / "comparison.json"
+
+    monkeypatch.setattr(launch.tool, "compare", compare)
+    return launch
+
+
+@pytest.mark.parametrize("passes", [True, False])
+def test_an_entrance_item_decides_the_result_of_a_passing_comparison(
+    passing: Launch, monkeypatch: pytest.MonkeyPatch, passes: bool
+) -> None:
+    item = plain.sigma.v.item("entrance/names/x", {"x": passes})
+    monkeypatch.setattr(plain, "entrance_items", lambda *_: [item])
+    assert passing() == (0 if passes else 1)
+    result = _records(passing.output)["plain"]
+    assert result["registered_summary"]["verdict"] == "pass"
+    assert result["verdict"] == ("pass" if passes else "fail")
+    _check_marks(passing.family, passing.output)
+
+
+def test_a_run_that_stops_before_the_entrance_items_leaves_only_marked_records(
+    passing: Launch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def stop(*_: Any) -> None:
+        raise RuntimeError("stopped")
+
+    monkeypatch.setattr(plain, "entrance_items", stop)
+    with pytest.raises(RuntimeError, match="stopped"):
+        passing()
+    assert not (passing.output / "plain.json").exists()
+    _check_marks(passing.family, passing.output)
+
+
 # Bit for bit, the references hold for the environment they were recorded in,
 # not for every torch release that the package declares.
 @pytest.mark.recorded_environment
@@ -604,10 +725,13 @@ def test_every_item_passes_on_the_publishers_tiny_record(
     command = [family, "--tiny", "--reference", str(FIXTURES[family])]
     assert plain.main([*command, "--output", str(output)]) == 0
     records = _records(output)
+    _check_marks(family, output)
+    with pytest.raises(ValueError, match="the record has no summary"):
+        entry.tool.v.check_result(records["comparison"])
     result = records["plain"]
     assert result["verdict"] == "pass" and result["mode"] == "tiny"
-    registered = result["registered"]
-    assert registered == records["comparison"]["summary"]["overall"]
+    registered = result["registered_summary"]
+    assert registered == records["comparison"]["registered_summary"]["overall"]
     assert registered["passed"] == registered["registered"] == count
     assert [item["item"] for item in result["entrance"]] == [
         f"entrance/{kind}/{key}"
@@ -616,6 +740,9 @@ def test_every_item_passes_on_the_publishers_tiny_record(
     ]
     names = {name.rsplit(".", 1)[1] for name in result["models"].values()}
     assert names == {"FlungModel" if family == "flung" else "NemotronLabsSigmaModel"}
+    for name in ("port", "comparison"):
+        assert records[name]["plain"]["models"] == result["models"]
+    assert records["comparison"]["port"]["sha256"] == result["records"]["port"]
     for name in ("port", "comparison"):
         digest = entry.tool.v.file_sha256(output / f"{name}.json")
         assert result["records"][name] == digest
@@ -626,7 +753,9 @@ def test_every_item_passes_on_the_publishers_tiny_record(
     run = next(iter(reference["generation"].values()))
     calls = run["calls"] if family == "flung" else run["steps"]
     calls[-1]["logits"]["sha256"] = "0" * 64
-    judged = entry.tool.v.judge(reference, records["port"], tiny=True)
+    port = {**records["port"], "kind": "port"}
+    del port["plain"]
+    judged = entry.tool.v.judge(reference, port, tiny=True)
     changed = judged["summary"]["overall"]
     assert changed["failed"] >= 1 and changed["judged"] == count
     assert plain.overall_verdict(changed, result["entrance"]) == "fail"
@@ -654,7 +783,7 @@ def test_a_changed_weight_fails_the_comparison(
     records = _records(output)
     assert records["plain"]["verdict"] == "fail"
     # The files are right; what the model computes is not.
-    assert records["plain"]["summary"]["failed"] == 0
+    assert records["plain"]["entrance_summary"]["failed"] == 0
     comparison = records["comparison"]
     failed = {
         section: [i["item"] for i in comparison[section] if i["verdict"] == "fail"]

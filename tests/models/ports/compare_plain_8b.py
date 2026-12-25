@@ -47,12 +47,21 @@ items per checkpoint do (``ENTRANCE_ITEMS``):
   compared after rounding; its unrounded bytes are covered by the pinned
   SHA-256 of the whole file only.
 
-It writes the registered tool's ``port.json`` and ``comparison.json`` (of the
-plain model: the registered forms have no field to say so) and ``plain.json``,
-which names the model's class, holds the three items per checkpoint and the
-SHA-256 of the other records, and gives the verdict of the whole: ``pass`` only
-if the registered comparison passes and every item here does. The command
-succeeds only then. No save is made.
+It writes three records. ``plain.json`` is the result: it holds the three
+items per checkpoint and the SHA-256 of the other records, and its ``verdict``
+is that of the whole, ``pass`` only if the registered comparison passes and
+every item here does. The command succeeds only then.
+
+The registered tool writes the other two, ``port.json`` and
+``comparison.json``, before the three items are known, so both are marked as
+they are written (``marked``) and never exist without the marks: a kind of
+their own, which the registered reading functions refuse, and an entry
+``plain`` with the classes of the models. ``comparison.json`` has its summary
+under ``registered_summary``, and ``plain`` says that it is a part of the
+result only. The registered tool judges what it holds in memory, not these
+files, so the marks change no item. To judge a ``port.json`` again, drop the
+marks first. The line with the registered total that the registered tool
+prints is not the verdict; the last line is. No model is saved.
 """
 
 import argparse
@@ -114,7 +123,8 @@ class Ignored:
 
 
 # The digests are those of the publishers' loaded models (bfloat16) in the
-# reference records of the registered comparisons of the composed ports.
+# reference records of the registered comparisons of the composed ports;
+# ``references/plain-8b.ignored-tensors.json`` holds them with their source.
 _INCREMENTS = Ignored(
     "float32",
     (32,),
@@ -481,6 +491,40 @@ def replaced(family: Family, evidence: dict[str, Loaded]) -> Generator[None]:
         yield
 
 
+KINDS = {"port": "plain-port", "comparison": "plain-registered-items"}
+"""The kind of a record the registered tool writes, and the kind it has here."""
+
+
+def marked(record: Mapping[str, Any], evidence: Mapping[str, Loaded]) -> dict[str, Any]:
+    """A record of the registered tool, made not to read as one of the
+    composed port, nor as the verdict of the whole."""
+    kind = record["kind"]
+    plain: dict[str, Any] = {
+        "models": {key: loaded.model_class for key, loaded in evidence.items()}
+    }
+    changed = {**record, "kind": KINDS[kind], "plain": plain}
+    if kind == "comparison":
+        changed["registered_summary"] = changed.pop("summary")
+        plain["partial"] = (
+            "the registered items only; the verdict, which needs the items about "
+            "the loading too, is in plain.json, and without that file there is none"
+        )
+    return changed
+
+
+@contextlib.contextmanager
+def marking(family: Family, evidence: Mapping[str, Loaded]) -> Generator[None]:
+    """The registered tool writes its records ``marked``."""
+    v = family.tool.v
+    write = v.write_json
+
+    def write_marked(path: Path, value: Any) -> None:
+        write(path, marked(value, evidence))
+
+    with mock.patch.object(v, "write_json", write_marked):
+        yield
+
+
 def overall_verdict(registered: Mapping[str, Any], items: Sequence[Any]) -> str:
     """``fail`` if either part fails, ``pass`` if both pass and every item
     of the registered total was judged, else ``inconclusive``."""
@@ -507,7 +551,7 @@ def compare(name: str, reference_path: Path, output: Path, tiny: bool) -> str:
     args = argparse.Namespace(
         reference=reference_path, output=output, tiny=tiny, allow_dirty=False
     )
-    with replaced(family, evidence):
+    with replaced(family, evidence), marking(family, evidence):
         path = tool.compare(args)
     comparison = json.loads(path.read_text())
     items = [
@@ -521,7 +565,7 @@ def compare(name: str, reference_path: Path, output: Path, tiny: bool) -> str:
             tiny,
         )
     ]
-    registered = comparison["summary"]["overall"]
+    registered = comparison["registered_summary"]["overall"]
     verdict = overall_verdict(registered, items)
     file_sha256 = flung.v.file_sha256
     result = {
@@ -537,9 +581,9 @@ def compare(name: str, reference_path: Path, output: Path, tiny: bool) -> str:
             "port": file_sha256(path.with_name("port.json")),
             "comparison": file_sha256(path),
         },
-        "registered": registered,
+        "registered_summary": registered,
         "entrance": items,
-        "summary": sigma.v.summary_of(items),
+        "entrance_summary": sigma.v.summary_of(items),
         "verdict": verdict,
     }
     flung.v.write_json(path.with_name("plain.json"), result)
@@ -553,7 +597,7 @@ def compare(name: str, reference_path: Path, output: Path, tiny: bool) -> str:
     flung.v.print_progress(
         f"verdict: {verdict} (registered items {registered['passed']} of "
         f"{registered['registered']}, entrance items "
-        f"{result['summary']['passed']} of {len(items)})"
+        f"{result['entrance_summary']['passed']} of {len(items)})"
     )
     return verdict
 
