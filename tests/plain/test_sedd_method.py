@@ -33,6 +33,7 @@ The networks have no gradient checkpointing: enabling it is refused.
 
 import math
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -48,7 +49,7 @@ from dlmkit._methods.presets import (
     sedd_sampler,
     sedd_uniform_method,
 )
-from dlmkit.evaluation import score_entropy_nelbo
+from dlmkit.evaluation import ScoreEntropyBound, score_entropy_nelbo
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import DDiTModel, DiffusionLanguageModel, sedd_config
 from dlmkit.models.ddit._plain_configuration import BD3LMConfig, SEDDConfig
@@ -78,6 +79,7 @@ from tests.plain.test_transformer_mdlm import _collated_labels, _compare_with_ba
 from tests.support.copies import on_copies
 from tests.support.golden_models import golden_model
 from tests.support.golden_samplers import SAMPLERS, run
+from tests.support.likelihood_bounds import assert_same_bounds
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -289,8 +291,10 @@ def test_the_prediction_is_the_composed_models(
     composed, bound = pair(variant, dtype=DTYPES[dtype])
     state = states(VARIANTS[variant][1])[name]
     with torch.no_grad():
-        prediction = bound.eval().predict(state)
-        assert_same_prediction(prediction, composed.eval().predict(state))
+        prediction, expected = on_copies(
+            state, bound.eval().predict, composed.eval().predict
+        )
+    assert_same_prediction(prediction, expected)
     assert prediction.log_score is not None
 
 
@@ -462,12 +466,12 @@ def test_a_network_read_from_a_file_gives_the_composed_results(
     state = DiffusionState(x=x, t=torch.tensor([0.3, 0.6]))
     with torch.no_grad():
         assert_same_prediction(
-            bound.eval().predict(state), composed.eval().predict(state)
+            *on_copies(state, bound.eval().predict, composed.eval().predict)
         )
-    sampler, options = _short_preset(), {"batch_size": 2, "seq_len": 12}
+    options = {"batch_size": 2, "seq_len": 12}
     _assert_same_samples(
-        _sample(sampler, bound, "loop", **options),
-        _sample(sampler, composed, "loop", **options),
+        _sample(_short_preset(), bound, "loop", **options),
+        _sample(_short_preset(), composed, "loop", **options),
     )
     _compare_losses(composed, bound, {"input_ids": clean})
 
@@ -588,9 +592,12 @@ def test_the_sampler_gives_the_composed_models_samples(
 ) -> None:
     composed, bound = pair(variant, seed=10)
     sampler, theirs = (cases.analytic_samplers()[label] for _ in range(2))
-    options = SAMPLER_CALLS[call]
-    actual = _sample(sampler, bound, form, **options)
-    _assert_same_samples(actual, _sample(theirs, composed, form, **options))
+    actual, expected = on_copies(
+        SAMPLER_CALLS[call],
+        lambda own: _sample(sampler, bound, form, **own),
+        lambda own: _sample(theirs, composed, form, **own),
+    )
+    _assert_same_samples(actual, expected)
     # 8 steps, and one more prediction for the last denoising step.
     assert len(actual[2]) == (9 if sampler.final_step == "denoise" else 8)
 
@@ -648,24 +655,26 @@ def test_the_likelihood_bound_is_the_composed_models(
     variant: str, context: bool
 ) -> None:
     ids = cases.tokens(2, 10, seed=66)
-    results = []
-    for model in pair(variant, seed=10):
+    given = (ids, cases.bound_context(ids) if context else None)
+
+    def estimate(
+        model: Any, own: tuple[Tensor, Tensor | None]
+    ) -> tuple[ScoreEntropyBound, Tensor]:
         generator = record.seeded(67)
         bound = score_entropy_nelbo(
             model,
-            ids,
-            target_mask=cases.bound_context(ids) if context else None,
+            own[0],
+            target_mask=own[1],
             num_time_samples=3,
             num_replicates=2,
             generator=generator,
         )
-        results.append((bound, generator.get_state()))
-    (expected, expected_state), (actual, actual_state) = results
-    assert actual.to_dict() == expected.to_dict()
-    tensors = [k for k, v in vars(expected).items() if isinstance(v, Tensor)]
-    assert tensors
-    for name in tensors:
-        assert_same(getattr(actual, name), getattr(expected, name), name)
+        return bound, generator.get_state()
+
+    (expected, expected_state), (actual, actual_state) = on_copies(
+        given, *(partial(estimate, model) for model in pair(variant, seed=10))
+    )
+    assert_same_bounds(actual, expected)
     assert torch.equal(actual_state, expected_state)
 
 

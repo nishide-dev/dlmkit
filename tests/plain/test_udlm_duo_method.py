@@ -67,8 +67,8 @@ from tests.plain.test_sedd_method import (
     _sample,
 )
 from tests.plain.test_transformer_mdlm import _compare_with_baseline
-from tests.support.bits import same_values
 from tests.support.copies import on_copies
+from tests.support.likelihood_bounds import assert_same_bounds
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -234,8 +234,10 @@ def test_the_prediction_is_the_composed_models(
     composed, bound = pair(family, dtype=DTYPES[dtype])
     state = states()[name]
     with torch.no_grad():
-        prediction = bound.eval().predict(state)
-        assert_same_prediction(prediction, composed.eval().predict(state))
+        prediction, expected = on_copies(
+            state, bound.eval().predict, composed.eval().predict
+        )
+    assert_same_prediction(prediction, expected)
     for field in ("log_probs", "log_score", "logits"):
         assert getattr(prediction, field) is not None, field
 
@@ -369,7 +371,7 @@ def test_a_network_read_from_a_file_gives_the_composed_results(
     state = DiffusionState(x=clean, t=torch.tensor([0.3, 0.6]))
     with torch.no_grad():
         assert_same_prediction(
-            bound.eval().predict(state), composed.eval().predict(state)
+            *on_copies(state, bound.eval().predict, composed.eval().predict)
         )
 
     def sampler() -> InterpolatingAncestralSampler:
@@ -547,22 +549,6 @@ def _discrete_time(steps: int | None) -> Callable[[Any, torch.Generator], Any]:
     )
 
 
-def _assert_same_bounds(actual: Any, expected: Any) -> None:
-    """Every field of the results and their summaries, floats and tensors by
-    their bits, with no NaN: ``to_dict`` leaves out some of the fields."""
-    assert type(actual) is type(expected)
-    mine, theirs = vars(actual), vars(expected)
-    assert mine.keys() == theirs.keys()
-    for name, value in theirs.items():
-        if isinstance(value, Tensor):
-            assert_same(mine[name], value, name)
-        else:
-            assert same_values(mine[name], value), name
-    summary = expected.to_dict()
-    assert same_values(actual.to_dict(), summary)
-    assert not any(math.isnan(value) for value in summary.values())
-
-
 @pytest.mark.parametrize(
     "estimate",
     [
@@ -580,7 +566,7 @@ def test_the_likelihood_bound_is_the_composed_models(
         generator = record.seeded(67)
         results.append((estimate(model, generator), generator.get_state()))
     (expected, expected_state), (actual, actual_state) = results
-    _assert_same_bounds(actual, expected)
+    assert_same_bounds(actual, expected)
     assert torch.equal(actual_state, expected_state)
 
 

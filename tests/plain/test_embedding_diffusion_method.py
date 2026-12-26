@@ -30,6 +30,7 @@ that they are the components of the composed models compared.
 
 import copy
 from collections.abc import Callable
+from functools import partial
 from typing import Any, cast
 
 import pytest
@@ -73,6 +74,7 @@ from tests.plain.test_transformer_mdlm import (
     assert_same,
     assert_same_prediction,
 )
+from tests.support.copies import on_copies
 from tests.support.golden_models import golden_model
 from tests.support.golden_samplers import SAMPLERS, run
 
@@ -206,8 +208,9 @@ def test_the_prediction_is_the_composed_models(
     composed, bound = pair(prediction, dtype=dtype)
     state = state_of(name)
     with torch.no_grad():
-        actual = bound.eval().predict(state)
-        expected = composed.eval().predict(state)
+        actual, expected = on_copies(
+            state, bound.eval().predict, composed.eval().predict
+        )
     assert_same_prediction(actual, expected)
     assert actual.x0 is not None and bool(actual.x0.std() > 0)
     assert next(bound.network.parameters()).dtype == DTYPES[dtype]
@@ -257,13 +260,21 @@ def test_the_loss_metrics_and_gradients_are_the_composed_models(
     composed.train()
     bound.train()
     generators = (record.seeded(12), record.seeded(12))
+
     # Dropout draws from the global generator, seeded alike.
-    torch.manual_seed(5)
-    expected = composed(**batch, generator=generators[0])
-    expected.loss.backward()
-    torch.manual_seed(5)
-    actual = bound.method.loss(bound.model, batch, generator=generators[1])
-    actual.loss.backward()
+    def theirs_on(own: dict[str, Tensor]) -> Any:
+        torch.manual_seed(5)
+        output = composed(**own, generator=generators[0])
+        output.loss.backward()
+        return output
+
+    def mine_on(own: dict[str, Tensor]) -> Any:
+        torch.manual_seed(5)
+        output = bound.method.loss(bound.model, own, generator=generators[1])
+        output.loss.backward()
+        return output
+
+    expected, actual = on_copies(batch, theirs_on, mine_on)
     assert torch.equal(generators[1].get_state(), generators[0].get_state())
     assert_same(actual.loss, expected.loss, "loss")
     assert expected.metrics is not None
@@ -385,11 +396,17 @@ def test_enabling_gradient_checkpointing_is_refused(
     assert not any(hasattr(m, "gradient_checkpointing") for m in model.modules())
     composed.train()
     bound.train()
-    batch = cases.whole_batches()[0]
-    expected = composed(**batch, generator=record.seeded(3))
-    expected.loss.backward()
-    actual = bound(**batch, generator=record.seeded(3))
-    actual.loss.backward()
+
+    def trained(own: dict[str, Tensor], each: Any) -> Any:
+        output = each(**own, generator=record.seeded(3))
+        output.loss.backward()
+        return output
+
+    expected, actual = on_copies(
+        cases.whole_batches()[0],
+        partial(trained, each=composed),
+        partial(trained, each=bound),
+    )
     assert_same(actual.loss, expected.loss, "loss")
     _assert_same_gradients(model, composed)
 

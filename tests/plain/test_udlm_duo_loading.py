@@ -28,6 +28,7 @@ from tests.models.test_udlm_duo import _published_layout
 from tests.plain.ddit_layouts import checks, udlm_duo
 from tests.support.auto_registry import call_registration, restored_auto_registry
 from tests.support.bits import assert_same_bits, same_bits
+from tests.support.copies import on_copies
 from tests.support.stored_frequencies import check_stored_frequencies
 from tests.support.stored_time_range import NAMES
 
@@ -219,9 +220,13 @@ def test_the_time_and_the_rotary_expression_change_the_logits(
     other = udlm_duo.composed_network(name, rotary_frequencies="negative_power")
     call = next(iter(checks.inputs(udlm_duo.VOCAB[name], time_conditioning=True)))
     with torch.no_grad():
-        logits = model(**call).logits
-        assert not same_bits(logits, other(**call).logits)
-        later = model(**call | {"timestep": call["timestep"] + 1}).logits
+        logits, others, later = on_copies(
+            call,
+            lambda own: model(**own).logits,
+            lambda own: other(**own).logits,
+            lambda own: model(**own | {"timestep": own["timestep"] + 1}).logits,
+        )
+    assert not same_bits(logits, others)
     assert not same_bits(logits, later)
 
 
