@@ -143,16 +143,24 @@ def test_the_components_are_the_composed_presets_but_for_the_objective() -> None
     assert to_config(flung_8b_sampler()) == config.sampler
 
 
-def test_the_composed_presets_objective_is_refused_at_construction() -> None:
-    """It needs a representation among the components, which a method does
-    not hold, whatever a model it could be bound to declares."""
+def test_the_composed_presets_objective_is_refused_at_bind() -> None:
+    """It needs a representation that rounds (``decode_logits``), which the
+    model's declaration does not have: the method is built, and bind
+    refuses."""
     method = flung_8b_method()
-    with pytest.raises(IncompatibleComponentsError, match="requires a representation"):
-        method.swap(objective=GaussianCrossEntropyObjective())
-    with pytest.raises(IncompatibleComponentsError, match="requires a representation"):
-        DiffusionMethod(
-            method.process, method.parameterization, GaussianCrossEntropyObjective()
-        )
+    swapped = method.swap(objective=GaussianCrossEntropyObjective())
+    built = DiffusionMethod(
+        method.process, method.parameterization, GaussianCrossEntropyObjective()
+    )
+    model = FlungModel(FlungConfig(vocab_size=16, d_model=16, depth=1, n_heads=2))
+    for other in (swapped, built):
+        with pytest.raises(
+            IncompatibleComponentsError,
+            match=r"^GaussianCrossEntropyObjective requires a representation "
+            r"satisfying HasTokenEncoding, but FlungTokenRepresentation does not: "
+            r".*method 'decode_logits' is missing",
+        ):
+            other.bind(model)
 
 
 # --- the table --------------------------------------------------------------------

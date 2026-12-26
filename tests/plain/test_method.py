@@ -207,15 +207,21 @@ def test_loss_is_the_bound_objects_output() -> None:
     assert out.metrics.keys() == again.metrics.keys()
 
 
-def test_a_method_that_needs_a_representation_is_refused_at_construction() -> None:
+def test_a_method_that_needs_a_representation_is_refused_at_bind() -> None:
     # The objective needs a representation, which a DiffusionMethod does
-    # not hold.
-    with pytest.raises(IncompatibleComponentsError, match="representation"):
-        DiffusionMethod(
-            GaussianDiffusion(LinearGaussianSchedule()),
-            SoftmaxParameterization(),
-            GaussianCrossEntropyObjective(0.0),
-        )
+    # not hold: the method is built, and bind refuses a model that declares
+    # none.
+    method = DiffusionMethod(
+        GaussianDiffusion(LinearGaussianSchedule()),
+        SoftmaxParameterization(),
+        GaussianCrossEntropyObjective(0.0),
+    )
+    with pytest.raises(
+        IncompatibleComponentsError,
+        match=r"^GaussianCrossEntropyObjective requires a representation "
+        r"satisfying HasTokenEncoding, but the model has none$",
+    ):
+        method.bind(network())
 
 
 def test_an_inference_only_method_predicts_and_refuses_the_loss() -> None:
@@ -344,16 +350,21 @@ def test_swap_checks_the_total_noise() -> None:
         )
 
 
-def test_swap_refuses_a_representation_requirement_too() -> None:
+def test_swap_leaves_a_representation_requirement_to_bind_too() -> None:
     # A DiffusionMethod holds no representation, so the check of swap's
-    # result refuses an objective that needs one, as construction does.
+    # result leaves an objective's requirement to bind, as construction does.
     method = DiffusionMethod(
         GaussianDiffusion(LinearGaussianSchedule()),
         SoftmaxParameterization(),
         InferenceOnlyObjective(),
     )
-    with pytest.raises(IncompatibleComponentsError, match="representation"):
-        method.swap(objective=GaussianCrossEntropyObjective(0.0))
+    swapped = method.swap(objective=GaussianCrossEntropyObjective(0.0))
+    with pytest.raises(
+        IncompatibleComponentsError,
+        match=r"^GaussianCrossEntropyObjective requires a representation "
+        r"satisfying HasTokenEncoding, but the model has none$",
+    ):
+        swapped.bind(network())
 
 
 def test_a_swapped_method_binds_with_the_new_components() -> None:
