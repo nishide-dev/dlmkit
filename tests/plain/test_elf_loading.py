@@ -7,6 +7,7 @@ bit for bit on the CPU, with those of the composed ELF (``ELFModel`` and
 ``ELFRepresentation``) with the same weights in the same process.
 """
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,11 +25,23 @@ from dlmkit._methods.method import DiffusionMethod
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.conversion import _convert_elf
+from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model import (
+    check_assembly,
+)
 from dlmkit.models.elf._plain_configuration import ELFConfig
 from dlmkit.models.elf._plain_conversion import convert_elf_checkpoint
 from dlmkit.models.elf._plain_modeling import ELF
-from dlmkit.objectives import GaussianX0Objective
-from dlmkit.protocols import HasEncodingWithMask, HasUnembedding, satisfies
+from dlmkit.objectives import ELFObjective, GaussianX0Objective
+from dlmkit.parameterizations import X0Parameterization
+from dlmkit.processes import GaussianDiffusion
+from dlmkit.protocols import (
+    HasEncodingWithMask,
+    HasTokenDecoding,
+    HasTokenEncoding,
+    HasUnembedding,
+    satisfies,
+)
+from dlmkit.schedules import LinearGaussianSchedule
 from tests.plain import elf_layout as layout
 from tests.plain.ddit_layouts import checks
 from tests.support.bits import assert_same_bits
@@ -168,10 +181,26 @@ def test_the_encoder_is_read_from_a_copy_when_given(
             lambda _: torch.zeros(64, 16),
             r"unexpected \['encoder\.shared\.weight'\]",
         ),
-        ("proj_kernel", lambda v: v.t(), r"proj_kernel has shape \(16, 32\)"),
-        ("blocks.0.norm1.weight", lambda v: v[:-1], "has shape"),
-        ("blocks.0.norm1.weight", lambda v: v.double(), r"is torch\.float64"),
-        ("blocks.0.norm1.weight", lambda _: 3, "is int"),
+        (
+            "proj_kernel",
+            lambda v: v.t(),
+            r"proj_kernel has shape \(16, 32\), expected \(32, 16\)$",
+        ),
+        (
+            "blocks.0.norm1.weight",
+            lambda v: v[:-1],
+            r"blocks\.0\.norm1\.weight has shape \(31,\), expected \(32,\)$",
+        ),
+        (
+            "blocks.0.norm1.weight",
+            lambda v: v.double(),
+            r"norm1\.weight is torch\.float64, expected torch\.float32$",
+        ),
+        (
+            "blocks.0.norm1.weight",
+            lambda _: 3,
+            r"norm1\.weight is int, expected torch\.float32$",
+        ),
     ],
 )
 def test_a_checkpoint_that_does_not_fit_is_not_converted(
@@ -209,7 +238,9 @@ def test_a_pickle_with_another_object_is_not_read(published: Any) -> None:
 
 def test_settings_that_are_not_implemented_are_not_converted(published: Any) -> None:
     layout.write(published.directory, published.tensors, denoiser_noise_scale=1.0)
-    with pytest.raises(ValueError, match="denoiser_noise_scale = 1"):
+    with pytest.raises(
+        ValueError, match=r"denoiser_noise_scale = 1\.0; the port implements only 2\.0"
+    ):
         convert_elf_checkpoint(published.directory)
     (published.directory / "config.yml").write_text("- a list\n")
     with pytest.raises(ValueError, match="does not hold a mapping"):
@@ -232,7 +263,7 @@ def test_a_random_encoder_is_refused_until_its_weights_are_read(
 ) -> None:
     model = ELF(_config(published.source))
     _assert_refuses_to_encode(model, "load_referenced_weights")
-    method = _method(published.composed)
+    method = _method()
     ids, mask = layout.tokens()
     with pytest.raises(RuntimeError, match="has random weights"):
         method.loss(model, {"input_ids": ids, "attention_mask": mask})
@@ -297,7 +328,9 @@ def test_a_source_without_all_the_weights_is_refused(published: Any) -> None:
     state = load_file(file)
     del state["encoder.final_layer_norm.weight"]
     save_file(state, file, metadata={"format": "pt"})
-    with pytest.raises(ValueError, match="lacks the weights"):
+    with pytest.raises(
+        ValueError, match=r"lacks the weights \['encoder\.final_layer_norm\.weight'\]"
+    ):
         convert_elf_checkpoint(published.directory)
 
 
@@ -359,23 +392,39 @@ def test_a_model_read_in_a_low_precision_predicts_as_the_composed_one_cast(
 
 
 @pytest.mark.parametrize(
-    ("change", "error", "match"),
+    ("change", "error", "reason"),
     [
         ({"input_ids": torch.zeros(3, 10).long()}, ValueError, "input_ids was given"),
         ({"latents": None}, ValueError, "ELF needs latents"),
-        ({"latents": torch.zeros(3, 10, 8)}, ValueError, r"\[B, L, 16\]"),
+        (
+            {"latents": torch.zeros(3, 10, 8)},
+            ValueError,
+            "latents must be [B, L, 16], got [3, 10, 8]",
+        ),
         ({"timestep": None}, ValueError, "ELF needs timestep"),
-        ({"decode": torch.zeros(3)}, TypeError, "decode must be torch.bool"),
-        ({"self_condition": torch.zeros(3, 9, 16)}, ValueError, "self_condition must"),
-        ({"attention_mask": torch.ones(3, 9)}, ValueError, "attention_mask must"),
+        (
+            {"decode": torch.zeros(3)},
+            TypeError,
+            "decode must be torch.bool, got torch.float32",
+        ),
+        (
+            {"self_condition": torch.zeros(3, 9, 16)},
+            ValueError,
+            "self_condition must have shape [3, 10, 16], got [3, 9, 16]",
+        ),
+        (
+            {"attention_mask": torch.ones(3, 9)},
+            ValueError,
+            "attention_mask must have shape [3, 10], got [3, 9]",
+        ),
     ],
 )
 def test_the_calls_refused(
-    change: dict[str, Any], error: type[Exception], match: str
+    change: dict[str, Any], error: type[Exception], reason: str
 ) -> None:
     model = ELF(_config(None))
     call = next(layout.calls()) | change
-    with pytest.raises(error, match=match):
+    with pytest.raises(error, match=re.escape(reason)):
         model(**call)
 
 
@@ -384,45 +433,127 @@ def test_a_text_longer_than_the_rotation_table_is_refused() -> None:
     call = {**next(layout.calls()), "latents": torch.zeros(3, 17, layout.WIDTH)}
     with pytest.raises(ValueError, match=r"max_position_embeddings \(16\)"):
         model(**call)
-    with pytest.raises(ValueError, match="takes width 16"):
+    with pytest.raises(
+        ValueError, match="y has width 8, but the unembedding takes width 16"
+    ):
         model.unembed_logits(torch.zeros(1, 2, 8))
 
 
 # --- the declarations and the method ------------------------------------------
 
 
-def _method(composed: Any) -> DiffusionMethod:
-    """The components of the composed preset, outside the model."""
+def _method() -> DiffusionMethod:
+    """The components of the composed preset, built here from their written
+    out settings: no instance is shared with the composed model."""
     return DiffusionMethod(
-        composed.process, composed.parameterization, composed.objective
+        GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0)),
+        X0Parameterization(),
+        ELFObjective(
+            decode_probability=0.2,
+            self_condition_probability=0.5,
+            min_time=0.05,
+            time_mean=1.5,
+            time_std=0.8,
+            guidance_low=0.5,
+            guidance_high=5.0,
+            decode_signal_mean=0.8,
+            decode_signal_std=0.8,
+            decode_noise_scale=5.0,
+            mask_padding_in_denoiser=False,
+        ),
     )
 
 
 def test_the_declarations_of_the_network(published: Any) -> None:
     model = ELF(_config(None))
     network = published.composed.network
-    names = (
-        "capabilities",
-        "reads_tokens",
-        "reads_time",
-        "state_type",
-        "state_inputs",
-        "embedding_dim",
-    )
-    for name in names:
-        assert getattr(model, name) == getattr(network, name), name
     representation: Any = model.token_representation
-    assert representation is model
+    for ours, theirs, names in (
+        (
+            model,
+            network,
+            (
+                "capabilities",
+                "reads_tokens",
+                "reads_time",
+                "state_type",
+                "state_inputs",
+                "embedding_dim",
+                "vocab_size",
+            ),
+        ),
+        (
+            representation,
+            published.composed.representation,
+            ("embedding_dim", "vocab_size"),
+        ),
+    ):
+        for name in names:
+            # An absent declaration is one too: neither side has it.
+            assert getattr(ours, name, "none") == getattr(theirs, name, "none"), name
+    assert not hasattr(model, "vocab_size")
+    assert representation.vocab_size == layout.VOCAB
+    for protocol in (
+        HasEncodingWithMask,
+        HasUnembedding,
+        HasTokenEncoding,
+        HasTokenDecoding,
+    ):
+        assert satisfies(representation, protocol) == satisfies(
+            published.composed.representation, protocol
+        ), protocol
     assert satisfies(representation, HasEncodingWithMask)
     assert satisfies(representation, HasUnembedding)
-    assert model.vocab_size == published.composed.representation.vocab_size
     # The declaration adds no child and no second name.
     assert len(_without_encoder(model)) == len(layout.SMALL)
     assert not model.can_generate() and not hasattr(model, "generate")
-    with pytest.raises(NotImplementedError, match="does not resize"):
+    with pytest.raises(NotImplementedError, match="ELF does not resize its vocabulary"):
         model.resize_token_embeddings(10)
-    with pytest.raises(ValueError, match="attn_implementation"):
+    with pytest.raises(
+        ValueError, match="attn_implementation='eager' is not available"
+    ):
         ELF(_config(None, attn_implementation="eager"))
+
+
+class _WithTokens(GaussianDiffusion):
+    """A process of the user's that also states a vocabulary, which is not the
+    unembedding's, and a mask token outside it."""
+
+    vocab_size = layout.VOCAB + 5
+    mask_token_id = layout.VOCAB + 4
+
+
+def test_a_process_with_a_vocabulary_binds_as_it_composes(published: Any) -> None:
+    """Neither network declares a vocabulary, so neither refuses the
+    process."""
+    method = _method().swap(
+        process=_WithTokens(LinearGaussianSchedule(noise_scale=2.0))
+    )
+    composed = published.composed
+    check_assembly(
+        network=composed.network,
+        representation=composed.representation,
+        process=method.process,
+        parameterization=method.parameterization,
+        objective=method.objective,
+        time_input=composed.config.time_input,
+    )
+    assert method.bind(ELF(_config(None))).process is method.process
+
+
+def test_enabling_gradient_checkpointing_is_refused(published: Any) -> None:
+    """Also for the encoder in the model, whose class supports it."""
+    model = convert_elf_checkpoint(published.directory)
+    refusal = "ELF does not support activation checkpointing"
+    with pytest.raises(ValueError, match=refusal):
+        model.activation_checkpointing_enable()
+    with (
+        pytest.warns(FutureWarning, match="gradient_checkpointing_enable"),
+        pytest.raises(ValueError, match=refusal),
+    ):
+        model.gradient_checkpointing_enable()
+    assert not model.is_activation_checkpointing
+    layout.assert_same_predictions(model, published.composed)
 
 
 def test_elfs_objective_binds_and_gives_the_composed_loss(published: Any) -> None:
@@ -430,9 +561,11 @@ def test_elfs_objective_binds_and_gives_the_composed_loss(published: Any) -> Non
     and the gradients of the bound model are the composed model's."""
     composed = published.composed.train()
     model = convert_elf_checkpoint(published.directory).train()
-    method = _method(composed)
-    bound = method.bind(model)
-    assert bound.representation is model
+    method = _method()
+    for name in ("process", "parameterization", "objective"):
+        assert getattr(method, name) is not getattr(composed, name), name
+    bound: Any = method.bind(model)
+    assert bound.representation.model is model
     ids, mask = layout.tokens()
     for seed in range(4):
         composed.zero_grad()
@@ -456,10 +589,13 @@ def test_elfs_objective_binds_and_gives_the_composed_loss(published: Any) -> Non
             assert_same_bits(parameter.grad, reference, name)
 
 
-def test_an_objective_that_embeds_tokens_otherwise_is_refused(published: Any) -> None:
-    method = _method(published.composed)
-    with pytest.raises(IncompatibleComponentsError, match="HasTokenEncoding"):
-        method.swap(objective=GaussianX0Objective()).bind(ELF(_config(None)))
+def test_an_objective_that_embeds_tokens_otherwise_is_refused() -> None:
+    with pytest.raises(
+        IncompatibleComponentsError,
+        match="GaussianX0Objective requires a representation satisfying "
+        "HasTokenEncoding",
+    ):
+        _method().swap(objective=GaussianX0Objective()).bind(ELF(_config(None)))
 
 
 # --- new weights, adapters, offloading ----------------------------------------
@@ -507,26 +643,36 @@ def test_missing_weights_are_initialised_and_the_others_kept(
     checks.assert_same_tensors(found, state)
 
 
+@pytest.mark.parametrize(
+    "targets",
+    [["decode_proj"], ["unembedding"], ["decode_proj", "unembedding"]],
+    ids=["decode_proj", "unembedding", "both"],
+)
 def test_adapters_on_the_two_kernels_give_the_composed_models_output(
-    published: Any,
+    published: Any, targets: list[str]
 ) -> None:
+    """Each adapter changes the output of its own layer, and only that one,
+    and the two models agree."""
     peft = pytest.importorskip("peft")
     model = convert_elf_checkpoint(published.directory)
     composed = published.composed
     config = {"r": 2, "init_lora_weights": False}
-    targets = ["decode_proj", "unembedding"]
     ours = peft.get_peft_model(model, peft.LoraConfig(target_modules=targets, **config))
     peft.get_peft_model(composed, peft.LoraConfig(target_modules=targets, **config))
-    pairs: Any = (
-        (model.decode_proj, composed.network.decode_proj),
-        (model.unembedding, composed.representation.unembedding),
-    )
+    layers: Any = {
+        "decode_proj": (model.decode_proj, composed.network.decode_proj),
+        "unembedding": (model.unembedding, composed.representation.unembedding),
+    }
+    pairs = [layers[name] for name in targets]
     call = list(layout.calls())[1]
     with torch.no_grad():
-        plain = convert_elf_checkpoint(published.directory)(**call).logits
+        base = convert_elf_checkpoint(published.directory)
+        output_before = base(**call).logits
+        logits_before = base.unembed_logits(output_before)
         for mine, theirs in pairs:
             for factor in ("lora_A", "lora_B"):
                 source = getattr(theirs, factor)["default"].weight
+                assert source.count_nonzero() == source.numel()
                 getattr(mine, factor)["default"].weight.copy_(source)
         for merged in (False, True):
             if merged:
@@ -535,8 +681,18 @@ def test_adapters_on_the_two_kernels_give_the_composed_models_output(
                     theirs.merge()
             output = ours(**call).logits
             expected = composed.network(**call).logits
-            assert not torch.equal(output, plain)
             assert_same_bits(output, expected, "output")
+            changed = not torch.equal(output, output_before)
+            assert changed == ("decode_proj" in targets)
+            # Of the same states, so that only the unembedding can differ.
+            logits = model.unembed_logits(output_before)
+            changed = not torch.equal(logits, logits_before)
+            assert changed == ("unembedding" in targets)
+            assert_same_bits(
+                logits,
+                composed.representation.unembed_logits(output_before),
+                "logits of the base output",
+            )
             assert_same_bits(
                 model.unembed_logits(output),
                 composed.representation.unembed_logits(expected),

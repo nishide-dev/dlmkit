@@ -102,6 +102,34 @@ class _FinalLayer(nn.Module):
         return linear_float32(self.linear, self.norm_final(h))
 
 
+class ELFTokenRepresentation(nn.Module):
+    """How tokens and the states of an :class:`ELF` relate: what ELF's
+    objective and samplers ask of a representation, as
+    :class:`~dlmkit.models.ELFRepresentation` declares it (``embedding_dim``
+    and ``vocab_size``, the unembedding's tokens).
+
+    A view: every call is the model's own method, and the view holds no tensor
+    of its own."""
+
+    def __init__(self, model: "ELF") -> None:
+        super().__init__()
+        self.model = model
+        self.embedding_dim = model.embedding_dim
+        self.vocab_size = model.config.vocab_size
+
+    def encode(self, input_ids: Tensor, attention_mask: Tensor | None = None) -> Tensor:
+        """:meth:`ELF.encode`."""
+        return self.model.encode(input_ids, attention_mask)
+
+    def unembed_logits(self, y: Tensor) -> Tensor:
+        """:meth:`ELF.unembed_logits`."""
+        return self.model.unembed_logits(y)
+
+    def unembed(self, y: Tensor) -> Tensor:
+        """:meth:`ELF.unembed`."""
+        return self.model.unembed(y)
+
+
 class ELF(FrozenEncoderModel, SDPAAttention, DiffusionNetwork):
     """The plain ELF model (``model_type`` ``"elf"``).
 
@@ -112,8 +140,11 @@ class ELF(FrozenEncoderModel, SDPAAttention, DiffusionNetwork):
     (the normalised states of the frozen encoder, which reads the attention
     mask), ``unembed_logits`` and ``unembed``, as
     :class:`~dlmkit.models.ELFRepresentation` has them.
-    ``token_representation`` declares them, by returning the model itself, so
-    a method whose objective requires them binds to the model.
+    ``token_representation`` declares them, so a method whose objective
+    requires them binds to the model. The number of tokens is declared there
+    too, and not as a ``vocab_size`` of the model: the network reads and
+    returns states, and like :class:`~dlmkit.models.ELFModel` it declares no
+    vocabulary for a process or a prompt to be checked against.
 
     The encoder (the child ``encoder``) is frozen: its parameters do not
     require gradients, ``encode`` runs without gradients, and ``train()``
@@ -148,7 +179,6 @@ class ELF(FrozenEncoderModel, SDPAAttention, DiffusionNetwork):
         super().__init__(config)
         width, dim = config.hidden_size, int(config.encoder.d_model)
         self.embedding_dim = dim
-        self.vocab_size = config.vocab_size
         self.latent_mean = config.latent_mean
         self.latent_std = config.latent_std
         self.encoder = T5EncoderModel(config.encoder)
@@ -186,12 +216,13 @@ class ELF(FrozenEncoderModel, SDPAAttention, DiffusionNetwork):
             init.uniform_(module.unembed_bias, -bound, bound)
 
     @property
-    def token_representation(self) -> "ELF":
+    def token_representation(self) -> ELFTokenRepresentation:
         """The declaration of how tokens and the network's states relate,
-        which a method bound to the model gives as its ``representation``:
-        the model itself, whose ``encode`` reads the attention mask and whose
-        ``unembed_logits`` reads the decoding head's output."""
-        return self
+        which a method bound to the model gives as its ``representation``: a
+        view of the model, made at each access and not a child of it, whose
+        ``encode`` reads the attention mask and whose ``unembed_logits`` reads
+        the decoding head's output."""
+        return ELFTokenRepresentation(self)
 
     def get_input_embeddings(self) -> nn.Module:
         """The first layer the state goes through (``self_cond_proj``)."""

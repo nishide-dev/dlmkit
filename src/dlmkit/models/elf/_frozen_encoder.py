@@ -36,16 +36,15 @@ class FrozenEncoderModel(PreTrainedModel):
     ``encoder``, and an unembedding.
 
     A subclass sets ``encoder``, ``embedding_dim`` (the encoder's width),
-    ``vocab_size``, ``latent_mean`` and ``latent_std``, builds its other
-    layers, ends its ``__init__`` with :meth:`finish_init` (in place of
-    ``post_init()``) and defines :meth:`_unembedded`. Its configuration has
+    ``latent_mean`` and ``latent_std``, builds its other layers, ends its
+    ``__init__`` with :meth:`finish_init` (in place of ``post_init()``) and
+    defines :meth:`_unembedded`. Its configuration has
     ``encoder_source``, ``encoder_revision`` and ``allow_random_encoder``.
     """
 
     encoder: T5EncoderModel
     encoder_loaded: bool
     embedding_dim: int
-    vocab_size: int
     latent_mean: float
     latent_std: float
     _config_name: ClassVar[str]
