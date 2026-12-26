@@ -17,6 +17,8 @@ from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD
 from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from dlmkit.models.dream._plain_configuration import DreamConfig
 from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models.elf._plain_configuration import ELFConfig
+from dlmkit.models.elf._plain_modeling import ELF
 from dlmkit.models.flung._plain_configuration import FlungConfig
 from dlmkit.models.flung._plain_modeling import FlungModel
 from dlmkit.models.llada._plain_configuration import LLaDAConfig
@@ -40,6 +42,7 @@ PLAIN_MODELS: tuple[tuple[type[PreTrainedConfig], type[PreTrainedModel]], ...] =
     (DUOConfig, DUO),
     (BD3LMConfig, BD3LM),
     (SEDDConfig, SEDD),
+    (ELFConfig, ELF),
     (NemotronLabsSigmaConfig, NemotronLabsSigmaModel),
 )
 """The publisher-named configuration and model classes, in pairs."""
