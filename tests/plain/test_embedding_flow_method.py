@@ -77,6 +77,7 @@ from tests.plain.test_transformer_mdlm import (
     assert_same,
     assert_same_prediction,
 )
+from tests.support.copies import on_copies
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -442,8 +443,11 @@ def test_the_prediction_is_the_composed_models(name: str, dtype: str) -> None:
     composed, bound = pair(dtype=dtype)
     state = state_of(name)
     with torch.no_grad():
-        actual, mine = recorded(bound, lambda: bound.eval().predict(state))
-        expected, theirs = recorded(composed, lambda: composed.eval().predict(state))
+        (actual, mine), (expected, theirs) = on_copies(
+            state,
+            lambda own: recorded(bound, lambda: bound.eval().predict(own)),
+            lambda own: recorded(composed, lambda: composed.eval().predict(own)),
+        )
     assert_same_prediction(actual, expected)
     assert actual.log_probs is not None and bool(actual.log_probs.std() > 0)
     assert_same_calls(mine, theirs)
@@ -463,13 +467,16 @@ def test_the_prediction_reads_the_self_conditioning_input() -> None:
 
 
 def _train(model: Any, batch: Any, seed: int) -> tuple[Any, Tensor, list[Call]]:
-    """The training output with its gradients computed, the generator
-    afterwards and the calls of the network. Dropout draws from the global
+    """The training output on a copy of ``batch`` with its gradients computed,
+    the generator afterwards and the calls of the network. Dropout draws from the global
     generator, seeded alike."""
     model.train()
     torch.manual_seed(5)
     generator = record.seeded(seed)
-    output, calls = recorded(model, lambda: model(**batch, generator=generator))
+    ((output, calls),) = on_copies(
+        batch,
+        lambda own: recorded(model, lambda: model(**own, generator=generator)),
+    )
     output.loss.backward()
     return output, generator.get_state(), calls
 

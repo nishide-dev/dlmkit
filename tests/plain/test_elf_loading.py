@@ -9,6 +9,7 @@ bit for bit on the CPU, with those of the composed ELF (``ELFModel`` and
 
 import re
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -45,6 +46,7 @@ from dlmkit.schedules import LinearGaussianSchedule
 from tests.plain import elf_layout as layout
 from tests.plain.ddit_layouts import checks
 from tests.support.bits import assert_same_bits
+from tests.support.copies import on_copies
 
 Register = Callable[[Callable[[], object]], None]
 
@@ -344,6 +346,7 @@ def test_the_encoder_stays_frozen(published: Any) -> None:
     states = model.encode(ids, mask)
     assert not states.requires_grad
     # Without the encoder's dropout, whatever the model's mode.
+    ids, mask = layout.tokens()
     assert_same_bits(states, model.eval().encode(ids, mask), "states")
 
 
@@ -558,6 +561,10 @@ def test_enabling_gradient_checkpointing_is_refused(published: Any) -> None:
     layout.assert_same_predictions(model, published.composed)
 
 
+def _loss(model: Any, seed: int, batch: dict[str, Tensor]) -> Any:
+    return model(**batch, generator=torch.Generator().manual_seed(seed))
+
+
 def test_elfs_objective_binds_and_gives_the_composed_loss(published: Any) -> None:
     """The declared representation is what ``ELFObjective`` requires: the loss
     and the gradients of the bound model are the composed model's."""
@@ -572,9 +579,11 @@ def test_elfs_objective_binds_and_gives_the_composed_loss(published: Any) -> Non
     for seed in range(4):
         composed.zero_grad()
         model.zero_grad()
-        batch = {"input_ids": ids, "attention_mask": mask}
-        expected = composed(**batch, generator=torch.Generator().manual_seed(seed))
-        actual = method.loss(model, batch, torch.Generator().manual_seed(seed))
+        expected, actual = on_copies(
+            {"input_ids": ids, "attention_mask": mask},
+            partial(_loss, composed, seed),
+            partial(_loss, bound, seed),
+        )
         assert expected.loss is not None and actual.loss is not None
         assert_same_bits(actual.loss, expected.loss, "loss")
         expected.loss.backward()
@@ -669,8 +678,8 @@ def test_adapters_on_the_two_kernels_give_the_composed_models_output(
     call = list(layout.calls())[1]
     with torch.no_grad():
         base = convert_elf_checkpoint(published.directory)
-        output_before = base(**call).logits
-        logits_before = base.unembed_logits(output_before)
+        (output_before,) = on_copies(call, lambda own: base(**own).logits)
+        (logits_before,) = on_copies(output_before, base.unembed_logits)
         for mine, theirs in pairs:
             for factor in ("lora_A", "lora_B"):
                 source = getattr(theirs, factor)["default"].weight
@@ -681,25 +690,25 @@ def test_adapters_on_the_two_kernels_give_the_composed_models_output(
                 for mine, theirs in pairs:
                     mine.merge()
                     theirs.merge()
-            output = ours(**call).logits
-            expected = composed.network(**call).logits
+            output, expected = on_copies(
+                call,
+                lambda own: ours(**own).logits,
+                lambda own: composed.network(**own).logits,
+            )
             assert_same_bits(output, expected, "output")
-            changed = not torch.equal(output, output_before)
-            assert changed == ("decode_proj" in targets)
+            if "decode_proj" in targets:
+                assert not torch.equal(output, output_before)
+            else:
+                assert_same_bits(output, output_before, "output without an adapter")
             # Of the same states, so that only the unembedding can differ.
-            logits = model.unembed_logits(output_before)
-            changed = not torch.equal(logits, logits_before)
-            assert changed == ("unembedding" in targets)
-            assert_same_bits(
-                logits,
-                composed.representation.unembed_logits(output_before),
-                "logits of the base output",
-            )
-            assert_same_bits(
-                model.unembed_logits(output),
-                composed.representation.unembed_logits(expected),
-                "logits",
-            )
+            unembed = (model.unembed_logits, composed.representation.unembed_logits)
+            logits, reference = on_copies(output_before, *unembed)
+            if "unembedding" in targets:
+                assert not torch.equal(logits, logits_before)
+            else:
+                assert_same_bits(logits, logits_before, "logits without an adapter")
+            assert_same_bits(logits, reference, "logits of the base output")
+            assert_same_bits(*on_copies(expected, *unembed), "logits")
 
 
 def test_the_network_offloaded_to_the_disk_predicts_the_same(

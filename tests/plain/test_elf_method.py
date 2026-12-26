@@ -94,6 +94,7 @@ from tests.plain.test_transformer_mdlm import (
     assert_same_prediction,
 )
 from tests.support.bits import same_values
+from tests.support.copies import on_copies
 from tests.support.golden_models import golden_model
 from tests.support.golden_samplers import SAMPLERS, run
 
@@ -233,21 +234,6 @@ def recorded(model: Any, run: Callable[[], Any]) -> tuple[Any, list[Call]]:
     finally:
         for handle in handles:
             handle.remove()
-
-
-def on_a_copy(run: Callable[[Any], Any], given: Any) -> Any:
-    """The result of ``run`` on a copy of ``given`` (a state, a tensor or a dict
-    of tensors), which ``run`` must leave as it was. Two calls whose results are
-    compared never get the same tensors, so that a change made by one in place
-    cannot reach the other."""
-    own = copy.deepcopy(given)
-    result = run(own)
-    before, after = (
-        vars(value) if isinstance(value, DiffusionState) else value
-        for value in (given, own)
-    )
-    assert same_values(after, before), "the input was changed in place"
-    return result
 
 
 NETWORK_INPUTS = {"latents", "timestep", "decode", "self_condition", "guidance_scale"}
@@ -479,14 +465,16 @@ def test_the_prediction_is_the_composed_models(name: str, dtype: str) -> None:
     theirs_representation = composed.representation
     assert isinstance(theirs_representation, ELFRepresentation)
     with torch.no_grad():
-        actual, mine = recorded(bound, lambda: on_a_copy(bound.eval().predict, state))
-        expected, theirs = recorded(
-            composed, lambda: on_a_copy(composed.eval().predict, state)
+        (actual, mine), (expected, theirs) = on_copies(
+            state,
+            lambda own: recorded(bound, lambda: bound.eval().predict(own)),
+            lambda own: recorded(composed, lambda: composed.eval().predict(own)),
         )
         assert_same_prediction(actual, expected)
         assert actual.x0 is not None and bool(actual.x0.std() > 0)
         representation = cast(ELFTokenRepresentation, bound.representation)
         logits = representation.unembed_logits(actual.x0)
+        assert expected.x0 is not None
         assert_same(logits, theirs_representation.unembed_logits(expected.x0), "logits")
         assert bool(logits.std() > 0)
     assert_same_calls(mine, theirs)
@@ -506,9 +494,10 @@ def test_the_encoded_tokens_are_the_composed_models(dtype: str) -> None:
     assert not bool(mask.all())
     encoded = []
     for given in (None, mask):
-        mine, theirs = (
-            recorded(m, partial(on_a_copy, partial(_encode, m), (ids, given)))
-            for m in (cast(Any, bound), cast(Any, composed))
+        mine, theirs = on_copies(
+            (ids, given),
+            lambda own: recorded(bound, lambda: _encode(bound, own)),
+            lambda own: recorded(composed, lambda: _encode(composed, own)),
         )
         assert_same(mine[0], theirs[0], "encoded")
         assert mine[0].dtype == DTYPES[dtype] and not mine[0].requires_grad
@@ -539,8 +528,8 @@ def test_the_prediction_reads_each_input_of_the_state(field: str) -> None:
         same = same_values(getattr(changed, name), getattr(state, name))
         assert same == (name != field), name
     with torch.no_grad():
-        first = on_a_copy(bound.eval().predict, state).x0
-        second = on_a_copy(bound.predict, changed).x0
+        (first,) = on_copies(state, lambda own: bound.eval().predict(own).x0)
+        (second,) = on_copies(changed, lambda own: bound.predict(own).x0)
     assert first is not None and second is not None
     assert bool((first != second)[:, :7].flatten(1).any(dim=1).all())
 
@@ -558,9 +547,9 @@ def _train(model: Any, batch: Any, seed: int) -> tuple[Any, Tensor, list[Call]]:
     afterwards and the calls."""
     model.train()
     generator = record.seeded(seed)
-    output, calls = recorded(
-        model,
-        lambda: on_a_copy(lambda own: model(**own, generator=generator), batch),
+    ((output, calls),) = on_copies(
+        batch,
+        lambda own: recorded(model, lambda: model(**own, generator=generator)),
     )
     output.loss.backward()
     return output, generator.get_state(), calls
@@ -678,9 +667,10 @@ def test_each_pass_reads_what_the_pass_before_gave(variant: str, index: int) -> 
 def test_the_method_and_the_bound_model_give_one_loss() -> None:
     _, bound = pair()
     batch = cases.whole_batches()[0]
-    direct = on_a_copy(lambda own: bound(**own, generator=record.seeded(3)), batch)
-    through = on_a_copy(
-        lambda own: bound.method.loss(bound.network, own, record.seeded(3)), batch
+    direct, through = on_copies(
+        batch,
+        lambda own: bound(**own, generator=record.seeded(3)),
+        lambda own: bound.method.loss(bound.network, own, record.seeded(3)),
     )
     assert_same(through.loss, direct.loss, "loss")
 
@@ -981,11 +971,10 @@ def test_a_token_past_the_unembedding_is_treated_as_in_the_composed_model(
     ids[0, 0] = 62
     batch = {"input_ids": ids, "attention_mask": mask}
     if variant == "always_self_conditioned":
-        actual, expected = (
-            on_a_copy(partial(_output, model), batch).loss
-            for model in (bound, composed)
+        actual, expected = on_copies(
+            batch, partial(_output, bound), partial(_output, composed)
         )
-        assert_same(actual, expected, "loss")
+        assert_same(actual.loss, expected.loss, "loss")
         return
     messages = []
     for each in (bound, composed):
@@ -1021,6 +1010,20 @@ def test_enabling_gradient_checkpointing_is_refused(
     _assert_same_gradients(model, composed)
     assert_same_calls(mine, theirs)
     assert len(mine) == 4
+
+
+def test_the_composed_elf_enables_gradient_checkpointing_in_its_encoder() -> None:
+    """Unlike the plain model: transformers' T5 encoder has checkpointed layers,
+    and the composed model does not refuse them. The network has none."""
+    composed, _ = pair()
+    composed.activation_checkpointing_enable()
+    assert composed.is_activation_checkpointing
+    enabled = {
+        name.split(".")[0]
+        for name, module in composed.named_modules()
+        if getattr(module, "gradient_checkpointing", False)
+    }
+    assert enabled == {"representation"}
 
 
 # --- the baseline recorded at the pinned commit ---------------------------------------

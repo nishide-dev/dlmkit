@@ -17,6 +17,7 @@ composed model's check and message. Compared against:
   a model of the library).
 """
 
+import copy
 from typing import Any, cast
 
 import pytest
@@ -58,6 +59,7 @@ from dlmkit.schedules import CosineGaussianSchedule, LinearGaussianSchedule
 from tests.plain.baseline import cases
 from tests.plain.test_nemotron_method import assert_same
 from tests.support.bound_methods import TableSchedule
+from tests.support.copies import on_copies
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -462,15 +464,16 @@ def plain_of(composed: DiffusionLanguageModel) -> nn.Module:
 @pytest.mark.parametrize("prediction", ["x0", "velocity"])
 def test_the_loss_and_its_gradients_are_the_composed_models(prediction: str) -> None:
     composed = cases.gaussian(34, prediction)
-    method = DiffusionMethod(
-        composed.process, composed.parameterization, composed.objective
-    )
+    components = (composed.process, composed.parameterization, composed.objective)
+    method = DiffusionMethod(*copy.deepcopy(components))
     plain = plain_of(composed)
     network_class = TransformerModel if prediction == "x0" else DDiTModel
     assert isinstance(plain, network_class)
-    batch = cases.whole_batches()[0]
-    expected = composed(**batch, generator=torch.Generator().manual_seed(5))
-    actual = method.loss(plain, batch, generator=torch.Generator().manual_seed(5))
+    expected, actual = on_copies(
+        cases.whole_batches()[0],
+        lambda own: composed(**own, generator=torch.Generator().manual_seed(5)),
+        lambda own: method.loss(plain, own, torch.Generator().manual_seed(5)),
+    )
     assert_same(actual.loss, expected.loss, "loss")
     assert actual.metrics.keys() == expected.metrics.keys()
     for key, value in expected.metrics.items():

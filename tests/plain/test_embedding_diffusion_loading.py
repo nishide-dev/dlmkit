@@ -28,6 +28,7 @@ from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
 from dlmkit.types import DiffusionState
 from tests.plain.baseline import cases
 from tests.support.bits import assert_same_bits
+from tests.support.copies import on_copies
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -74,16 +75,16 @@ def assert_same_predictions(model: Any, reference: Any, prediction: str) -> None
     """The predictions of the method bound to the plain model and of the
     reference (another plain model bound to the method, or a composed
     model), on whole and padded states, in eval mode."""
-    method = gaussian_embedding_method(prediction=prediction)
+    bound = gaussian_embedding_method(prediction=prediction).bind(model.eval())
+    other: Any = reference.eval()
+    if not isinstance(reference, DiffusionLanguageModel):
+        other = gaussian_embedding_method(prediction=prediction).bind(other)
     states = cases.continuous_states(2, 10, cases.EMBEDDING_WIDTH, seed=60)
     for name in ("whole", "padded"):
         state: DiffusionState = states[name]
         with torch.no_grad():
-            actual = method.bind(model.eval()).predict(state).x0
-            if isinstance(reference, DiffusionLanguageModel):
-                expected = reference.eval().predict(state).x0
-            else:
-                expected = method.bind(reference.eval()).predict(state).x0
+            predictions = on_copies(state, bound.predict, other.predict)
+        actual, expected = (each.x0 for each in predictions)
         assert expected is not None and bool(expected.std() > 0)
         assert actual is not None
         assert_same_bits(actual, expected, name)
@@ -210,7 +211,12 @@ def test_the_call_is_the_networks(prediction: str) -> None:
         "attention_mask": state.attention_mask,
     }
     with torch.no_grad():
-        assert_same_bits(model(**call).logits, model.network(**call).logits, "the call")
+        actual, expected = on_copies(
+            call,
+            lambda own: model(**own).logits,
+            lambda own: model.network(**own).logits,
+        )
+    assert_same_bits(actual, expected, "the call")
     with pytest.raises(ValueError, match="reads continuous states"):
         model(input_ids=torch.zeros(2, 4, dtype=torch.long), timestep=state.t)
 

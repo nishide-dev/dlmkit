@@ -573,7 +573,7 @@ No item failed, and none of the Sigma items was inconclusive (the FLUNG tool has
 
 ## The plain MDLM and BD3-LM models on the published files
 
-The plain `MDLM` and `BD3LM` classes ([Plain models and methods](../concepts/plain-models.md#mdlm-and-bd3-lm-under-the-publishers-names)) were run on the published `mdlm-owt` and the four published BD3-LM checkpoints. The API is private. On 26 December 2026, at commit `cb8a656` (Python 3.11.17, torch 2.15.0+cu132, transformers 5.26.0; float32 on the CPU with one thread, GPUs hidden), all 23 tests of `tests/models/ports/test_plain_published_ddit.py` passed, none skipped; 21 of them read the published files. The files were earlier local copies, read offline.
+The plain `MDLM` and `BD3LM` classes ([Plain models and methods](../concepts/plain-models.md#mdlm-bd3-lm-sedd-udlm-and-duo-under-the-publishers-names)) were run on the published `mdlm-owt` and the four published BD3-LM checkpoints. The API is private. On 26 December 2026, at commit `cb8a656` (Python 3.11.17, torch 2.15.0+cu132, transformers 5.26.0; float32 on the CPU with one thread, GPUs hidden), all 23 tests of `tests/models/ports/test_plain_published_ddit.py` passed, none skipped; 21 of them read the published files. The files were earlier local copies, read offline.
 
 | Check | `mdlm-owt` | BD3-LM, block sizes 4, 8, 16 and 1024 |
 |---|---|---|
@@ -595,7 +595,7 @@ What this does and does not show:
 
 ## The plain SEDD, UDLM, Duo and ELF models on the published files
 
-The plain `SEDD`, `BD3LM`, `UDLM`, `DUO` and `ELF` classes ([Plain models and methods](../concepts/plain-models.md#sedds-networks)) were run on the published `sedd-small`, `sedd-noeos-owt`, `udlm-lm1b`, `duo`, `duo-distilled` and ELF-B. The API is private. On 27 December 2026, at commit `e0453d7` (Python 3.11.17, torch 2.15.0+cu132, transformers 5.26.0; float32 on the CPU with one thread, GPUs hidden), all 34 tests of `tests/models/ports/test_plain_published_score_ddit.py` and `tests/models/ports/test_plain_published_elf.py` passed, none skipped; 29 of them read the published files. The tests read local copies, offline. `sedd-noeos-owt` was downloaded for these tests at its pinned revision, without a token; the other files were earlier copies.
+The plain `SEDD`, `BD3LM`, `UDLM`, `DUO` and `ELF` classes ([Plain models and methods](../concepts/plain-models.md#mdlm-bd3-lm-sedd-udlm-and-duo-under-the-publishers-names)) were run on the published `sedd-small`, `sedd-noeos-owt`, `udlm-lm1b`, `duo`, `duo-distilled` and ELF-B. The API is private. On 27 December 2026, at commit `e0453d7` (Python 3.11.17, torch 2.15.0+cu132, transformers 5.26.0; float32 on the CPU with one thread, GPUs hidden), all 34 tests of `tests/models/ports/test_plain_published_score_ddit.py` and `tests/models/ports/test_plain_published_elf.py` passed, none skipped; 29 of them read the published files. The tests read local copies, offline. `sedd-noeos-owt` was downloaded for these tests at its pinned revision, without a token; the other files were earlier copies.
 
 | Check | `sedd-small` | `sedd-noeos-owt` | `udlm-lm1b`, `duo`, `duo-distilled` | ELF-B with T5-small |
 |---|---|---|---|---|

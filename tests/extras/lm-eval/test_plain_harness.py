@@ -56,6 +56,7 @@ from tests.plain import test_llada_method as llada
 from tests.plain import test_mdlm_method as mdlm
 from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_sedd_method as sedd
+from tests.plain import test_udlm_duo_method as udlm_duo
 from tests.plain.baseline import cases
 from tests.support.bits import same_values
 from tests.support.copies import on_copies
@@ -274,6 +275,29 @@ def test_what_the_composed_model_is_refused_for_the_bound_one_is_too() -> None:
                 HarnessLM(model, _tokenizer(), **copy.deepcopy(options))
             messages.append(str(raised.value))
         assert messages[0] == messages[1], name
+
+
+@pytest.mark.parametrize(
+    ("models", "reason"),
+    [
+        (partial(sedd.pair, "sedd-absorbing"), "log_probs"),
+        (partial(udlm_duo.pair, "udlm"), "HasMaskingSchedule"),
+        (partial(udlm_duo.pair, "duo"), "HasMaskingSchedule"),
+    ],
+    ids=["sedd", "udlm", "duo"],
+)
+def test_the_likelihood_bound_is_refused_when_the_adapter_is_built(
+    models: Callable[..., Pair], reason: str
+) -> None:
+    """SEDD's parameterization gives a log-score and not log-probabilities;
+    UDLM's and Duo's uniform process is not an absorbing one."""
+    messages = []
+    for model in models():
+        HarnessLM(model, _tokenizer())
+        with pytest.raises(IncompatibleComponentsError, match=reason) as raised:
+            HarnessLM(model, _tokenizer(), likelihood_time_samples=4)
+        messages.append(str(raised.value))
+    assert messages[0] == messages[1]
 
 
 def _tasks(tmp_path: Path) -> dict[str, dict[str, Any]]:

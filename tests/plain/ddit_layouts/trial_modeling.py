@@ -4,10 +4,12 @@ shared body (``dlmkit.models.ddit._plain_modeling``).
 They exist to check that the body, unchanged, reads and writes these layouts
 (SEDD, UDLM, Duo) in both of its arrangements, with either
 expression of the rotary frequencies and with or without time conditioning.
-The classes in use fix those settings: those of UDLM and Duo are in
-``dlmkit.models.ddit._plain_udlm_duo``, with tests of their own
-(``test_udlm_duo_*.py``). Nothing in ``src/`` uses the classes here, nothing
-registers them on import, and their names are not an interface.
+The classes in use fix those settings: ``SEDD`` and ``BD3LM`` (for
+``sedd-noeos-owt``) in ``dlmkit.models.ddit._plain_modeling``, ``UDLM`` and
+``DUO`` in ``dlmkit.models.ddit._plain_udlm_duo``, with tests of their own
+(``test_sedd_*.py``, ``test_udlm_duo_*.py``). Nothing in ``src/`` uses the
+classes here, nothing registers them on import, and their names are not an
+interface.
 MDLM and BD3-LM have no trial.
 """
 
@@ -44,8 +46,8 @@ class TrialDDiTConfig(PublishedDDiTConfig):
 
 
 class TrialPrefixedDDiTConfig(TrialDDiTConfig):
-    """A file with the prefix and no thin class of its own here (UDLM, Duo,
-    the SEDD file with the prefix)."""
+    """A file with the prefix, read here by a trial class (UDLM, Duo, the
+    SEDD file with the prefix)."""
 
     model_type = "dlmkit_trial_prefixed_ddit"
 

@@ -1,6 +1,6 @@
 """Registration, loading and comparisons shared by the tests of the published
 DDiT layouts: the classes of MDLM and BD3-LM, and the trial classes of the
-layouts without one."""
+other layouts."""
 
 from collections.abc import Iterator
 from pathlib import Path

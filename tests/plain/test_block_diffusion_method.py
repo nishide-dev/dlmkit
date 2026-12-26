@@ -70,6 +70,7 @@ from tests.plain.test_llada_method import (
     assert_same_prediction,
 )
 from tests.plain.test_transformer_mdlm import _compare_with_baseline
+from tests.support.likelihood_bounds import assert_same_bounds
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -457,10 +458,8 @@ def test_the_likelihood_bound_is_the_composed_models(name: str) -> None:
     composed, bound = pair(name)
     expected, expected_state = _likelihood(composed, seed=66)
     actual, actual_state = _likelihood(bound, seed=66)
-    assert actual.to_dict() == expected.to_dict()
     assert expected.block_size == BLOCK
-    for key in LIKELIHOOD_TENSORS:
-        assert_same(getattr(actual, key), getattr(expected, key), key)
+    assert_same_bounds(actual, expected)
     assert torch.equal(actual_state, expected_state)
 
 

@@ -61,9 +61,10 @@ from tests.plain.test_transformer_mdlm import (
     assert_same_prediction,
     network_weights,
 )
-from tests.support.bits import same_values
+from tests.support.copies import on_copies
 from tests.support.golden_models import VOCAB, golden_model
 from tests.support.golden_samplers import CALL_OPTIONS, SAMPLERS, run
+from tests.support.likelihood_bounds import assert_same_bounds
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -176,8 +177,10 @@ def test_the_prediction_is_the_composed_models(
     composed, bound = pair(graph, dtype=dtype)
     state = state_of(graph, name)
     with torch.no_grad():
-        actual = bound.eval().predict(state)
-        assert_same_prediction(actual, composed.eval().predict(state))
+        actual, expected = on_copies(
+            state, bound.eval().predict, composed.eval().predict
+        )
+    assert_same_prediction(actual, expected)
     # The network computes in its dtype; the log-probabilities are float32.
     assert next(bound.network.parameters()).dtype == DTYPES[dtype]
     assert actual.log_probs is not None and actual.log_probs.dtype == torch.float32
@@ -203,13 +206,21 @@ def test_the_loss_metrics_and_gradients_are_the_composed_models(
     composed.train()
     bound.train()
     generators = (record.seeded(12), record.seeded(12))
+
     # Dropout draws from the global generator, seeded alike.
-    torch.manual_seed(5)
-    expected = composed(**batch, generator=generators[0])
-    expected.loss.backward()
-    torch.manual_seed(5)
-    actual = bound.method.loss(bound.model, batch, generator=generators[1])
-    actual.loss.backward()
+    def theirs_on(own: dict[str, Tensor]) -> Any:
+        torch.manual_seed(5)
+        output = composed(**own, generator=generators[0])
+        output.loss.backward()
+        return output
+
+    def mine_on(own: dict[str, Tensor]) -> Any:
+        torch.manual_seed(5)
+        output = bound.method.loss(bound.model, own, generator=generators[1])
+        output.loss.backward()
+        return output
+
+    expected, actual = on_copies(batch, theirs_on, mine_on)
     assert torch.equal(generators[1].get_state(), generators[0].get_state())
     assert_same(actual.loss, expected.loss, "loss")
     assert expected.metrics is not None and actual.metrics is not None
@@ -274,7 +285,9 @@ def _sample(
     if form == "step":
         sample = StepSampler(sampler.scheduler(model)).sample
     generator = record.seeded(51)
-    options: dict[str, Any] = {"prompt_ids": PROMPT} if prompted else {"batch_size": 2}
+    options: dict[str, Any] = (
+        {"prompt_ids": PROMPT.clone()} if prompted else {"batch_size": 2}
+    )
     try:
         output = sample(model, seq_len=12, generator=generator, **options)
     finally:
@@ -288,9 +301,11 @@ def test_the_sampler_gives_the_composed_models_samples(
     graph: str, final_step: str, prompted: bool, form: str, sampling_dtype: str | None
 ) -> None:
     composed, bound = pair(graph, seed=31)
-    sampler = cases.interpolating_samplers(sampling_dtype)[final_step]
+    sampler, reference = (
+        cases.interpolating_samplers(sampling_dtype)[final_step] for _ in range(2)
+    )
     mine, my_state, my_calls = _sample(sampler, bound, prompted, form)
-    theirs, their_state, their_calls = _sample(sampler, composed, prompted, form)
+    theirs, their_state, their_calls = _sample(reference, composed, prompted, form)
     assert mine.keys() == theirs.keys()
     assert_same(mine.tokens, theirs.tokens, "tokens")
     assert_same(mine.num_masked, theirs.num_masked, "num_masked")
@@ -369,9 +384,7 @@ def test_the_likelihood_bound_is_the_composed_models(
     assert expected.absorbing is (graph == "absorbing")
     assert expected.num_steps == cases.D3PM_STEPS
     assert torch.isfinite(expected.sequence_estimates).all()
-    assert vars(actual).keys() == vars(expected).keys()
-    for name, value in vars(expected).items():
-        assert same_values(getattr(actual, name), value), name
+    assert_same_bounds(actual, expected)
     assert torch.equal(actual_state, expected_state)
 
 

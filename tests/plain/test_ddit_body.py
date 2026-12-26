@@ -2,13 +2,17 @@
 
 One body reads and writes the layouts with and without the prefix
 ``backbone.``, with either expression of the rotary frequencies and with or
-without time conditioning. The classes of MDLM and BD3-LM have tests of their
-own (``test_mdlm_*.py``, ``test_bd3lm_*.py``); BD3-LM's is also compared here
-with the other layouts. Those (SEDD, UDLM, Duo) are read by
-trial classes over the same body (``tests/plain/ddit_layouts``), which record
-that it can take them unchanged. The files are small, with random weights
-(for SEDD, in layouts assumed from what today's conversion accepts: no
-published SEDD header was read). What is compared: the loading information
+without time conditioning. The classes in use fix those settings and have
+tests of their own (``test_mdlm_*.py``, ``test_bd3lm_*.py``,
+``test_sedd_*.py``, ``test_udlm_duo_*.py``). Here ``BD3LM`` reads the BD3-LM
+layout with four tokens per block, and trial classes over the same body
+(``tests/plain/ddit_layouts``) read the layouts of SEDD, UDLM and Duo, which
+shows that the body takes them unchanged. The trial SEDD layouts have the
+rotary expression of ``sedd_config``'s default (``negative_power``), where
+``SEDD`` and ``BD3LM``, which reads the time with one block only, compute the
+publishers' (``reciprocal``). The files are small, with random weights; their
+names are those of the published files (``tests/plain/ddit_layouts/files.py``
+says where each list comes from). What is compared: the loading information
 of ``AutoModel``, the names and bits of the save, and the logits of today's
 ``DDiTModel`` with the same weights, on the CPU. No published weights are
 read.
@@ -43,7 +47,7 @@ from tests.plain.ddit_layouts.trial_modeling import (
     TrialPrefixedDDiTConfig,
 )
 from tests.support.auto_registry import call_registration, restored_auto_registry
-from tests.support.bits import assert_same_bits, same_bits
+from tests.support.bits import assert_same_bits
 
 CLASSES = {
     "bd3lm": BD3LM,
@@ -169,7 +173,7 @@ def test_the_comparison_separates_the_two_expressions(tmp_path: Path) -> None:
     other = checks.load(tmp_path / "published", rotary_frequencies="reciprocal")
     call = next(iter(checks.inputs(files.VOCAB, time_conditioning=False)))
     with torch.no_grad():
-        assert not same_bits(other(**call).logits, network(**call).logits)
+        assert not torch.equal(other(**call).logits, network(**call).logits)
 
 
 def test_the_cached_prefix_gives_todays_predictions(tmp_path: Path) -> None:
