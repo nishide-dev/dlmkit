@@ -760,10 +760,13 @@ def flung_method(
         )
 
     ``flung_config``'s defaults are ``vocab_size=151936``,
-    ``embedding_dim=768`` and ``row_norm=1.2``. ``bind`` checks the
-    vocabulary and the width against the model's declarations; the row norm
-    is not declared, so a wrong one is not refused and only moves the times.
-    With ``time_mean`` given, the three values are not used.
+    ``embedding_dim=768`` and ``row_norm=1.2``. The three values are used
+    only to compute the default time mean, and the method keeps none of them:
+    the Gaussian process declares no vocabulary or width, so ``bind`` cannot
+    compare them with the model's table, and values that are not the model's
+    bind without an error and only move the times. With ``time_mean`` or
+    ``objective`` given, the three values are not used at all (they are
+    still required).
 
     Args:
         vocab_size: The number of tokens of the table.

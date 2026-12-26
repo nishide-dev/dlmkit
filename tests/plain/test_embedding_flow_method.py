@@ -31,6 +31,7 @@ back. The refusals of the configuration are the class's
 
 import copy
 import itertools
+import math
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple, cast
@@ -55,7 +56,7 @@ from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
 from dlmkit.objectives import GaussianCrossEntropyObjective
 from dlmkit.registry import from_config, to_config
 from dlmkit.samplers import FLUNGSampler, Sampler, StepSampler
-from dlmkit.schedules import LinearTimeGrid
+from dlmkit.schedules import LinearTimeGrid, LogitNormalMixtureTimeSampler
 from dlmkit.types import DiffusionState
 from tests.plain.baseline import cases, record
 from tests.plain.test_embedding_diffusion_loading import (
@@ -208,8 +209,9 @@ def test_the_method_has_the_composed_models_components(probability: str) -> None
 def test_the_mean_of_the_times_follows_the_table_as_in_the_preset(
     sizes: tuple[int, int, float],
 ) -> None:
-    """Without ``time_mean`` the times are centred at the decodability
-    boundary of the table's three values; each of them changes it."""
+    """Without ``time_mean`` the times are centred at the logit of the
+    decodability boundary of the table's three values; each of them changes
+    the mean to the boundary of the new values."""
 
     def build(vocab_size: int, embedding_dim: int, row_norm: float) -> DiffusionMethod:
         return flung_method(
@@ -222,12 +224,29 @@ def test_the_mean_of_the_times_follows_the_table_as_in_the_preset(
     )
     method = build(*sizes)
     _assert_same_components(method, config)
+    assert _time_mean(method) == pytest.approx(_boundary_logit(*sizes), rel=1e-12)
     for other in (
         (vocab_size * 2, embedding_dim, row_norm),
         (vocab_size, embedding_dim * 2, row_norm),
         (vocab_size, embedding_dim, row_norm * 2),
     ):
-        assert to_config(build(*other).objective) != to_config(method.objective)
+        mean = _time_mean(build(*other))
+        assert mean != _time_mean(method)
+        assert mean == pytest.approx(_boundary_logit(*other), rel=1e-12)
+
+
+def _time_mean(method: DiffusionMethod) -> float:
+    objective = cast(GaussianCrossEntropyObjective, method.objective)
+    return cast(LogitNormalMixtureTimeSampler, objective.time_sampler).mean
+
+
+def _boundary_logit(vocab_size: int, embedding_dim: int, row_norm: float) -> float:
+    """``logit(t*)``, ``t* = 1 / (1 + r / c)``, ``r = sqrt(2 ln V) (1 - 2 ln V
+    / D)^(-1/2)`` (FLUNG eq. 10), written out here."""
+    two_log_v = 2 * math.log(vocab_size)
+    radius = math.sqrt(two_log_v / (1 - two_log_v / embedding_dim))
+    boundary = 1 / (1 + radius / row_norm)
+    return math.log(boundary / (1 - boundary))
 
 
 def test_the_defaults_of_the_composed_preset_are_these_values() -> None:
@@ -236,6 +255,41 @@ def test_the_defaults_of_the_composed_preset_are_these_values() -> None:
     sampler = flung_sampler()
     assert type(sampler) is FLUNGSampler
     assert to_config(sampler) == flung_config().sampler
+    # The values themselves, so that one change to both presets still fails.
+    assert to_config(method.process) == {
+        "type": "gaussian",
+        "schedule": {"type": "linear_gaussian", "noise_scale": 1.0},
+    }
+    assert to_config(method.parameterization) == {"type": "softmax"}
+    assert method.time_input == "t"
+    assert to_config(method.objective) == {
+        "type": "gaussian_cross_entropy",
+        "self_condition_probability": 0.5,
+        "time_sampler": {
+            "type": "logit_normal_mixture",
+            "mean": _boundary_logit(151936, 768, 1.2),
+            "std": 0.4,
+            "noisy_tail_weight": 0.05,
+            "noisy_tail_start": 0.55,
+            "clean_tail_weight": 0.05,
+            "clean_tail_end": 0.2,
+            "eps": 0.001,
+            "low_discrepancy": True,
+        },
+    }
+    assert _time_mean(method) == pytest.approx(-1.4196, abs=1e-4)
+    assert to_config(sampler) == {
+        "type": "flung",
+        "time_grid": {
+            "type": "linear_time_grid",
+            "num_steps": 128,
+            "t_start": 1.0,
+            "t_end": 0.01,
+        },
+        "gamma": 5.0,
+        "temperature": 1.0,
+        "top_p": 1.0,
+    }
 
 
 def test_a_given_mean_is_the_composed_presets() -> None:
@@ -250,6 +304,67 @@ def test_a_given_mean_is_the_composed_presets() -> None:
         messages.append(str(refused.value))
     assert messages[0] == messages[1]
     assert messages[0].startswith("the boundary needs 2 ln(vocab_size) < embedding_dim")
+
+
+# --- the table's values are not checked ---------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        pytest.param({"vocab_size": 64}, id="vocab_size"),
+        pytest.param({"embedding_dim": 40}, id="embedding_dim"),
+        pytest.param({"row_norm": 2.5}, id="row_norm"),
+    ],
+)
+def test_values_that_are_not_the_tables_bind_and_only_move_the_times(
+    wrong: dict[str, Any],
+) -> None:
+    """The method keeps none of the three values, and the process declares no
+    vocabulary or width, so ``bind`` cannot compare them with the model's
+    table (32 tokens, width 16, row norm 1.2): the method binds, the loss is
+    computed, and the only difference is the time mean, which is the
+    boundary of the values given."""
+    _, bound = pair()
+    model = cast(EmbeddingDiffusionModel, bound.network)
+    table = {"vocab_size": cases.VOCAB, "embedding_dim": cases.FLOW_WIDTH}
+    given: dict[str, Any] = {**table, "row_norm": 1.2, **wrong}
+    method = flung_method(**given)
+    other = method.bind(model)
+    loss = other(**cases.whole_batches()[0], generator=record.seeded(1)).loss
+    assert bool(loss.isfinite())
+    assert _time_mean(method) != _time_mean(bound.method)
+    assert _time_mean(method) == pytest.approx(
+        _boundary_logit(given["vocab_size"], given["embedding_dim"], given["row_norm"]),
+        rel=1e-12,
+    )
+    mine, theirs = to_config(method.objective), to_config(bound.objective)
+    assert isinstance(mine, dict) and isinstance(theirs, dict)
+    for config in (mine, theirs):
+        sampler = config["time_sampler"]
+        assert isinstance(sampler, dict)
+        del sampler["mean"]
+    assert mine == theirs
+    for part in ("process", "parameterization"):
+        assert to_config(getattr(method, part)) == to_config(getattr(bound, part))
+    assert method.time_input == bound.time_input
+
+
+def test_the_tables_values_are_not_used_with_a_mean_or_an_objective() -> None:
+    """With ``time_mean`` or ``objective`` given, the three values (here
+    arbitrary, the boundary of the second undefined) change nothing."""
+    sizes: list[dict[str, Any]] = [
+        {"vocab_size": 32, "embedding_dim": 16, "row_norm": 1.2},
+        {"vocab_size": 5000, "embedding_dim": 2, "row_norm": 9.0},
+    ]
+    with_mean = [flung_method(**each, time_mean=0.3) for each in sizes]
+    objective = GaussianCrossEntropyObjective(0.25)
+    with_objective = [flung_method(**each, objective=objective) for each in sizes]
+    for first, second in (with_mean, with_objective):
+        for part in ("process", "parameterization", "objective"):
+            assert to_config(getattr(first, part)) == to_config(getattr(second, part))
+    assert _time_mean(with_mean[0]) == 0.3
+    assert all(method.objective is objective for method in with_objective)
 
 
 # --- what bind refuses ----------------------------------------------------------------
@@ -507,7 +622,8 @@ def test_each_step_reads_the_estimate_of_the_step_before() -> None:
 
 def assert_same_model(model: Any, reference: BoundMethod | DiffusionLanguageModel):
     """The predictions with and without a self-conditioning input, and the
-    loss and gradients of the preset, are those of the reference."""
+    loss and every parameter's gradient of the preset, are those of the
+    reference (bit for bit, under the same names)."""
     bound = method_of(model).bind(model)
     for name in ("padded", "padded_estimate"):
         with torch.no_grad():
@@ -520,6 +636,13 @@ def assert_same_model(model: Any, reference: BoundMethod | DiffusionLanguageMode
     actual_loss, _, _ = _train(bound, batch, ROW_SEEDS[0])
     expected_loss, _, _ = _train(reference, batch, ROW_SEEDS[0])
     assert_same(actual_loss.loss, expected_loss.loss, "loss")
+    theirs = reference.network if isinstance(reference, BoundMethod) else reference
+    mine = {name: p.grad for name, p in model.named_parameters()}
+    expected = {name: p.grad for name, p in theirs.named_parameters()}
+    assert mine.keys() == expected.keys()
+    for name, gradient in expected.items():
+        assert gradient is not None, name
+        assert_same(mine[name], gradient, f"the gradient of {name}")
 
 
 def test_the_model_is_saved_under_the_composed_names_and_read_back(
