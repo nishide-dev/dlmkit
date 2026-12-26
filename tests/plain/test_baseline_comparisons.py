@@ -26,6 +26,7 @@ BOUND_FLUNG = "tests/plain/test_flung_method.py::"
 BOUND_BLOCK = "tests/plain/test_block_diffusion_method.py::"
 BOUND_SIGMA = "tests/plain/test_sigma_method.py::"
 BOUND_D3PM = "tests/plain/test_d3pm_method.py::"
+BOUND_EMBEDDING_FLOW = "tests/plain/test_embedding_flow_method.py::"
 BOUND_GAUSSIAN = "tests/plain/test_embedding_diffusion_method.py::"
 BOUND_SEDD = "tests/plain/test_sedd_method.py::"
 BOUND_EVALUATION = "tests/evaluation/test_plain_evaluation.py::"
@@ -150,6 +151,16 @@ BOUND_D3PM_COMPARISONS = {
     )
 }
 
+BOUND_EMBEDDING_FLOW_COMPARISONS = {
+    "embedding_flow": [
+        BOUND_EMBEDDING_FLOW
+        + "test_the_bound_predictions_losses_and_gradients_match_the_baseline"
+    ],
+    "embedding_flow_sampler": [
+        BOUND_EMBEDDING_FLOW + "test_the_bound_samples_match_the_baseline"
+    ],
+}
+
 BOUND_GAUSSIAN_COMPARISONS = {
     **{
         f"gaussian_{prediction}": [
@@ -239,6 +250,7 @@ def test_the_bound_comparisons_are_listed() -> None:
         | BOUND_FLUNG_COMPARISONS
         | BOUND_SIGMA_COMPARISONS
         | BOUND_D3PM_COMPARISONS
+        | BOUND_EMBEDDING_FLOW_COMPARISONS
         | BOUND_GAUSSIAN_COMPARISONS
         | BOUND_SEDD_COMPARISONS
         | BOUND_EVALUATION_COMPARISONS

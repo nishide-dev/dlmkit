@@ -1,26 +1,31 @@
 """The methods and samplers of MDLM, BD3-LM, SEDD, LLaDA, Dream, DiffusionGemma,
-Nemotron-Labs-Diffusion, FLUNG 8B and Nemotron-Labs-Sigma, without a network,
-and those of Gaussian embedding diffusion, which has no composed preset.
+Nemotron-Labs-Diffusion, FLUNG 8B, FLUNG's flow over a learned embedding and
+Nemotron-Labs-Sigma, without a network, and those of Gaussian embedding
+diffusion, which has no composed preset.
 
 Each method has the components of the composed model's preset
 (:func:`dlmkit.models.mdlm_config`, :func:`dlmkit.models.bd3lm_config`,
 :func:`dlmkit.models.sedd_config`, :func:`dlmkit.models.llada_config`,
-:func:`dlmkit.models.dream_config`), and each
+:func:`dlmkit.models.dream_config`, :func:`dlmkit.models.flung_config`), and each
 sampler is the one those presets store as ``config.sampler``; the docstrings of
 DiffusionGemma's, Nemotron-Labs-Diffusion's and FLUNG 8B's say where they
 differ. The Gaussian embedding diffusion functions name their own choices.
 The network is chosen apart from the method: the mask token of MDLM,
 BD3-LM and SEDD (for uniform diffusion, SEDD's vocabulary), which the composed
 presets took from the network's vocabulary, is an argument without a default, and
-so are the block length of BD3-LM and the time range of BD3-LM and SEDD: a method
-reads nothing from a model, so the caller passes what a checkpoint holds.
+so are the block length of BD3-LM, the time range of BD3-LM and SEDD, and the
+sizes and row norm of FLUNG's table: a method reads nothing from a model, so the
+caller passes what a checkpoint holds.
 """
 
+import math
 from collections.abc import Sequence
 
 from dlmkit._methods.method import DiffusionMethod
+from dlmkit.functional.gaussian import decodability_boundary
 from dlmkit.objectives import (
     BlockDiffusionObjective,
+    GaussianCrossEntropyObjective,
     GaussianX0Objective,
     InferenceOnlyObjective,
     MDLMObjective,
@@ -41,6 +46,7 @@ from dlmkit.samplers import (
     DiffusionGemmaSampler,
     DreamSampler,
     FLUNGBlockSampler,
+    FLUNGSampler,
     GaussianAncestralSampler,
     GaussianODESampler,
     LLaDASampler,
@@ -54,6 +60,7 @@ from dlmkit.schedules import (
     InterpolatingSchedule,
     LinearGaussianSchedule,
     LinearTimeGrid,
+    LogitNormalMixtureTimeSampler,
     LogLinearInterpolatingSchedule,
     UniformTimeSampler,
 )
@@ -628,3 +635,78 @@ def flung_8b_sampler() -> FLUNGBlockSampler:
     2048 new tokens); the ids are those of the published tokenizer's
     ``<|im_end|>`` and the published configuration's padding."""
     return FLUNGBlockSampler(eos_token_id=151645, pad_token_id=151643)
+
+
+def flung_method(
+    *,
+    vocab_size: int,
+    embedding_dim: int,
+    row_norm: float,
+    time_mean: float | None = None,
+    objective: Objective | None = None,
+) -> DiffusionMethod:
+    """FLUNG (Abdessaied et al., 2026, "Towards Training Your Language Flow
+    Model from Scratch") over a learned embedding of fixed row norm: a flow
+    trained with the cross-entropy of the clean tokens and self-conditioning.
+
+    The components of :func:`dlmkit.models.flung_config` (DLMKit's composed
+    model, not the published FLUNG 8B of :func:`flung_8b_method`):
+    ``GaussianDiffusion(LinearGaussianSchedule())`` (the path ``x_t = (1 - t)
+    x_0 + t noise``), ``SoftmaxParameterization()`` and
+    ``GaussianCrossEntropyObjective(0.5,
+    LogitNormalMixtureTimeSampler(time_mean))``, with the time ``t`` as the
+    network's time input. ``time_mean=None`` is ``logit(t*)``, ``t*`` the
+    decodability boundary ``decodability_boundary(row_norm, vocab_size,
+    embedding_dim)``, as in ``flung_config``.
+
+    The table is the model's (``EmbeddingDiffusionModel`` holds it and
+    declares it), and the method reads nothing from a model: the three sizes
+    of the table, which place the default distribution of times, are
+    required, and the caller reads them from the model's configuration::
+
+        table = model.config.representation
+        method = flung_method(
+            vocab_size=table.vocab_size,
+            embedding_dim=table.embedding_dim,
+            row_norm=table.row_norm,
+        )
+
+    ``flung_config``'s defaults are ``vocab_size=151936``,
+    ``embedding_dim=768`` and ``row_norm=1.2``. ``bind`` checks the
+    vocabulary and the width against the model's declarations; the row norm
+    is not declared, so a wrong one is not refused and only moves the times.
+    With ``time_mean`` given, the three values are not used.
+
+    Args:
+        vocab_size: The number of tokens of the table.
+        embedding_dim: The width of the table and of the state.
+        row_norm: The norm of every row of the table.
+        time_mean: The location of the logit-normal body of the times;
+            ``None`` for ``logit(t*)``. Not used when ``objective`` is given.
+        objective: Another objective.
+
+    Raises:
+        ValueError: If ``time_mean`` and ``objective`` are ``None`` and
+            ``2 ln(vocab_size) >= embedding_dim`` (the boundary is not
+            defined), or a value is refused by its component.
+    """
+    if objective is None:
+        if time_mean is None:
+            boundary = decodability_boundary(row_norm, vocab_size, embedding_dim)
+            time_mean = math.log(boundary / (1 - boundary))
+        objective = GaussianCrossEntropyObjective(
+            0.5, LogitNormalMixtureTimeSampler(time_mean)
+        )
+    return DiffusionMethod(
+        GaussianDiffusion(LinearGaussianSchedule()),
+        SoftmaxParameterization(),
+        objective,
+    )
+
+
+def flung_sampler() -> FLUNGSampler:
+    """The sampler that :func:`dlmkit.models.flung_config` stores:
+    ``FLUNGSampler(LinearTimeGrid(128, t_end=0.01))`` (``gamma = 5``,
+    temperature 1, top-p 1), 128 model calls; ``flung_config`` says which
+    of these values are the paper's and which are DLMKit's."""
+    return FLUNGSampler(LinearTimeGrid(128, t_end=0.01))
