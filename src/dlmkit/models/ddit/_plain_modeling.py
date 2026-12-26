@@ -40,6 +40,7 @@ from dlmkit.models._network import (
     refuse_output_replacement,
     refuse_resizing,
 )
+from dlmkit.models.conversion import _check_rotary
 from dlmkit.models.ddit._network_call import (
     BackboneLayers,
     DDiTBlock,
@@ -115,6 +116,35 @@ class RotaryFrequencies(nn.Module):
     def reset_parameters(self) -> None:
         init.copy_(self.inv_freq, self.computed(self.inv_freq.device))
 
+    def check_stored(self) -> None:
+        """Refuse stored values that deviate from the formula.
+
+        Accepted: values within a relative ``2^-20`` of ``1 / 10000^(2j /
+        d)``, the tolerance of the conversion of the published checkpoints
+        (both float32 expressions are within it); and exactly the computed
+        values rounded to bfloat16 or float16, which a model cast with
+        ``model.to(dtype)`` saves.
+
+        Raises:
+            ValueError: For any other values.
+        """
+        with torch.device("cpu"):
+            values, computed = self._stored().cpu(), self.computed()
+            for dtype in (torch.bfloat16, torch.float16):
+                if torch.equal(values, computed.to(dtype).to(values.dtype)):
+                    return
+            _check_rotary("rotary_emb.inv_freq", values, self.head_dim)
+
+    def _stored(self) -> Tensor:
+        """The buffer, read from the disk when ``device_map`` put it there."""
+        if not self.inv_freq.is_meta:
+            return self.inv_freq
+        # Only Accelerate offloads a module, so it is installed here.
+        from accelerate.utils import align_module_device
+
+        with align_module_device(self):
+            return self.inv_freq.clone()
+
 
 class PublishedOutputLayer(_OutputLayer):
     """The final norm and modulation, and the projection to the vocabulary
@@ -147,6 +177,26 @@ class _PublishedNetwork(SDPAAttention, DiffusionNetwork):
         super().__init__(config)
         self.vocab_size = config.vocab_size
         self.reads_time = config.time_conditioning
+
+    @classmethod
+    def from_pretrained(cls, *args: Any, **kwargs: Any) -> Any:
+        """``PreTrainedModel.from_pretrained``, then, for a network that reads
+        the time, the check of the stored rotary frequencies
+        (:meth:`RotaryFrequencies.check_stored`).
+
+        A network that does not read the time (:class:`MDLM`, and
+        :class:`BD3LM` as published by its authors) loads whatever values the
+        file stores. Neither reads them in its computation.
+
+        Raises:
+            ValueError: If the network reads the time and the stored
+                frequencies deviate from the formula.
+        """
+        loaded = super().from_pretrained(*args, **kwargs)
+        model: Any = loaded[0] if isinstance(loaded, tuple) else loaded
+        if model.reads_time:
+            model.base_model.rotary_emb.check_stored()
+        return loaded
 
     def set_input_embeddings(self, value: nn.Module) -> None:
         """Refused (:func:`~dlmkit.models._network.refuse_resizing`)."""
