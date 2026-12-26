@@ -108,6 +108,9 @@ lightning 2.5.0, lm-eval 0.4.13 and peft 0.22.0. Not run at the lower bounds:
   `tests/models/ports/test_sigma_8b_validation.py`. They check the digests that
   `compare_plain_8b.py` pins against records that are not in the repository,
   and are skipped without them; the check does not list these two files.
+- `tests/test_packaging.py`: checks of the repository and of the built
+  distributions, among them the guard of the lower-bound check's list of tests.
+  The check does not list it.
 
 ## The documentation site
 
