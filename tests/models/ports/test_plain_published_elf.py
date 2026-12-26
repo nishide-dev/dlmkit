@@ -15,17 +15,23 @@ T5-small encoder, on the CPU in float32 with one intra-op thread:
   files, in the same process, bit for bit: the predictions of both modes, the
   encoder's states, the unembedding, a short sample, and the loss, the metrics
   and the gradients of one batch. The two models share the computation, so an
-  error in it does not show here;
+  error in it does not show here. Each of the two gets its own copy of the
+  inputs, which it must leave as they are;
 - against the outputs recorded from the earlier implementation (not the
-  publisher's code), by the goldens' rule: the predictions and the unembedding
-  at two times, the encoding of one padded batch, and a four-step sample in
-  both forms.
+  publisher's code): the predictions and the unembedding at two times, the
+  encoding of one padded batch, and a four-step sample in both forms. The
+  comparison follows the goldens' rule (``tests/golden/golden.py``): bit for
+  bit with the torch release they were recorded with and one thread, within a
+  tolerance with another.
 
 Nothing is compared with the publisher's code. The files are not distributed
 and are never downloaded here. The tests are marked ``golden_published`` and
-read ``DLMKIT_PUBLISHED_WEIGHTS`` (see
-``tests/models/test_golden_published.py``), which also needs the
-``config.yml`` beside the checkpoint; without the variable they are skipped.
+need two variables, also those that read no recorded output: they are skipped
+unless ``DLMKIT_GOLDEN_PUBLISHED`` names the recorded outputs and
+``DLMKIT_PUBLISHED_WEIGHTS`` the weights (see
+``tests/models/test_golden_published.py``), where the ``config.yml`` must be
+beside the checkpoint. With both set, a missing file or another digest fails
+the test.
 """
 
 import json
@@ -41,7 +47,7 @@ from torch import Tensor
 from transformers.models.t5.modeling_t5 import T5EncoderModel
 
 from dlmkit._methods.method import BoundMethod
-from dlmkit.models import DiffusionLanguageModel
+from dlmkit.models import DiffusionLanguageModel, convert_checkpoint
 from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.conversion import _read
 from dlmkit.models.elf._plain_conversion import convert_elf_checkpoint
@@ -65,6 +71,7 @@ from tests.plain.test_elf_loading import (
 from tests.plain.test_llada_method import assert_same, assert_same_prediction
 from tests.support import golden_models
 from tests.support.bits import assert_same_bits, same_bits
+from tests.support.copies import on_copies
 from tests.support.golden_samplers import PUBLISHED_SAMPLERS, run
 
 pytestmark = pytest.mark.filterwarnings("error")
@@ -84,11 +91,13 @@ ENCODER = {
         "bd944e5f1b3ad9b70dd9d00010a517059e19265671076b8b0a4a58d9491842bc"
     ),
 }
-"""The SHA-256 the files must have. Those of the two weights are the ones that
-``tests/golden/published/manifest.json`` records for the pinned revisions. The
-two configurations have no such record: theirs were computed from copies in a
-local Hub cache at those revisions, whose git blob ids are the names the cache
-gives them."""
+"""The SHA-256 the files must have. Those of the checkpoint and of T5-small's
+``model.safetensors`` are the ones that
+``tests/golden/published/manifest.json`` records for the pinned revisions; a
+test compares them. ``config.yml`` and T5-small's ``config.json`` have no such
+record: theirs were computed from copies in a local Hub cache at those
+revisions, whose git blob ids are the names the cache gives them. They were not
+compared with a listing of the Hub, and no test checks the blob ids."""
 
 
 # --- the files -------------------------------------------------------------------
@@ -118,6 +127,21 @@ def published_directories() -> tuple[Path, Path]:
 def _convert() -> ELF:
     weights, encoder = published_directories()
     return convert_elf_checkpoint(weights, encoder=encoder, local_files_only=True)
+
+
+def test_wrong_files_are_refused_before_they_are_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(golden_models.WEIGHTS_VARIABLE, str(tmp_path))
+    file = tmp_path / golden_models.WEIGHTS["elf-b"]
+    encoder = tmp_path / golden_models.ELF_ENCODER
+    for directory, digests in ((file.parent, WEIGHTS), (encoder, ENCODER)):
+        directory.mkdir(parents=True)
+        for name in digests:
+            (directory / name).write_bytes(b"another file")
+    for read in (published_directories, _convert, _pair):
+        with pytest.raises(AssertionError, match="has SHA-256"):
+            read()
 
 
 def _hub_cache(directory: Path, encoder: Path) -> Path:
@@ -169,15 +193,21 @@ def _assert_same_outputs(actual: BoundMethod, expected: Any) -> None:
     theirs: Any = expected.representation
     with torch.no_grad():
         for state in _states().values():
-            reference = expected.predict(state)
-            assert_same_prediction(actual.predict(state), reference)
+            prediction, reference = on_copies(state, actual.predict, expected.predict)
+            assert_same_prediction(prediction, reference)
             x0 = reference.x0
             assert x0 is not None and bool(x0.isfinite().all()) and x0.std() > 0
-            assert_same(mine.unembed_logits(x0), theirs.unembed_logits(x0), "logits")
-            assert_same(mine.unembed(x0), theirs.unembed(x0), "tokens")
+            logits = on_copies(x0, mine.unembed_logits, theirs.unembed_logits)
+            assert_same(*logits, "logits")
+            assert_same(*on_copies(x0, mine.unembed, theirs.unembed), "tokens")
         ids, valid = _tokens()
         for mask in (None, valid):
-            assert_same(mine.encode(ids, mask), theirs.encode(ids, mask), "states")
+            states = on_copies(
+                (ids, mask),
+                lambda own: mine.encode(*own),
+                lambda own: theirs.encode(*own),
+            )
+            assert_same(*states, "states")
 
 
 @pytest.mark.golden_published
@@ -235,7 +265,12 @@ def test_the_checkpoint_is_converted_saved_and_read_back(
 
 
 def _pair() -> tuple[DiffusionLanguageModel, BoundMethod]:
-    composed = golden_models.published_model("elf-b")
+    """The composed and the bound model of the same files, whose digests are
+    checked first."""
+    weights, encoder = published_directories()
+    composed = convert_checkpoint(
+        "elf-b", weights / "checkpoint_95085", encoder=encoder, local_files_only=True
+    )
     return composed, _method().bind(_convert())
 
 
@@ -271,12 +306,20 @@ def test_the_loss_and_the_gradients_are_the_composed_models(
     ids, valid = _tokens()
     batch = {"input_ids": ids, "attention_mask": valid}
     generators = [torch.Generator().manual_seed(12) for _ in range(2)]
-    torch.manual_seed(5)
-    expected = composed(**batch, generator=generators[0])
-    expected.loss.backward()
-    torch.manual_seed(5)
-    actual = bound.method.loss(bound.model, batch, generators[1])
-    actual.loss.backward()
+
+    def theirs_on(own: dict[str, Tensor]) -> Any:
+        torch.manual_seed(5)
+        output = composed(**own, generator=generators[0])
+        output.loss.backward()
+        return output
+
+    def mine_on(own: dict[str, Tensor]) -> Any:
+        torch.manual_seed(5)
+        output = bound.method.loss(bound.model, own, generators[1])
+        output.loss.backward()
+        return output
+
+    expected, actual = on_copies(batch, theirs_on, mine_on)
     assert torch.equal(generators[0].get_state(), generators[1].get_state())
     assert_same(actual.loss, expected.loss, "loss")
     assert actual.metrics is not None and expected.metrics is not None

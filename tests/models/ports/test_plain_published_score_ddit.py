@@ -26,23 +26,28 @@ For each file:
   ``convert_checkpoint`` builds SEDD with the other float32 expression of the
   rotary frequencies, so for SEDD its tensors are put into the preset with the
   publisher's (``rotary_frequencies="reciprocal"``). The two models share the
-  computation, so an error in it does not show here.
+  computation, so an error in it does not show here. Each of the two gets its
+  own copy of the inputs, which it must leave as they are.
 
 The two SEDD files also have the outputs of the earlier implementation (not
 the publisher's code). They were recorded with the other expression, so they
-are compared, by the goldens' rule, with the test-only classes that compute
-it; how far the product classes are from them is checked on its own.
+are compared with the test-only classes that compute it; how far the product
+classes are from them is bounded on its own. The comparison follows the
+goldens' rule (``tests/golden/golden.py``): bit for bit with the torch release
+they were recorded with and one thread, within a tolerance with another.
 
 UDLM and Duo have no recorded outputs here. Nothing is compared with a
 publisher's code.
 
 The files are not distributed and are never downloaded here. SEDD's tests are
-marked ``golden_published`` and read ``DLMKIT_PUBLISHED_WEIGHTS`` (see
-``tests/models/test_golden_published.py``), UDLM's and Duo's are marked
-``published_files`` and read ``DLMKIT_PUBLISHED_FILES`` (see
-``tests/models/test_udlm_duo.py``); each directory also needs the
-``config.json`` beside the weights. Without the variables the tests are
-skipped.
+marked ``golden_published`` and need two variables, also those that read no
+recorded output: they are skipped unless ``DLMKIT_GOLDEN_PUBLISHED`` names the
+recorded outputs and ``DLMKIT_PUBLISHED_WEIGHTS`` the weights (see
+``tests/models/test_golden_published.py``). UDLM's and Duo's are marked
+``published_files`` and are skipped unless ``DLMKIT_PUBLISHED_FILES`` names
+their files (see ``tests/models/test_udlm_duo.py``). Each directory also needs
+the ``config.json`` beside the weights. With the variables set, a missing file
+or another digest fails the test.
 """
 
 import hashlib
@@ -98,6 +103,7 @@ from tests.plain.ddit_layouts import checks, sedd
 from tests.plain.test_llada_method import assert_same_prediction
 from tests.support import golden_models
 from tests.support.bits import assert_same_bits, same_bits
+from tests.support.copies import on_copies
 from tests.support.golden_samplers import PUBLISHED_SAMPLERS, run
 from tests.support.stored_frequencies import check_stored_frequencies
 from tests.support.stored_time_range import NAMES, check_stored_time_range
@@ -164,12 +170,13 @@ DIGESTS = {
         ),
     },
 }
-"""The SHA-256 the files must have. The weights' and SEDD's configurations'
-are those the repository records for the pinned revisions
-(``tests/golden/published/manifest.json``, ``CHECKPOINTS`` of
-``tests/models/test_udlm_duo.py``). The configurations of UDLM and Duo have no
-such record: theirs were computed from local copies whose git blob ids are the
-ones the Hub lists for those revisions."""
+"""The SHA-256 the files must have. Four of SEDD's (weights and
+configurations) are those of ``tests/golden/published/manifest.json``, and the
+three weights of UDLM and Duo those of ``CHECKPOINTS`` in
+``tests/models/test_udlm_duo.py``, both recorded for the pinned revisions; a
+test compares them. The three configurations of UDLM and Duo have no such
+record: theirs were computed from local copies whose git blob ids are the ones
+the Hub lists for those revisions, which no test checks."""
 
 EACH_SEDD = [pytest.param(name, marks=pytest.mark.golden_published) for name in SEDDS]
 EVERY = [
@@ -217,6 +224,30 @@ def test_a_changed_file_is_refused(tmp_path: Path) -> None:
             check_digests(directory, digests)
 
 
+def test_wrong_files_are_refused_before_they_are_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``published_directory`` is the only way to the files in this module."""
+    monkeypatch.setenv(golden_models.WEIGHTS_VARIABLE, str(tmp_path))
+    monkeypatch.setenv(golden.FILES_ENVIRONMENT_VARIABLE, str(tmp_path))
+    for name in CLASSES:
+        if name in SEDDS:
+            directory = tmp_path / golden_models.WEIGHTS[name]
+        else:
+            repository, revision, *_ = CHECKPOINTS[name]
+            directory = tmp_path.joinpath(
+                "pretrained",
+                "models--" + repository.replace("/", "--"),
+                "snapshots",
+                revision,
+            )
+        directory.mkdir(parents=True)
+        for file in DIGESTS[name]:
+            (directory / file).write_bytes(b"another file")
+        with pytest.raises(AssertionError, match="has SHA-256"):
+            _pair(name)
+
+
 def published_directory(name: str) -> Path:
     """The directory of the published files, whose digests are checked; the
     test is skipped when its variable is not set."""
@@ -258,6 +289,13 @@ def _composed(name: str, directory: Path) -> DiffusionLanguageModel:
     other = DiffusionLanguageModel(sedd_config(rotary_frequencies="reciprocal"))
     other.load_state_dict(model.state_dict(), strict=True)
     return other.eval()
+
+
+def _pair(name: str) -> tuple[DiffusionLanguageModel, BoundMethod]:
+    """The composed and the bound model of the same files, whose digests are
+    checked first."""
+    directory = published_directory(name)
+    return _composed(name, directory), _bind(name, _network(name, directory))
 
 
 # --- the entrance, the save and the stored values ---------------------------------
@@ -389,8 +427,7 @@ def test_the_predictions_and_a_short_sample_are_the_composed_models(
     name: str,
     one_thread: None,  # noqa: F811
 ) -> None:
-    directory = published_directory(name)
-    composed, bound = _composed(name, directory), _bind(name, _network(name, directory))
+    composed, bound = _pair(name)
     for part in ("process", "parameterization"):
         mine, theirs = getattr(bound, part), getattr(composed, part)
         assert type(mine) is type(theirs) and to_config(mine) == to_config(theirs)
@@ -401,8 +438,8 @@ def test_the_predictions_and_a_short_sample_are_the_composed_models(
     assert to_config(preset()) == composed.config.sampler
     for state in _states(name).values():
         with torch.no_grad():
-            prediction = bound.predict(state)
-            assert_same_prediction(prediction, composed.predict(state))
+            prediction, expected = on_copies(state, bound.predict, composed.predict)
+        assert_same_prediction(prediction, expected)
         # Clean and padded positions are not read: 0 at the token, else -inf.
         read = state.x == VOCAB[name] - 1 if name in SEDDS else state.x >= 0
         if state.attention_mask is not None:
@@ -413,8 +450,8 @@ def test_the_predictions_and_a_short_sample_are_the_composed_models(
     sampler, calls = SHORT_SAMPLERS[name]
     options = {"batch_size": 2, "seq_len": 32}
     actual = sedd_checks._sample(sampler(), bound, "loop", **options)
-    expected = sedd_checks._sample(sampler(), composed, "loop", **options)
-    sedd_checks._assert_same_samples(actual, expected)
+    reference = sedd_checks._sample(sampler(), composed, "loop", **options)
+    sedd_checks._assert_same_samples(actual, reference)
     assert len(actual[2]) == calls
 
 
@@ -426,8 +463,7 @@ def test_the_loss_and_the_gradients_are_the_composed_models(
     """In train mode, with the published dropout. For ``sedd-noeos-owt`` the
     method has the range that the file stores and the composed model drops it:
     the times are the same."""
-    directory = published_directory(name)
-    composed, bound = _composed(name, directory), _bind(name, _network(name, directory))
+    composed, bound = _pair(name)
     batch = {"input_ids": _tokens(name, 24)[0]}
     checked = sedd_checks if name in SEDDS else udlm_duo_checks
     checked._compare_losses(composed, bound, batch)
@@ -437,8 +473,9 @@ def test_the_loss_and_the_gradients_are_the_composed_models(
         for time_range in (STORED_RANGE, (0.001, 0.999)):
             method = sedd_method(mask_token_id=VOCAB[name] - 1, time_range=time_range)
             generator = torch.Generator().manual_seed(12)
+            own = {"input_ids": _tokens(name, 24)[0]}
             with torch.no_grad():
-                losses.append(method.loss(bound.model.eval(), batch, generator).loss)
+                losses.append(method.loss(bound.model.eval(), own, generator).loss)
         assert not same_bits(*losses)
 
 
@@ -547,18 +584,20 @@ LARGEST_DIFFERENCE = {
     "sedd-small": {"t0": 2.6702880859375e-05, "t1": 4.00543212890625e-05},
     "sedd-noeos-owt": {"t0": 6.008148193359375e-05, "t1": 8.678436279296875e-05},
 }
-"""The largest absolute difference of the logits measured between the product
-classes and the recorded outputs, whose rotary frequencies differ in the last
-bit at 12 of 32 places. The recorded logits reach 26 to 28 in magnitude."""
+"""The largest absolute difference of the logits between the product classes
+and the recorded outputs, measured once with torch 2.15.0 on the CPU and one
+thread. The rotary frequencies of the two differ at 12 of 32 places. The
+recorded logits reach 26 to 28 in magnitude."""
 
 
 @pytest.mark.parametrize("name", EACH_SEDD)
 def test_the_publishers_expression_moves_the_recorded_logits_little(
     published_golden, name: str
 ) -> None:
-    """Not a criterion of agreement: it reports how far the two expressions
-    are from one another on the published weights, within twice the measured
-    difference. The most likely token of every position is the recorded one."""
+    """Not a criterion of agreement: it bounds how far the two expressions are
+    from one another on the published weights. The difference is not zero and
+    at most twice the one measured once, which is not itself asserted. The most
+    likely token of every position is the recorded one."""
     recorded = published_golden(name)
     network = _network(name, published_directory(name))
     for key, (state, fields) in _recorded_states(recorded).items():
