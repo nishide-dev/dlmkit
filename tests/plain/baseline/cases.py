@@ -17,7 +17,7 @@ call inside a restored task registry.
 
 import math
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal
 
 import torch
 from torch import Tensor, nn
@@ -39,7 +39,9 @@ from dlmkit.models import (
     DDiTConfig,
     DiffusionGemmaConfig,
     DiffusionLanguageModel,
+    DiffusionLanguageModelConfig,
     DreamConfig,
+    EmbeddingRepresentationConfig,
     FLUNGConfig,
     LLaDAConfig,
     NemotronDiffusionConfig,
@@ -48,18 +50,42 @@ from dlmkit.models import (
     bd3lm_config,
     diffusion_gemma_config,
     dream_config,
+    duo_config,
+    elf_config,
     flung_8b_config,
+    flung_config,
     llada_config,
     mdlm_config,
     nemotron_diffusion_config,
     nemotron_sigma_config,
+    sedd_config,
+    udlm_config,
 )
-from dlmkit.objectives import BlockDiffusionObjective, MDLMObjective
+from dlmkit.objectives import (
+    BlockDiffusionObjective,
+    D3PMObjective,
+    ELFObjective,
+    ELFState,
+    GaussianX0Objective,
+    MDLMObjective,
+)
+from dlmkit.parameterizations import (
+    SoftmaxParameterization,
+    VelocityParameterization,
+    X0Parameterization,
+)
+from dlmkit.processes import GaussianDiffusion, UniformDiffusion
 from dlmkit.samplers import (
+    AnalyticScoreSampler,
     BlockDiffusionSampler,
     DiffusionGemmaSampler,
     DreamSampler,
+    ELFSampler,
     FLUNGBlockSampler,
+    FLUNGSampler,
+    GaussianAncestralSampler,
+    GaussianODESampler,
+    InterpolatingAncestralSampler,
     LLaDASampler,
     MaskedAncestralSampler,
     NemotronDiffusionSampler,
@@ -68,7 +94,10 @@ from dlmkit.samplers import (
 )
 from dlmkit.schedules import (
     ClippedUniformTimeSampler,
+    CosineGaussianSchedule,
+    LinearGaussianSchedule,
     LinearTimeGrid,
+    LogLinearInterpolatingSchedule,
     UniformTimeSampler,
 )
 from dlmkit.types import DiffusionState
@@ -1045,3 +1074,373 @@ def distilled_sigma_sampler() -> NemotronSigmaSampler:
         score_temp=1.0,
         max_new_tokens=SIGMA_NEW_TOKENS,
     )
+
+
+# --- the discrete families on the total noise or the time: SEDD, UDLM, Duo, D3PM
+
+
+def noise_network() -> DDiTConfig:
+    """A small time-conditioned DDiT with the publishers' expression of the
+    rotary frequencies, as SEDD, UDLM and Duo have it. The width per head is
+    16, where the two expressions round to other float32 values."""
+    return DDiTConfig(
+        vocab_size=VOCAB,
+        hidden_size=32,
+        num_layers=2,
+        num_heads=2,
+        cond_dim=8,
+        dropout=0.0,
+        time_conditioning=True,
+        rotary_frequencies="reciprocal",
+    )
+
+
+def sedd(seed: int, graph: Literal["absorbing", "uniform"]) -> DiffusionLanguageModel:
+    """SEDD's preset (``"absorbing"`` or ``"uniform"``) with a small DDiT,
+    with random weights."""
+    config = sedd_config(graph=graph, network=noise_network())
+    model = DiffusionLanguageModel(config)
+    randomize(model, seed)
+    return model
+
+
+def udlm(seed: int) -> DiffusionLanguageModel:
+    """UDLM's preset with a small DDiT, with random weights."""
+    model = DiffusionLanguageModel(udlm_config(network=noise_network()))
+    randomize(model, seed)
+    return model
+
+
+def duo(seed: int) -> DiffusionLanguageModel:
+    """Duo's preset with a small DDiT, with random weights."""
+    model = DiffusionLanguageModel(duo_config(network=noise_network()))
+    randomize(model, seed)
+    return model
+
+
+D3PM_STEPS = 8
+"""The number of steps of D3PM's chain."""
+
+
+def d3pm(seed: int, graph: Literal["absorbing", "uniform"]) -> DiffusionLanguageModel:
+    """D3PM's objective with DLMKit's Transformer network on absorbing or
+    uniform diffusion (a schedule that ends in the prior), with random
+    weights."""
+    schedule = LogLinearInterpolatingSchedule(eps=0.0)
+    objective = D3PMObjective(D3PM_STEPS)
+    if graph == "absorbing":
+        config = mdlm_config(
+            network=transformer_network(), schedule=schedule, objective=objective
+        )
+    else:
+        config = DiffusionLanguageModelConfig(
+            network=transformer_network(),
+            process=UniformDiffusion(schedule, VOCAB),
+            parameterization=SoftmaxParameterization(),
+            objective=objective,
+        )
+    model = DiffusionLanguageModel(config)
+    randomize(model, seed)
+    return model
+
+
+def uniform_state(clean: Tensor, seed: int) -> DiffusionState:
+    """A noisy state of uniform diffusion: a time per row, and each position
+    replaced by a token of the whole vocabulary with that probability (at
+    least one per row)."""
+    generator = torch.Generator().manual_seed(seed)
+    t = torch.rand(clean.shape[0], generator=generator) * 0.8 + 0.1
+    replaced = torch.rand(clean.shape, generator=generator) < t[:, None]
+    replaced[:, 0] = True
+    drawn = torch.randint(0, VOCAB, clean.shape, generator=generator)
+    return DiffusionState(x=torch.where(replaced, drawn, clean), t=t)
+
+
+def with_right_padding(state: DiffusionState, padding: Sequence[int]) -> DiffusionState:
+    """The state with each row's last ``padding[b]`` positions marked invalid
+    (tokens become the padding token; a continuous state stays)."""
+    length = state.x.shape[1]
+    valid = torch.arange(length)[None] < length - torch.tensor(padding)[:, None]
+    x = state.x.masked_fill(~valid, PAD) if state.x.ndim == 2 else state.x
+    return DiffusionState(
+        x=x, t=state.t, attention_mask=valid, self_condition=state.self_condition
+    )
+
+
+def whole_batches() -> list[dict[str, Tensor]]:
+    """Two training batches without context (which only absorbing diffusion
+    takes), the rows of different lengths, through the collator."""
+    first = [
+        {"input_ids": [3, 4, 5, 6, 7, 8, 9, 10]},
+        {"input_ids": [11, 12, 13, 14, 15]},
+        {"input_ids": [2, 9, 4, 20, 21, 22]},
+        {"input_ids": [27, 26, 25, 24, 23, 22, 21]},
+    ]
+    second = [
+        {"input_ids": [16, 17, 18, 19, 20, 21, 22, 23, 24]},
+        {"input_ids": [7, 7, 8, 8, 9, 9]},
+        {"input_ids": [1, 2, 3]},
+        {"input_ids": [30, 29, 28, 27, 26, 25, 24, 23]},
+    ]
+    return [collator()(first), collator()(second)]
+
+
+def bound_context(ids: Tensor) -> Tensor:
+    """The scored positions of a likelihood bound with a context: all of the
+    first row, all but the first three of the others."""
+    target = torch.ones_like(ids, dtype=torch.bool)
+    target[1:, :3] = False
+    return target
+
+
+def analytic_samplers() -> dict[str, AnalyticScoreSampler]:
+    """SEDD's sampler with each last step, in the model's precision and in
+    float64."""
+    grid = LinearTimeGrid(num_steps=8, t_end=1e-5)
+    return {
+        "to_zero": AnalyticScoreSampler(grid),
+        "denoise": AnalyticScoreSampler(grid, final_step="denoise"),
+        "denoise/float64": AnalyticScoreSampler(
+            grid, sampling_dtype="float64", final_step="denoise"
+        ),
+    }
+
+
+def interpolating_samplers(
+    sampling_dtype: str | None,
+) -> dict[str, InterpolatingAncestralSampler]:
+    """The generic ancestral sampler with each last step."""
+    grid = LinearTimeGrid(num_steps=8, t_end=1e-5)
+    return {
+        "to_zero": InterpolatingAncestralSampler(grid, sampling_dtype=sampling_dtype),
+        "stop": InterpolatingAncestralSampler(
+            grid, sampling_dtype=sampling_dtype, final_step="stop"
+        ),
+        "denoise": InterpolatingAncestralSampler(
+            grid, sampling_dtype=sampling_dtype, final_step="denoise"
+        ),
+        "greedy": InterpolatingAncestralSampler(
+            grid, sampling_dtype=sampling_dtype, final_step="greedy"
+        ),
+    }
+
+
+def bound_sampler() -> InterpolatingAncestralSampler:
+    """The sampler whose chain the discrete-time bound is of."""
+    return InterpolatingAncestralSampler(LinearTimeGrid(D3PM_STEPS, t_end=0.0))
+
+
+# --- diffusion over learned embeddings: Gaussian diffusion and FLUNG's method ---
+
+EMBEDDING_WIDTH = 8
+"""The width of the state of the Gaussian embedding diffusion."""
+
+
+def gaussian(seed: int, prediction: str) -> DiffusionLanguageModel:
+    """Gaussian diffusion of a learned embedding table, with random weights:
+    ``"x0"`` predicts the clean state with the Transformer on the cosine
+    schedule; ``"velocity"`` predicts the velocity with a time-conditioned
+    DDiT on the straight path, with the objective weighted for it."""
+    representation = EmbeddingRepresentationConfig(VOCAB, EMBEDDING_WIDTH)
+    if prediction == "x0":
+        config = DiffusionLanguageModelConfig(
+            network=TransformerConfig(
+                embedding_dim=EMBEDDING_WIDTH,
+                hidden_size=16,
+                num_layers=2,
+                num_heads=2,
+                dropout=0.0,
+            ),
+            representation=representation,
+            process=GaussianDiffusion(CosineGaussianSchedule()),
+            parameterization=X0Parameterization(),
+            objective=GaussianX0Objective(),
+        )
+    else:
+        config = DiffusionLanguageModelConfig(
+            network=DDiTConfig(
+                embedding_dim=EMBEDDING_WIDTH,
+                hidden_size=32,
+                num_layers=2,
+                num_heads=2,
+                cond_dim=8,
+                dropout=0.0,
+                time_conditioning=True,
+            ),
+            representation=representation,
+            process=GaussianDiffusion(LinearGaussianSchedule()),
+            parameterization=VelocityParameterization(),
+            objective=GaussianX0Objective(weighting="velocity"),
+        )
+    model = DiffusionLanguageModel(config)
+    randomize(model, seed)
+    return model
+
+
+def gaussian_samplers() -> dict[str, GaussianAncestralSampler | GaussianODESampler]:
+    """The ancestral sampler with the posterior in float32 and in float64,
+    and the ODE sampler with each method."""
+    return {
+        "ancestral": GaussianAncestralSampler(LinearTimeGrid(8)),
+        "ancestral/float64": GaussianAncestralSampler(
+            LinearTimeGrid(8), float64_posterior=True
+        ),
+        "ode/euler": GaussianODESampler(LinearTimeGrid(8, t_end=0.0)),
+        "ode/heun": GaussianODESampler(LinearTimeGrid(4, t_end=0.0), method="heun"),
+    }
+
+
+FLOW_WIDTH = 16
+"""The width of the state of FLUNG's embedding (wide enough for the
+decodability boundary of the preset to exist)."""
+
+
+def embedding_flow(
+    seed: int, self_condition_probability: float | None = None
+) -> DiffusionLanguageModel:
+    """FLUNG's preset over a learned embedding with a small DDiT, with random
+    weights; with ``self_condition_probability``, that probability of
+    self-conditioning in place of the preset's 0.5, and the rest of the
+    preset's objective (its distribution of times) as it is."""
+    config = flung_config(
+        vocab_size=VOCAB,
+        embedding_dim=FLOW_WIDTH,
+        hidden_size=32,
+        num_layers=2,
+        num_heads=2,
+        cond_dim=8,
+        dropout=0.0,
+    )
+    if self_condition_probability is not None:
+        assert config.objective is not None  # the preset has one
+        config.objective = {
+            **config.objective,
+            "self_condition_probability": self_condition_probability,
+        }
+    model = DiffusionLanguageModel(config)
+    randomize(model, seed)
+    return model
+
+
+def embedding_flow_samplers() -> dict[str, FLUNGSampler]:
+    """The preset's settings at a few steps; a temperature and a nucleus; and
+    no backtracking."""
+    grid = LinearTimeGrid(8, t_end=0.01)
+    return {
+        "preset": FLUNGSampler(grid),
+        "nucleus": FLUNGSampler(grid, temperature=0.7, top_p=0.9),
+        "no_backtrack": FLUNGSampler(grid, gamma=0.0),
+    }
+
+
+def continuous_states(
+    batch: int, length: int, width: int, seed: int
+) -> dict[str, DiffusionState]:
+    """Continuous states with a time per row: whole, with right padding, and
+    with a previous estimate as the self-conditioning input."""
+    generator = torch.Generator().manual_seed(seed)
+    x = torch.randn(batch, length, width, generator=generator)
+    estimate = SCALE * torch.randn(x.shape, generator=generator)
+    t = torch.rand(batch, generator=generator) * 0.8 + 0.1
+    whole = DiffusionState(x=x, t=t)
+    padding = [3] + [0] * (batch - 1)
+    return {
+        "whole": whole,
+        "padded": with_right_padding(whole, padding),
+        "estimate": DiffusionState(x=x, t=t, self_condition=estimate),
+        "padded_estimate": with_right_padding(
+            DiffusionState(x=x, t=t, self_condition=estimate), padding
+        ),
+    }
+
+
+# --- ELF -----------------------------------------------------------------------
+
+
+def elf(seed: int, objective: ELFObjective | None = None) -> DiffusionLanguageModel:
+    """ELF's preset with a small network and a tiny T5 encoder, both with
+    random weights."""
+    config = elf_config(
+        encoder={
+            "model_type": "t5",
+            "vocab_size": VOCAB,
+            "d_model": 16,
+            "d_kv": 4,
+            "d_ff": 32,
+            "num_layers": 2,
+            "num_heads": 4,
+            "dropout_rate": 0.0,
+        },
+        allow_random_encoder=True,
+        vocab_size=VOCAB,
+        objective=objective,
+        hidden_size=32,
+        num_layers=2,
+        num_heads=2,
+        max_position_embeddings=16,
+        bottleneck_dim=8,
+    )
+    model = DiffusionLanguageModel(config)
+    randomize(model, seed)
+    return model
+
+
+def elf_objectives() -> dict[str, ELFObjective | None]:
+    """The preset's objective (``None``), every row denoised with
+    self-conditioning, and every row decoded."""
+    return {
+        "preset": None,
+        "self_conditioned": ELFObjective(
+            decode_probability=0.0,
+            self_condition_probability=1.0,
+            mask_padding_in_denoiser=False,
+        ),
+        "decoded": ELFObjective(decode_probability=1.0),
+    }
+
+
+def elf_states(batch: int, length: int, width: int, seed: int) -> dict[str, ELFState]:
+    """States of both modes: denoising without and with a previous estimate,
+    at two guidance scales; decoding at time 0; and a batch of both modes with
+    right padding."""
+    generator = torch.Generator().manual_seed(seed)
+    x = torch.randn(batch, length, width, generator=generator)
+    estimate = SCALE * torch.randn(x.shape, generator=generator)
+    t = torch.rand(batch, generator=generator) * 0.8 + 0.1
+    denoise = torch.zeros(batch, dtype=torch.bool)
+    mixed = torch.arange(batch) % 2 == 1
+    valid = torch.ones(batch, length, dtype=torch.bool)
+    valid[0, length - 3 :] = False
+    zero = torch.zeros_like(x)
+
+    def state(**fields: Any) -> ELFState:
+        given = {
+            "x": x,
+            "t": t,
+            "decode": denoise,
+            "self_condition": zero,
+            "guidance_scale": torch.full((batch,), 3.0),
+        }
+        return ELFState(**{**given, **fields})
+
+    return {
+        "none": state(),
+        "estimate": state(self_condition=estimate),
+        "estimate/unguided": state(
+            self_condition=estimate, guidance_scale=torch.ones(batch)
+        ),
+        "decode": state(t=torch.zeros(batch), decode=~denoise),
+        "mixed/padded": state(
+            t=t.masked_fill(mixed, 0.0), decode=mixed, attention_mask=valid
+        ),
+    }
+
+
+def elf_samplers() -> dict[str, ELFSampler]:
+    """ELF's sampler with guidance and without (a scale of 1), and without
+    the stepping back toward noise."""
+    return {
+        "guided": ELFSampler(4, gamma=1.5, guidance_scale=3.0),
+        "unguided": ELFSampler(4, gamma=1.5, guidance_scale=1.0),
+        "deterministic": ELFSampler(4, gamma=0.0, guidance_scale=3.0),
+    }
