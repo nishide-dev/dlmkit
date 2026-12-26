@@ -66,7 +66,6 @@ from dlmkit.objectives import (
     D3PMObjective,
     ELFObjective,
     ELFState,
-    GaussianCrossEntropyObjective,
     GaussianX0Objective,
     MDLMObjective,
 )
@@ -98,7 +97,6 @@ from dlmkit.schedules import (
     CosineGaussianSchedule,
     LinearGaussianSchedule,
     LinearTimeGrid,
-    LogitNormalMixtureTimeSampler,
     LogLinearInterpolatingSchedule,
     UniformTimeSampler,
 )
@@ -1302,24 +1300,23 @@ def embedding_flow(
 ) -> DiffusionLanguageModel:
     """FLUNG's preset over a learned embedding with a small DDiT, with random
     weights; with ``self_condition_probability``, that probability of
-    self-conditioning in place of the preset's 0.5."""
-    objective = (
-        None
-        if self_condition_probability is None
-        else GaussianCrossEntropyObjective(
-            self_condition_probability, LogitNormalMixtureTimeSampler(-1.5)
-        )
-    )
+    self-conditioning in place of the preset's 0.5, and the rest of the
+    preset's objective (its distribution of times) as it is."""
     config = flung_config(
         vocab_size=VOCAB,
         embedding_dim=FLOW_WIDTH,
-        objective=objective,
         hidden_size=32,
         num_layers=2,
         num_heads=2,
         cond_dim=8,
         dropout=0.0,
     )
+    if self_condition_probability is not None:
+        assert config.objective is not None  # the preset has one
+        config.objective = {
+            **config.objective,
+            "self_condition_probability": self_condition_probability,
+        }
     model = DiffusionLanguageModel(config)
     randomize(model, seed)
     return model
