@@ -1,5 +1,6 @@
-"""The registration of the publisher-named models with transformers' Auto
-classes (private).
+"""The registration of the plain models (the publisher-named ones and DLMKit's
+model of an embedding table with a network over continuous states) with
+transformers' Auto classes (private).
 
 Importing DLMKit registers none of them: ``register_plain_models()`` does,
 when it is called.
@@ -17,6 +18,8 @@ from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD
 from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from dlmkit.models.dream._plain_configuration import DreamConfig
 from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models.embedding._plain_configuration import EmbeddingDiffusionConfig
+from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
 from dlmkit.models.flung._plain_configuration import FlungConfig
 from dlmkit.models.flung._plain_modeling import FlungModel
 from dlmkit.models.llada._plain_configuration import LLaDAConfig
@@ -35,6 +38,7 @@ PLAIN_MODELS: tuple[tuple[type[PreTrainedConfig], type[PreTrainedModel]], ...] =
     (DreamConfig, DreamModel),
     (NemotronLabsDiffusionConfig, NemotronLabsDiffusionModel),
     (FlungConfig, FlungModel),
+    (EmbeddingDiffusionConfig, EmbeddingDiffusionModel),
     (MDLMConfig, MDLM),
     (UDLMConfig, UDLM),
     (DUOConfig, DUO),
@@ -42,7 +46,9 @@ PLAIN_MODELS: tuple[tuple[type[PreTrainedConfig], type[PreTrainedModel]], ...] =
     (SEDDConfig, SEDD),
     (NemotronLabsSigmaConfig, NemotronLabsSigmaModel),
 )
-"""The publisher-named configuration and model classes, in pairs."""
+"""The publisher-named configuration and model classes, and DLMKit's plain
+model of an embedding table with a network over continuous states, in
+pairs."""
 
 
 def register_plain_models() -> None:

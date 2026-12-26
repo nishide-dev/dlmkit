@@ -259,6 +259,18 @@
   ],
   "d3pm_uniform_bound": [
    "tests/plain/test_d3pm_method.py::test_the_bound_likelihood_matches_the_baseline[uniform]"
+  ],
+  "gaussian_velocity": [
+   "tests/plain/test_embedding_diffusion_method.py::test_the_bound_velocity_outputs_match_the_baseline"
+  ],
+  "gaussian_velocity_sampler": [
+   "tests/plain/test_embedding_diffusion_method.py::test_the_bound_samples_match_the_baseline[velocity]"
+  ],
+  "gaussian_x0": [
+   "tests/plain/test_embedding_diffusion_method.py::test_the_bound_x0_outputs_match_the_baseline"
+  ],
+  "gaussian_x0_sampler": [
+   "tests/plain/test_embedding_diffusion_method.py::test_the_bound_samples_match_the_baseline[x0]"
   ]
  }
 }

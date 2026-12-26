@@ -26,6 +26,7 @@ BOUND_FLUNG = "tests/plain/test_flung_method.py::"
 BOUND_BLOCK = "tests/plain/test_block_diffusion_method.py::"
 BOUND_SIGMA = "tests/plain/test_sigma_method.py::"
 BOUND_D3PM = "tests/plain/test_d3pm_method.py::"
+BOUND_GAUSSIAN = "tests/plain/test_embedding_diffusion_method.py::"
 BOUND_EVALUATION = "tests/evaluation/test_plain_evaluation.py::"
 PLAIN_TRAINER = "tests/extras/accelerate/test_plain_trainer.py::"
 PLAIN_MODULE = "tests/extras/lightning/test_plain_module.py::"
@@ -148,6 +149,21 @@ BOUND_D3PM_COMPARISONS = {
     )
 }
 
+BOUND_GAUSSIAN_COMPARISONS = {
+    **{
+        f"gaussian_{prediction}": [
+            BOUND_GAUSSIAN + f"test_the_bound_{prediction}_outputs_match_the_baseline"
+        ]
+        for prediction in ("velocity", "x0")
+    },
+    **{
+        f"gaussian_{prediction}_sampler": [
+            BOUND_GAUSSIAN + f"test_the_bound_samples_match_the_baseline[{prediction}]"
+        ]
+        for prediction in ("velocity", "x0")
+    },
+}
+
 BOUND_EVALUATION_COMPARISONS = {
     "evaluation": [BOUND_EVALUATION + "test_the_bound_evaluation_matches_the_baseline"],
     "llada_evaluation": [
@@ -206,6 +222,7 @@ def test_the_bound_comparisons_are_listed() -> None:
         | BOUND_FLUNG_COMPARISONS
         | BOUND_SIGMA_COMPARISONS
         | BOUND_D3PM_COMPARISONS
+        | BOUND_GAUSSIAN_COMPARISONS
         | BOUND_EVALUATION_COMPARISONS
         | PLAIN_TRAINER_COMPARISONS
         | PLAIN_MODULE_COMPARISONS
