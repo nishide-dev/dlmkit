@@ -67,6 +67,7 @@ from tests.plain.test_sedd_method import (
     _sample,
 )
 from tests.plain.test_transformer_mdlm import _compare_with_baseline
+from tests.support.bits import same_values
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -171,7 +172,9 @@ def test_another_schedule_is_the_composed_presets(family: str) -> None:
     schedule = LogLinearInterpolatingSchedule(eps=1e-2)
     method = METHODS[family](vocab_size=cases.VOCAB, schedule=schedule)
     config = COMPOSED[family](network=cases.noise_network(), schedule=schedule)
-    assert to_config(method.process) == config.process
+    for name in ("process", "parameterization", "objective"):
+        assert to_config(getattr(method, name)) == getattr(config, name), name
+    assert method.time_input == config.time_input
     default = METHODS[family](vocab_size=cases.VOCAB)
     assert to_config(method.process) != to_config(default.process)
 
@@ -535,6 +538,22 @@ def _discrete_time(steps: int | None) -> Callable[[Any, torch.Generator], Any]:
     )
 
 
+def _assert_same_bounds(actual: Any, expected: Any) -> None:
+    """Every field of the results and their summaries, floats and tensors by
+    their bits, with no NaN: ``to_dict`` leaves out some of the fields."""
+    assert type(actual) is type(expected)
+    mine, theirs = vars(actual), vars(expected)
+    assert mine.keys() == theirs.keys()
+    for name, value in theirs.items():
+        if isinstance(value, Tensor):
+            assert_same(mine[name], value, name)
+        else:
+            assert same_values(mine[name], value), name
+    summary = expected.to_dict()
+    assert same_values(actual.to_dict(), summary)
+    assert not any(math.isnan(value) for value in summary.values())
+
+
 @pytest.mark.parametrize(
     "estimate",
     [
@@ -552,11 +571,7 @@ def test_the_likelihood_bound_is_the_composed_models(
         generator = record.seeded(67)
         results.append((estimate(model, generator), generator.get_state()))
     (expected, expected_state), (actual, actual_state) = results
-    assert actual.to_dict() == expected.to_dict()
-    tensors = [k for k, v in vars(expected).items() if isinstance(v, Tensor)]
-    assert tensors
-    for name in tensors:
-        assert_same(getattr(actual, name), getattr(expected, name), name)
+    _assert_same_bounds(actual, expected)
     assert torch.equal(actual_state, expected_state)
 
 
