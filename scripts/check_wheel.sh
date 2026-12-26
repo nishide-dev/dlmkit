@@ -70,6 +70,7 @@ TESTS=(
     tests/extras/lightning/test_plain_callback_types.py
     tests/extras/lightning/test_plain_documented_examples.py
     tests/extras/lightning/test_plain_module.py
+    tests/extras/lightning/test_plain_weighted_method.py
     tests/extras/lm-eval/test_plain_harness.py
     tests/extras/peft/test_plain_bound.py
     tests/extras/peft/test_plain_ddit_adapters.py
