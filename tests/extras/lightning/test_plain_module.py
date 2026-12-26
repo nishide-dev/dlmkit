@@ -2,7 +2,11 @@
 (``DiffusionModule``) trains as the module of the composed model
 (``DiffusionLanguageModule``) does, for the Transformer with MDLM and for
 LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM and BD3-LM with their methods
-(BD3-LM on examples of whole blocks, ``block_examples``).
+(BD3-LM on examples of whole blocks, ``block_examples``), and for SEDD
+(absorbing and uniform), UDLM, Gaussian embedding diffusion (both methods),
+``flung_config``'s flow and ELF, with the pairs, the examples, the tasks and the
+samplers of ``tests/support/score_and_embedding_families.py`` (with AdamW, not
+with Muon).
 
 The references, and which of them are independent of the code the two
 modules share:
@@ -20,8 +24,8 @@ modules share:
   ``llada_lightning_muon``, and Muon's groups and steps in ``muon`` and
   ``llada_muon``), compared only where the environment is the recorded one
   (else skipped as not run): independent of the shared code. It has no
-  training case of Dream, Nemotron-Labs-Diffusion, MDLM or BD3-LM, whose
-  training is compared with the composed module's only;
+  training case of the other families, whose training is compared with the
+  composed module's only;
 - for the identity fields of the evaluation records, direct computations
   (the class, configuration and weights hashes of the network);
 - for a resumed run, the uninterrupted one and the composed module's;
@@ -38,7 +42,7 @@ import importlib.util
 import os
 import sys
 from collections.abc import Callable
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Literal
@@ -54,6 +58,7 @@ from dlmkit._methods.presets import llada_method, mdlm_method
 from dlmkit.data import ShuffledBatches
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import DiffusionLanguageModel
+from dlmkit.samplers import Sampler
 from dlmkit.training import (
     DiffusionLanguageModule,
     EMACallback,
@@ -71,8 +76,10 @@ from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases, record
 from tests.support import published_families as families
+from tests.support import score_and_embedding_families as scored
 from tests.support.bits import same_values
 from tests.support.bound_methods import TableSchedule, network, table_of
+from tests.support.copies import on_copies
 from tests.support.sessions import run_sessions
 
 Names = Callable[[str], str]
@@ -84,6 +91,7 @@ def _whole_blocks(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     families.give_bd3lm_whole_blocks(request, monkeypatch)
+    scored.give_a_test_its_inputs(request, monkeypatch)
 
 
 # --- the models -------------------------------------------------------------------
@@ -129,12 +137,20 @@ def models(
         def names(name: str) -> str:
             return f"network.{families.ddit_network_name(name)}"
 
+    elif kind in scored.FAMILIES:
+        family = scored.FAMILIES[kind]
+        composed, bound = family.pair(seed=seed, dropout=0.1)
+        names = family.composed_name
     else:
         raise ValueError(kind)
     plain = bound.network
     assert isinstance(plain, PreTrainedModel)
-    # No configuration object is shared: a network may write to its own.
-    assert plain.config is not composed.get_submodule("network").config
+    # No configuration object is shared: a network may write to its own. The
+    # plain embedding model's is another class, which holds the network's.
+    theirs = composed.get_submodule("network").config
+    assert plain.config is not theirs
+    if kind in ("gaussian", "gaussian_velocity", "embedding_flow"):
+        assert plain.get_submodule("network").config is not theirs
     if frozen:
         record.frozen_embedding(composed)
         table_parameter(plain).requires_grad_(False)
@@ -151,7 +167,7 @@ def table_parameter(plain: nn.Module) -> nn.Parameter:
 
 def renamed(weights: dict[str, Tensor], names: Names) -> dict[str, Tensor]:
     """The weights under the composed module's names, without the tensors
-    that MDLM and BD3-LM only store."""
+    that the DDiT family only stores."""
     return {names(name): v for name, v in families.ddit_shared(weights).items()}
 
 
@@ -183,6 +199,7 @@ def plain_lightning(
     optimizer: OptimizerName,
     *,
     callbacks: bool,
+    sampler: Sampler,
 ) -> record.Outputs:
     """``record._lightning`` with ``DiffusionModule``: the same callbacks,
     seeds, trainer and batches, and the same outputs under the composed
@@ -195,7 +212,7 @@ def plain_lightning(
         name="baseline",
         every_n_steps=record.TRAINING_STEPS,
         seed=60,
-        sampler=cases.ancestral_sampler(),
+        sampler=sampler,
         ema=ema,
         weights_sha256=True,
     )
@@ -277,11 +294,16 @@ UNRECORDED_CASES: dict[str, tuple[str, OptimizerName, bool]] = {
     for kind in ("dream", "nemotron", "mdlm", "bd3lm")
     for suffix, optimizer in (("", "adamw"), ("_muon", "muon"))
 }
+UNRECORDED_CASES |= {
+    f"{kind}_lightning": (kind, "adamw", True) for kind in scored.TRAINED
+}
 """The same procedure on the models whose training the baseline does not
 hold: compared with the composed module only."""
 COMPOSED_CASES = LIGHTNING_CASES | UNRECORDED_CASES
 KINDS = ["transformer", "llada", "dream", "nemotron", "mdlm", "bd3lm"]
-SEEDS = {"transformer": 3, **dict.fromkeys(KINDS[1:], 6)}
+TRAINED_KINDS = [*KINDS, *scored.TRAINED]
+"""Every kind trained; Muon is compared for :data:`KINDS` only."""
+SEEDS = {"transformer": 3, **dict.fromkeys(TRAINED_KINDS[1:], 6)}
 """The weights' seed of each kind (in the recorded Lightning cases, for the
 kinds that have one)."""
 
@@ -291,7 +313,13 @@ def run_case(case: str, work: Path) -> tuple[record.Outputs, nn.Module]:
     _, plain, method, names = models(kind, seed=SEEDS[kind], frozen=optimizer == "muon")
     start = record.state_dict(plain)
     outputs = plain_lightning(
-        work, plain, method, names, optimizer, callbacks=callbacks
+        work,
+        plain,
+        method,
+        names,
+        optimizer,
+        callbacks=callbacks,
+        sampler=scored.plain_sampler(kind),
     )
     moved = [
         k for k, v in record.state_dict(plain).items() if not torch.equal(v, start[k])
@@ -444,21 +472,33 @@ def test_the_muon_groups_and_settings_are_the_composed_modules(kind: str) -> Non
 # --- validation ---------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("kind", KINDS)
+def _validated(
+    trainer: L.Trainer,
+    module: L.LightningModule,
+    make_loader: Callable[..., Any],
+    batches: list[Any],
+) -> Any:
+    return trainer.validate(module, make_loader(batches), verbose=False)
+
+
+@pytest.mark.parametrize("kind", TRAINED_KINDS)
 def test_the_validation_metrics_are_the_composed_modules(
     kind: str,
     make_trainer: Callable[..., L.Trainer],
     make_loader: Callable[..., Any],
 ) -> None:
     composed, plain, method, _ = models(kind, seed=SEEDS[kind])
-    loader = make_loader(cases.batches())
-    theirs = make_trainer().validate(
-        DiffusionLanguageModule(composed, val_seed=9), loader, verbose=False
+    theirs, mine = on_copies(
+        cases.batches(),
+        *(
+            partial(_validated, make_trainer(), module, make_loader)
+            for module in (
+                DiffusionLanguageModule(composed, val_seed=9),
+                DiffusionModule(plain, method, val_seed=9),
+            )
+        ),
     )
-    mine = make_trainer().validate(
-        DiffusionModule(plain, method, val_seed=9), loader, verbose=False
-    )
-    assert mine == theirs
+    assert same_values(mine, theirs), (mine, theirs)
     assert "val/loss" in mine[0]
 
 
@@ -485,7 +525,7 @@ def fit_shuffled(
     return trainer
 
 
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", TRAINED_KINDS)
 def test_a_resumed_run_gives_the_weights_of_an_uninterrupted_one(
     kind: str,
     tmp_path: Path,
@@ -570,7 +610,7 @@ def test_a_checkpoint_holds_the_models_and_the_methods_tensors_only(
     assert dict(module.hparams) == {}
     assert list(checkpoint["state_dict"]) == keys
     for name, value in module.state_dict().items():
-        assert torch.equal(checkpoint["state_dict"][name], value), name
+        mdlm.assert_same(checkpoint["state_dict"][name], value, name)
     # The average is of the model alone.
     assert list(checkpoint["ema_state_dict"]) == list(plain.state_dict())
 
@@ -580,7 +620,7 @@ def test_a_checkpoint_holds_the_models_and_the_methods_tensors_only(
     make_trainer(max_steps=3, limit_val_batches=0).fit(
         resumed, make_loader(batches), make_loader(batches[:1]), ckpt_path=path
     )
-    assert torch.equal(table_of(other), torch.ones(3))
+    mdlm.assert_same(table_of(other), torch.ones(3), "table")
 
 
 def _saved(
@@ -619,7 +659,7 @@ def test_loading_from_a_checkpoint_needs_the_model_and_the_method(
     )
     assert loaded.state_dict().keys() == saved.keys()
     for name, value in saved.items():
-        assert torch.equal(loaded.state_dict()[name], value), name
+        mdlm.assert_same(loaded.state_dict()[name], value, name)
     # The settings are the defaults unless they are passed again.
     assert (loaded.seed, loaded.learning_rate, loaded.warmup_steps) == (0, 3e-4, 0)
     again = DiffusionModule.load_from_checkpoint(
@@ -683,12 +723,10 @@ def test_the_module_holds_the_model_and_the_method_and_evaluates_with_it() -> No
     assert dict(module.hparams) == {}
 
 
-def test_a_method_with_trainable_parameters_is_refused() -> None:
+def test_a_frozen_parameter_of_the_method_is_held_and_not_trained() -> None:
+    # The trainable ones are trained: test_plain_weighted_method.py.
     method = mdlm_method(mask_token_id=cases.MASK)
     method.objective.register_parameter("scale", nn.Parameter(torch.ones(())))
-    with pytest.raises(ValueError, match=r"trainable parameters.*objective\.scale"):
-        DiffusionModule(network(), method)
-    # A frozen one is held, not trained, by either optimizer.
     method.objective.get_parameter("scale").requires_grad_(False)
     frozen = id(method.objective.get_parameter("scale"))
     for optimizer_name in ("adamw", "muon"):
@@ -753,6 +791,10 @@ SCRIPT = Path(__file__).with_name("plain_ddp_script.py")
 ROOT = Path(__file__).resolve().parents[3]
 DDP_SEED = 61
 DDP_STEPS = 3
+SELF_CONDITIONED = {"embedding_flow": 2, "elf": 3}
+"""The kinds whose loss calls the network for an estimate first when a row is
+drawn to read it as its self-conditioning input, and the calls such a loss
+makes in all (ELF makes two estimates, the second reading the first)."""
 
 
 DDP_SECONDS = 600.0
@@ -770,7 +812,13 @@ def _run_ddp(kind: str, output: Path) -> dict[str, list[dict[str, Any]]]:
     that, before this returns or raises. The waits add up to about
     ``DDP_SECONDS`` and three times that module's ``STOP_SECONDS``; the
     cleanup is bounded, not a guarantee that every process stopped."""
-    environment = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
+    # One thread, as where the test computes each process's gradients again.
+    environment = {
+        **os.environ,
+        "CUDA_VISIBLE_DEVICES": "",
+        "OMP_NUM_THREADS": "1",
+        "MKL_NUM_THREADS": "1",
+    }
     for name in ("MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK", "NODE_RANK", "WORLD_SIZE"):
         environment.pop(name, None)
     entries = ("plain", "composed")
@@ -833,11 +881,11 @@ def _check_is_causal(saved: dict[str, Any]) -> None:
     assert causal["during"] == [True] and causal["after"] is False
     mdlm.assert_same(causal["through"], causal["bare"], "causal prediction")
     # The structure changes the prediction of the same tokens and times.
-    assert not torch.equal(causal["bare"], saved["bound"]["bare"])
+    assert not torch.equal(causal["bare"], saved["bound"]["bare"]["log_probs"])
 
 
 @pytest.mark.ddp
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", [*KINDS, *scored.DDP])
 def test_ddp_synchronises_the_gradients_and_trains_as_the_composed_module(
     kind: str, tmp_path: Path
 ) -> None:
@@ -847,24 +895,43 @@ def test_ddp_synchronises_the_gradients_and_trains_as_the_composed_module(
 
     for rank in (0, 1):
         # Every step went through Lightning's DDP wrapper of the module, and
-        # each called the network once, inside it.
+        # the network was called inside it.
         for entry in (plain, composed):
             wrapped = entry[rank]["wrapped"]
             assert wrapped["ddp"] and wrapped["holds_the_module"], wrapped
-            assert wrapped["wrapper"] == wrapped["network"] == DDP_STEPS, wrapped
-            assert wrapped["network_inside"] == DDP_STEPS, wrapped
+            assert wrapped["wrapper"] == DDP_STEPS, wrapped
+            assert wrapped["network"] == wrapped["network_inside"], wrapped
+            if kind in SELF_CONDITIONED:
+                most = SELF_CONDITIONED[kind] * DDP_STEPS
+                assert DDP_STEPS < wrapped["network"] <= most, wrapped
+            else:
+                assert wrapped["network"] == DDP_STEPS, wrapped
+        assert (
+            plain[rank]["wrapped"]["network"] == (composed[rank]["wrapped"]["network"])
+        )
         # A bound DDP-wrapped network: the declarations from inside, the call
         # through the wrapper, the bare network's prediction.
         bound = plain[rank]["bound"]
         assert bound["model_is_the_wrapper"] and bound["network_is_the_inner_model"]
         assert bound["calls"]["wrapper"] == bound["calls"]["network"] == 1
         assert bound["calls"]["network_inside"] == 1
-        mdlm.assert_same(bound["through"], bound["bare"], "prediction")
+        assert bound["through"].keys() == bound["bare"].keys() and bound["bare"]
+        for field, value in bound["bare"].items():
+            mdlm.assert_same(bound["through"][field], value, field)
+            mdlm.assert_same(plain[0]["bound"]["through"][field], value, field)
         if kind == "nemotron":
             _check_is_causal(plain[rank])
-    mdlm.assert_same(
-        plain[0]["bound"]["through"], plain[1]["bound"]["through"], "ranks"
-    )
+
+    # DDP halves each process's gradient and then adds the two. The other
+    # order, the half of the sum, gives back a subnormal that halving takes to
+    # zero, and overflows for large values. The two operations on the same numbers
+    # give the same bits, so the comparisons of the mean below are exact.
+    first, second = (torch.tensor(given) for given in _script().GIVEN)
+    halves = first / 2 + second / 2
+    assert halves.tolist() == [0.0, first[1].item(), 1.5]
+    assert ((first + second) / 2).tolist() == [2.0**-149, float("inf"), 1.5]
+    for rank in (0, 1):
+        mdlm.assert_same(plain[rank]["averaged"], halves, "DDP's average")
 
     for step in range(DDP_STEPS):
         steps = [plain[rank]["steps"][step] for rank in (0, 1)]
@@ -873,17 +940,20 @@ def test_ddp_synchronises_the_gradients_and_trains_as_the_composed_module(
         # Each process had the same weights before the step.
         for name, value in steps[0]["weights"].items():
             mdlm.assert_same(steps[1]["weights"][name], value, name)
-        local = [
-            _local_gradients(kind, steps[0]["weights"], step, rank) for rank in (0, 1)
-        ]
+        with record.one_thread():
+            local = [
+                _local_gradients(kind, steps[0]["weights"], step, rank)
+                for rank in (0, 1)
+            ]
         grads = steps[0]["grads"]
         assert grads.keys() == steps[1]["grads"].keys() == local[0].keys()
         differ = False
         for name, grad in grads.items():
-            # The same in both processes, the mean of each one's own.
+            # The same in both processes, and exactly the halves of each one's
+            # own added: the operations of DDP, in its order.
             mdlm.assert_same(steps[1]["grads"][name], grad, f"{step}/{name}")
-            mean = (local[0][name] + local[1][name]) / 2
-            torch.testing.assert_close(grad, mean, rtol=1e-5, atol=1e-7)
+            mean = local[0][name] / 2 + local[1][name] / 2
+            mdlm.assert_same(grad, mean, f"{step}/{name}: mean")
             differ = differ or not torch.equal(local[0][name], local[1][name])
         assert differ, step
         # As the composed module's run, in each process.

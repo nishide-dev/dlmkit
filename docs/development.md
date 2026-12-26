@@ -41,8 +41,11 @@ against it from the repository's root: `tests/plain`, their evaluation and
 extras tests (`test_plain_*.py`, the DDP tests and the plain-model pages'
 blocks of the extras included), the examples of the two plain-model pages,
 `tests/test_shortest_decimal.py` (the reading of a stored float32 scalar that
-the plain BD3-LM model uses), and the tests of the training collator (`tests/data/test_collator.py` and, with
-rows of a `datasets.Dataset`, `tests/extras/datasets/test_collator_datasets.py`).
+the plain BD3-LM model uses), `tests/test_copies.py` (the helper that gives each
+side of a comparison its own inputs), `tests/models/test_elf_configuration.py`
+(checks that the composed ELF's configuration shares with the plain one's), and
+the tests of the training collator (`tests/data/test_collator.py` and, with rows
+of a `datasets.Dataset`, `tests/extras/datasets/test_collator_datasets.py`).
 `tests/test_installed_package.py` checks that `dlmkit` is imported from that
 environment, not from `src/`, in the test process and in a process it starts
 (the run removes `PYTHONPATH` and the like from the environment). A skipped
@@ -80,7 +83,7 @@ that is not a promise for the versions in between. Other comparisons with
 goldens in the repository carry no marker and are not among the tests of the
 plain models. `tests/plain/test_recorded_environment.py` checks explicit
 lists: the manifest's comparisons, the current-class comparison and the FLUNG
-and Nemotron-Labs-Sigma comparisons carry the marker, and the eight functions of
+and Nemotron-Labs-Sigma comparisons carry the marker, and the twenty-two functions of
 the goldens and the LLaDA samples do not. It does not discover a new comparison with records.
 
 If raising a lower bound changes an exact LLaDA sample or moves a golden past
@@ -90,19 +93,20 @@ not reproduce the recorded tokens, and marking the comparison
 `recorded_environment` again (and moving it out of the list of the guard) is
 such a decision, to be stated in the pull request, not a silent fix.
 
-Measured at commit `b721c87` on the CPU with Python 3.11: 3090 tests passed,
+Measured at commit `58e9aa3` on the CPU with Python 3.11: 4566 tests passed,
 none failed and none was skipped, with torch 2.7.0, transformers 5.24.0,
-safetensors 0.8.0, huggingface-hub 1.31.0, accelerate 1.15.0, datasets 5.1.0,
-lightning 2.5.0, lm-eval 0.4.13 and peft 0.22.0. Not run at the lower bounds:
+safetensors 0.8.0, huggingface-hub 1.31.0, PyYAML 6.0.1, accelerate 1.15.0,
+datasets 5.1.0, lightning 2.5.0, lm-eval 0.4.13 and peft 0.22.0. Not run at the lower bounds:
 
-- The comparisons marked `recorded_environment`: 141 tests of the listed files,
+- The comparisons marked `recorded_environment`: 196 tests of the listed files,
   deselected by the marker, so they appear in the report neither as passed nor
   as skipped.
 - The plain-model test files that `NOT_AT_THE_LOWER_BOUNDS` in
   `tests/test_packaging.py` names, with the reasons: the torchao tests, the
   tests of the `plain_gate*.py` harnesses, and
-  `tests/models/ports/test_plain_published_ddit.py`, which needs the published
-  weights.
+  `tests/models/ports/test_plain_published_ddit.py`,
+  `test_plain_published_score_ddit.py` and `test_plain_published_elf.py`, which
+  need the published weights.
 - The two tests named `test_the_kept_reference_gives_the_ignored_tensors_digests`,
   in `tests/models/ports/test_flung_8b_validation.py` and
   `tests/models/ports/test_sigma_8b_validation.py`. They check the digests that

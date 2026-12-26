@@ -1,7 +1,8 @@
 """A plain model saved in shards reads back whole: DLMKit's Transformer and
 the publisher-named LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, FLUNG
-8B and Nemotron-Labs-Sigma, and transformers'
-DiffusionGemma under DLMKit's wrapper (its own test, below).
+8B, Nemotron-Labs-Sigma, SEDD (in both layouts), UDLM and Duo, the
+``EmbeddingDiffusionModel``, ELF, and transformers' DiffusionGemma under DLMKit's
+wrapper (its own test, below).
 
 ``save_pretrained(d, max_shard_size=<less than the weights>)`` writes two or
 more safetensors files and their index; ``from_pretrained(d)`` reads them
@@ -10,8 +11,10 @@ saved model's under the same name, and the model bound to its method
 predicts as the saved one. Nothing is pushed to the Hub.
 """
 
+import copy
 import json
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -39,8 +42,10 @@ from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases
 from tests.support import published_families as families
+from tests.support import score_and_embedding_families as scored
 from tests.support.bits import assert_same_bits
 from tests.support.bound_methods import network
+from tests.support.copies import on_copies
 
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
 INDEX = "model.safetensors.index.json"
@@ -89,6 +94,7 @@ MODELS: dict[str, Callable[[], tuple[PreTrainedModel, DiffusionMethod]]] = {
     "bd3lm": lambda: published(families.bd3lm_pair),
     "flung": lambda: published(families.flung_pair),
     "sigma": lambda: published(families.sigma_pair),
+    **{kind: partial(published, f.pair) for kind, f in scored.FAMILIES.items()},
 }
 
 STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
@@ -100,6 +106,7 @@ STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
     "bd3lm": llada.states,
     "flung": families.flung_states,
     "sigma": families.sigma_states,
+    **{kind: f.states for kind, f in scored.FAMILIES.items()},
 }
 
 
@@ -118,7 +125,10 @@ def test_a_sharded_save_reads_back_whole(kind: str, tmp_path: Path) -> None:
     assert len(shards) >= 2
     assert sorted(p.name for p in (tmp_path / "saved").glob("*.safetensors")) == shards
     assert not (tmp_path / "saved" / "model.safetensors").exists()
-    assert sorted(index["weight_map"]) == sorted(model.state_dict())
+    # ELF's T5 encoder has its table under two names, and stores it under one.
+    tied = {"encoder.encoder.embed_tokens.weight"} if kind == "elf" else set()
+    assert set(model.all_tied_weights_keys) == tied
+    assert sorted(index["weight_map"]) == sorted(model.state_dict().keys() - tied)
     stored: dict[str, torch.Tensor] = {}
     for shard in shards:
         part = load_file(tmp_path / "saved" / shard)
@@ -135,12 +145,14 @@ def test_a_sharded_save_reads_back_whole(kind: str, tmp_path: Path) -> None:
     for what in LOADING_INFO:
         assert len(info[what]) == 0, (what, info[what])
     expected = model.state_dict()
-    assert sorted(again.state_dict()) == sorted(expected) == sorted(stored)
+    assert sorted(again.state_dict()) == sorted(expected)
+    assert sorted(stored) == sorted(expected.keys() - tied)
     for name, value in expected.items():
         mdlm.assert_same(again.state_dict()[name], value, name)
-        mdlm.assert_same(stored[name], value, name)
+        if name not in tied:
+            mdlm.assert_same(stored[name], value, name)
 
-    bound, reference = method.bind(again), method.bind(model)
+    bound, reference = method.bind(again), copy.deepcopy(method).bind(model)
     # Each call is given its own copy of the state.
     for (name, state), again in zip(
         STATES[kind]().items(), STATES[kind]().values(), strict=True
@@ -205,7 +217,7 @@ def test_a_sharded_save_of_the_upstream_diffusion_gemma_reads_back_whole(
         tokens = gemma.port._tokens(2, prompt + gemma.C, seed=81)
         state = gemma.port._state(tokens, prompt)
         with torch.no_grad():
-            actual, wanted = reloaded.predict(state), bound.predict(state)
+            actual, wanted = on_copies(state, reloaded.predict, bound.predict)
         gemma.assert_same_prediction(actual, wanted, f"prompt {prompt}")
 
 

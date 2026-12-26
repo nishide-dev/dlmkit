@@ -1,34 +1,60 @@
-"""The methods and samplers of MDLM, BD3-LM, LLaDA, Dream, DiffusionGemma,
-Nemotron-Labs-Diffusion, FLUNG 8B and Nemotron-Labs-Sigma, without a network.
+"""The methods and samplers of MDLM, BD3-LM, SEDD, UDLM, Duo, LLaDA, Dream,
+DiffusionGemma, Nemotron-Labs-Diffusion, FLUNG 8B, FLUNG's flow over a learned
+embedding, ELF and Nemotron-Labs-Sigma, without a network, and those of
+Gaussian embedding diffusion, which has no composed preset.
 
 Each method has the components of the composed model's preset
 (:func:`dlmkit.models.mdlm_config`, :func:`dlmkit.models.bd3lm_config`,
-:func:`dlmkit.models.llada_config`, :func:`dlmkit.models.dream_config`), and each
-sampler is the one those presets store as ``config.sampler``; the docstrings of
-DiffusionGemma's, Nemotron-Labs-Diffusion's and FLUNG 8B's say where they
-differ. The network is chosen apart from the method: the mask token of MDLM and
-BD3-LM, which the composed presets took from the network's vocabulary, is an
-argument without a default, and so are the block length and the time range of
-BD3-LM: a method reads nothing from a model, so the caller passes what a
-checkpoint holds.
+:func:`dlmkit.models.sedd_config`, :func:`dlmkit.models.udlm_config`,
+:func:`dlmkit.models.duo_config`, :func:`dlmkit.models.llada_config`,
+:func:`dlmkit.models.dream_config`, :func:`dlmkit.models.flung_config`,
+:func:`dlmkit.models.elf_config`), and each sampler is the one those presets
+store as ``config.sampler``; the docstrings of DiffusionGemma's,
+Nemotron-Labs-Diffusion's and FLUNG 8B's say where they differ. The Gaussian
+embedding diffusion functions name their own choices.
+The network is chosen apart from the method: the mask token of MDLM,
+BD3-LM and SEDD (for uniform diffusion, the vocabulary of SEDD, UDLM and Duo),
+which the composed presets took from the network's vocabulary, is an argument
+without a default, and so are the block length of BD3-LM, the time range of
+BD3-LM and SEDD, and the sizes and row norm of FLUNG's table: a method reads
+nothing from a model, so the caller passes what a checkpoint holds.
 """
 
+import math
 from collections.abc import Sequence
 
 from dlmkit._methods.method import DiffusionMethod
+from dlmkit.functional.gaussian import decodability_boundary
 from dlmkit.objectives import (
     BlockDiffusionObjective,
+    ELFObjective,
+    GaussianCrossEntropyObjective,
+    GaussianX0Objective,
     InferenceOnlyObjective,
     MDLMObjective,
+    ScoreEntropyObjective,
 )
 from dlmkit.objectives.base import Objective
-from dlmkit.parameterizations import SoftmaxParameterization, SUBSParameterization
+from dlmkit.parameterizations import (
+    LogScoreParameterization,
+    PlugInParameterization,
+    SoftmaxParameterization,
+    SUBSParameterization,
+    VelocityParameterization,
+    X0Parameterization,
+)
 from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
 from dlmkit.samplers import (
+    AnalyticScoreSampler,
     BlockDiffusionSampler,
     DiffusionGemmaSampler,
     DreamSampler,
+    ELFSampler,
     FLUNGBlockSampler,
+    FLUNGSampler,
+    GaussianAncestralSampler,
+    GaussianODESampler,
+    InterpolatingAncestralSampler,
     LLaDASampler,
     MaskedAncestralSampler,
     NemotronDiffusionSampler,
@@ -40,6 +66,7 @@ from dlmkit.schedules import (
     InterpolatingSchedule,
     LinearGaussianSchedule,
     LinearTimeGrid,
+    LogitNormalMixtureTimeSampler,
     LogLinearInterpolatingSchedule,
     UniformTimeSampler,
 )
@@ -172,6 +199,186 @@ def bd3lm_sampler(*, block_size: int) -> BlockDiffusionSampler:
     ``BlockDiffusionSampler(block_size)`` (first hitting, no nucleus, no
     cache)."""
     return BlockDiffusionSampler(block_size)
+
+
+def sedd_method(
+    *,
+    mask_token_id: int,
+    time_range: tuple[float, float] | None,
+    schedule: InterpolatingSchedule | None = None,
+) -> DiffusionMethod:
+    """SEDD (Lou et al., 2024) on absorbing diffusion: score entropy on the
+    log-score that the network outputs.
+
+    The components of :func:`dlmkit.models.sedd_config`:
+    ``MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3),
+    mask_token_id)``, ``LogScoreParameterization(scale_by_noise=True)`` and
+    ``ScoreEntropyObjective(time_sampler, score_from="log_score")``, with the
+    total noise as the network's time input. The network returns raw logits;
+    the parameterization scales them by the noise, so a network that scales
+    its own output must not be bound. The training times are independent and
+    uniform: ``UniformTimeSampler(eps=1e-3, low_discrepancy=False)`` with
+    ``time_range=None``, else ``ClippedUniformTimeSampler(*time_range,
+    low_discrepancy=False, independent_strata=False)``. The range ``(0.001,
+    1.0)`` gives the same times as ``None``.
+
+    For the two published layouts::
+
+        # SEDD, converted from louaaron/sedd-small
+        sedd_method(mask_token_id=50257, time_range=None)
+        # BD3LM, read from kuleshov-group/sedd-noeos-owt
+        sedd_method(mask_token_id=50257, time_range=model.time_range())
+
+    Args:
+        mask_token_id: The mask token, an id of the network's vocabulary
+            (50257 for the published models).
+        time_range: The smallest and the largest time of the training loss,
+            or ``None`` for ``[1e-3, 1]``. Required, since a checkpoint may
+            store one and the method does not look inside a model. Sampling
+            and the likelihood bound do not read it.
+        schedule: Another schedule of the masked process.
+
+    For another objective, use ``method.swap(objective=...)``.
+    """
+    return DiffusionMethod(
+        MaskedDiffusion(_sedd_schedule(schedule), mask_token_id),
+        LogScoreParameterization(scale_by_noise=True),
+        ScoreEntropyObjective(
+            UniformTimeSampler(eps=1e-3, low_discrepancy=False)
+            if time_range is None
+            else ClippedUniformTimeSampler(
+                *time_range, low_discrepancy=False, independent_strata=False
+            ),
+            score_from="log_score",
+        ),
+        time_input="total_noise",
+    )
+
+
+def sedd_uniform_method(
+    *, vocab_size: int, schedule: InterpolatingSchedule | None = None
+) -> DiffusionMethod:
+    """SEDD (Lou et al., 2024) on uniform diffusion.
+
+    The components of ``sedd_config(graph="uniform")``:
+    ``UniformDiffusion(LogLinearInterpolatingSchedule(eps=1e-3),
+    vocab_size)``, ``LogScoreParameterization()`` (not scaled by the noise)
+    and the objective of :func:`sedd_method` with ``time_range=None``, with
+    the total noise as the network's time input.
+
+    Args:
+        vocab_size: The number of token ids of the network; there is no mask
+            token.
+        schedule: Another schedule of the uniform process.
+
+    For another objective, use ``method.swap(objective=...)``.
+    """
+    return DiffusionMethod(
+        UniformDiffusion(_sedd_schedule(schedule), vocab_size),
+        LogScoreParameterization(),
+        ScoreEntropyObjective(
+            UniformTimeSampler(eps=1e-3, low_discrepancy=False),
+            score_from="log_score",
+        ),
+        time_input="total_noise",
+    )
+
+
+def _sedd_schedule(schedule: InterpolatingSchedule | None) -> InterpolatingSchedule:
+    return LogLinearInterpolatingSchedule(eps=1e-3) if schedule is None else schedule
+
+
+def sedd_sampler() -> AnalyticScoreSampler:
+    """The sampler that :func:`dlmkit.models.sedd_config` stores, for both
+    processes: ``AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5),
+    final_step="denoise")``, 1,024 updates and a denoising step (1,025 model
+    calls)."""
+    return AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")
+
+
+def udlm_method(
+    *, vocab_size: int, schedule: InterpolatingSchedule | None = None
+) -> DiffusionMethod:
+    """UDLM (Schiff et al., 2025): uniform diffusion, the network's output
+    read as the plug-in prediction of the clean token.
+
+    The components of :func:`dlmkit.models.udlm_config`:
+    ``UniformDiffusion(LogLinearInterpolatingSchedule(eps=1e-3),
+    vocab_size)``, ``PlugInParameterization()`` and
+    ``ScoreEntropyObjective(UniformTimeSampler(eps=1e-3,
+    low_discrepancy=True), score_from="log_score")`` (one shared uniform
+    draw, stratified over the batch), with the total noise as the network's
+    time input. The published files hold no value of the method.
+
+    Args:
+        vocab_size: The number of token ids of the network (30522 for the
+            published model); there is no mask token.
+        schedule: Another schedule of the uniform process.
+
+    For another objective, use ``method.swap(objective=...)``.
+    """
+    return _uniform_plug_in(vocab_size, schedule)
+
+
+def duo_method(
+    *, vocab_size: int, schedule: InterpolatingSchedule | None = None
+) -> DiffusionMethod:
+    """Duo (Sahoo et al., 2025), before and after distillation: the
+    components of :func:`dlmkit.models.duo_config`, which are those of
+    :func:`udlm_method`. The training curriculum of the paper and its
+    distillation are not represented.
+
+    Args:
+        vocab_size: The number of token ids of the network (50258 for the
+            published models, ``[PAD]`` included); there is no mask token.
+        schedule: Another schedule of the uniform process.
+
+    For another objective, use ``method.swap(objective=...)``.
+    """
+    return _uniform_plug_in(vocab_size, schedule)
+
+
+def _uniform_plug_in(
+    vocab_size: int, schedule: InterpolatingSchedule | None
+) -> DiffusionMethod:
+    if schedule is None:
+        schedule = LogLinearInterpolatingSchedule(eps=1e-3)
+    return DiffusionMethod(
+        UniformDiffusion(schedule, vocab_size),
+        PlugInParameterization(),
+        ScoreEntropyObjective(
+            UniformTimeSampler(eps=1e-3, low_discrepancy=True),
+            score_from="log_score",
+        ),
+        time_input="total_noise",
+    )
+
+
+def udlm_sampler() -> InterpolatingAncestralSampler:
+    """The sampler that :func:`dlmkit.models.udlm_config` stores:
+    ``InterpolatingAncestralSampler(LinearTimeGrid(128, t_end=1e-5),
+    final_step="stop")``, 128 steps in the model's precision, ending at
+    ``1e-5`` with no further call (128 model calls)."""
+    return InterpolatingAncestralSampler(
+        LinearTimeGrid(128, t_end=1e-5), final_step="stop"
+    )
+
+
+def duo_sampler() -> InterpolatingAncestralSampler:
+    """The sampler that :func:`dlmkit.models.duo_config` stores:
+    ``InterpolatingAncestralSampler(LinearTimeGrid(1024, t_end=1e-5),
+    sampling_dtype="float64", final_step="denoise")``, 1,024 steps in float64
+    and a draw from the prediction at ``1e-5`` (1,025 model calls).
+
+    It is also what the composed model of ``duo-distilled`` stores. For the
+    publisher's few-step setting of that model, build the sampler with
+    ``LinearTimeGrid(8, t_end=1e-5)``, ``sampling_dtype="float64"`` and
+    ``final_step="greedy"`` (9 model calls)."""
+    return InterpolatingAncestralSampler(
+        LinearTimeGrid(1024, t_end=1e-5),
+        sampling_dtype="float64",
+        final_step="denoise",
+    )
 
 
 def llada_sampler() -> LLaDASampler:
@@ -351,6 +558,92 @@ def nemotron_sigma_distilled_sampler(steps: int) -> NemotronSigmaSampler:
     )
 
 
+GAUSSIAN_PREDICTIONS = ("x0", "velocity")
+"""What the network of :func:`gaussian_embedding_method` predicts."""
+
+
+def gaussian_embedding_method(
+    *, prediction: str = "x0", objective: Objective | None = None
+) -> DiffusionMethod:
+    """Gaussian diffusion of a learned embedding table, in the style of
+    Diffusion-LM (Li et al., 2022; ``docs/continuous-diffusion.md`` lists
+    where it differs from the paper).
+
+    No composed preset is this method's and no published weights exist for
+    it, so the two combinations are DLMKit's, those of its tests:
+
+    - ``prediction="x0"``: ``GaussianDiffusion(CosineGaussianSchedule())``,
+      ``X0Parameterization()`` and ``GaussianX0Objective()``, the network
+      predicting the clean state;
+    - ``prediction="velocity"``: ``GaussianDiffusion(LinearGaussianSchedule())``
+      (the straight path ``x_t = (1 - t) x_0 + t noise``),
+      ``VelocityParameterization()`` and
+      ``GaussianX0Objective(weighting="velocity")``, the network predicting
+      the velocity and the squared error weighted for it.
+
+    The objective encodes the data and rounds the predictions with the
+    model's table, which the model declares (its ``token_representation``,
+    as ``EmbeddingDiffusionModel`` does); ``bind`` refuses a model that
+    declares none.
+
+    Args:
+        prediction: ``"x0"`` or ``"velocity"``.
+        objective: Another objective, in place of the combination's.
+
+    Raises:
+        ValueError: If ``prediction`` is not one of the two.
+    """
+    if prediction not in GAUSSIAN_PREDICTIONS:
+        raise ValueError(
+            f"prediction must be one of {GAUSSIAN_PREDICTIONS}, got {prediction!r}"
+        )
+    if prediction == "x0":
+        return DiffusionMethod(
+            GaussianDiffusion(CosineGaussianSchedule()),
+            X0Parameterization(),
+            GaussianX0Objective() if objective is None else objective,
+        )
+    return DiffusionMethod(
+        GaussianDiffusion(LinearGaussianSchedule()),
+        VelocityParameterization(),
+        GaussianX0Objective(weighting="velocity") if objective is None else objective,
+    )
+
+
+def gaussian_ancestral_sampler(
+    num_steps: int, *, float64_posterior: bool = False
+) -> GaussianAncestralSampler:
+    """Ancestral sampling of :func:`gaussian_embedding_method`:
+    ``GaussianAncestralSampler(LinearTimeGrid(num_steps),
+    float64_posterior=float64_posterior)``. No composed preset stores a
+    sampler for the method, so the number of steps has no default.
+
+    Args:
+        num_steps: The number of steps, each one model call.
+        float64_posterior: Compute the posterior in float64.
+    """
+    return GaussianAncestralSampler(
+        LinearTimeGrid(num_steps), float64_posterior=float64_posterior
+    )
+
+
+def gaussian_ode_sampler(
+    num_steps: int, *, method: str = "euler"
+) -> GaussianODESampler:
+    """The probability-flow ODE of :func:`gaussian_embedding_method`:
+    ``GaussianODESampler(LinearTimeGrid(num_steps, t_end=0.0),
+    method=method)``. The grid ends at 0, so that the last time used
+    approaches 0 as the steps increase. No composed preset stores a sampler
+    for the method, so the number of steps has no default.
+
+    Args:
+        num_steps: The number of steps (``num_steps`` model calls with
+            ``"euler"``, ``2 * num_steps - 1`` with ``"heun"``).
+        method: ``"euler"`` or ``"heun"``.
+    """
+    return GaussianODESampler(LinearTimeGrid(num_steps, t_end=0.0), method=method)
+
+
 DREAM_MASK_TOKEN_ID = 151666
 """The mask token of the published Dream-7B and DiffuCoder-7B models."""
 
@@ -409,9 +702,10 @@ def flung_8b_method() -> DiffusionMethod:
     x_0 + t noise``) and ``SoftmaxParameterization()``. The objective is
     ``InferenceOnlyObjective()``, which refuses the loss with its own message
     before anything is computed. The composed preset has
-    ``GaussianCrossEntropyObjective``, which needs a representation among the
-    components, so a method refuses it; its loss is refused by the network,
-    for want of a target time.
+    ``GaussianCrossEntropyObjective``, which needs a representation that
+    rounds (``decode_logits``): ``bind`` refuses it with ``FlungModel``,
+    whose declaration does not round. The composed model's loss is refused
+    by the network, for want of a target time.
 
     The table is the model's: bound to ``FlungModel``
     (``dlmkit.models.flung._plain_modeling``), the method's
@@ -432,3 +726,135 @@ def flung_8b_sampler() -> FLUNGBlockSampler:
     2048 new tokens); the ids are those of the published tokenizer's
     ``<|im_end|>`` and the published configuration's padding."""
     return FLUNGBlockSampler(eos_token_id=151645, pad_token_id=151643)
+
+
+def flung_method(
+    *,
+    vocab_size: int,
+    embedding_dim: int,
+    row_norm: float,
+    time_mean: float | None = None,
+    objective: Objective | None = None,
+) -> DiffusionMethod:
+    """FLUNG (Abdessaied et al., 2026, "Towards Training Your Language Flow
+    Model from Scratch") over a learned embedding of fixed row norm: a flow
+    trained with the cross-entropy of the clean tokens and self-conditioning.
+
+    The components of :func:`dlmkit.models.flung_config` (DLMKit's composed
+    model, not the published FLUNG 8B of :func:`flung_8b_method`):
+    ``GaussianDiffusion(LinearGaussianSchedule())`` (the path ``x_t = (1 - t)
+    x_0 + t noise``), ``SoftmaxParameterization()`` and
+    ``GaussianCrossEntropyObjective(0.5,
+    LogitNormalMixtureTimeSampler(time_mean))``, with the time ``t`` as the
+    network's time input. ``time_mean=None`` is ``logit(t*)``, ``t*`` the
+    decodability boundary ``decodability_boundary(row_norm, vocab_size,
+    embedding_dim)``, as in ``flung_config``.
+
+    The table is the model's (``EmbeddingDiffusionModel`` holds it and
+    declares it), and the method reads nothing from a model: the three sizes
+    of the table, which place the default distribution of times, are
+    required, and the caller reads them from the model's configuration::
+
+        table = model.config.representation
+        method = flung_method(
+            vocab_size=table.vocab_size,
+            embedding_dim=table.embedding_dim,
+            row_norm=table.row_norm,
+        )
+
+    ``flung_config``'s defaults are ``vocab_size=151936``,
+    ``embedding_dim=768`` and ``row_norm=1.2``. The three values are used
+    only to compute the default time mean, and the method keeps none of them:
+    the Gaussian process declares no vocabulary or width, so ``bind`` cannot
+    compare them with the model's table, and values that are not the model's
+    bind without an error and only move the times. With ``time_mean`` or
+    ``objective`` given, the three values are not used at all (they are
+    still required).
+
+    Args:
+        vocab_size: The number of tokens of the table.
+        embedding_dim: The width of the table and of the state.
+        row_norm: The norm of every row of the table.
+        time_mean: The location of the logit-normal body of the times;
+            ``None`` for ``logit(t*)``. Not used when ``objective`` is given.
+        objective: Another objective.
+
+    Raises:
+        ValueError: If ``time_mean`` and ``objective`` are ``None`` and
+            ``2 ln(vocab_size) >= embedding_dim`` (the boundary is not
+            defined), or a value is refused by its component.
+    """
+    if objective is None:
+        if time_mean is None:
+            boundary = decodability_boundary(row_norm, vocab_size, embedding_dim)
+            time_mean = math.log(boundary / (1 - boundary))
+        objective = GaussianCrossEntropyObjective(
+            0.5, LogitNormalMixtureTimeSampler(time_mean)
+        )
+    return DiffusionMethod(
+        GaussianDiffusion(LinearGaussianSchedule()),
+        SoftmaxParameterization(),
+        objective,
+    )
+
+
+def flung_sampler() -> FLUNGSampler:
+    """The sampler that :func:`dlmkit.models.flung_config` stores:
+    ``FLUNGSampler(LinearTimeGrid(128, t_end=0.01))`` (``gamma = 5``,
+    temperature 1, top-p 1), 128 model calls; ``flung_config`` says which
+    of these values are the paper's and which are DLMKit's."""
+    return FLUNGSampler(LinearTimeGrid(128, t_end=0.01))
+
+
+def elf_method(*, objective: Objective | None = None) -> DiffusionMethod:
+    """ELF (Embedded Language Flows; Hu et al., 2026): a flow in the space of a
+    frozen T5 encoder, with a decoding head.
+
+    The components of :func:`dlmkit.models.elf_config`:
+    ``GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0))`` (the path
+    ``x_t = (1 - t) x_0 + 2 t noise``), ``X0Parameterization()`` and
+    ``ELFObjective`` with the values of the published training: a row is
+    decoded with probability 0.2, and otherwise denoised, self-conditioned with
+    probability 0.5. The time ``t`` is the network's time input. The published
+    training gives the network no padding mask, so
+    ``mask_padding_in_denoiser=False``, which is not the default of
+    ``ELFObjective``; the encoder and the losses use the mask.
+
+    The method has no argument for a value of a model: the encoder, the
+    normalisation of its states and the unembedding are the model's (``ELF``,
+    in ``dlmkit.models.elf._plain_modeling``, declares them), and the objective
+    reads them there. The values above are not recorded in a model, so
+    ``bind`` does not compare them with it.
+
+    Args:
+        objective: Another objective.
+    """
+    return DiffusionMethod(
+        GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0)),
+        X0Parameterization(),
+        # Times in DLMKit's direction (t = 0 is data): ELF's own time runs from
+        # noise to data, so its location -1.5 is 1.5 here.
+        ELFObjective(
+            decode_probability=0.2,
+            self_condition_probability=0.5,
+            min_time=0.05,
+            time_mean=1.5,
+            time_std=0.8,
+            guidance_low=0.5,
+            guidance_high=5.0,
+            decode_signal_mean=0.8,
+            decode_signal_std=0.8,
+            decode_noise_scale=5.0,
+            mask_padding_in_denoiser=False,
+        )
+        if objective is None
+        else objective,
+    )
+
+
+def elf_sampler() -> ELFSampler:
+    """The sampler that :func:`dlmkit.models.elf_config` stores:
+    ``ELFSampler(32, gamma=1.5, guidance_scale=3.0)``, 32 steps and a decoding
+    call (33 model calls). The guidance scale is an input of the network, so
+    no call is made without guidance."""
+    return ELFSampler(32, gamma=1.5, guidance_scale=3.0)

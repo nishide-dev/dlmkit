@@ -108,8 +108,10 @@ def test_the_extras_of_the_tests_at_the_lower_bounds_each_have_one_lower_bound()
 #   repository's files, not from an installed wheel.
 #
 # test_plain_published_ddit.py needs the published weights of MDLM and BD3-LM,
-# which are not distributed: without them its tests skip, and that run fails on
-# a skipped test.
+# test_plain_published_score_ddit.py those of SEDD, UDLM and Duo, and
+# test_plain_published_elf.py those of ELF-B and T5-small, which are not
+# distributed: without them their tests skip, and that run fails on a skipped
+# test.
 NOT_AT_THE_LOWER_BOUNDS = {
     "tests/extras/torchao/test_plain_torchao.py",
     "tests/models/ports/test_plain_gate.py",
@@ -117,6 +119,8 @@ NOT_AT_THE_LOWER_BOUNDS = {
     "tests/models/ports/test_plain_gate_families.py",
     "tests/models/ports/test_plain_gate_gpu.py",
     "tests/models/ports/test_plain_published_ddit.py",
+    "tests/models/ports/test_plain_published_elf.py",
+    "tests/models/ports/test_plain_published_score_ddit.py",
 }
 
 
@@ -139,6 +143,10 @@ def test_the_tests_at_the_lower_bounds_name_every_plain_test_file() -> None:
         "tests/plain",
         # The plain BD3LM's time_range() reads its stored scalars with it.
         "tests/test_shortest_decimal.py",
+        # The plain models' comparisons give each side its inputs with it.
+        "tests/test_copies.py",
+        # The composed ELF's checks, which the plain ELFConfig shares.
+        "tests/models/test_elf_configuration.py",
     } <= named
     for entry in named:
         assert (ROOT / entry.split("::")[0]).exists(), entry

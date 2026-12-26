@@ -1,9 +1,9 @@
 {
- "commit": "0b04cbf77dba75f8c6555e986f6f2c52cec029f2",
+ "commit": "466115ab400e600a4e3a0c5954928461fc37c1b2",
  "parts": [
   {
-   "name": "0b04cbf77dba-1",
-   "json_sha256": "a483fc90786f2c7ccdb7aba7210624f18d56fa202109dcd1782b7a0e3d9f5d05",
+   "name": "466115ab400e-1",
+   "json_sha256": "f148e642aab61cc5f22ad7d8f0bc08e58178b41e8d8b5b5f4daaa22b16dfd1d4",
    "tensors_sha256": "fc950f856f3a56a30fc2e90e4bce96692a1f93e493dc7dda4e674d2485b55aef",
    "cases": [
     "collator",
@@ -19,8 +19,8 @@
    ]
   },
   {
-   "name": "0b04cbf77dba-2",
-   "json_sha256": "5e1cb3e0b75871466ebcc1fa3482e5fe2a189e6642f62f02fba977f141c8c29e",
+   "name": "466115ab400e-2",
+   "json_sha256": "c21eb2a5f7c67c7f6178616fb354ea656f08ae4a8fb12113c381102e31a12dfe",
    "tensors_sha256": "335906470ea1ce60b161c5bdf29ba6c19dc1cb73e5d508597a11217159d2c2c8",
    "cases": [
     "llada_evaluation",
@@ -34,8 +34,8 @@
    ]
   },
   {
-   "name": "0b04cbf77dba-3",
-   "json_sha256": "ef484a187f6bcd2a3130f9ba93d0134eb3c757712a7b987f6cad1ca824ab8d00",
+   "name": "466115ab400e-3",
+   "json_sha256": "4262d8d370c1c6af71cc856104c1ce59c0503720f96d4276735122fb28316479",
    "tensors_sha256": "6ed925d5fc99800e6c6ee333272d6dca5df8b298701020fcb571f669cb2cf112",
    "cases": [
     "diffusion_gemma",
@@ -49,8 +49,8 @@
    ]
   },
   {
-   "name": "0b04cbf77dba-4",
-   "json_sha256": "c7d947a4a02a0628e67699b97e6d7cf848092768ba4e06512476fdb31704934f",
+   "name": "466115ab400e-4",
+   "json_sha256": "fab5fbc707499234abefac4ef8868a31a3648194a82b6e2ce05d5bd6f28d0fce",
    "tensors_sha256": "ab09a563a7157ee926cc4bbb948c50d9073e2391e63841b1bb224b6b34db3de4",
    "cases": [
     "bd3lm",
@@ -69,6 +69,39 @@
     "nemotron_block_sampler",
     "sigma",
     "sigma_sampler"
+   ]
+  },
+  {
+   "name": "466115ab400e-5",
+   "json_sha256": "2cd31e00d3b784a22b5517bb7348c745b942bca43ee892ed512c54d621b365ac",
+   "tensors_sha256": "d66e6dd49396639382750c7ed7c5426a3235f03b30d12f3add00a855d02d9cf6",
+   "cases": [
+    "d3pm_absorbing",
+    "d3pm_absorbing_bound",
+    "d3pm_absorbing_sampler",
+    "d3pm_uniform",
+    "d3pm_uniform_bound",
+    "d3pm_uniform_sampler",
+    "duo",
+    "duo_bound",
+    "duo_sampler",
+    "elf",
+    "elf_sampler",
+    "embedding_flow",
+    "embedding_flow_sampler",
+    "gaussian_velocity",
+    "gaussian_velocity_sampler",
+    "gaussian_x0",
+    "gaussian_x0_sampler",
+    "sedd",
+    "sedd_bound",
+    "sedd_sampler",
+    "sedd_uniform",
+    "sedd_uniform_bound",
+    "sedd_uniform_sampler",
+    "udlm",
+    "udlm_bound",
+    "udlm_sampler"
    ]
   }
  ],
@@ -208,6 +241,87 @@
   ],
   "sigma_sampler": [
    "tests/plain/test_sigma_method.py::test_the_bound_procedures_match_the_baseline[sigma_sampler]"
+  ],
+  "d3pm_absorbing": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_absorbing_outputs_match_the_baseline"
+  ],
+  "d3pm_absorbing_sampler": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_absorbing_samples_match_the_baseline"
+  ],
+  "d3pm_absorbing_bound": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_likelihood_matches_the_baseline[absorbing]"
+  ],
+  "d3pm_uniform": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_uniform_outputs_match_the_baseline"
+  ],
+  "d3pm_uniform_sampler": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_uniform_samples_match_the_baseline"
+  ],
+  "d3pm_uniform_bound": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_likelihood_matches_the_baseline[uniform]"
+  ],
+  "elf": [
+   "tests/plain/test_elf_method.py::test_the_bound_predictions_losses_and_gradients_match_the_baseline"
+  ],
+  "elf_sampler": [
+   "tests/plain/test_elf_method.py::test_the_bound_samples_match_the_baseline"
+  ],
+  "embedding_flow": [
+   "tests/plain/test_embedding_flow_method.py::test_the_bound_predictions_losses_and_gradients_match_the_baseline"
+  ],
+  "embedding_flow_sampler": [
+   "tests/plain/test_embedding_flow_method.py::test_the_bound_samples_match_the_baseline"
+  ],
+  "gaussian_velocity": [
+   "tests/plain/test_embedding_diffusion_method.py::test_the_bound_velocity_outputs_match_the_baseline"
+  ],
+  "gaussian_velocity_sampler": [
+   "tests/plain/test_embedding_diffusion_method.py::test_the_bound_samples_match_the_baseline[velocity]"
+  ],
+  "gaussian_x0": [
+   "tests/plain/test_embedding_diffusion_method.py::test_the_bound_x0_outputs_match_the_baseline"
+  ],
+  "gaussian_x0_sampler": [
+   "tests/plain/test_embedding_diffusion_method.py::test_the_bound_samples_match_the_baseline[x0]"
+  ],
+  "sedd": [
+   "tests/plain/test_sedd_method.py::test_the_bound_predictions_losses_and_gradients_match_the_baseline[bd3lm-absorbing]",
+   "tests/plain/test_sedd_method.py::test_the_bound_predictions_losses_and_gradients_match_the_baseline[sedd-absorbing]"
+  ],
+  "sedd_sampler": [
+   "tests/plain/test_sedd_method.py::test_the_bound_samples_match_the_baseline[bd3lm-absorbing]",
+   "tests/plain/test_sedd_method.py::test_the_bound_samples_match_the_baseline[sedd-absorbing]"
+  ],
+  "sedd_bound": [
+   "tests/plain/test_sedd_method.py::test_the_bound_likelihood_matches_the_baseline[bd3lm-absorbing]",
+   "tests/plain/test_sedd_method.py::test_the_bound_likelihood_matches_the_baseline[sedd-absorbing]"
+  ],
+  "sedd_uniform": [
+   "tests/plain/test_sedd_method.py::test_the_bound_predictions_losses_and_gradients_match_the_baseline[sedd-uniform]"
+  ],
+  "sedd_uniform_sampler": [
+   "tests/plain/test_sedd_method.py::test_the_bound_samples_match_the_baseline[sedd-uniform]"
+  ],
+  "sedd_uniform_bound": [
+   "tests/plain/test_sedd_method.py::test_the_bound_likelihood_matches_the_baseline[sedd-uniform]"
+  ],
+  "udlm": [
+   "tests/plain/test_udlm_duo_method.py::test_the_bound_predictions_losses_and_gradients_match_the_baseline[udlm]"
+  ],
+  "udlm_sampler": [
+   "tests/plain/test_udlm_duo_method.py::test_the_bound_samples_match_the_baseline[udlm]"
+  ],
+  "udlm_bound": [
+   "tests/plain/test_udlm_duo_method.py::test_the_bound_likelihoods_match_the_baseline[udlm]"
+  ],
+  "duo": [
+   "tests/plain/test_udlm_duo_method.py::test_the_bound_predictions_losses_and_gradients_match_the_baseline[duo]"
+  ],
+  "duo_sampler": [
+   "tests/plain/test_udlm_duo_method.py::test_the_bound_samples_match_the_baseline[duo]"
+  ],
+  "duo_bound": [
+   "tests/plain/test_udlm_duo_method.py::test_the_bound_likelihoods_match_the_baseline[duo]"
   ]
  }
 }

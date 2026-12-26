@@ -11,11 +11,14 @@ computes them with the same functions as the composed model
 (:mod:`dlmkit.models._prediction`).
 
 A method checks its components among themselves once, when it is built
-(``swap`` builds a new one). The check that ``bind`` runs compares the
-declarations of the network with the method's: the capabilities, the
-vocabulary and the state type. It cannot tell which method a checkpoint was
-trained with: weights trained with another method bind without error when
-the declarations fit, and nothing chooses a method for a checkpoint.
+(``swap`` builds a new one). The method holds no representation: an
+embedding table is the model's, and the model declares how it is read (its
+``token_representation``). So the representation an objective requires is
+checked by ``bind``, against the model's declaration, with the other
+declarations of the network: the capabilities, the vocabulary and the state
+type. It cannot tell which method a checkpoint was trained with: weights
+trained with another method bind without error when the declarations fit,
+and nothing chooses a method for a checkpoint.
 """
 
 import copy
@@ -40,6 +43,7 @@ from dlmkit.models.diffusion_language_model import (
 from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
+from dlmkit.protocols import check_components
 from dlmkit.types import DiffusionState, LossOutput, Prediction
 
 COMPONENTS = composed_config.COMPONENTS
@@ -75,6 +79,39 @@ def _probe_device(process: GenerativeProcess) -> torch.device:
     return torch.device("cpu")
 
 
+def _requires_representation(objective: Objective) -> bool:
+    """Whether ``objective`` declares a representation requirement of the
+    right shape (a non-empty tuple of classes). A malformed declaration
+    counts as none here, so that the check at construction refuses it, as
+    before."""
+    value = getattr(objective, "requires_representation", ())
+    return (
+        isinstance(value, tuple)
+        and len(value) > 0
+        and all(isinstance(protocol, type) for protocol in value)
+    )
+
+
+def _without_representation_requirement(objective: Objective) -> Objective:
+    """What construction checks in place of ``objective``: ``objective``
+    itself when it requires no representation, else a shallow copy of it
+    (same class, same attributes and children) whose
+    ``requires_representation`` is empty, so that its ``check`` runs every
+    other check. ``objective`` is not changed."""
+    if not _requires_representation(objective):
+        return objective
+    stand_in = copy.copy(objective)
+    stand_in.__dict__["requires_representation"] = ()
+    return stand_in
+
+
+def declared_representation(network: nn.Module) -> nn.Module | None:
+    """The representation that ``network`` (the model inside its wrappers)
+    declares, its ``token_representation``, or ``None`` when it declares
+    none."""
+    return getattr(network, "token_representation", None)
+
+
 def unwrapped(model: nn.Module) -> nn.Module:
     """The model inside the wrappers that training puts around it: the
     ``module`` of ``DistributedDataParallel`` and ``DataParallel``, and the
@@ -104,8 +141,9 @@ class DiffusionMethod(nn.Module):
     The components are its child modules; they and ``time_input`` are
     read-only: replace a component with :meth:`swap`, which returns a new
     method, and build a new method for another time input. The method holds
-    no network and no representation: the objectives that need one are
-    refused.
+    no network and no representation: an objective that requires a
+    representation (``requires_representation``) is built, and ``bind``
+    checks the requirement against the representation the model declares.
 
     Construction checks the method by itself, once, as the composed model
     checks its parts when it is built: the composed model's first check
@@ -114,9 +152,17 @@ class DiffusionMethod(nn.Module):
     objective's ``check`` among them) and, for ``time_input =
     "total_noise"``, a finite total noise at ``t = 1``, which evaluates the
     schedule on the device its tensors are on at construction (normally the
-    CPU). A method that fails it is not built. Nothing checks the method
-    again: not after ``.to(...)``, nor after a schedule's tensors are
-    changed in place.
+    CPU). The objective's representation requirement is left out of it: the
+    objective's ``check`` runs on a shallow copy of the objective whose
+    ``requires_representation`` is empty (the objective itself is not
+    changed), so every other check of the objective runs. A malformed
+    requirement (not a tuple of classes) is not left out, and is refused
+    here. An objective's own ``check`` sees ``None`` as the representation
+    here: one that refuses ``None`` by other means than the declaration, or
+    reads the representation without allowing for ``None``, fails here,
+    although it might accept a model's declaration. A method that
+    fails the check is not built. Nothing checks the method again: not after
+    ``.to(...)``, nor after a schedule's tensors are changed in place.
 
     ``bind(model)`` checks the method against a model and returns the
     :class:`BoundMethod` that objectives, samplers and evaluation take;
@@ -180,7 +226,11 @@ class DiffusionMethod(nn.Module):
             _check_kind(name, part)
         with torch.device(_probe_device(process)):
             composed_model.check_parts(
-                representation=None, time_input=time_input, **parts
+                representation=None,
+                time_input=time_input,
+                process=process,
+                parameterization=parameterization,
+                objective=_without_representation_requirement(objective),
             )
         for name, part in parts.items():
             self._modules[name] = part
@@ -207,16 +257,28 @@ class DiffusionMethod(nn.Module):
         ``DataParallel``, a PEFT ``PeftModel``): the declarations are read
         from the model inside (see :func:`unwrapped`), and every call goes
         through ``model`` as given. A ``torch.compile`` wrapper is not
-        removed: the declarations are then read from the wrapper's class,
-        which declares no capability, so a compiled model can be refused for
-        what it supports. Binding moves nothing (see the class).
+        removed: the capabilities are then read from the wrapper's class,
+        which declares none, so a compiled model can be refused for what it
+        supports (the representation is read through the wrapper, which
+        passes attributes on). Binding moves nothing (see the class).
 
-        The check is the composed model's second check
+        The representation is the one the model inside its wrappers declares
+        (its ``token_representation``; ``None`` when it declares none), which
+        the bound object gives as its ``representation``. When the model
+        declares one, or the objective requires one, the components are
+        checked with it first, as the composed model checks them with its own
+        (:func:`dlmkit.protocols.check_components`: the objective's ``check``,
+        then the parameterization's declarations), so that a model that
+        declares none, or one whose declaration the objective refuses, is
+        refused with the composed model's message. Otherwise construction has
+        made that check, without a representation. Then the
+        composed model's second check
         (:func:`~dlmkit.models.diffusion_language_model.modeling_diffusion_language_model.check_network`,
-        without a representation); the first ran at construction. It reads
-        the declarations of the network, the process and the objective, and
-        evaluates no tensor; it cannot tell which method the weights were
-        trained with.
+        with that representation); the rest of the first ran at
+        construction. It reads declarations, and in the check of the
+        components whatever the objective's ``check`` reads (which may
+        evaluate the schedule, on its device as at construction); it cannot
+        tell which method the weights were trained with.
 
         Raises:
             TypeError: If ``model`` is not an ``nn.Module``.
@@ -227,9 +289,22 @@ class DiffusionMethod(nn.Module):
             raise TypeError(
                 f"bind takes the model as an nn.Module, got {type(model).__name__}"
             )
+        network = unwrapped(model)
+        representation = declared_representation(network)
+        # Without a declaration and a requirement, construction has made this
+        # very check. It is not repeated: bind runs at every loss, and an
+        # objective's check may evaluate the schedule.
+        if representation is not None or _requires_representation(self.objective):
+            with torch.device(_probe_device(self.process)):
+                check_components(
+                    process=self.process,
+                    parameterization=self.parameterization,
+                    objective=self.objective,
+                    representation=representation,
+                )
         composed_model.check_network(
-            network=unwrapped(model),
-            representation=None,
+            network=network,
+            representation=representation,
             process=self.process,
             objective=self.objective,
         )
@@ -373,10 +448,10 @@ class BoundMethod(nn.Module):
     def representation(self) -> nn.Module | None:
         """How the embedding table that the model holds is read, where the
         model inside its wrappers declares it (its ``token_representation``),
-        for the samplers that read it; else ``None``. The method has no
-        representation: an objective that requires one is refused when the
-        method is built, whatever the model declares."""
-        return getattr(self.network, "token_representation", None)
+        for the objectives and samplers that read it; else ``None``. The
+        method has no representation: ``bind`` checked an objective's
+        requirement against this declaration."""
+        return declared_representation(self.network)
 
     def call(self, network: nn.Module, inputs: dict[str, Any]) -> Any:
         """The network's output for ``inputs``, computed by calling ``model``

@@ -102,6 +102,64 @@ def _finite(name: str, value: object) -> float:
     return number
 
 
+def latent_scalars(mean: object, std: object) -> tuple[float, float]:
+    """``latent_mean`` and ``latent_std`` as floats, checked.
+
+    Raises:
+        TypeError: If one is not a real number.
+        ValueError: If one is not finite, or ``std`` is not positive.
+    """
+    scalars = _finite("latent_mean", mean), _finite("latent_std", std)
+    if scalars[1] <= 0:
+        raise ValueError(f"latent_std must be positive, got {std!r}")
+    return scalars
+
+
+def check_random_encoder_flag(value: object) -> bool:
+    """``allow_random_encoder``, checked.
+
+    Raises:
+        TypeError: If it is not a bool.
+    """
+    if not isinstance(value, bool):
+        raise TypeError(f"allow_random_encoder must be a bool, got {value!r}")
+    return value
+
+
+def check_encoder_revision(source: object, revision: object) -> None:
+    """Check ``encoder_revision`` against ``encoder_source``.
+
+    Raises:
+        ValueError: If a revision is given without a source.
+    """
+    if revision is not None and source is None:
+        raise ValueError("encoder_revision was given without encoder_source")
+
+
+def encoder_config(encoder: T5Config | Mapping[str, Any] | None) -> T5Config:
+    """The encoder's configuration: T5-small's for ``None``, the one given, or
+    the one built from the contents of its ``config.json``.
+
+    Raises:
+        ValueError: If it is not a T5 configuration.
+    """
+    if encoder is None:
+        return T5Config(**T5_SMALL_ENCODER)
+    if isinstance(encoder, Mapping):
+        fields = dict(encoder)
+        model_type = fields.pop("model_type", "t5")
+        if model_type != "t5":
+            raise ValueError(
+                f"the encoder must be a T5 configuration, got {model_type!r}"
+            )
+        return T5Config(**fields)
+    if not isinstance(encoder, T5Config):
+        raise ValueError(
+            f"the encoder must be a T5 configuration, got {type(encoder).__name__}"
+        )
+    return encoder
+
+
 class ELFRepresentationConfig(PreTrainedConfig):
     """The configuration of :class:`~dlmkit.models.ELFRepresentation`: a frozen
     T5 encoder, a scalar normalisation and a learned unembedding.
@@ -154,33 +212,12 @@ class ELFRepresentationConfig(PreTrainedConfig):
         allow_random_encoder: bool = False,
         **kwargs: Any,
     ) -> None:
-        if not isinstance(allow_random_encoder, bool):
-            raise TypeError(
-                f"allow_random_encoder must be a bool, got {allow_random_encoder!r}"
-            )
-        self.allow_random_encoder = allow_random_encoder
-        if encoder is None:
-            encoder = T5Config(**T5_SMALL_ENCODER)
-        elif isinstance(encoder, Mapping):
-            fields = dict(encoder)
-            model_type = fields.pop("model_type", "t5")
-            if model_type != "t5":
-                raise ValueError(
-                    f"the encoder must be a T5 configuration, got {model_type!r}"
-                )
-            encoder = T5Config(**fields)
-        elif not isinstance(encoder, T5Config):
-            raise ValueError(
-                f"the encoder must be a T5 configuration, got {type(encoder).__name__}"
-            )
-        if encoder_revision is not None and encoder_source is None:
-            raise ValueError("encoder_revision was given without encoder_source")
+        self.allow_random_encoder = check_random_encoder_flag(allow_random_encoder)
+        encoder = encoder_config(encoder)
+        check_encoder_revision(encoder_source, encoder_revision)
         self.encoder = encoder
         self.vocab_size = check_vocab_size(vocab_size)
-        self.latent_mean = _finite("latent_mean", latent_mean)
-        self.latent_std = _finite("latent_std", latent_std)
-        if self.latent_std <= 0:
-            raise ValueError(f"latent_std must be positive, got {latent_std!r}")
+        self.latent_mean, self.latent_std = latent_scalars(latent_mean, latent_std)
         self.encoder_source = encoder_source
         self.encoder_revision = encoder_revision
         refuse_tied_embeddings("ELFRepresentationConfig", kwargs)

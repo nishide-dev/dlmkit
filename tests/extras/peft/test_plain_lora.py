@@ -1,10 +1,12 @@
 """LoRA through the PEFT API on a plain model trained with a diffusion
 method: DLMKit's Transformer with ``mdlm_method`` and the publisher-named
-LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM and BD3-LM with their methods, with
+LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, SEDD (absorbing and
+uniform), UDLM and ELF with their methods, with
 ``LoraConfig(r=4, lora_alpha=8, lora_dropout=0.0)`` on ``qkv`` and
 ``attn_out`` (Transformer), ``q_proj``, ``v_proj`` and ``attn_out`` (LLaDA),
 ``q_proj``, ``v_proj`` and ``o_proj`` (Dream, Nemotron-Labs-Diffusion),
-``attn_qkv`` and ``attn_out`` (MDLM, BD3-LM). BD3-LM trains on examples of
+``attn_qkv`` and ``attn_out`` (MDLM, BD3-LM, SEDD, UDLM) or
+``attn.qkv`` and ``attn.proj`` (ELF). BD3-LM trains on examples of
 whole blocks (``block_examples``).
 
 Training, three steps with each entrance (``DiffusionModule`` with
@@ -29,20 +31,20 @@ prediction bit for bit, each call given its own copy of the state;
 the adapters of the publisher-named models are saved under the publishers'
 names.
 
-Merging, for every model but MDLM and BD3-LM (whose merged network is compared
-in ``test_plain_ddit_adapters.py``) and both kinds of adapters: in eval mode, after
+Merging, for every model but ELF and those of the DDiT family (the merged
+networks of MDLM, SEDD and UDLM are compared in
+``test_plain_ddit_adapters.py``) and both kinds of adapters: in eval mode, after
 ``merge_and_unload()`` the model is the plain model again (its class, no PEFT
-module) and the method binds it; every adapted weight is within the
-empirical ``WEIGHT_RTOL`` of ``W + scaling * (B @ A)`` computed in the test,
-and every other tensor is unchanged; every field of the prediction and the
-loss under a seeded generator are within the empirical ``MERGE_RTOL`` of the
-adapted model's (a global check per output), with the same non-finite
-entries, and the adapters move each field of the prediction and each loss
-by more than ten times that. The adapters' initial values are drawn from
-the seeded CPU default generator.
-The merged model saved with ``save_pretrained`` reads back with
-``AutoModel.from_pretrained`` with no missing, unexpected or mismatched
-key, and its weights and prediction are bit for bit the merged model's.
+module) and the method binds it; every adapted weight is within the empirical
+``WEIGHT_RTOL`` of ``W + scaling * (B @ A)`` computed in the test, and every
+other tensor is unchanged; every field of the prediction and the loss under a
+seeded generator are within the empirical ``MERGE_RTOL`` of the adapted model's
+(a global check per output), with the same non-finite entries, and the adapters
+move each field of the prediction and each loss by more than ten times that. The
+adapters' initial values are drawn from the seeded CPU default generator. The
+merged model saved with ``save_pretrained`` reads back with
+``AutoModel.from_pretrained`` with no missing, unexpected or mismatched key, and
+its weights and prediction are bit for bit the merged model's.
 
 Warnings are errors in every test but those that run Lightning (see
 ``ERRORS``). The module needs Lightning and Accelerate, so all of it,
@@ -70,8 +72,10 @@ from transformers import AutoModel, PreTrainedModel, Trainer, TrainerCallback
 from dlmkit._methods.method import DiffusionMethod
 from dlmkit.models import DiffusionLanguageModel
 from dlmkit.models._plain_registry import register_plain_models
-from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM
+from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD
+from dlmkit.models.ddit._plain_udlm_duo import UDLM
 from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models.elf._plain_modeling import ELF
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.models.nemotron_diffusion._plain_modeling import (
     NemotronLabsDiffusionModel,
@@ -88,6 +92,7 @@ from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases, record
 from tests.support import published_families as families
+from tests.support import score_and_embedding_families as scored
 
 Register = Callable[[Callable[[], object]], None]
 Weights = dict[str, Tensor]
@@ -99,6 +104,8 @@ TARGETS = {
     "nemotron": ["q_proj", "v_proj", "o_proj"],
     "mdlm": ["attn_qkv", "attn_out"],
     "bd3lm": ["attn_qkv", "attn_out"],
+    **{kind: ["attn_qkv", "attn_out"] for kind in ("sedd", "sedd_uniform", "udlm")},
+    "elf": ["attn.qkv", "attn.proj"],
 }
 """The adapted layers of each plain model."""
 
@@ -113,6 +120,8 @@ COMPOSED_TARGETS = {
     "nemotron": ["q_proj", "v_proj", "o_proj"],
     "mdlm": ["attn_qkv", "attn_out"],
     "bd3lm": ["attn_qkv", "attn_out"],
+    **{kind: ["attn_qkv", "attn_out"] for kind in ("sedd", "sedd_uniform", "udlm")},
+    "elf": ["attn.qkv", "attn.proj"],
 }
 """The same layers in the composed models (the port names LLaDA's output
 projection ``o_proj``)."""
@@ -125,6 +134,7 @@ def _whole_blocks(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     families.give_bd3lm_whole_blocks(request, monkeypatch)
+    scored.give_a_test_its_inputs(request, monkeypatch)
 
 
 def lora(targets: list[str]) -> LoraConfig:
@@ -136,6 +146,8 @@ def composed_name(kind: str) -> Callable[[str], str]:
 
     def name(plain: str) -> str:
         inner = plain.removeprefix(PEFT_PREFIX)
+        if kind in scored.FAMILIES:
+            return f"{PEFT_PREFIX}{scored.FAMILIES[kind].composed_name(inner)}"
         if kind == "llada":
             inner = llada.port_name(inner)
         elif kind == "nemotron":
@@ -160,6 +172,8 @@ def pair(kind: str) -> tuple[DiffusionLanguageModel, PreTrainedModel, DiffusionM
         composed, bound = published_mdlm.pair(seed=7, dropout=0.1)
     elif kind == "bd3lm":
         composed, bound = families.bd3lm_pair(seed=7, dropout=0.1)
+    elif kind in scored.FAMILIES:
+        composed, bound = scored.FAMILIES[kind].pair(seed=7, dropout=0.1)
     else:
         composed, bound = nemotron.pair(seed=7)
     network = bound.network
@@ -418,6 +432,11 @@ STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
     "nemotron": nemotron.states,
     "mdlm": llada.states,
     "bd3lm": llada.states,
+    **{
+        kind: scored.FAMILIES[kind].states
+        for kind in TARGETS
+        if kind in scored.FAMILIES
+    },
 }
 
 
@@ -431,6 +450,10 @@ PUBLISHED: dict[str, tuple[type[PreTrainedModel], str]] = {
     "nemotron": (NemotronLabsDiffusionModel, "encoder.layers.{}.self_attn"),
     "mdlm": (MDLM, "backbone.blocks.{}"),
     "bd3lm": (BD3LM, "backbone.blocks.{}"),
+    "sedd": (SEDD, "blocks.{}"),
+    "sedd_uniform": (SEDD, "blocks.{}"),
+    "udlm": (UDLM, "backbone.blocks.{}"),
+    "elf": (ELF, "blocks.{}"),
 }
 """The publisher-named models: the class, and the publishers' name of the
 module that holds block ``{}``'s adapted layers."""
@@ -514,8 +537,10 @@ def test_saved_adapters_reload_to_the_same_predictions(
     for name, value in adapters(reloaded).items():
         mdlm.assert_same(value, expected[name], name)
 
-    bound, before = method.bind(reloaded), method.bind(peft_model)
-    base = method.bind(AutoModel.from_pretrained(tmp_path / "base").eval())
+    base = AutoModel.from_pretrained(tmp_path / "base").eval()
+    bound, before, unadapted = (
+        copy.deepcopy(method).bind(each) for each in (reloaded, peft_model, base)
+    )
     # Each call is given its own copy of the state.
     copies = zip(
         reload_states(kind).items(),
@@ -526,13 +551,13 @@ def test_saved_adapters_reload_to_the_same_predictions(
     for (name, state), again, once_more in copies:
         with torch.no_grad():
             actual, wanted = bound.predict(state), before.predict(again)
-            without = base.predict(once_more)
+            without = unadapted.predict(once_more)
         for field in mdlm.FIELDS:
             mdlm.assert_same(
                 getattr(actual, field), getattr(wanted, field), f"{name}: {field}"
             )
-        assert wanted.log_probs is not None and without.log_probs is not None
-        assert not torch.equal(wanted.log_probs, without.log_probs), name
+        field = next(f for f in mdlm.FIELDS if getattr(wanted, f) is not None)
+        assert not torch.equal(getattr(wanted, field), getattr(without, field)), name
 
 
 # --- merging ------------------------------------------------------------------------
@@ -687,8 +712,9 @@ def seeded_peft_model(model: PreTrainedModel, kind: str) -> PeftModel:
 
 
 def predictions(kind: str, model: nn.Module, method: DiffusionMethod) -> dict[str, Any]:
-    """The bound prediction of every state, each call given its own copy."""
-    bound = method.bind(model)
+    """The bound prediction of every state, each call given its own copy, by a
+    copy of the method."""
+    bound = copy.deepcopy(method).bind(model)
     with torch.no_grad():
         return {
             name: bound.predict(reload_states(kind)[name])
@@ -697,7 +723,9 @@ def predictions(kind: str, model: nn.Module, method: DiffusionMethod) -> dict[st
 
 
 def losses(model: nn.Module, method: DiffusionMethod) -> list[Tensor]:
-    """The loss of each batch under a seeded generator."""
+    """The loss of each batch under a seeded generator, by a copy of the
+    method."""
+    method = copy.deepcopy(method)
     with torch.no_grad():
         return [
             method.loss(model, batch, generator=torch.Generator().manual_seed(3)).loss

@@ -44,9 +44,8 @@ the input, not only on CUDA.
 """
 
 import math
-import re
-from collections.abc import Collection
-from typing import Any, Self, cast
+from collections.abc import Callable, Iterable
+from typing import Any, NamedTuple, Protocol, cast
 
 import torch
 import torch.nn.functional as F
@@ -63,7 +62,6 @@ from dlmkit.models._layers import (
     linear_float32,
     reset_module,
 )
-from dlmkit.models._loading import hub_options, load_with_info
 from dlmkit.models._network import (
     DiffusionNetwork,
     NetworkOutput,
@@ -72,6 +70,7 @@ from dlmkit.models._network import (
     refuse_resizing,
 )
 from dlmkit.models._saving import OwnNamesOnSave
+from dlmkit.models.elf._frozen_encoder import FrozenEncoderModel
 from dlmkit.models.elf.configuration_elf import ELFConfig, ELFRepresentationConfig
 from dlmkit.objectives.elf import ELFState
 
@@ -80,21 +79,6 @@ EMBEDDING_FEATURES = 256
 MAX_PERIOD = 10_000.0
 ROPE_BASE = 10_000.0
 NORM_EPS = 1e-6
-
-_ENCODER_KEY = re.compile(r"(^|\.)encoder\.")
-"""A key of the representation's encoder, with or without a prefix."""
-
-
-def _mark_encoder_loaded(module: "ELFRepresentation", incompatible: Any) -> None:
-    """After ``load_state_dict``: the encoder holds loaded weights when none of
-    its keys was missing."""
-    if not any(_ENCODER_KEY.search(key) for key in incompatible.missing_keys):
-        module.encoder_loaded = True
-
-
-# Positions per chunk of ``ELFRepresentation.unembed``: one chunk's float32
-# logits over ELF-B's 32,100 tokens take about 1.05 GB.
-_UNEMBED_CHUNK = 8192
 
 
 def _features(value: Tensor) -> Tensor:
@@ -116,7 +100,7 @@ def _rotate(x: Tensor, cos: Tensor, sin: Tensor) -> Tensor:
     return x * cos + swapped * sin
 
 
-class _RMSNorm(nn.Module):
+class RMSNorm(nn.Module):
     """RMSNorm with a learned weight; the inverse RMS in float32, rounded to the
     input dtype, as is the weight, before the products in that dtype."""
 
@@ -131,6 +115,12 @@ class _RMSNorm(nn.Module):
         variance = x.float().pow(2).mean(dim=-1, keepdim=True)
         inv_rms = torch.rsqrt(variance + NORM_EPS).to(x.dtype)
         return self.weight.to(x.dtype) * (x * inv_rms)
+
+
+def embed_value(first: nn.Linear, second: nn.Linear, value: Tensor) -> Tensor:
+    """The sinusoidal features of ``value`` ``[B]`` through ``first``, SiLU and
+    ``second``, in float32."""
+    return linear_float32(second, F.silu(linear_float32(first, _features(value))))
 
 
 class _ValueEmbedding(nn.Module):
@@ -148,7 +138,7 @@ class _ValueEmbedding(nn.Module):
     def forward(self, value: Tensor) -> Tensor:
         first, second = self.mlp[0], self.mlp[2]
         assert isinstance(first, nn.Linear) and isinstance(second, nn.Linear)
-        return linear_float32(second, F.silu(linear_float32(first, _features(value))))
+        return embed_value(first, second, value)
 
 
 class _Attention(nn.Module):
@@ -157,8 +147,8 @@ class _Attention(nn.Module):
         self.num_heads = num_heads
         head_dim = hidden_size // num_heads
         self.qkv = XavierLinear(hidden_size, 3 * hidden_size)
-        self.q_norm = _RMSNorm(head_dim)
-        self.k_norm = _RMSNorm(head_dim)
+        self.q_norm = RMSNorm(head_dim)
+        self.k_norm = RMSNorm(head_dim)
         self.proj = XavierLinear(hidden_size, hidden_size)
 
     def forward(
@@ -199,9 +189,9 @@ class ELFBlock(nn.Module):
 
     def __init__(self, hidden_size: int, num_heads: int) -> None:
         super().__init__()
-        self.norm1 = _RMSNorm(hidden_size)
+        self.norm1 = RMSNorm(hidden_size)
         self.attn = _Attention(hidden_size, num_heads)
-        self.norm2 = _RMSNorm(hidden_size)
+        self.norm2 = RMSNorm(hidden_size)
         self.mlp = _SwiGLU(hidden_size)
 
     def forward(
@@ -213,6 +203,88 @@ class ELFBlock(nn.Module):
     ) -> Tensor:
         h = h + self.attn(self.norm1(h), rotary, prefix, key_mask)
         return h + self.mlp(self.norm2(h))
+
+
+class BackboneLayers(NamedTuple):
+    """The tensors and layers :func:`run_backbone` computes with, whatever
+    their names in the model that holds them."""
+
+    time_tokens: Tensor
+    guidance_tokens: Tensor
+    mode_tokens: Tensor
+    time_embedder: nn.Module
+    guidance_embedder: nn.Module
+    blocks: Iterable[nn.Module]
+
+
+def run_backbone(
+    layers: BackboneLayers,
+    h: Tensor,
+    t: Tensor,
+    guidance_scale: Tensor,
+    decode: Tensor,
+    attention_mask: Tensor | None,
+    *,
+    head_dim: int,
+    max_length: int,
+) -> Tensor:
+    """The computation of :class:`ELFBackbone` with ``layers``.
+
+    Raises:
+        ValueError: If ``attention_mask`` is not ``[B, L]`` or the text is
+            longer than ``max_length``.
+    """
+    batch, length, _ = h.shape
+    if attention_mask is not None and tuple(attention_mask.shape) != (batch, length):
+        raise ValueError(
+            f"attention_mask must have shape [{batch}, {length}], got "
+            f"{list(attention_mask.shape)}"
+        )
+    if length > max_length:
+        raise ValueError(
+            f"the text has {length} positions, more than "
+            f"max_position_embeddings ({max_length})"
+        )
+    prefix = _prefix(layers, t, guidance_scale, decode)
+    num_prefix = prefix.shape[1]
+    blocks = list(layers.blocks)
+    first = blocks[0]
+    assert isinstance(first, ELFBlock)
+    x = torch.cat([prefix, h.float()], dim=1).to(first.norm1.weight.dtype)
+    key_mask = None
+    if attention_mask is not None:
+        prefix_mask = attention_mask.new_ones(batch, num_prefix)
+        key_mask = torch.cat([prefix_mask, attention_mask], dim=1)[:, None, None, :]
+    rotary = _rotary(head_dim, length, h.device)
+    for block in blocks:
+        x = block(x, rotary, num_prefix, key_mask)
+    return x[:, num_prefix:]
+
+
+def _prefix(
+    layers: BackboneLayers, t: Tensor, guidance_scale: Tensor, decode: Tensor
+) -> Tensor:
+    """The twelve prefix tokens, ``[B, 12, H]`` float32, autocast off."""
+    with torch.autocast(t.device.type, enabled=False):
+        time = layers.time_tokens.float() + layers.time_embedder(t)[:, None, :]
+        guidance = (
+            layers.guidance_tokens.float()
+            + layers.guidance_embedder(guidance_scale)[:, None, :]
+        )
+        on = decode.to(torch.float32)[:, None, None]
+        mode = layers.mode_tokens.float() * on
+        return torch.cat([time, guidance, mode], dim=1)
+
+
+def _rotary(head_dim: int, length: int, device: torch.device) -> tuple[Tensor, Tensor]:
+    """Cosines and sines of ``position * ROPE_BASE^(-2i / d)``, float32
+    ``[L, d]``: the angle of pair ``i`` at columns ``2i`` and ``2i + 1``."""
+    half = head_dim // 2
+    exponents = torch.arange(half, device=device, dtype=torch.float32) / half
+    inv_freq = ROPE_BASE ** (-exponents)
+    positions = torch.arange(length, device=device, dtype=torch.float32)
+    angles = (positions[:, None] * inv_freq[None, :]).repeat_interleave(2, dim=-1)
+    return torch.cos(angles), torch.sin(angles)
 
 
 class ELFBackbone(nn.Module):
@@ -251,58 +323,26 @@ class ELFBackbone(nn.Module):
         decode: Tensor,
         attention_mask: Tensor | None = None,
     ) -> Tensor:
-        batch, length, _ = h.shape
-        if attention_mask is not None and tuple(attention_mask.shape) != (
-            batch,
-            length,
-        ):
-            raise ValueError(
-                f"attention_mask must have shape [{batch}, {length}], got "
-                f"{list(attention_mask.shape)}"
-            )
-        if length > self.max_length:
-            raise ValueError(
-                f"the text has {length} positions, more than "
-                f"max_position_embeddings ({self.max_length})"
-            )
-        prefix = self._prefix(t, guidance_scale, decode)
-        num_prefix = prefix.shape[1]
-        first = self.blocks[0]
-        assert isinstance(first, ELFBlock)
-        x = torch.cat([prefix, h.float()], dim=1).to(first.norm1.weight.dtype)
-        key_mask = None
-        if attention_mask is not None:
-            prefix_mask = attention_mask.new_ones(batch, num_prefix)
-            key_mask = torch.cat([prefix_mask, attention_mask], dim=1)[:, None, None, :]
-        rotary = self._rotary(length, h.device)
-        for block in self.blocks:
-            x = block(x, rotary, num_prefix, key_mask)
-        return x[:, num_prefix:]
-
-    def _prefix(self, t: Tensor, guidance_scale: Tensor, decode: Tensor) -> Tensor:
-        """The twelve prefix tokens, ``[B, 12, H]`` float32, autocast off."""
-        with torch.autocast(t.device.type, enabled=False):
-            time = self.time_tokens.float() + self.time_embedder(t)[:, None, :]
-            guidance = (
-                self.guidance_tokens.float()
-                + self.guidance_embedder(guidance_scale)[:, None, :]
-            )
-            on = decode.to(torch.float32)[:, None, None]
-            mode = self.mode_tokens.float() * on
-            return torch.cat([time, guidance, mode], dim=1)
-
-    def _rotary(self, length: int, device: torch.device) -> tuple[Tensor, Tensor]:
-        """Cosines and sines of ``position * ROPE_BASE^(-2i / d)``, float32
-        ``[L, d]``: the angle of pair ``i`` at columns ``2i`` and ``2i + 1``."""
-        half = self.head_dim // 2
-        exponents = torch.arange(half, device=device, dtype=torch.float32) / half
-        inv_freq = ROPE_BASE ** (-exponents)
-        positions = torch.arange(length, device=device, dtype=torch.float32)
-        angles = (positions[:, None] * inv_freq[None, :]).repeat_interleave(2, dim=-1)
-        return torch.cos(angles), torch.sin(angles)
+        return run_backbone(
+            BackboneLayers(
+                self.time_tokens,
+                self.guidance_tokens,
+                self.mode_tokens,
+                self.time_embedder,
+                self.guidance_embedder,
+                self.blocks,
+            ),
+            h,
+            t,
+            guidance_scale,
+            decode,
+            attention_mask,
+            head_dim=self.head_dim,
+            max_length=self.max_length,
+        )
 
 
-class _TextProjection(nn.Module):
+class TextProjection(nn.Module):
     """The bottleneck from the state width to the backbone width."""
 
     def __init__(
@@ -321,11 +361,80 @@ class _FinalLayer(nn.Module):
 
     def __init__(self, hidden_size: int, embedding_dim: int) -> None:
         super().__init__()
-        self.norm = _RMSNorm(hidden_size)
+        self.norm = RMSNorm(hidden_size)
         self.linear = ZeroLinear(hidden_size, embedding_dim)
 
     def forward(self, h: Tensor) -> Tensor:
         return linear_float32(self.linear, self.norm(h))
+
+
+class _NetworkEnds(Protocol):
+    """What :func:`run_network` reads of the network around the backbone."""
+
+    @property
+    def embedding_dim(self) -> int: ...
+    @property
+    def self_cond_proj(self) -> nn.Linear: ...
+    @property
+    def text_proj(self) -> nn.Module: ...
+    @property
+    def final_layer(self) -> nn.Module: ...
+
+
+def run_network(
+    network: _NetworkEnds,
+    backbone: Callable[..., Tensor],
+    decode_proj: Callable[[Tensor], Tensor],
+    input_ids: Tensor | None,
+    timestep: Tensor | None,
+    attention_mask: Tensor | None,
+    *,
+    latents: Tensor | None,
+    self_condition: Tensor | None,
+    guidance_scale: Tensor | None,
+    decode: Tensor | None,
+    name: str = "ELFModel",
+) -> NetworkOutput:
+    """The checks and the computation of :meth:`ELFModel.forward` for
+    ``network``, ``name`` in the messages. ``backbone(h, t, guidance_scale,
+    decode, mask)`` runs the transformer; ``decode_proj(h)`` is the float32
+    projection of the decoding head, before its GELU."""
+    x = check_inputs(cast(nn.Module, network), input_ids, latents)
+    if x.ndim != 3 or x.shape[-1] != network.embedding_dim:
+        raise ValueError(
+            f"latents must be [B, L, {network.embedding_dim}], got {list(x.shape)}"
+        )
+    if self_condition is None:
+        self_condition = torch.zeros_like(x)
+    batch = x.shape[0]
+    given = {
+        "timestep": (timestep, (batch,)),
+        "self_condition": (self_condition, tuple(x.shape)),
+        "guidance_scale": (guidance_scale, (batch,)),
+        "decode": (decode, (batch,)),
+    }
+    for argument, (value, shape) in given.items():
+        if value is None:
+            raise ValueError(f"{name} needs {argument}")
+        if tuple(value.shape) != shape:
+            raise ValueError(
+                f"{argument} must have shape {list(shape)}, got {list(value.shape)}"
+            )
+    assert timestep is not None and guidance_scale is not None
+    assert decode is not None
+    if decode.dtype != torch.bool:
+        raise TypeError(f"decode must be torch.bool, got {decode.dtype}")
+    device = x.device.type
+    with torch.autocast(device, enabled=False):
+        joined = torch.cat([x.float(), self_condition.float()], dim=-1)
+        h = network.text_proj(linear_float32(network.self_cond_proj, joined))
+    h = backbone(h, 1.0 - timestep, guidance_scale, decode, bool_mask(attention_mask))
+    with torch.autocast(device, enabled=False):
+        h = h.float()
+        denoised = network.final_layer(h)
+        decoded = F.gelu(decode_proj(h), approximate="tanh")
+        output = torch.where(decode[:, None, None], decoded, denoised)
+    return NetworkOutput(logits=output)
 
 
 class ELFModel(SDPAAttention, DiffusionNetwork):
@@ -367,7 +476,7 @@ class ELFModel(SDPAAttention, DiffusionNetwork):
         )
         dim = config.embedding_dim
         self.self_cond_proj = XavierLinear(2 * dim, dim)
-        self.text_proj = _TextProjection(dim, config.bottleneck_dim, config.hidden_size)
+        self.text_proj = TextProjection(dim, config.bottleneck_dim, config.hidden_size)
         self.final_layer = _FinalLayer(config.hidden_size, dim)
         self.decode_proj = XavierLinear(config.hidden_size, dim)
         self.post_init()
@@ -409,47 +518,21 @@ class ELFModel(SDPAAttention, DiffusionNetwork):
                 ``input_ids`` is given.
             TypeError: If ``decode`` is not ``torch.bool``.
         """
-        x = check_inputs(self, input_ids, latents)
-        if x.ndim != 3 or x.shape[-1] != self.embedding_dim:
-            raise ValueError(
-                f"latents must be [B, L, {self.embedding_dim}], got {list(x.shape)}"
-            )
-        if self_condition is None:
-            self_condition = torch.zeros_like(x)
-        batch = x.shape[0]
-        given = {
-            "timestep": (timestep, (batch,)),
-            "self_condition": (self_condition, tuple(x.shape)),
-            "guidance_scale": (guidance_scale, (batch,)),
-            "decode": (decode, (batch,)),
-        }
-        for name, (value, shape) in given.items():
-            if value is None:
-                raise ValueError(f"ELFModel needs {name}")
-            if tuple(value.shape) != shape:
-                raise ValueError(
-                    f"{name} must have shape {list(shape)}, got {list(value.shape)}"
-                )
-        assert timestep is not None and guidance_scale is not None
-        assert decode is not None
-        if decode.dtype != torch.bool:
-            raise TypeError(f"decode must be torch.bool, got {decode.dtype}")
-        device = x.device.type
-        with torch.autocast(device, enabled=False):
-            joined = torch.cat([x.float(), self_condition.float()], dim=-1)
-            h = self.text_proj(linear_float32(self.self_cond_proj, joined))
-        h = self.backbone(
-            h, 1.0 - timestep, guidance_scale, decode, bool_mask(attention_mask)
+        return run_network(
+            self,
+            self.backbone,
+            lambda h: linear_float32(self.decode_proj, h),
+            input_ids,
+            timestep,
+            attention_mask,
+            latents=latents,
+            self_condition=self_condition,
+            guidance_scale=guidance_scale,
+            decode=decode,
         )
-        with torch.autocast(device, enabled=False):
-            h = h.float()
-            denoised = self.final_layer(h)
-            decoded = F.gelu(linear_float32(self.decode_proj, h), approximate="tanh")
-            output = torch.where(decode[:, None, None], decoded, denoised)
-        return NetworkOutput(logits=output)
 
 
-class ELFRepresentation(OwnNamesOnSave):
+class ELFRepresentation(FrozenEncoderModel, OwnNamesOnSave):
     """The representation of ELF: a frozen T5 encoder with a scalar
     normalisation, and a learned unembedding.
 
@@ -474,6 +557,7 @@ class ELFRepresentation(OwnNamesOnSave):
 
     config_class = ELFRepresentationConfig
     config: ELFRepresentationConfig
+    _config_name = "ELFRepresentationConfig"
     _no_split_modules = ["T5Block"]  # noqa: RUF012 - transformers reads and replaces it
 
     def __init__(self, config: ELFRepresentationConfig) -> None:
@@ -484,138 +568,10 @@ class ELFRepresentation(OwnNamesOnSave):
         self.latent_mean = config.latent_mean
         self.latent_std = config.latent_std
         self.unembedding = nn.Linear(self.embedding_dim, config.vocab_size)
-        if config.encoder_source is not None:
-            # Matched exactly by save_pretrained, and by regex on loading.
-            self._keys_to_ignore_on_save = [
-                f"encoder.{name}" for name in self.encoder.state_dict()
-            ]
-            self._keys_to_ignore_on_load_missing = [r"(^|\.)encoder\."]
-        self.post_init()
-        # Whether the encoder holds pretrained weights (read from the
-        # reference, a checkpoint or a state dict); encode refuses random ones.
-        self.encoder_loaded = False
-        self.register_load_state_dict_post_hook(_mark_encoder_loaded)
-        if config.encoder_source is not None:
-            # The referenced encoder is not in a checkpoint of this model, so
-            # transformers would report its tied embedding as corrupted on
-            # loading; load_encoder ties it again before reading the weights.
-            self.all_tied_weights_keys = {}
-        self.freeze_encoder()
+        self.finish_init()
 
     def _init_weights(self, module: nn.Module) -> None:
         reset_module(module)
-
-    def freeze_encoder(self) -> None:
-        """Make the encoder frozen: no gradients and evaluation mode.
-
-        Loading resets ``requires_grad`` of every parameter, so the composed
-        model's ``from_pretrained`` calls this again after loading.
-        """
-        self.encoder.requires_grad_(False)
-        self.encoder.eval()
-
-    def load_encoder(
-        self, source: str | None = None, revision: str | None = None, **kwargs: Any
-    ) -> None:
-        """Read the encoder's weights from a pretrained T5.
-
-        Args:
-            source: A Hub repository or a local directory; by default
-                ``config.encoder_source``. Passing one does not change the
-                configuration (a local copy of the configured source, for
-                instance).
-            revision: The revision to read; by default
-                ``config.encoder_revision`` (when ``source`` is not given).
-            **kwargs: Passed to ``T5EncoderModel.from_pretrained`` (``token``,
-                ``local_files_only``, ...).
-
-        Raises:
-            OSError: If the source cannot be read.
-            ValueError: If the source lacks some of the encoder's weights.
-            ValueError: If neither ``source`` nor ``config.encoder_source`` is
-                given.
-        """
-        if source is None:
-            revision = self.config.encoder_revision if revision is None else revision
-        where = self.config.encoder_source if source is None else source
-        if where is None:
-            raise ValueError("no encoder source: give one or set encoder_source")
-        if revision is not None:
-            kwargs["revision"] = revision
-        try:
-            result = T5EncoderModel.from_pretrained(
-                where, output_loading_info=True, **kwargs
-            )
-        except OSError as error:
-            raise OSError(
-                f"cannot read the frozen T5 encoder of {type(self).__name__} from "
-                f"{where!r} (revision {revision or 'default'}): {error}"
-            ) from error
-        # With output_loading_info, transformers returns (model, info).
-        loaded, info = cast(tuple[T5EncoderModel, dict[str, Any]], result)
-        missing = sorted(info["missing_keys"])
-        if missing:
-            raise ValueError(
-                f"the T5 encoder at {where!r} (revision {revision or 'default'}) "
-                f"lacks the weights {missing}; it would be partly random"
-            )
-        self.encoder.tie_weights()
-        state = loaded.state_dict()
-        target = self.encoder.state_dict()
-        with torch.no_grad():
-            for name, tensor in target.items():
-                tensor.copy_(state[name])
-        self.encoder_loaded = True
-        self.freeze_encoder()
-
-    def load_referenced_weights(
-        self, missing_keys: Collection[str] | None = None, **kwargs: Any
-    ) -> None:
-        """Read the referenced encoder (when ``config.encoder_source`` is set)
-        and freeze the encoder again.
-
-        Called after loading by ``from_pretrained`` of this class and of the
-        composed model, with the keys the checkpoint lacked (relative to this
-        model): an encoder that is part of the weights counts as loaded when
-        none of its keys was missing. Call it without ``missing_keys`` after
-        building the model from a configuration that references an encoder.
-
-        Args:
-            missing_keys: The keys of this model that a checkpoint just loaded
-                lacked, or ``None`` when no checkpoint was loaded.
-            **kwargs: Passed to :meth:`load_encoder` (``token``,
-                ``cache_dir``, ``local_files_only``, ...).
-        """
-        if self.config.encoder_source is not None:
-            self.load_encoder(**kwargs)
-        elif missing_keys is not None and not any(
-            _ENCODER_KEY.search(key) for key in missing_keys
-        ):
-            self.encoder_loaded = True
-        self.freeze_encoder()
-
-    @classmethod
-    def from_pretrained(cls, *args: Any, **kwargs: Any) -> Any:
-        """``PreTrainedModel.from_pretrained``, then
-        :meth:`load_referenced_weights`.
-
-        ``cache_dir``, ``token``, ``local_files_only`` and ``proxies`` are
-        passed on to the reading of a referenced encoder; ``revision`` is not
-        (it names the revision of this checkpoint, and the encoder has its
-        own, ``config.encoder_revision``). With ``output_loading_info=True``
-        the result is ``(model, loading_info)``, as transformers returns it.
-        """
-        model, info = load_with_info(super().from_pretrained, args, kwargs)
-        model.load_referenced_weights(
-            missing_keys=info["missing_keys"], **hub_options(kwargs)
-        )
-        return (model, info) if kwargs.get("output_loading_info") else model
-
-    def train(self, mode: bool = True) -> Self:
-        """Set the mode of the unembedding; the encoder stays in evaluation."""
-        super().train(mode)
-        self.encoder.eval()
-        return self
 
     def get_input_embeddings(self) -> nn.Module:
         return self.encoder.get_input_embeddings()
@@ -624,86 +580,8 @@ class ELFRepresentation(OwnNamesOnSave):
         """Refused (:func:`~dlmkit.models._network.refuse_resizing`)."""
         refuse_resizing(self)
 
-    def encode(self, input_ids: Tensor, attention_mask: Tensor | None = None) -> Tensor:
-        """Normalised encoder states, ``[B, L]`` long -> ``[B, L, D]``, in the
-        encoder's dtype.
-
-        ``attention_mask`` (``[B, L]``, true at the tokens to attend to) is
-        passed to the encoder.
-
-        Raises:
-            RuntimeError: If the encoder still has random weights (built from
-                a configuration and not loaded), unless the configuration sets
-                ``allow_random_encoder``.
-
-        The guard catches a model built from a configuration (a preset, say)
-        and used without loading its referenced encoder. It does not verify
-        the provenance of weights already stored in a checkpoint, nor a later
-        partial ``load_state_dict(strict=False)``.
-        """
-        if not (self.encoder_loaded or self.config.allow_random_encoder):
-            raise RuntimeError(self._random_encoder_message())
-        mask = None if attention_mask is None else attention_mask.long()
-        with torch.no_grad():
-            # The last hidden state, by position: under config.return_dict False
-            # transformers' T5 encoder gives a tuple whatever it is asked for.
-            hidden = self.encoder(input_ids=input_ids, attention_mask=mask)[0]
-        return (hidden - self.latent_mean) / self.latent_std
-
-    def _random_encoder_message(self) -> str:
-        source = self.config.encoder_source
-        if source is None:
-            how = (
-                "its weights are part of the model and were not loaded; load the "
-                "model with from_pretrained, or its state dict with load_state_dict"
-            )
-        else:
-            revision = self.config.encoder_revision or "the default branch"
-            how = (
-                f"its weights are referenced ({source!r} at {revision}) and not "
-                "read yet; call model.load_referenced_weights() (from_pretrained "
-                "does it)"
-            )
-        return (
-            f"the frozen T5 encoder of {type(self).__name__} has random weights: "
-            f"{how}. Set allow_random_encoder=True in ELFRepresentationConfig to "
-            "use random weights on purpose (tests)"
-        )
-
-    def unembed_logits(self, y: Tensor) -> Tensor:
-        """Logits ``y U^T + c``, ``[B, L, D]`` -> ``[B, L, V]``, in float32 with
-        autocast off.
-
-        Raises:
-            ValueError: If the last dimension of ``y`` is not ``embedding_dim``.
-        """
-        if y.shape[-1] != self.embedding_dim:
-            raise ValueError(
-                f"y has width {y.shape[-1]}, but the unembedding takes width "
-                f"{self.embedding_dim}"
-            )
-        with torch.autocast(device_type=y.device.type, enabled=False):
-            return linear_float32(self.unembedding, y)
-
-    def unembed(self, y: Tensor) -> Tensor:
-        """The most likely tokens, ``[B, L, D]`` -> ``[B, L]`` long.
-
-        The positions go through :meth:`unembed_logits` in chunks, so that the
-        peak memory is one chunk's logits; a position whose largest logits are
-        nearly tied may resolve differently than one product would.
-        """
-        if y.shape[-1] != self.embedding_dim:
-            raise ValueError(
-                f"y has width {y.shape[-1]}, but the unembedding takes width "
-                f"{self.embedding_dim}"
-            )
-        rows = y.reshape(-1, y.shape[-1])
-        tokens = torch.empty(rows.shape[0], dtype=torch.int64, device=y.device)
-        for start in range(0, rows.shape[0], _UNEMBED_CHUNK):
-            chunk = rows[start : start + _UNEMBED_CHUNK]
-            logits = self.unembed_logits(chunk)
-            tokens[start : start + chunk.shape[0]] = logits.argmax(dim=-1)
-        return tokens.reshape(y.shape[:-1])
+    def _unembedded(self, y: Tensor) -> Tensor:
+        return linear_float32(self.unembedding, y)
 
     def forward(
         self, input_ids: Tensor, attention_mask: Tensor | None = None

@@ -573,7 +573,7 @@ No item failed, and none of the Sigma items was inconclusive (the FLUNG tool has
 
 ## The plain MDLM and BD3-LM models on the published files
 
-The plain `MDLM` and `BD3LM` classes ([Plain models and methods](../concepts/plain-models.md#mdlm-and-bd3-lm-under-the-publishers-names)) were run on the published `mdlm-owt` and the four published BD3-LM checkpoints. The API is private. On 26 December 2026, at commit `cb8a656` (Python 3.11.17, torch 2.15.0+cu132, transformers 5.26.0; float32 on the CPU with one thread, GPUs hidden), all 23 tests of `tests/models/ports/test_plain_published_ddit.py` passed, none skipped; 21 of them read the published files. The files were earlier local copies, read offline.
+The plain `MDLM` and `BD3LM` classes ([Plain models and methods](../concepts/plain-models.md#mdlm-bd3-lm-sedd-udlm-and-duo-under-the-publishers-names)) were run on the published `mdlm-owt` and the four published BD3-LM checkpoints. The API is private. On 26 December 2026, at commit `cb8a656` (Python 3.11.17, torch 2.15.0+cu132, transformers 5.26.0; float32 on the CPU with one thread, GPUs hidden), all 23 tests of `tests/models/ports/test_plain_published_ddit.py` passed, none skipped; 21 of them read the published files. The files were earlier local copies, read offline.
 
 | Check | `mdlm-owt` | BD3-LM, block sizes 4, 8, 16 and 1024 |
 |---|---|---|
@@ -592,6 +592,41 @@ What this does and does not show:
 - The 21 tests that read the published files need the weights and are skipped without them, as in CI, so a passing CI says nothing about the published files. The other two (`test_a_changed_file_is_refused`) check the SHA-256 check itself on small files and run in CI.
 
 **Not verified** on the published files: a GPU, bfloat16, the loss, gradients and training, BD3-LM's sampler, and the lower bounds of the dependencies.
+
+## The plain SEDD, UDLM, Duo and ELF models on the published files
+
+The plain `SEDD`, `BD3LM`, `UDLM`, `DUO` and `ELF` classes ([Plain models and methods](../concepts/plain-models.md#mdlm-bd3-lm-sedd-udlm-and-duo-under-the-publishers-names)) were run on the published `sedd-small`, `sedd-noeos-owt`, `udlm-lm1b`, `duo`, `duo-distilled` and ELF-B. The API is private. On 27 December 2026, at commit `e0453d7` (Python 3.11.17, torch 2.15.0+cu132, transformers 5.26.0; float32 on the CPU with one thread, GPUs hidden), all 34 tests of `tests/models/ports/test_plain_published_score_ddit.py` and `tests/models/ports/test_plain_published_elf.py` passed, none skipped; 29 of them read the published files. The tests read local copies, offline. `sedd-noeos-owt` was downloaded for these tests at its pinned revision, without a token; the other files were earlier copies.
+
+| Check | `sedd-small` | `sedd-noeos-owt` | `udlm-lm1b`, `duo`, `duo-distilled` | ELF-B with T5-small |
+|---|---|---|---|---|
+| Read by | `convert_sedd_checkpoint`, into `SEDD` | `AutoModel`, as `BD3LM` | `AutoModel`, as `UDLM` and `DUO` | `convert_elf_checkpoint`, into `ELF` |
+| The file's names and bits are the model's; with `AutoModel`, nothing missing, unexpected or mismatched | Pass, 131 tensors | Pass, 133 tensors | Pass, 131 tensors each | Pass, 167 tensors, two of them transposed under other names |
+| A save has the same names and bits, `AutoModel` reads it with nothing missing, unexpected or mismatched, and the model read back predicts the same, bit for bit | Pass | Pass | Pass | Pass; the save has none of the encoder's weights |
+| The 32 stored rotary frequencies are the bits the network computes | Pass | Pass | Pass | None stored |
+| Equal to the composed model with the tensors of the same file, bit for bit: predictions (also padded; for the DDiT networks also with a block structure and position ids), a sample of two rows of 32 tokens, and the loss, metrics and gradients of one batch | Pass | Pass | Pass | Pass, also the encoder's states, the unembedding and a second sample, of `elf_sampler()` as it is |
+| Outputs recorded from the earlier implementation: predictions at two times, and a four-step sample in both forms | Pass, bit for bit (torch 2.15.0, below), with the other rotary expression (below) | Pass, bit for bit (torch 2.15.0, below), with the other rotary expression (below) | None exist | Pass, bit for bit (torch 2.15.0, below) |
+
+The methods are the presets' (`sedd_method`, `udlm_method`, `duo_method` and `elf_method()`). The samples have 4 steps with the options of each preset's sampler, and for `duo-distilled` its publisher's 8 steps with the `greedy` end. Only `elf_sampler()` was also run as it is, with its 32 steps and 33 calls, against the sampler the composed model stores; the outputs recorded for ELF-B have 4 steps, so it has no recorded reference.
+
+- **The range of times of `sedd-noeos-owt`.** The weights store 0.001 and 1.0 in float32, and `config.json` states 0.001 and 0.999. `time_range()` returns the stored `(0.001, 1.0)`, the value to pass to `sedd_method`. With it, the loss, the metrics and the gradients are those of the composed model, which drops the two scalars. With the range of `config.json` the loss is another one.
+- **The two rotary expressions.** `convert_checkpoint` and the recorded outputs compute SEDD's rotary frequencies as `10000^(-2j / d)`, and `SEDD` and `BD3LM` as `1 / 10000^(2j / d)`. All 32 values stored in each of the five DDiT files are, bit for bit, those of the second expression; the first gives 20 of them, and its largest difference is 1.5e-8. So the comparison with the composed model puts the tensors into `sedd_config(rotary_frequencies="reciprocal")`, and the comparison with the recorded outputs uses classes of the tests that compute the first expression.
+- **The rule for the recorded outputs.** These tests follow the rule of [the recorded outputs](reference-outputs.md): bit for bit only with the torch release the outputs were recorded with, 2.15.0, and one thread; with another release, floating-point values within 1e-5 of the recorded tensor's largest magnitude. This run had torch 2.15.0 and one thread, so the bit-for-bit rule applied. With another release a passing test does not show equal bits. The comparisons with the composed model are bit for bit with any release.
+- **The effect on the logits.** The largest absolute difference between the logits of `SEDD` or `BD3LM` and the recorded ones, measured in one earlier run with torch 2.15.0, was 2.7e-5 and 4.0e-5 for `sedd-small` (at the two times) and 6.0e-5 and 8.7e-5 for `sedd-noeos-owt`; the recorded logits reach 26 to 28 in magnitude. The test does not assert these values: it requires each difference to be above zero and at most twice the measured one, and the most likely token to be the recorded one at every position.
+
+What this does and does not show:
+
+- **No publisher's code was run.** The recorded outputs are those of DLMKit's earlier implementation. The plain and the composed models share the computation of the network, the prediction and the loss, so an error in it does not show in the comparisons between them. The [comparison of `udlm-lm1b` and `duo` with the publishers' networks](../models/udlm-and-duo.md#agreement-with-the-publishers-code) was made with the composed models and was not repeated.
+- For UDLM and Duo the composed model is the only reference here.
+- The equal samples are weak evidence: few steps and discrete tokens can hide small differences of the logits.
+- **The files' identity.** Each file's SHA-256 is checked before it is read. What each expected value was itself checked against:
+  - the weights and `config.json` of the two SEDD files, the ELF-B checkpoint and T5-small's `model.safetensors`: the SHA-256 that `tests/golden/published/manifest.json` records for the pinned revisions (a test compares them);
+  - the weights of `udlm-lm1b`, `duo` and `duo-distilled`: the SHA-256 that `tests/models/test_udlm_duo.py` records for the pinned revisions (a test compares them);
+  - `config.json` of `udlm-lm1b`, `duo` and `duo-distilled`: no earlier SHA-256. The values were computed from local copies, whose git blob ids are those of the Hub's listing of the pinned revisions (compared by hand, not by a test);
+  - ELF-B's `config.yml` and T5-small's `config.json`: no earlier SHA-256. The values were computed from the copies in a local Hub cache, whose git blob ids are the names the cache gives them. They were not compared with a listing of the Hub.
+- **The encoder's source.** The copy of T5-small was cached under the repository's older name, `t5-small`. For reading the saved ELF back, the test lays it out as `google-t5/t5-small` at the pinned revision, the source the configuration names. Reading that repository from the Hub was not tried.
+- **When the tests are skipped.** The 20 tests on SEDD and ELF-B need two variables, also those that read no recorded output: they are skipped when `DLMKIT_GOLDEN_PUBLISHED` (the recorded outputs) is not set, even if the weights are there, and when `DLMKIT_PUBLISHED_WEIGHTS` (the weights) is not set. The 9 on UDLM and Duo are skipped when `DLMKIT_PUBLISHED_FILES` is not set. With the variables set, a missing file or another SHA-256 fails the test. CI sets none of them and skips these 29 tests, so a passing CI says nothing about the published files.
+
+**Not verified** on the published files: an agreement of these plain models with the publishers' code, a GPU, bfloat16, training beyond one loss and its gradients, the samplers of the SEDD, UDLM and Duo presets at their full number of steps, the likelihood bounds, and the lower bounds of the dependencies. `louaaron/sedd-medium` was not read.
 
 ## FLUNG 8B against the publisher's code on the published weights
 

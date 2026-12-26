@@ -19,7 +19,8 @@ from torch import Tensor
 from dlmkit._methods.method import BoundMethod
 from dlmkit._methods.presets import flung_8b_method
 from dlmkit.models import DiffusionLanguageModel, FLUNGConfig, flung_8b_config
-from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM
+from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD
+from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM
 from dlmkit.models.flung._plain_configuration import FlungConfig
 from dlmkit.models.flung._plain_modeling import FlungModel
 from dlmkit.types import DiffusionState
@@ -33,9 +34,15 @@ Pair = tuple[DiffusionLanguageModel, BoundMethod]
 
 # --- MDLM and BD3-LM ----------------------------------------------------------------
 
-DDIT_ONLY = ("backbone.rotary_emb.inv_freq", "sampling_eps_min", "sampling_eps_max")
-"""The tensors that a published MDLM or BD3-LM file stores and the network does
-not compute with: buffers of the plain model, absent from the composed one."""
+DDIT_ONLY = (
+    "backbone.rotary_emb.inv_freq",
+    "rotary_emb.inv_freq",
+    "sampling_eps_min",
+    "sampling_eps_max",
+)
+"""The tensors that a published file of the DDiT family stores and the network
+does not compute with: buffers of the plain model, absent from the composed
+one. SEDD's names have no prefix."""
 
 
 def ddit_shared(state: dict[str, Tensor]) -> dict[str, Tensor]:
@@ -46,11 +53,11 @@ def ddit_shared(state: dict[str, Tensor]) -> dict[str, Tensor]:
 
 def without_stored_buffers(identities: list[dict[str, Any]], network: Any) -> None:
     """In the ``conditions["model"]`` of evaluation records of a plain model
-    that is MDLM or BD3-LM, check that the numbers of elements by dtype are
-    exactly those of the buffers of :data:`DDIT_ONLY` that ``network`` holds,
-    and leave none, as in the composed model's record. Nothing for the other
-    families."""
-    if not isinstance(network, MDLM | BD3LM):
+    of the DDiT family (MDLM, BD3-LM, SEDD, UDLM, Duo), check that the numbers
+    of elements by dtype are exactly those of the buffers of :data:`DDIT_ONLY`
+    that ``network`` holds, and leave none, as in the composed model's record.
+    Nothing for the other families."""
+    if not isinstance(network, MDLM | BD3LM | SEDD | UDLM | DUO):
         return
     held: dict[str, int] = {}
     for name, value in network.named_buffers():

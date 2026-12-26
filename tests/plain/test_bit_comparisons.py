@@ -6,18 +6,21 @@ when their payloads are the same (on that point more permissive than
 ``torch.equal``, which rejects every NaN). Python numbers match only within
 their kind (bool, int, float), floats by their bits."""
 
+import dataclasses
 import struct
 
 import pytest
 import torch
 from torch import Tensor
 
+from dlmkit.evaluation import ScoreEntropyBound
 from tests.support.bits import (
     assert_same_bits,
     bit_differences,
     same_bits,
     same_values,
 )
+from tests.support.likelihood_bounds import assert_same_bounds
 
 FLOATS = [torch.float16, torch.bfloat16, torch.float32, torch.float64]
 NAN_BITS = {
@@ -170,3 +173,55 @@ def test_python_numbers_match_only_within_their_kind(
 ) -> None:
     assert same_values(actual, expected) is same
     assert same_values([actual], [expected]) is same
+
+
+def _bound(**changes: object) -> ScoreEntropyBound:
+    """A result whose fields are set by hand; every tensor is a new one."""
+    fields: dict[str, object] = {
+        "value": 0.5,
+        "standard_error": 0.0,
+        "replicates": torch.tensor([0.5, 0.5]),
+        "sequence_estimates": torch.ones(2, 1),
+        "per_sequence": torch.tensor([0.5]),
+        "prior": torch.zeros(1),
+        "diffusion": torch.ones(2, 1),
+        "tokens_per_sequence": torch.tensor([2]),
+        "num_tokens": 2,
+        "num_time_samples": 3,
+        "t_min": 0.0,
+        "alpha_one": 0.001,
+        "absorbing": True,
+    }
+    return ScoreEntropyBound(**{**fields, **changes})  # ty: ignore[invalid-argument-type] - built from a dict
+
+
+def test_two_results_of_a_bound_match_by_every_field() -> None:
+    """Each field in turn, the ones that ``to_dict`` leaves out too, with a
+    change that value equality or a comparison of the summaries would miss
+    where there is one."""
+    assert_same_bounds(_bound(), _bound())
+    changes: dict[str, object] = {
+        "value": 0.5000000000000001,
+        "standard_error": -0.0,
+        "replicates": torch.tensor([0.5, 0.5]).nextafter(torch.tensor(1.0)),
+        "sequence_estimates": torch.tensor([[1.0], [2.0]]),
+        "per_sequence": torch.tensor([0.25]),
+        "prior": torch.tensor([-0.0]),
+        "diffusion": torch.tensor([[1.0], [2.0]]),
+        "tokens_per_sequence": torch.tensor([3]),
+        "num_tokens": 2.0,
+        "num_time_samples": 4,
+        "t_min": -0.0,
+        "alpha_one": 0.002,
+        "absorbing": False,
+    }
+    assert changes.keys() == {f.name for f in dataclasses.fields(ScoreEntropyBound)}
+    for name, value in changes.items():
+        with pytest.raises(AssertionError, match=f"^{name}"):
+            assert_same_bounds(_bound(**{name: value}), _bound())
+    for name, value in (
+        ("standard_error", float("nan")),
+        ("per_sequence", torch.tensor([float("nan")])),
+    ):
+        with pytest.raises(AssertionError):
+            assert_same_bounds(_bound(**{name: value}), _bound(**{name: value}))
