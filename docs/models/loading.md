@@ -217,7 +217,7 @@ LLaDA's format has one preset (`llada`) and three checkpoints. The BD3-LM format
 
 `convert_checkpoint(name, path, *, encoder=None, **encoder_options)` reads a published checkpoint that the composed model's `from_pretrained` does not read into the preset's model, renaming it, and returns it in eval mode on the CPU in float32 (the publishers' checkpoints of the ported families are read with `from_pretrained`, ["Loading"](#loading)). Its names:
 
-- `"mdlm-owt"`: `model.safetensors`. This is the route to the composed model. The plain `MDLM` class, which is not public, reads the published directory and saves the same layout with transformers' `AutoModel`, without a conversion, after `register_plain_models()` ([MDLM and BD3-LM under the publishers' names](../concepts/plain-models.md#mdlm-and-bd3-lm-under-the-publishers-names)).
+- `"mdlm-owt"`: `model.safetensors`. This is the route to the composed model. The plain `MDLM` class, which is not public, reads the published directory and saves the same layout with transformers' `AutoModel`, without a conversion, after `register_plain_models()` ([its section](../concepts/plain-models.md#mdlm-bd3-lm-sedd-udlm-and-duo-under-the-publishers-names)).
 - `"sedd-small"`: `pytorch_model.bin`.
 - `"sedd-noeos-owt"`: two scalars that nothing reads are dropped.
 - `"elf-b"`: the moving average `ema_params1` of `checkpoint_95085`; two matrices saved as `(in, out)` are transposed on reading; the T5-small encoder is read from `encoder` (a local copy) or from the source in the configuration, with `encoder_options` such as `local_files_only`.

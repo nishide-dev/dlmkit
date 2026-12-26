@@ -41,8 +41,11 @@ against it from the repository's root: `tests/plain`, their evaluation and
 extras tests (`test_plain_*.py`, the DDP tests and the plain-model pages'
 blocks of the extras included), the examples of the two plain-model pages,
 `tests/test_shortest_decimal.py` (the reading of a stored float32 scalar that
-the plain BD3-LM model uses), and the tests of the training collator (`tests/data/test_collator.py` and, with
-rows of a `datasets.Dataset`, `tests/extras/datasets/test_collator_datasets.py`).
+the plain BD3-LM model uses), `tests/test_copies.py` (the helper that gives each
+side of a comparison its own inputs), `tests/models/test_elf_configuration.py`
+(checks that the composed ELF's configuration shares with the plain one's), and
+the tests of the training collator (`tests/data/test_collator.py` and, with rows
+of a `datasets.Dataset`, `tests/extras/datasets/test_collator_datasets.py`).
 `tests/test_installed_package.py` checks that `dlmkit` is imported from that
 environment, not from `src/`, in the test process and in a process it starts
 (the run removes `PYTHONPATH` and the like from the environment). A skipped
@@ -92,8 +95,8 @@ such a decision, to be stated in the pull request, not a silent fix.
 
 Measured at commit `b721c87` on the CPU with Python 3.11: 3090 tests passed,
 none failed and none was skipped, with torch 2.7.0, transformers 5.24.0,
-safetensors 0.8.0, huggingface-hub 1.31.0, accelerate 1.15.0, datasets 5.1.0,
-lightning 2.5.0, lm-eval 0.4.13 and peft 0.22.0. Not run at the lower bounds:
+safetensors 0.8.0, huggingface-hub 1.31.0, PyYAML 6.0.1, accelerate 1.15.0,
+datasets 5.1.0, lightning 2.5.0, lm-eval 0.4.13 and peft 0.22.0. Not run at the lower bounds:
 
 - The comparisons marked `recorded_environment`: 141 tests of the listed files,
   deselected by the marker, so they appear in the report neither as passed nor
