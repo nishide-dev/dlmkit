@@ -824,6 +824,10 @@ def test_evaluate_and_predict_give_the_loss_of_the_method(
 ) -> None:
     model, method = MODELS[kind]()
     rows = cases.examples()[:4]
+    # The reference's own model, method and batch, made before the trainer
+    # runs, which could change those it is given.
+    own_model, own_method = copy.deepcopy(model), copy.deepcopy(method)
+    own_batch = cases.collator()(cases.examples()[:4])
     trainer = Recording(
         model,
         method,
@@ -839,17 +843,17 @@ def test_evaluate_and_predict_give_the_loss_of_the_method(
     # Both calls computed the loss of the collated batch, from the same
     # generator state (the data loader draws its seed from the default
     # generator first).
-    batch = cases.collator()(rows)
     assert len(trainer.batches) == 2
     for seen in trainer.batches:
-        assert sorted(seen) == sorted(batch)
-        for key, value in batch.items():
+        assert sorted(seen) == sorted(own_batch)
+        for key, value in own_batch.items():
             mdlm.assert_same(seen[key], value, key)
     mdlm.assert_same(*trainer.generator_states, "generator state")
     # That batch and state, through the method directly, in eval mode.
     with torch.random.fork_rng(devices=[]), torch.no_grad():
         torch.set_rng_state(trainer.generator_states[0])
-        expected = copy.deepcopy(method).loss(model.eval(), batch).loss
+        own_method.eval()
+        expected = own_method.loss(own_model.eval(), own_batch).loss
     assert same_values(metrics["eval_loss"], expected.item())
     assert predicted.predictions is None and predicted.label_ids is None
     assert predicted.metrics is not None
@@ -1447,7 +1451,10 @@ def test_ddp_synchronises_the_gradients_of_the_loss_through_the_wrapper(
             differ = False
             for name in synced[0]:
                 mdlm.assert_same(synced[0][name], synced[1][name], f"{index}/{name}")
-                mean = (local[0][name] + local[1][name]) / 2
+                # DDP's operations in its order (halved, then added), which
+                # the Lightning DDP test checks on values that tell it from
+                # the half of the sum.
+                mean = local[0][name] / 2 + local[1][name] / 2
                 mdlm.assert_same(synced[0][name], mean, f"{index}/{name}: mean")
                 differ |= not torch.equal(local[0][name], local[1][name])
             assert differ, index

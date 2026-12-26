@@ -922,6 +922,17 @@ def test_ddp_synchronises_the_gradients_and_trains_as_the_composed_module(
         if kind == "nemotron":
             _check_is_causal(plain[rank])
 
+    # DDP halves each process's gradient and then adds the two. The other
+    # order, the half of the sum, gives back a subnormal that halving takes to
+    # zero, and overflows for large values. The two operations on the same numbers
+    # give the same bits, so the comparisons of the mean below are exact.
+    first, second = (torch.tensor(given) for given in _script().GIVEN)
+    halves = first / 2 + second / 2
+    assert halves.tolist() == [0.0, first[1].item(), 1.5]
+    assert ((first + second) / 2).tolist() == [2.0**-149, float("inf"), 1.5]
+    for rank in (0, 1):
+        mdlm.assert_same(plain[rank]["averaged"], halves, "DDP's average")
+
     for step in range(DDP_STEPS):
         steps = [plain[rank]["steps"][step] for rank in (0, 1)]
         # The processes drew different numbers: their losses differ.
@@ -938,10 +949,10 @@ def test_ddp_synchronises_the_gradients_and_trains_as_the_composed_module(
         assert grads.keys() == steps[1]["grads"].keys() == local[0].keys()
         differ = False
         for name, grad in grads.items():
-            # The same in both processes, and exactly the mean of each one's
-            # own: DDP halves each and adds the two, and a halving is exact.
+            # The same in both processes, and exactly the halves of each one's
+            # own added: the operations of DDP, in its order.
             mdlm.assert_same(steps[1]["grads"][name], grad, f"{step}/{name}")
-            mean = (local[0][name] + local[1][name]) / 2
+            mean = local[0][name] / 2 + local[1][name] / 2
             mdlm.assert_same(grad, mean, f"{step}/{name}: mean")
             differ = differ or not torch.equal(local[0][name], local[1][name])
         assert differ, step

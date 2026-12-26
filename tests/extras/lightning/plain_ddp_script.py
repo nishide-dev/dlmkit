@@ -222,6 +222,7 @@ class Record(L.Callback):
             out["wrapped"]["is_causal"] = list(self.is_causal.values)
         if self.method is not None:
             out["bound"] = self._bound()
+            out["averaged"] = averaged(trainer.global_rank)
         torch.save(out, self.output / f"rank{trainer.global_rank}.pt")
 
     def _bound(self) -> dict[str, Any]:
@@ -258,6 +259,35 @@ class Record(L.Callback):
             "through": fields(through),
             "bare": fields(expected),
         }
+
+
+class Given(nn.Module):
+    """A parameter whose gradient is the input."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.weight = nn.Parameter(torch.zeros(3))
+
+    def forward(self, gradient: Tensor) -> Tensor:
+        return (self.weight * gradient).sum()
+
+
+TINY = 2.0**-149
+"""The smallest subnormal float32. Halving takes it to zero."""
+GIVEN = ((TINY, 3e38, 1.0), (TINY, 3e38, 2.0))
+"""Each process's gradient in :func:`averaged`: tiny values, large values whose
+sum overflows, and values that differ, so that a gradient that was not
+averaged shows."""
+
+
+def averaged(rank: int) -> Tensor:
+    """What DDP makes of :data:`GIVEN`."""
+    model = Given()
+    # Kept until the backward pass: without the wrapper nothing is averaged.
+    wrapper = DistributedDataParallel(model)
+    wrapper(torch.tensor(GIVEN[rank])).backward()
+    assert model.weight.grad is not None
+    return model.weight.grad.clone()
 
 
 def main(output: Path, kind: str, entry: str) -> None:

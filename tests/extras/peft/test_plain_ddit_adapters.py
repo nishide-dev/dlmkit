@@ -159,16 +159,12 @@ def test_saved_adapters_reload_and_merge_under_the_published_names(
                 for model in (read, adapted, checks.load(tmp_path / "published"))
             ),
         )
-    print(
-        "MEASURE",
-        layout,
-        (actual - expected).abs().max().item()
-        / expected.abs().max().item()
-        / torch.finfo(torch.float32).eps,
-        (without - expected).abs().max().item()
-        / expected.abs().max().item()
-        / torch.finfo(torch.float32).eps,
-    )
+    largest = expected.abs().max().item()
+    threshold = MERGE_RTOL * largest
+    difference = (actual - expected).abs().max().item()
+    effect = (expected - without).abs().max().item()
+    assert difference <= threshold, f"{difference} > {threshold}"
+    assert effect > EFFECT_FACTOR * threshold, f"{effect}: the adapters do little"
 
 
 def test_all_linear_leaves_out_the_output_projection(tmp_path: Path) -> None:
