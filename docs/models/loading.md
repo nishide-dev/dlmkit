@@ -32,7 +32,7 @@ prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True)
 There are two entry points for weights:
 
 - `DiffusionLanguageModel.from_pretrained(source, ...)` reads DLMKit's own saved models and any publisher's checkpoint of a ported family, from the Hub or a local directory (the next subsection). As in transformers, a repository id is the name of the weights; no function takes a shorter name.
-- `convert_checkpoint` reads the seven published checkpoints that are not in transformers' layout ([Loading published weights that need conversion](#loading-published-weights-that-need-conversion)).
+- `convert_checkpoint` reads into a composed model the seven published checkpoints that `DiffusionLanguageModel.from_pretrained` does not read ([Loading published weights that need conversion](#loading-published-weights-that-need-conversion)).
 
 ### Known checkpoints
 
@@ -125,8 +125,9 @@ coder = DiffusionLanguageModel.from_pretrained(
 )
 print(coder.checkpoint_origin.method)  # "preset"
 
-# The published research checkpoints of MDLM, SEDD and ELF, which are not in
-# transformers' layout: converted on the CPU in float32.
+# The published research checkpoints of MDLM, SEDD and ELF, whose files
+# from_pretrained of the composed model does not read: converted on the CPU in
+# float32.
 mdlm = convert_checkpoint("mdlm-owt", "path/to/mdlm-owt/model.safetensors")
 
 # One's own model saved with save_pretrained reads back as it is.
@@ -214,9 +215,9 @@ LLaDA's format has one preset (`llada`) and three checkpoints. The BD3-LM format
 
 ## Loading published weights that need conversion
 
-`convert_checkpoint(name, path, *, encoder=None, **encoder_options)` reads a published checkpoint that is not in transformers' layout into the preset's model, renaming it, and returns it in eval mode on the CPU in float32 (the publishers' checkpoints of the ported families are read with `from_pretrained`, ["Loading"](#loading)). Its names:
+`convert_checkpoint(name, path, *, encoder=None, **encoder_options)` reads a published checkpoint that the composed model's `from_pretrained` does not read into the preset's model, renaming it, and returns it in eval mode on the CPU in float32 (the publishers' checkpoints of the ported families are read with `from_pretrained`, ["Loading"](#loading)). Its names:
 
-- `"mdlm-owt"`: `model.safetensors`.
+- `"mdlm-owt"`: `model.safetensors`. This is the route to the composed model. The plain `MDLM` class, which is not public, reads the published directory and saves the same layout with transformers' `AutoModel`, without a conversion, after `register_plain_models()` ([MDLM and BD3-LM under the publishers' names](../concepts/plain-models.md#mdlm-and-bd3-lm-under-the-publishers-names)).
 - `"sedd-small"`: `pytorch_model.bin`.
 - `"sedd-noeos-owt"`: two scalars that nothing reads are dropped.
 - `"elf-b"`: the moving average `ema_params1` of `checkpoint_95085`; two matrices saved as `(in, out)` are transposed on reading; the T5-small encoder is read from `encoder` (a local copy) or from the source in the configuration, with `encoder_options` such as `local_files_only`.

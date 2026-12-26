@@ -6,7 +6,8 @@ the loss) and target the backbone's attention and the output layer. The
 reference is the composed model with the same weights and adapters, bit for
 bit: the predictions of the calls of a generation, with and without a cache,
 and the sampler's runs; and the same after the adapter is saved and read back
-onto the published file.
+onto the published file. Adapters on the input projections, whose weights the
+network reads directly, are a limitation that has its own test.
 """
 
 from collections.abc import Iterator
@@ -33,6 +34,11 @@ pytestmark = pytest.mark.filterwarnings("error")
 
 ATTENTION = ["q_proj", "k_proj", "v_proj", "o_proj"]
 DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16}
+INPUT_PROJECTIONS = [
+    "replaid_input_linear",
+    "replaid_selfcond_linear",
+    "replaid_gamma_linear",
+]
 EVERY_DTYPE = pytest.mark.parametrize("dtype", sorted(DTYPES))
 
 
@@ -158,3 +164,44 @@ def test_the_loss_of_the_adapted_model_is_refused_before_it_runs(
     with pytest.raises(ValueError, match="for inference only: its objective"):
         _bound(mine)(input_ids=cases.tokens(2, 11, seed=1))
     assert ran == []
+
+
+@EVERY_DTYPE
+@pytest.mark.parametrize("form", ["plain", "composed"])
+@pytest.mark.parametrize("layer", INPUT_PROJECTIONS)
+def test_an_adapter_on_an_input_projection_acts_only_once_merged(
+    tmp_path: Path, layer: str, form: str, dtype: str
+) -> None:
+    """Pins today's behaviour, which is a known limitation and not intended:
+    the network reads the weight of these layers and does not call them, so an
+    adapter on one is attached without an error or a warning and changes no
+    bit of the outputs. Merged into the weight, it changes them. If this fails
+    because the adapter acts, or is refused, review the documented limit."""
+    write_published(tmp_path, DTYPES[dtype])
+    composed = DiffusionLanguageModel.from_pretrained(tmp_path).eval()
+    network = _plain(tmp_path) if form == "plain" else composed.network
+    model = _bound(network) if form == "plain" else composed
+    base = _outputs(model)
+    weight = network.get_submodule(layer).get_parameter("weight").clone()
+
+    adapted = get_peft_model(
+        network, LoraConfig(r=4, lora_alpha=8, lora_dropout=0.0, target_modules=[layer])
+    )
+    assert isinstance(adapted, PeftModel)
+    generator = torch.Generator().manual_seed(8)
+    adapters = [value for name, value in adapted.named_parameters() if "lora_" in name]
+    assert len(adapters) == 2
+    with torch.no_grad():
+        for value in adapters:
+            value.copy_(0.2 * torch.randn(value.shape, generator=generator))
+    adapted.eval()
+    # PEFT replaced the layer inside the network that the model holds.
+    assert hasattr(network.get_submodule(layer), "lora_A")
+    _assert_same(_outputs(_bound(adapted) if form == "plain" else composed), base)
+
+    merged = adapted.merge_and_unload()
+    assert merged is network
+    assert not torch.equal(network.get_submodule(layer).get_parameter("weight"), weight)
+    # A call with an estimate and a noise level, which all three layers enter.
+    name = "uncached/step/3/1/logits"
+    assert not torch.equal(_outputs(model).tensors[name], base.tensors[name])

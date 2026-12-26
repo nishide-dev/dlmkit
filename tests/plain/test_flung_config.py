@@ -248,6 +248,26 @@ def test_a_loading_field_is_refused_by_the_conversion_and_accepted(
     FlungModel(_from_file(tmp_path, config))
 
 
+def test_the_field_that_trainer_writes_is_refused(
+    tmp_path: Path, plain_auto: Register
+) -> None:
+    """transformers' ``Trainer`` sets ``use_cache`` on the configuration of any
+    model it is given. This configuration does not know the field: a save that
+    states it is written and cannot be read back. Pins today's behaviour, a
+    known limitation of a model that is for inference only."""
+    plain_auto(register_plain_models)
+    for value in (False, True):
+        with pytest.raises(ValueError, match=r"does not know.*use_cache"):
+            FlungConfig(use_cache=value)
+    config = FlungConfig()
+    config.use_cache = False
+    config.save_pretrained(tmp_path)
+    assert json.loads((tmp_path / "config.json").read_text())["use_cache"] is False
+    for read in (FlungConfig, AutoConfig):
+        with pytest.raises(ValueError, match=r"does not know.*use_cache"):
+            read.from_pretrained(tmp_path)
+
+
 # --- saving ----------------------------------------------------------------------
 
 
