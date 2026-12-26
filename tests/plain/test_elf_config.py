@@ -2,7 +2,9 @@
 it is built from the publisher's training settings."""
 
 import json
+import re
 from collections.abc import Callable
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -118,23 +120,42 @@ def test_a_missing_setting_is_refused_and_not_guessed(name: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "value", "error"),
+    ("name", "value", "error", "reason"),
     [
-        *((name, value, ValueError) for name, value in REQUIRED.items()),
-        ("model", "ELF-L", ValueError),
-        ("model", ["ELF-B"], ValueError),
-        ("encoder_model_name", "t5-base", ValueError),
-        ("bottleneck_dim", 128.0, TypeError),
-        ("bottleneck_dim", 0, ValueError),
-        ("latent_std", 0.0, ValueError),
-        ("latent_std", "0.2", TypeError),
-        ("new_option", 1, ValueError),
+        *(
+            (
+                name,
+                value,
+                ValueError,
+                f"has {name} = {value!r}; the port implements only "
+                f"{layout.PUBLISHED[name]!r}",
+            )
+            for name, value in REQUIRED.items()
+        ),
+        ("model", "ELF-L", ValueError, "model = 'ELF-L'; the conversion knows only"),
+        ("model", ["ELF-B"], ValueError, "model = ['ELF-B']; the conversion knows"),
+        (
+            "encoder_model_name",
+            "t5-base",
+            ValueError,
+            "encoder_model_name = 't5-base'; the conversion knows only ['t5-small']",
+        ),
+        (
+            "bottleneck_dim",
+            128.0,
+            TypeError,
+            "bottleneck_dim must be an integer, got 128.0",
+        ),
+        ("bottleneck_dim", 0, ValueError, "bottleneck_dim must be at least 1, got 0"),
+        ("latent_std", 0.0, ValueError, "latent_std must be positive, got 0.0"),
+        ("latent_std", "0.2", TypeError, "latent_std must be a real number, got '0.2'"),
+        ("new_option", 1, ValueError, "does not know: ['new_option']"),
     ],
 )
 def test_other_settings_are_refused(
-    name: str, value: object, error: type[Exception]
+    name: str, value: object, error: type[Exception], reason: str
 ) -> None:
-    with pytest.raises(error, match=name):
+    with pytest.raises(error, match=re.escape(reason)):
         elf_config_from_published(layout.PUBLISHED | {name: value})
 
 
@@ -170,46 +191,149 @@ def test_the_configuration_is_saved_and_read_back(
 
 
 REFUSED: list[tuple[str, object, type[Exception], str]] = [
-    ("tie_word_embeddings", True, ValueError, "tie_word_embeddings"),
-    ("new_option", 1, ValueError, "new_option"),
+    (
+        "tie_word_embeddings",
+        True,
+        ValueError,
+        "tie_word_embeddings = True; the port implements only False",
+    ),
+    ("new_option", 1, ValueError, "does not know: ['new_option']"),
     # The width is the encoder's; the other two are the publisher's names.
-    ("embedding_dim", 16, ValueError, "embedding_dim"),
-    ("max_length", 16, ValueError, "max_length"),
-    ("encoder_model_name", "t5-small", ValueError, "encoder_model_name"),
-    ("vocab_size", 1, ValueError, "vocab_size"),
-    ("hidden_size", 33, ValueError, "hidden_size"),
-    ("num_heads", 32, ValueError, "per-head dimension"),
-    ("num_layers", 0, ValueError, "num_layers"),
-    ("max_position_embeddings", 0, ValueError, "max_position_embeddings"),
-    ("bottleneck_dim", 8.0, TypeError, "bottleneck_dim"),
-    ("latent_mean", float("nan"), ValueError, "latent_mean"),
-    ("latent_std", -0.2, ValueError, "latent_std"),
-    ("encoder", {"model_type": "bert"}, ValueError, "T5 configuration"),
-    ("encoder_revision", "abc", ValueError, "without encoder_source"),
-    ("allow_random_encoder", 1, TypeError, "allow_random_encoder"),
+    ("embedding_dim", 16, ValueError, "does not know: ['embedding_dim']"),
+    ("max_length", 16, ValueError, "does not know: ['max_length']"),
+    (
+        "encoder_model_name",
+        "t5-small",
+        ValueError,
+        "does not know: ['encoder_model_name']",
+    ),
+    ("vocab_size", 1, ValueError, "vocab_size must be at least 2, got 1"),
+    (
+        "hidden_size",
+        33,
+        ValueError,
+        "hidden_size (33) must be divisible by num_heads (2)",
+    ),
+    ("num_heads", 32, ValueError, "the per-head dimension (1) must be even"),
+    ("num_layers", 0, ValueError, "num_layers must be at least 1, got 0"),
+    (
+        "max_position_embeddings",
+        0,
+        ValueError,
+        "max_position_embeddings must be at least 1, got 0",
+    ),
+    ("bottleneck_dim", 8.0, TypeError, "bottleneck_dim must be an integer, got 8.0"),
+    ("latent_mean", float("nan"), ValueError, "latent_mean must be finite, got nan"),
+    ("latent_std", -0.2, ValueError, "latent_std must be positive, got -0.2"),
+    (
+        "encoder",
+        {"model_type": "bert"},
+        ValueError,
+        "the encoder must be a T5 configuration, got 'bert'",
+    ),
+    ("encoder", 3, ValueError, "the encoder must be a T5 configuration, got int"),
+    (
+        "encoder_revision",
+        "abc",
+        ValueError,
+        "encoder_revision was given without encoder_source",
+    ),
+    (
+        "allow_random_encoder",
+        1,
+        TypeError,
+        "allow_random_encoder must be a bool, got 1",
+    ),
 ]
 
 
 @pytest.mark.parametrize(
-    ("field", "value", "error", "match"), REFUSED, ids=[row[0] for row in REFUSED]
+    ("field", "value", "error", "reason"), REFUSED, ids=[row[0] for row in REFUSED]
 )
 def test_a_value_the_model_does_not_implement_is_refused(
-    field: str, value: object, error: type[Exception], match: str
+    field: str, value: object, error: type[Exception], reason: str
 ) -> None:
-    with pytest.raises(error, match=match):
+    with pytest.raises(error, match=re.escape(reason)):
         _small(**{field: value})
-    # Changed after it was built, the configuration builds no model.
+    # Changed after it was built, the configuration builds no model (an
+    # encoder is refused when it is set).
     config = _small()
-    setattr(config, field, value)
-    with pytest.raises(error, match=match):
+    with pytest.raises(error, match=re.escape(reason)):
+        setattr(config, field, value)
         ELF(config)
+
+
+@pytest.mark.parametrize("dtype", [None, torch.float16])
+@pytest.mark.parametrize(
+    ("given", "expected"),
+    [(dict(layout.ENCODER), layout.ENCODER), (None, T5_SMALL_ENCODER)],
+    ids=["mapping", "none"],
+)
+def test_an_encoder_set_later_is_what_the_argument_would_be(
+    given: Any, expected: dict[str, Any], dtype: torch.dtype | None
+) -> None:
+    """transformers' own ``from_config`` reads the encoder's configuration
+    before the model's constructor runs."""
+    other: dict[str, Any] = {**layout.ENCODER, "d_model": 8}
+    config = _small(encoder=T5Config(**other))
+    config.encoder = given
+    assert type(config.encoder) is T5Config
+    assert config.encoder.to_dict() == T5Config(**expected).to_dict()
+    with torch.device("meta"):
+        for model in (ELF(config), ELF._from_config(config, dtype=dtype)):
+            assert model.embedding_dim == expected["d_model"]
+            assert model.encoder.config.d_model == expected["d_model"]
+
+
+def test_an_encoder_given_to_from_pretrained_is_converted(tmp_path: Path) -> None:
+    """transformers merges a mapping into the saved encoder's configuration,
+    and sets any other value as it is."""
+    ELF(_small(allow_random_encoder=True)).save_pretrained(tmp_path)
+    config = ELFConfig.from_pretrained(tmp_path, encoder=None)
+    assert config.encoder.to_dict() == T5Config(**T5_SMALL_ENCODER).to_dict()
+    with torch.device("meta"):
+        assert ELF(config).embedding_dim == 512
+    changed = {"dropout_rate": 0.25}
+    config = ELFConfig.from_pretrained(tmp_path, encoder=changed)
+    assert type(config.encoder) is T5Config
+    assert (config.encoder.dropout_rate, config.encoder.d_model) == (0.25, 16)
+    model = ELF.from_pretrained(tmp_path, encoder=changed, dtype=torch.float16)
+    assert model.encoder.config.dropout_rate == 0.25
+    # T5-small's encoder, which the saved tensors do not fit.
+    with pytest.raises(RuntimeError, match="ignore_mismatched_sizes"):
+        ELF.from_pretrained(tmp_path, encoder=None)
+    with pytest.raises(ValueError, match="must be a T5 configuration, got int"):
+        ELF.from_pretrained(tmp_path, encoder=3)
+
+
+def test_scalars_and_sizes_are_stored_as_floats_and_integers() -> None:
+    """As the composed model's configurations store them, whether given as
+    arguments or set later."""
+    given: dict[str, Any] = {
+        "latent_mean": Decimal("0.5"),
+        "latent_std": Decimal("0.25"),
+        "num_layers": torch.tensor(2),
+    }
+    built = _small(**given, allow_random_encoder=True)
+    assigned = _small(allow_random_encoder=True)
+    for name, value in given.items():
+        setattr(assigned, name, value)
+    ids, mask = layout.tokens()
+    for model in (ELF(built), ELF(assigned)):
+        for name, value in (("latent_mean", 0.5), ("latent_std", 0.25)):
+            for holder in (model, model.config):
+                found = getattr(holder, name)
+                assert type(found) is float and found == value, name
+        assert type(model.config.num_layers) is int and model.config.num_layers == 2
+        assert model.encode(ids, mask).isfinite().all()
+        json.dumps(model.config.to_dict())
 
 
 def test_the_standard_names_are_the_same_fields() -> None:
     config = ELFConfig(num_hidden_layers=3, num_attention_heads=4)
     assert (config.num_layers, config.num_heads) == (3, 4)
     assert config.num_hidden_layers == 3
-    with pytest.raises(ValueError, match="num_hidden_layers"):
+    with pytest.raises(ValueError, match="name the same field with different values"):
         ELFConfig(num_hidden_layers=3, num_layers=4)
 
 
@@ -221,21 +345,22 @@ def test_an_override_with_a_refused_value_builds_no_model(
     configuration is returned with the refused value, and every way from it to
     a model refuses it."""
     plain_auto(register_plain_models)
+    refusal = r"latent_std must be positive, got -1\.0"
     ELF(_small(allow_random_encoder=True)).save_pretrained(tmp_path / "model")
     changed = ELFConfig.from_pretrained(tmp_path / "model", latent_std=-1.0)
     assert changed.latent_std == -1.0
     assert not hasattr(
         ELFConfig.from_pretrained(tmp_path / "model", new_option=1), "new_option"
     )
-    with pytest.raises(ValueError, match="latent_std"):
+    with pytest.raises(ValueError, match=refusal):
         ELF(changed)
     for entry in (ELF, AutoModel):
-        with pytest.raises(ValueError, match="latent_std"):
+        with pytest.raises(ValueError, match=refusal):
             entry.from_pretrained(tmp_path / "model", config=changed)
-        with pytest.raises(ValueError, match="latent_std"):
+        with pytest.raises(ValueError, match=refusal):
             entry.from_pretrained(tmp_path / "model", latent_std=-1.0)
     changed.save_pretrained(tmp_path / "changed")
-    with pytest.raises(ValueError, match="latent_std"):
+    with pytest.raises(ValueError, match=refusal):
         ELFConfig.from_pretrained(tmp_path / "changed")
 
 
@@ -245,11 +370,16 @@ def test_an_override_with_a_refused_value_builds_no_model(
 def test_the_pair_is_registered_only_on_request(plain_auto: Register) -> None:
     assert PLAIN_MODELS.count((ELFConfig, ELF)) == 1
     assert "elf" not in CONFIG_MAPPING
+    models: Any = AutoModel
+    assert ELFConfig not in models._model_mapping
+    with pytest.raises(ValueError, match="Unrecognized configuration class"):
+        AutoModel.from_config(_small())
     # The classes of the same package registered at import stay.
     today = dlmkit.models.ELFConfig
     assert today is not ELFConfig and CONFIG_MAPPING["dlmkit_elf"] is today
     plain_auto(register_plain_models)
     assert CONFIG_MAPPING["elf"] is ELFConfig
+    assert models._model_mapping[ELFConfig] is ELF
     assert CONFIG_MAPPING["dlmkit_elf"] is today
     with torch.device("meta"):
         assert type(AutoModel.from_config(_small())) is ELF

@@ -115,19 +115,23 @@ def latent_scalars(mean: object, std: object) -> tuple[float, float]:
     return scalars
 
 
-def check_reference(
-    source: object, revision: object, allow_random_encoder: object
-) -> None:
-    """Check the fields that say where the encoder's weights come from.
+def check_random_encoder_flag(value: object) -> bool:
+    """``allow_random_encoder``, checked.
 
     Raises:
-        TypeError: If ``allow_random_encoder`` is not a bool.
+        TypeError: If it is not a bool.
+    """
+    if not isinstance(value, bool):
+        raise TypeError(f"allow_random_encoder must be a bool, got {value!r}")
+    return value
+
+
+def check_encoder_revision(source: object, revision: object) -> None:
+    """Check ``encoder_revision`` against ``encoder_source``.
+
+    Raises:
         ValueError: If a revision is given without a source.
     """
-    if not isinstance(allow_random_encoder, bool):
-        raise TypeError(
-            f"allow_random_encoder must be a bool, got {allow_random_encoder!r}"
-        )
     if revision is not None and source is None:
         raise ValueError("encoder_revision was given without encoder_source")
 
@@ -208,9 +212,9 @@ class ELFRepresentationConfig(PreTrainedConfig):
         allow_random_encoder: bool = False,
         **kwargs: Any,
     ) -> None:
-        check_reference(encoder_source, encoder_revision, allow_random_encoder)
-        self.allow_random_encoder = allow_random_encoder
+        self.allow_random_encoder = check_random_encoder_flag(allow_random_encoder)
         encoder = encoder_config(encoder)
+        check_encoder_revision(encoder_source, encoder_revision)
         self.encoder = encoder
         self.vocab_size = check_vocab_size(vocab_size)
         self.latent_mean, self.latent_std = latent_scalars(latent_mean, latent_std)

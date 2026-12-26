@@ -11,7 +11,8 @@ from dlmkit.models._config import check_heads
 from dlmkit.models._published import check_published
 from dlmkit.models.ddit._plain_configuration import TRANSFORMERS_FIELDS
 from dlmkit.models.elf.configuration_elf import (
-    check_reference,
+    check_encoder_revision,
+    check_random_encoder_flag,
     encoder_config,
     latent_scalars,
 )
@@ -47,7 +48,9 @@ class ELFConfig(PreTrainedConfig):
     a configuration and building a model from it make the same checks
     (:meth:`check`), since a configuration can be changed in between (an
     attribute set directly, or the keyword arguments of ``from_pretrained``,
-    which transformers sets on the built configuration).
+    which transformers sets on the built configuration). ``encoder`` is also
+    converted and checked whenever it is set, since transformers reads it
+    before it builds the model.
 
     Args:
         vocab_size: Number of tokens of the unembedding (ELF-B: 32,100, fewer
@@ -124,47 +127,60 @@ class ELFConfig(PreTrainedConfig):
         passed: dict[str, Any] = {
             key: values.pop(key) for key in TRANSFORMERS_FIELDS & set(values)
         }
-        values["encoder"] = encoder_config(values["encoder"])
-        self._check(values)
+        values = self._checked(values)
         passed["tie_word_embeddings"] = values.pop("tie_word_embeddings")
         for key, value in values.items():
             if key not in _NOT_STORED:
                 setattr(self, key, value)
         super().__init__(**passed)
 
-    def _check(self, values: Mapping[str, Any]) -> None:
-        """Refuse the fields ``values`` (transformers' own left out) unless
-        the model implements them."""
+    def __setattr__(self, key: str, value: Any) -> None:
+        """Set an attribute; ``encoder`` becomes a ``T5Config``, as the
+        argument does (``None`` is T5-small's), or is refused."""
+        super().__setattr__(key, encoder_config(value) if key == "encoder" else value)
+
+    def _checked(self, values: Mapping[str, Any]) -> dict[str, Any]:
+        """The fields ``values`` (transformers' own left out) as the
+        configuration stores them: integers as ``int``, the scalars as
+        ``float``, the encoder as a ``T5Config``. Refused unless the model
+        implements them."""
         check_published(
             values,
             frozenset(self._defaults),
             {"tie_word_embeddings": False},
             _NOT_STORED | _IGNORED,
         )
-        check_vocab_size(values["vocab_size"])
-        for name in _SIZES:
-            positive_int(name, values[name])
-        check_heads(values["hidden_size"], values["num_heads"])
-        latent_scalars(values["latent_mean"], values["latent_std"])
-        encoder_config(values["encoder"])
-        check_reference(
-            values["encoder_source"],
-            values["encoder_revision"],
-            values["allow_random_encoder"],
-        )
+        sizes = {name: positive_int(name, values[name]) for name in _SIZES}
+        check_heads(sizes["hidden_size"], sizes["num_heads"])
+        mean, std = latent_scalars(values["latent_mean"], values["latent_std"])
+        check_random_encoder_flag(values["allow_random_encoder"])
+        encoder = encoder_config(values["encoder"])
+        check_encoder_revision(values["encoder_source"], values["encoder_revision"])
+        return {
+            **values,
+            **sizes,
+            "vocab_size": check_vocab_size(values["vocab_size"]),
+            "latent_mean": mean,
+            "latent_std": std,
+            "encoder": encoder,
+        }
 
     def check(self) -> None:
         """Refuse the fields ``to_dict()`` exposes as the configuration's
-        arguments would be refused.
+        arguments would be refused, and store the others in the form in which
+        the arguments are stored (a ``Decimal`` as a ``float``, say).
 
         Raises:
             TypeError: As the configuration's arguments.
             ValueError: As the configuration's arguments.
         """
-        self._check(
-            {
-                key: value
-                for key, value in self.to_dict().items()
-                if key not in TRANSFORMERS_FIELDS
-            }
-        )
+        values = {
+            key: value
+            for key, value in self.to_dict().items()
+            if key not in TRANSFORMERS_FIELDS
+        }
+        # The object itself: to_dict() has its contents.
+        values["encoder"] = self.encoder
+        checked = self._checked(values)
+        for name in self._defaults:
+            setattr(self, name, checked[name])
