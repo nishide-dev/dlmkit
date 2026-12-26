@@ -1,21 +1,22 @@
-"""The methods and samplers of MDLM, BD3-LM, SEDD, LLaDA, Dream, DiffusionGemma,
-Nemotron-Labs-Diffusion, FLUNG 8B, FLUNG's flow over a learned embedding and
-Nemotron-Labs-Sigma, without a network, and those of Gaussian embedding
-diffusion, which has no composed preset.
+"""The methods and samplers of MDLM, BD3-LM, SEDD, UDLM, Duo, LLaDA, Dream,
+DiffusionGemma, Nemotron-Labs-Diffusion, FLUNG 8B, FLUNG's flow over a learned
+embedding and Nemotron-Labs-Sigma, without a network, and those of Gaussian
+embedding diffusion, which has no composed preset.
 
 Each method has the components of the composed model's preset
 (:func:`dlmkit.models.mdlm_config`, :func:`dlmkit.models.bd3lm_config`,
-:func:`dlmkit.models.sedd_config`, :func:`dlmkit.models.llada_config`,
+:func:`dlmkit.models.sedd_config`, :func:`dlmkit.models.udlm_config`,
+:func:`dlmkit.models.duo_config`, :func:`dlmkit.models.llada_config`,
 :func:`dlmkit.models.dream_config`, :func:`dlmkit.models.flung_config`), and each
 sampler is the one those presets store as ``config.sampler``; the docstrings of
 DiffusionGemma's, Nemotron-Labs-Diffusion's and FLUNG 8B's say where they
 differ. The Gaussian embedding diffusion functions name their own choices.
 The network is chosen apart from the method: the mask token of MDLM,
-BD3-LM and SEDD (for uniform diffusion, SEDD's vocabulary), which the composed
-presets took from the network's vocabulary, is an argument without a default, and
-so are the block length of BD3-LM, the time range of BD3-LM and SEDD, and the
-sizes and row norm of FLUNG's table: a method reads nothing from a model, so the
-caller passes what a checkpoint holds.
+BD3-LM and SEDD (for uniform diffusion, the vocabulary of SEDD, UDLM and Duo),
+which the composed presets took from the network's vocabulary, is an argument
+without a default, and so are the block length of BD3-LM, the time range of
+BD3-LM and SEDD, and the sizes and row norm of FLUNG's table: a method reads
+nothing from a model, so the caller passes what a checkpoint holds.
 """
 
 import math
@@ -34,6 +35,7 @@ from dlmkit.objectives import (
 from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations import (
     LogScoreParameterization,
+    PlugInParameterization,
     SoftmaxParameterization,
     SUBSParameterization,
     VelocityParameterization,
@@ -49,6 +51,7 @@ from dlmkit.samplers import (
     FLUNGSampler,
     GaussianAncestralSampler,
     GaussianODESampler,
+    InterpolatingAncestralSampler,
     LLaDASampler,
     MaskedAncestralSampler,
     NemotronDiffusionSampler,
@@ -288,6 +291,91 @@ def sedd_sampler() -> AnalyticScoreSampler:
     final_step="denoise")``, 1,024 updates and a denoising step (1,025 model
     calls)."""
     return AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")
+
+
+def udlm_method(
+    *, vocab_size: int, schedule: InterpolatingSchedule | None = None
+) -> DiffusionMethod:
+    """UDLM (Schiff et al., 2025): uniform diffusion, the network's output
+    read as the plug-in prediction of the clean token.
+
+    The components of :func:`dlmkit.models.udlm_config`:
+    ``UniformDiffusion(LogLinearInterpolatingSchedule(eps=1e-3),
+    vocab_size)``, ``PlugInParameterization()`` and
+    ``ScoreEntropyObjective(UniformTimeSampler(eps=1e-3,
+    low_discrepancy=True), score_from="log_score")`` (one shared uniform
+    draw, stratified over the batch), with the total noise as the network's
+    time input. The published files hold no value of the method.
+
+    Args:
+        vocab_size: The number of token ids of the network (30522 for the
+            published model); there is no mask token.
+        schedule: Another schedule of the uniform process.
+
+    For another objective, use ``method.swap(objective=...)``.
+    """
+    return _uniform_plug_in(vocab_size, schedule)
+
+
+def duo_method(
+    *, vocab_size: int, schedule: InterpolatingSchedule | None = None
+) -> DiffusionMethod:
+    """Duo (Sahoo et al., 2025), before and after distillation: the
+    components of :func:`dlmkit.models.duo_config`, which are those of
+    :func:`udlm_method`. The training curriculum of the paper and its
+    distillation are not represented.
+
+    Args:
+        vocab_size: The number of token ids of the network (50258 for the
+            published models, ``[PAD]`` included); there is no mask token.
+        schedule: Another schedule of the uniform process.
+
+    For another objective, use ``method.swap(objective=...)``.
+    """
+    return _uniform_plug_in(vocab_size, schedule)
+
+
+def _uniform_plug_in(
+    vocab_size: int, schedule: InterpolatingSchedule | None
+) -> DiffusionMethod:
+    if schedule is None:
+        schedule = LogLinearInterpolatingSchedule(eps=1e-3)
+    return DiffusionMethod(
+        UniformDiffusion(schedule, vocab_size),
+        PlugInParameterization(),
+        ScoreEntropyObjective(
+            UniformTimeSampler(eps=1e-3, low_discrepancy=True),
+            score_from="log_score",
+        ),
+        time_input="total_noise",
+    )
+
+
+def udlm_sampler() -> InterpolatingAncestralSampler:
+    """The sampler that :func:`dlmkit.models.udlm_config` stores:
+    ``InterpolatingAncestralSampler(LinearTimeGrid(128, t_end=1e-5),
+    final_step="stop")``, 128 steps in the model's precision, ending at
+    ``1e-5`` with no further call (128 model calls)."""
+    return InterpolatingAncestralSampler(
+        LinearTimeGrid(128, t_end=1e-5), final_step="stop"
+    )
+
+
+def duo_sampler() -> InterpolatingAncestralSampler:
+    """The sampler that :func:`dlmkit.models.duo_config` stores:
+    ``InterpolatingAncestralSampler(LinearTimeGrid(1024, t_end=1e-5),
+    sampling_dtype="float64", final_step="denoise")``, 1,024 steps in float64
+    and a draw from the prediction at ``1e-5`` (1,025 model calls).
+
+    It is also what the composed model of ``duo-distilled`` stores. For the
+    publisher's few-step setting of that model, build the sampler with
+    ``LinearTimeGrid(8, t_end=1e-5)``, ``sampling_dtype="float64"`` and
+    ``final_step="greedy"`` (9 model calls)."""
+    return InterpolatingAncestralSampler(
+        LinearTimeGrid(1024, t_end=1e-5),
+        sampling_dtype="float64",
+        final_step="denoise",
+    )
 
 
 def llada_sampler() -> LLaDASampler:

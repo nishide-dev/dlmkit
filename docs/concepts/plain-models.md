@@ -1,6 +1,6 @@
 # Plain models and methods
 
-This page describes a second form of DLMKit's models: the network is a plain transformers model (a `PreTrainedModel` with its own configuration and weights), and the diffusion method (the process, the parameterization and the objective) is an object outside it, given to the network when it is used. It covers the method, binding a model to it, the LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, SEDD, FLUNG 8B and Nemotron-Labs-Sigma networks under the publishers' names, DLMKit's plain model of Gaussian embedding diffusion, transformers' own DiffusionGemma model, training with Lightning and with transformers' `Trainer`, evaluation, known limitations, and what was checked. [Train and sample a plain model](../guides/plain-models.md) is the step-by-step version.
+This page describes a second form of DLMKit's models: the network is a plain transformers model (a `PreTrainedModel` with its own configuration and weights), and the diffusion method (the process, the parameterization and the objective) is an object outside it, given to the network when it is used. It covers the method, binding a model to it, the LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, SEDD, UDLM, Duo, FLUNG 8B and Nemotron-Labs-Sigma networks under the publishers' names, DLMKit's plain model of Gaussian embedding diffusion, transformers' own DiffusionGemma model, training with Lightning and with transformers' `Trainer`, evaluation, known limitations, and what was checked. [Train and sample a plain model](../guides/plain-models.md) is the step-by-step version.
 
 Status: implemented, not public. The plain-model API this page describes is in private modules (their names start with an underscore: `dlmkit._methods`, `dlmkit.models._plain_registry`, `dlmkit.models.ddit._plain_udlm_duo`, the `_plain_configuration` and `_plain_modeling` modules of `dlmkit.models.llada`, `dlmkit.models.dream`, `dlmkit.models.nemotron_diffusion`, `dlmkit.models.ddit`, `dlmkit.models.flung`, `dlmkit.models.nemotron_sigma` and `dlmkit.models.embedding`, `dlmkit.models.diffusion_gemma._plain_modeling`, `dlmkit.training._lightning`, `dlmkit.training._plain_trainer`). It ships with DLMKit but is not part of the public API: the public names and places are decided in a later stage of this work, and these names may change until then. The examples import it from the private modules for that reason. The samplers, objectives, evaluation functions and exceptions it is used with are DLMKit's public ones. The composed model ([Model structure](model.md)) is unchanged and remains the public form.
 
@@ -18,7 +18,7 @@ In the composed model, one `DiffusionLanguageModel` holds the network and the co
 
 The prediction and the loss of a bound model are computed by the same functions as the composed model's. With the same weights, components, inputs and random numbers, they gave bit-for-bit the same values in the comparisons listed under ["What was checked"](#what-was-checked); that is a result for those cases, not a guarantee for every wrapper, precision, device or custom component (under `DiffusionTrainer`'s mixed precision the computation differs, [Training](#training)).
 
-No method object is saved with the model, and no method is chosen for it automatically: the caller builds the method in code each time. A checkpoint may still hold values that belong to its method, which the caller reads from the model and passes to a preset: a published BD3-LM checkpoint holds its block length and its range of training times ([BD3-LM](#bd3-lm)), and a distilled Nemotron-Labs-Sigma checkpoint its number of steps. Samplers generate: there is no `generate` on the method, the bound object, or the plain LLaDA, Dream, MDLM, BD3-LM, SEDD, FLUNG 8B and Nemotron-Labs-Sigma networks. Two models have one: `NemotronLabsDiffusionModel`, [on trial](#the-trial-generate), and transformers' DiffusionGemma model, whose `generate` is transformers' own and does not go through DLMKit.
+No method object is saved with the model, and no method is chosen for it automatically: the caller builds the method in code each time. A checkpoint may still hold values that belong to its method, which the caller reads from the model and passes to a preset: a published BD3-LM checkpoint holds its block length and its range of training times ([BD3-LM](#bd3-lm)), and a distilled Nemotron-Labs-Sigma checkpoint its number of steps. Samplers generate: there is no `generate` on the method, the bound object, or the plain LLaDA, Dream, MDLM, BD3-LM, SEDD, UDLM, Duo, FLUNG 8B and Nemotron-Labs-Sigma networks. Two models have one: `NemotronLabsDiffusionModel`, [on trial](#the-trial-generate), and transformers' DiffusionGemma model, whose `generate` is transformers' own and does not go through DLMKit.
 
 ## The method
 
@@ -34,6 +34,8 @@ No method object is saved with the model, and no method is chosen for it automat
 | `bd3lm_method(*, mask_token_id, block_size, time_range)` | `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), mask_token_id)`, `SUBSParameterization()`, `BlockDiffusionObjective(block_size, ClippedUniformTimeSampler(*time_range))`; with `time_range=None` the objective's own `UniformTimeSampler(eps=1e-3, independent_strata=True)` | `bd3lm_config` |
 | `sedd_method(*, mask_token_id, time_range, schedule=None)` | `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), mask_token_id)`, `LogScoreParameterization(scale_by_noise=True)`, `ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), score_from="log_score")`, `time_input="total_noise"`; with a `time_range`, the times are `ClippedUniformTimeSampler(*time_range, low_discrepancy=False, independent_strata=False)` | `sedd_config`, with `time_range=None` |
 | `sedd_uniform_method(*, vocab_size, schedule=None)` | `UniformDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), vocab_size)`, `LogScoreParameterization()`, the objective of `sedd_method` with `time_range=None`, `time_input="total_noise"` | `sedd_config(graph="uniform")` |
+| `udlm_method(*, vocab_size, schedule=None)` | `UniformDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), vocab_size)`, `PlugInParameterization()`, `ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=True), score_from="log_score")`, `time_input="total_noise"` | `udlm_config` |
+| `duo_method(*, vocab_size, schedule=None)` | Those of `udlm_method` | `duo_config` |
 | `llada_method(*, mask_token_id=126336, objective=None)` | `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), mask_token_id)`, `SoftmaxParameterization()`, `MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False))` | `llada_config` |
 | `dream_method(*, mask_token_id=151666, objective=None)` | Those of `llada_method`, with Dream's mask token | `dream_config` and `diffucoder_config` |
 | `nemotron_diffusion_method(*, mask_token_id=100, objective=None)` | Those of `llada_method`, with Nemotron-Labs-Diffusion's mask token | `nemotron_diffusion_config` |
@@ -45,6 +47,8 @@ No method object is saved with the model, and no method is chosen for it automat
 | `mdlm_sampler()` | `MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5), final_step="argmax")` | `mdlm_config`'s `sampler` |
 | `bd3lm_sampler(*, block_size)` | `BlockDiffusionSampler(block_size)` | `bd3lm_config`'s `sampler` |
 | `sedd_sampler()` | `AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")` | `sedd_config`'s `sampler`, for both processes |
+| `udlm_sampler()` | `InterpolatingAncestralSampler(LinearTimeGrid(128, t_end=1e-5), final_step="stop")` | `udlm_config`'s `sampler` |
+| `duo_sampler()` | `InterpolatingAncestralSampler(LinearTimeGrid(1024, t_end=1e-5), sampling_dtype="float64", final_step="denoise")` | `duo_config`'s `sampler` |
 | `llada_sampler()` | `LLaDASampler()` | `llada_config`'s `sampler` |
 | `dream_sampler()` | `DreamSampler()` | `dream_config`'s `sampler` |
 | `diffucoder_sampler()` | `DreamSampler(eps=1e-12)` | `diffucoder_config`'s `sampler` |
@@ -57,7 +61,7 @@ No method object is saved with the model, and no method is chosen for it automat
 | `gaussian_ancestral_sampler(num_steps, *, float64_posterior=False)` | `GaussianAncestralSampler(LinearTimeGrid(num_steps), float64_posterior=float64_posterior)` | No composed preset stores one |
 | `gaussian_ode_sampler(num_steps, *, method="euler")` | `GaussianODESampler(LinearTimeGrid(num_steps, t_end=0.0), method=method)` | No composed preset stores one |
 
-`mdlm_method`, `bd3lm_method` and `sedd_method` have no default mask token, and `sedd_uniform_method` no default vocabulary: the composed presets took them from the network's vocabulary, and the method is built apart from the network. `bd3lm_method` also requires the block length and the range of training times (or `None`), which a published BD3-LM checkpoint holds: a method reads nothing from a model, so the caller reads them from the network under the publisher's names, `model.config.block_size` and `model.time_range()`, and passes them. When to read the range, and what a file without it gives, is in [BD3-LM](#bd3-lm). `sedd_method` requires the range (or `None`) for the same reason: [SEDD](#sedds-networks). `flung_method` requires the number of tokens, the width and the row norm of the model's table, which place its default distribution of times, for the same reason: [FLUNG's flow](#flungs-flow-over-a-learned-embedding). The defaults of the other masked methods are the mask tokens of the published models. Each call builds new components, except that a `schedule` or `objective` passed in is used as it is, not copied (`swap`, by contrast, copies every component, the replacements included).
+`mdlm_method`, `bd3lm_method` and `sedd_method` have no default mask token, and `sedd_uniform_method`, `udlm_method` and `duo_method` no default vocabulary: the composed presets took them from the network's vocabulary, and the method is built apart from the network. `bd3lm_method` also requires the block length and the range of training times (or `None`), which a published BD3-LM checkpoint holds: a method reads nothing from a model, so the caller reads them from the network under the publisher's names, `model.config.block_size` and `model.time_range()`, and passes them. When to read the range, and what a file without it gives, is in [BD3-LM](#bd3-lm). `sedd_method` requires the range (or `None`) for the same reason: [SEDD](#sedds-networks). `flung_method` requires the number of tokens, the width and the row norm of the model's table, which place its default distribution of times, for the same reason: [FLUNG's flow](#flungs-flow-over-a-learned-embedding). The defaults of the other masked methods are the mask tokens of the published models. Each call builds new components, except that a `schedule` or `objective` passed in is used as it is, not copied (`swap`, by contrast, copies every component, the replacements included).
 
 ## Binding
 
@@ -140,6 +144,8 @@ assert not hasattr(model, "generate") and not hasattr(method.bind(model), "gener
 | MDLM | `MDLM`, with `from_pretrained` | `mdlm_method(mask_token_id=...)` | `mdlm_sampler()` | Yes |
 | BD3-LM | `BD3LM`, with `from_pretrained` | `bd3lm_method(...)`, with the values the checkpoint holds ([below](#bd3-lm)) | `bd3lm_sampler(block_size=...)` | Yes |
 | SEDD | `SEDD`, converted once with `convert_sedd_checkpoint`; or `BD3LM`, with `from_pretrained`, for `sedd-noeos-owt` ([below](#sedds-networks)) | `sedd_method(mask_token_id=..., time_range=...)`, or `sedd_uniform_method(vocab_size=...)` | `sedd_sampler()` | The loss runs and was compared; the training entry points and LoRA have not been tried |
+| UDLM | `UDLM`, with `from_pretrained` | `udlm_method(vocab_size=...)` | `udlm_sampler()` | As for SEDD |
+| Duo | `DUO`, with `from_pretrained` | `duo_method(vocab_size=...)` | `duo_sampler()`, or for `duo-distilled` the few-step setting ([below](#udlms-and-duos-networks)) | As for SEDD |
 | FLUNG 8B | `FlungModel`, with `from_pretrained` | `flung_8b_method()` | `flung_8b_sampler()` | No: inference only, the loss raises `ValueError` |
 | Nemotron-Labs-Sigma | `NemotronLabsSigmaModel`, with `from_pretrained` | `nemotron_sigma_method()` | `nemotron_sigma_sampler()`, or `nemotron_sigma_distilled_sampler(steps)` for a distilled checkpoint | No: inference only, the loss raises `ValueError` |
 | Gaussian embedding diffusion | `EmbeddingDiffusionModel`, built in code; no published weights exist | `gaussian_embedding_method(...)` | `gaussian_ancestral_sampler(num_steps)` or `gaussian_ode_sampler(num_steps)` | The loss only: the two entry points and LoRA were not checked |
@@ -148,7 +154,7 @@ assert not hasattr(model, "generate") and not hasattr(method.bind(model), "gener
 
 "Yes" means that the loss, the two training entry points and LoRA run and were compared with the composed model at small sizes; it does not mean that the publishers' training is reproduced. In particular, the published Nemotron-Labs-Diffusion loss also has an autoregressive term, which `nemotron_diffusion_method` leaves out.
 
-`register_plain_models()` (in `dlmkit.models._plain_registry`) registers the classes of every family of the table but DiffusionGemma, of [UDLM's and Duo's](#udlms-and-duos-networks) networks, and `EmbeddingDiffusionModel`, with `AutoConfig` and `AutoModel` for the process. Only that call registers them: importing DLMKit registers none. Calling it again changes nothing. It raises `ValueError`, registering nothing, if another configuration class already holds one of the eleven `model_type`s (`"llada"`, `"Dream"`, `"nemotron_labs_diffusion"`, `"mdlm"`, `"udlm"`, `"DUO"`, `"bd3lm"`, `"sedd"`, `"flung"`, `"dlmkit_embedding_diffusion"`, `"nemotron_labs_sigma"`), or if `AutoModel` already maps one of the configuration classes to another model. Without the registration, `from_pretrained` of the model class itself still reads a checkpoint; `AutoConfig` and `AutoModel` need it. DiffusionGemma is registered by transformers, and DLMKit adds nothing to that.
+`register_plain_models()` (in `dlmkit.models._plain_registry`) registers the classes of every family of the table but DiffusionGemma with `AutoConfig` and `AutoModel` for the process. Only that call registers them: importing DLMKit registers none. Calling it again changes nothing. It raises `ValueError`, registering nothing, if another configuration class already holds one of the eleven `model_type`s (`"llada"`, `"Dream"`, `"nemotron_labs_diffusion"`, `"mdlm"`, `"udlm"`, `"DUO"`, `"bd3lm"`, `"sedd"`, `"flung"`, `"dlmkit_embedding_diffusion"`, `"nemotron_labs_sigma"`), or if `AutoModel` already maps one of the configuration classes to another model. Without the registration, `from_pretrained` of the model class itself still reads a checkpoint; `AutoConfig` and `AutoModel` need it. DiffusionGemma is registered by transformers, and DLMKit adds nothing to that.
 
 ## LLaDA under the publishers' names
 
@@ -227,7 +233,7 @@ It is the length of the training, not a limit of the architecture. `predict` tak
 
 ### UDLM's and Duo's networks
 
-`UDLMConfig` and `UDLM` (`model_type` `"udlm"`), and `DUOConfig` and `DUO` (`model_type` `"DUO"`, in capitals as published), in `dlmkit.models.ddit._plain_udlm_duo`, read files in the layouts of `kuleshov-group/udlm-lm1b`, and of `s-sahoo/duo` and `s-sahoo/duo-distilled`, as they are; `save_pretrained` writes the same names and values back. The last two have the same fields and layout and differ in the weights, so one class reads both. Only the networks are here so far: there is no preset of a method or a sampler for them yet. The composed models read the same weights with `convert_checkpoint` ([UDLM and Duo](../models/udlm-and-duo.md)).
+`UDLMConfig` and `UDLM` (`model_type` `"udlm"`), and `DUOConfig` and `DUO` (`model_type` `"DUO"`, in capitals as published), in `dlmkit.models.ddit._plain_udlm_duo`, read files in the layouts of `kuleshov-group/udlm-lm1b`, and of `s-sahoo/duo` and `s-sahoo/duo-distilled`, as they are; `save_pretrained` writes the same names and values back. The last two have the same fields and layout and differ in the weights, so one class reads both. The method and the sampler come from the presets of each family. The composed models read the same weights with `convert_checkpoint` ([UDLM and Duo](../models/udlm-and-duo.md)).
 
 - **The configuration.** The fields that give the network, the standard names, and the refusal of tied embeddings and unknown fields are those of the two classes above; the defaults are the values of the published files. For UDLM, `time_conditioning` must be `True`, `cfg` `False` and `cfg_num_classes` `-1`: a network trained for classifier-free guidance has a label embedding, which the class does not have. For Duo, `causal` must be `False`, and `var_min` is kept and not read. Duo's file has no `time_conditioning` field; the network always reads the time, and giving the field is refused.
 - **Overrides of a configuration read alone.** `UDLMConfig.from_pretrained(path, cfg=True)` and `DUOConfig.from_pretrained(path, causal=True)`, or the same calls on `AutoConfig` with the files of each, return a configuration with the refused value, because transformers sets such arguments after the configuration was checked; building or loading a model with it raises `ValueError`. An argument that names no attribute is dropped without a message, also as transformers does; the `from_pretrained` of `UDLM` and `DUO` refuses it with `TypeError`.
@@ -236,7 +242,54 @@ It is the length of the training, not a limit of the architecture. `predict` tak
 - **The rotary frequencies** are computed as `1 / 10000^(2j / d)` in float32, as in the presets `udlm_config` and `duo_config`. As for the other networks here that read the time, and unlike `MDLM`, `from_pretrained` raises `ValueError` for stored frequencies that deviate from the formula by more than a relative `2^-20`. It also accepts the formula rounded to bfloat16 or float16, which a model cast with `model.to(dtype)` saves.
 - **A Duo file read with `BD3LM`.** After `register_plain_models()`, `AutoConfig` and `AutoModel` give Duo's classes. `BD3LM.from_pretrained` on the same file is not refused, because `BD3LMConfig` accepts every field the file has: transformers warns that the model types differ, the resulting network does not read the time, and the two scalars of the range of training times, which the file does not hold, are reported in `missing_keys`. Use `DUO` or `AutoModel`.
 
-The tests use small files with random weights in these layouts, on the CPU, and compare the logits bit for bit in float32 with those of the presets' networks. Not verified: the published weights read with these classes.
+- **The method.** `udlm_method(vocab_size=30522)` and `duo_method(vocab_size=50258)` for the published files: `model.config.vocab_size`. The two have the same components, as `udlm_config` and `duo_config` do; the presets differ in the sampler. The files hold no value of the method. Binding a network of another vocabulary raises `IncompatibleComponentsError`.
+- **The sampler.** `udlm_sampler()` takes 128 steps in the model's precision and stops at `t = 1e-5`. `duo_sampler()` takes 1,024 steps in float64 and one more call at `1e-5`, from which it draws. No preset gives the few-step setting of `duo-distilled`, as `duo_config` gives none: build it as in the example. Its last step, `"greedy"`, has no step form.
+- **The length.** `model_length` (128 for UDLM, 1,024 for Duo) is read as `max_position_embeddings`, so a sampler refuses a longer canvas ([The length bound](#the-length-bound)). The networks of `udlm_config` and `duo_config` state no such bound.
+- **No gradient checkpointing.** Enabling it raises `ValueError`, as over the composed model.
+
+```python
+import torch
+
+from dlmkit._methods.presets import duo_method, duo_sampler
+from dlmkit.models.ddit._plain_udlm_duo import DUO, DUOConfig
+from dlmkit.samplers import InterpolatingAncestralSampler
+from dlmkit.schedules import LinearTimeGrid
+
+torch.manual_seed(0)
+duo = DUO(
+    DUOConfig(
+        vocab_size=64,
+        hidden_dim=32,
+        n_blocks=2,
+        n_heads=4,
+        cond_dim=16,
+        model_length=16,
+    )
+)
+method = duo_method(vocab_size=duo.config.vocab_size)
+batch = {"input_ids": torch.randint(0, 64, (2, 16))}
+loss = method.loss(duo, batch, generator=torch.Generator().manual_seed(0)).loss
+assert loss.ndim == 0 and torch.isfinite(loss)
+
+assert duo_sampler().time_grid.num_steps == 1024
+few_steps = InterpolatingAncestralSampler(  # the setting of duo-distilled
+    LinearTimeGrid(8, t_end=1e-5), sampling_dtype="float64", final_step="greedy"
+)
+output = few_steps.sample(
+    method.bind(duo),
+    batch_size=2,
+    seq_len=16,
+    generator=torch.Generator().manual_seed(0),
+)
+assert output.nfe == 9
+```
+
+The tests use small networks with random weights, on the CPU.
+
+- **The composed model** (`udlm_config`, `duo_config`) with the same weights in the same process, bit for bit: the predictions, and the loss, its metrics and the gradients without and with dropout, in float64, float32 and bfloat16; and with a float32 model, the samples of `InterpolatingAncestralSampler` at 8 steps with each of its last steps, in the model's precision and in float64, in the loop form and, but for `"greedy"`, the step form; those of `udlm_sampler()` and `duo_sampler()` in the loop form against the samplers that the composed presets store; and the estimates of `score_entropy_nelbo` and `discrete_time_nelbo`. Small files in the three published layouts, `duo-distilled` with its few-step setting, were also read and compared in float32: predictions, samples, the loss and the gradients.
+- **The recorded baseline** of the two composed models, bit for bit where the environment is the recorded one: predictions in the three dtypes, and in float32 the loss, its metrics and the gradients without dropout, the samples in the loop form with each last step (for UDLM in the model's precision, for Duo in float64) and both bounds. There are no recorded outputs of the earlier implementation for the two, and no baseline of `duo-distilled` apart from Duo's.
+
+Not verified: the published weights read with these classes, and an agreement of the plain models with the publishers' code (the [comparison with that code](../models/udlm-and-duo.md#agreement-with-the-publishers-code) was made with the composed models).
 
 ### BD3-LM
 
