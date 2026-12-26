@@ -27,6 +27,8 @@ weights are read, and nothing here is compared with the publisher's code. The
 conversion, the save and the frozen encoder are in ``test_elf_loading.py``.
 """
 
+import copy
+import dataclasses
 import itertools
 from collections.abc import Callable
 from functools import partial
@@ -53,7 +55,12 @@ from dlmkit.models import (
 )
 from dlmkit.models.elf._plain_configuration import ELFConfig
 from dlmkit.models.elf._plain_modeling import ELF, ELFTokenRepresentation
-from dlmkit.objectives import ELFObjective, GaussianX0Objective, MDLMObjective
+from dlmkit.objectives import (
+    ELFObjective,
+    ELFState,
+    GaussianX0Objective,
+    MDLMObjective,
+)
 from dlmkit.registry import from_config, to_config
 from dlmkit.samplers import (
     ELFSampler,
@@ -86,6 +93,7 @@ from tests.plain.test_transformer_mdlm import (
     assert_same,
     assert_same_prediction,
 )
+from tests.support.bits import same_values
 from tests.support.golden_models import golden_model
 from tests.support.golden_samplers import SAMPLERS, run
 
@@ -227,6 +235,21 @@ def recorded(model: Any, run: Callable[[], Any]) -> tuple[Any, list[Call]]:
             handle.remove()
 
 
+def on_a_copy(run: Callable[[Any], Any], given: Any) -> Any:
+    """The result of ``run`` on a copy of ``given`` (a state, a tensor or a dict
+    of tensors), which ``run`` must leave as it was. The two models compared
+    never get the same object, so that a change made by one in place cannot
+    reach the other."""
+    own = copy.deepcopy(given)
+    result = run(own)
+    before, after = (
+        vars(value) if isinstance(value, DiffusionState) else value
+        for value in (given, own)
+    )
+    assert same_values(after, before), "the input was changed in place"
+    return result
+
+
 NETWORK_INPUTS = {"latents", "timestep", "decode", "self_condition", "guidance_scale"}
 
 
@@ -320,8 +343,12 @@ def test_each_call_builds_new_components_but_for_a_given_objective() -> None:
         assert getattr(first, part) is not getattr(second, part)
     objective = ELFObjective(guidance_high=2.0)
     given = elf_method(objective=objective)
-    assert given.objective is objective
-    assert to_config(given.process) == to_config(first.process)
+    again = elf_method(objective=objective)
+    assert given.objective is objective and again.objective is objective
+    for part in ("process", "parameterization"):
+        components = [getattr(m, part) for m in (first, second, given, again)]
+        assert len({id(component) for component in components}) == 4, part
+        assert to_config(components[2]) == to_config(components[0]), part
 
 
 # --- what bind and the construction refuse --------------------------------------------
@@ -452,8 +479,10 @@ def test_the_prediction_is_the_composed_models(name: str, dtype: str) -> None:
     theirs_representation = composed.representation
     assert isinstance(theirs_representation, ELFRepresentation)
     with torch.no_grad():
-        actual, mine = recorded(bound, lambda: bound.eval().predict(state))
-        expected, theirs = recorded(composed, lambda: composed.eval().predict(state))
+        actual, mine = recorded(bound, lambda: on_a_copy(bound.eval().predict, state))
+        expected, theirs = recorded(
+            composed, lambda: on_a_copy(composed.eval().predict, state)
+        )
         assert_same_prediction(actual, expected)
         assert actual.x0 is not None and bool(actual.x0.std() > 0)
         representation = cast(ELFTokenRepresentation, bound.representation)
@@ -465,6 +494,10 @@ def test_the_prediction_is_the_composed_models(name: str, dtype: str) -> None:
     assert {p.dtype for p in bound.network.parameters()} == {DTYPES[dtype]}
 
 
+def _encode(model: Any, given: tuple[Tensor, Tensor | None]) -> Tensor:
+    return model.representation.encode(*given)
+
+
 @pytest.mark.parametrize("dtype", list(DTYPES))
 def test_the_encoded_tokens_are_the_composed_models(dtype: str) -> None:
     composed, bound = pair(dtype=dtype)
@@ -474,7 +507,7 @@ def test_the_encoded_tokens_are_the_composed_models(dtype: str) -> None:
     encoded = []
     for given in (None, mask):
         mine, theirs = (
-            recorded(m, partial(m.representation.encode, ids, given))
+            recorded(m, partial(on_a_copy, partial(_encode, m), (ids, given)))
             for m in (cast(Any, bound), cast(Any, composed))
         )
         assert_same(mine[0], theirs[0], "encoded")
@@ -485,18 +518,31 @@ def test_the_encoded_tokens_are_the_composed_models(dtype: str) -> None:
     assert not torch.equal(encoded[0][mask], encoded[1][mask])
 
 
-@pytest.mark.parametrize("other", ["estimate", "estimate/unguided", "decode"])
-def test_the_prediction_reads_each_input_of_the_state(other: str) -> None:
-    """The self-conditioning input, the guidance scale and the mode (with the
-    time) each change the output."""
+CHANGES: dict[str, Callable[[ELFState], Any]] = {
+    "x": lambda state: state.x + 0.5,
+    "t": lambda state: state.t * 0.5,
+    "decode": lambda state: ~state.decode,
+    "self_condition": lambda state: torch.zeros_like(state.self_condition),
+    "guidance_scale": lambda state: state.guidance_scale / 3,
+    "attention_mask": lambda state: torch.arange(10).expand(3, 10) < 7,
+}
+
+
+@pytest.mark.parametrize("field", list(CHANGES))
+def test_the_prediction_reads_each_input_of_the_state(field: str) -> None:
+    """Changing one field alone changes the prediction of every row, at the
+    positions that stay valid."""
     _, bound = pair()
-    states = cases.elf_states(3, 10, WIDTH, seed=70)
-    reference = "estimate" if other == "estimate/unguided" else "none"
+    state = cases.elf_states(3, 10, WIDTH, seed=70)["estimate"]
+    changed = dataclasses.replace(state, **{field: CHANGES[field](state)})
+    for name in CHANGES:
+        same = same_values(getattr(changed, name), getattr(state, name))
+        assert same == (name != field), name
     with torch.no_grad():
-        first = bound.eval().predict(states[reference]).x0
-        second = bound.predict(states[other]).x0
+        first = bound.eval().predict(state).x0
+        second = bound.predict(changed).x0
     assert first is not None and second is not None
-    assert not torch.equal(first, second)
+    assert bool((first != second)[:, :7].flatten(1).any(dim=1).all())
 
 
 # --- the loss, the metrics and the gradients ------------------------------------------
@@ -512,7 +558,10 @@ def _train(model: Any, batch: Any, seed: int) -> tuple[Any, Tensor, list[Call]]:
     afterwards and the calls."""
     model.train()
     generator = record.seeded(seed)
-    output, calls = recorded(model, lambda: model(**batch, generator=generator))
+    output, calls = recorded(
+        model,
+        lambda: on_a_copy(lambda own: model(**own, generator=generator), batch),
+    )
     output.loss.backward()
     return output, generator.get_state(), calls
 
@@ -629,8 +678,10 @@ def test_each_pass_reads_what_the_pass_before_gave(variant: str, index: int) -> 
 def test_the_method_and_the_bound_model_give_one_loss() -> None:
     _, bound = pair()
     batch = cases.whole_batches()[0]
-    direct = bound(**batch, generator=record.seeded(3))
-    through = bound.method.loss(bound.network, batch, record.seeded(3))
+    direct = on_a_copy(lambda own: bound(**own, generator=record.seeded(3)), batch)
+    through = on_a_copy(
+        lambda own: bound.method.loss(bound.network, own, record.seeded(3)), batch
+    )
     assert_same(through.loss, direct.loss, "loss")
 
 
@@ -806,10 +857,10 @@ def test_the_canvases_refused_are_the_composed_models(
         assert not hasattr(model.network, "vocab_size")
 
     def call(model: Any) -> Any:
-        sampler = _short()
+        sampler, own = _short(), copy.deepcopy(options)
         if form == "step":
-            return StepSampler(sampler.scheduler(model)).sample(model, **options)
-        return sampler.sample(model, **options)
+            return StepSampler(sampler.scheduler(model)).sample(model, **own)
+        return sampler.sample(model, **own)
 
     mine, theirs = _messages((bound, composed), call)
     assert mine == theirs
@@ -836,17 +887,33 @@ BOUNDS: dict[str, Callable[..., Any]] = {
 }
 
 
+BOUND_REASONS = {
+    "masked": "the masked-diffusion likelihood bound needs an absorbing (masked) "
+    "process: GaussianDiffusion lacks HasMaskingSchedule (",
+    "score_entropy": "the score-entropy likelihood bound needs the forward marginal "
+    "and the prior of the process exactly; it is derived for MaskedDiffusion and "
+    "UniformDiffusion (or subclasses keeping their forward process), got "
+    "GaussianDiffusion",
+    "discrete_time": "the discrete-time likelihood bound needs the forward marginal, "
+    "the posterior and the prior of the process exactly; it is derived for "
+    "MaskedDiffusion and UniformDiffusion (or subclasses keeping their forward "
+    "process), got GaussianDiffusion. ",
+}
+"""How the refusal of each bound begins: its own name, what it needs of the
+process, and the process it got."""
+
+
 @pytest.mark.parametrize("name", list(BOUNDS))
 def test_the_likelihood_bounds_refuse_both_models_alike(name: str) -> None:
     """For the process, before the vocabulary is read."""
     composed, bound = pair()
     ids = cases.tokens(2, 8, seed=5)
     mine, theirs = _messages(
-        (bound, composed), lambda model: BOUNDS[name](model, ids, record.seeded(1))
+        (bound, composed),
+        lambda model: BOUNDS[name](model, ids.clone(), record.seeded(1)),
     )
     assert mine == theirs
-    assert mine.startswith("IncompatibleComponentsError: ")
-    assert "GaussianDiffusion" in mine
+    assert mine.startswith(f"IncompatibleComponentsError: {BOUND_REASONS[name]}")
 
 
 # --- with an encoder that is referenced -----------------------------------------------
@@ -895,6 +962,10 @@ def test_a_model_read_back_with_its_referenced_encoder(
     _assert_same_samples(elf_sampler(), reference, bound, composed)
 
 
+def _output(model: Any, batch: dict[str, Tensor]) -> Any:
+    return model(**batch, generator=record.seeded(2))
+
+
 @pytest.mark.parametrize("variant", ["always_self_conditioned", "decoded"])
 def test_a_token_past_the_unembedding_is_treated_as_in_the_composed_model(
     referenced: tuple[DiffusionLanguageModel, ELF], variant: str
@@ -910,13 +981,16 @@ def test_a_token_past_the_unembedding_is_treated_as_in_the_composed_model(
     ids[0, 0] = 62
     batch = {"input_ids": ids, "attention_mask": mask}
     if variant == "always_self_conditioned":
-        expected = composed(**batch, generator=record.seeded(2)).loss
-        assert_same(bound(**batch, generator=record.seeded(2)).loss, expected, "loss")
+        actual, expected = (
+            on_a_copy(partial(_output, model), batch).loss
+            for model in (bound, composed)
+        )
+        assert_same(actual, expected, "loss")
         return
     messages = []
     for each in (bound, composed):
         with pytest.raises(IndexError, match="Target 62 is out of bounds") as refused:
-            each(**batch, generator=record.seeded(2))
+            _output(each, copy.deepcopy(batch))
         messages.append(str(refused.value))
     assert messages[0] == messages[1]
 
