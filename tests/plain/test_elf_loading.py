@@ -696,13 +696,17 @@ def test_adapters_on_the_two_kernels_give_the_composed_models_output(
                 lambda own: composed.network(**own).logits,
             )
             assert_same_bits(output, expected, "output")
-            changed = not torch.equal(output, output_before)
-            assert changed == ("decode_proj" in targets)
+            if "decode_proj" in targets:
+                assert not torch.equal(output, output_before)
+            else:
+                assert_same_bits(output, output_before, "output without an adapter")
             # Of the same states, so that only the unembedding can differ.
             unembed = (model.unembed_logits, composed.representation.unembed_logits)
             logits, reference = on_copies(output_before, *unembed)
-            changed = not torch.equal(logits, logits_before)
-            assert changed == ("unembedding" in targets)
+            if "unembedding" in targets:
+                assert not torch.equal(logits, logits_before)
+            else:
+                assert_same_bits(logits, logits_before, "logits without an adapter")
             assert_same_bits(logits, reference, "logits of the base output")
             assert_same_bits(*on_copies(expected, *unembed), "logits")
 
