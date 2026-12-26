@@ -477,7 +477,7 @@ The plain models ([Plain models and methods](../concepts/plain-models.md)) read 
 
 The scripts are `tests/models/ports/plain_gate_families.py` (Dream, DiffuCoder, Nemotron-Labs-Diffusion) and `tests/models/ports/plain_gate_diffusion_gemma.py`, run by a maintainer, offline, from a clean tree at the commit `dc2215a` for the CPU and `ce5f714` for the GPU. Before loading, the weight files were hashed and equal to the pinned revision's SHA-256.
 
-**Source.** Every outcome in this section (the verdicts and counts, the observed differences, the placement of the layers and the runs that stopped) comes from the maintainers' records of these runs, which are kept outside the repository: the result files, whose SHA-256 the table gives, and the note kept with them. The scripts in the repository define what is compared and judged, not what came out. The tracked `diffusiongemma-26b-a4b-it.records-manifest.json` describes the earlier comparison of the port, not the DiffusionGemma run here.
+**Source.** Except for the prediction for 15 layers and the diagnosis, both at the end, which state their own source, every outcome in this section (the verdicts and counts, the observed differences, the placement of the layers and the runs that stopped) comes from the maintainers' records of these runs, which are kept outside the repository: the result files, whose SHA-256 the table gives, and the note kept with them. The scripts in the repository define what is compared and judged, not what came out. The tracked `diffusiongemma-26b-a4b-it.records-manifest.json` describes the earlier comparison of the port, not the DiffusionGemma run here.
 
 | Checkpoint | Device, precision | Comparisons (composed + plain) | Composed | Plain | SHA-256 of the result file |
 |---|---|---|---|---|---|
@@ -508,10 +508,49 @@ Neither is a rerun of a registered comparison. The registered tool reads the rou
 - All 255 planned comparisons passed: 240 logits outputs (bit for bit), 12 generation comparisons (tokens and number of decoder calls), the loading, the tokenizer and the sampler's settings. The method has no loss, so none was compared.
 - The loading check requires no missing or mismatched key and no loading error, every parameter in bfloat16 and on its planned device, and the wrapper's parameters to be the loaded model's own. Unexpected keys are recorded but do not enter the verdict; the record lists none.
 - 26 outputs are observations, which the registered rule does not judge. The 24 logits outputs of the second canvas in the uncached form are not equal bit for bit. The two uncached generations of two canvases gave equal tokens.
-- **Placement.** 11 of the 30 layers of each stack were on the device with the embeddings and 19 on the other, not the registered 15 and 15. The number was chosen by a rule on the available memory that was committed before the run (`SPLIT_RULE` in the script). By the maintainers' note, three earlier runs with the registered split stopped at the largest input (`estimate-all` after 2048 clean tokens) with a CUDA error, `unspecified launch failure`, each time in the plain model's call. In diagnostic runs of that input alone, one of each kind and not judged, the plain model with the registered split failed again under the default settings and completed with synchronous kernel launches (`CUDA_LAUNCH_BLOCKING=1`), and the composed model completed under both. The cause is not established. That the other split passes does not show that it was memory, since the split also changes where each layer runs and what is transferred.
+- **Placement.** 11 of the 30 layers of each stack were on the device with the embeddings and 19 on the other, not the registered 15 and 15. The number was chosen by a rule on the available memory that was committed before the run (`SPLIT_RULE` in the script). By the maintainers' note, three earlier runs with the registered split stopped at the largest input (`estimate-all` after 2048 clean tokens) with a CUDA error, `unspecified launch failure`, each time in the plain model's call. In diagnostic runs of that input alone, one of each kind and not judged, the plain model with the registered split failed again under the default settings and completed with synchronous kernel launches (`CUDA_LAUNCH_BLOCKING=1`), and the composed model completed under both. The cause is still not established; a later [diagnosis](#the-cuda-error-at-the-largest-input-a-diagnosis) gives the conditions under which the error was and was not reported. That the other split passes does not show that it was memory, since the split also changes where each layer runs and what is transferred.
 - **A Hub kernel.** transformers 5.26.0 replaces the GPU activation function with an implementation from the Hub by default when the package `kernels` is installed, and the maintainers' record states that this library was loaded in the run. Both sides are one object and used the same implementation. A comparison without the replacement was not made.
 
-**Not verified.** DiffusionGemma in a whole run with the registered split, without the Hub kernel, on one GPU, on the CPU with the published weights (no comparison is registered), or with images; other GPU types, precisions and library releases; inputs, settings and generation lengths other than the recorded ones, batches with `generate` among them; training on these weights; the other DiffuCoder and Nemotron-Labs-Diffusion checkpoints.
+**Not verified.** DiffusionGemma without the Hub kernel, on one GPU, on the CPU with the published weights (no comparison is registered), or with images; other GPU types, precisions and library releases; inputs, settings and generation lengths other than the recorded ones, batches with `generate` among them; training on these weights; the other DiffuCoder and Nemotron-Labs-Diffusion checkpoints.
+
+**Not run: the plain DiffusionGemma with 15 and 15 layers as a whole.** The registration of 15 and 15 layers is that of the composed port's comparison above. For the plain form the script requires 2,048 MiB to be left on each device at the largest call. With 15 layers it predicts 48,563 MiB on the device with the embeddings (its function `occupancy`, evaluated on the CPU), and this GPU model has 49,140 MiB in all, so at most 577 MiB would be left. The script therefore never chooses that placement on this GPU model, and no such run is planned.
+
+With PyTorch's allocator setting `expandable_segments:True`, the call that had failed completed three times with 15 and 15 layers. The other device's default stream was already idle just before the soft cap in all three, so the setting was not tested with work still pending there, nor on any other judged input or in a whole run. The entrance does not record the allocator setting in its result.
+
+### The CUDA error at the largest input: a diagnosis
+
+Not a judgement, and no recorded result changes. The runs were made after the comparison, at the commit `0b04cbf`, on the GPU model and with the torch and transformers releases above. Each made the `estimate-all` call after 2048 clean tokens in the cached form. The figures come from the logs of these runs, which are kept outside the repository.
+
+**Observed.**
+
+- The error surfaced while the soft cap of the clean positions' logits was computed (`torch.tanh(logits / cap) * cap`), where one float32 temporary takes 4 GiB. CUDA reports errors asynchronously, so this does not identify the kernel that failed.
+- In all nine failures the driver reported that `cuMemFree_v2` returned 719 (`unspecified launch failure`). In the four failures where it was read, the default streams of both devices were not idle just before the `tanh`; which operations were pending was not identified.
+- The failures and the passes, by condition:
+
+| Model and layers | Condition | Result |
+|---|---|---|
+| Plain, 15 and 15 | default settings | the error, repeatedly |
+| Plain, 15 and 15 | both devices synchronised, or a wait of 5 seconds, just before the `tanh` | passed; in the five calls made with the pool as in the failing call, the allocator's counts of retries and of blocks freed went up |
+| Plain, 15 and 15 | only the other device synchronised there | passed in two calls; the counts went up in both |
+| Plain, 15 and 15 | a reference kept to the hidden state that the output layer reads | passed in two calls; the counts went up in both |
+| Composed, 15 and 15 | default settings | passed |
+| Composed, 15 and 15 | 1,100 MiB more held on the device with the embeddings | the same error reported (the allocator's history was not recorded) |
+| Plain, 11 and 19 | 6,340 MiB more held on the device with the embeddings | the same error reported |
+| Plain, 15 and 15 | `expandable_segments:True` | passed three times; no retry recorded |
+
+- The first 12 hexadecimal digits of the SHA-256 of the recorded outputs were equal in all 19 `estimate-all` calls that passed.
+- After the synchronised calls with 15 and 15 layers, 993 MiB were free on the device with the embeddings. The free memory at the `tanh` itself was not read.
+- In the one run that recorded progress, every layer of the encoder had finished when the error was reported.
+
+**Inferred.**
+
+- In the failing calls the 4 GiB did not fit in the free memory, and PyTorch's allocator tried to give cached blocks back to the driver. This rests on the memory figures, on the function that returned 719 and, in some of the runs, on the allocator's history.
+- The first block it tried to give back was probably the hidden state copied from the other device (22 MiB), by its size, by the order of the allocations, and because keeping a reference to it let the call pass.
+- The composed model with 15 and 15 layers probably passed because, without the vision tower, it had enough free memory not to give blocks back at that point.
+- The error does not seem to be particular to the plain path or to 15 and 15 layers, and little free memory alone does not explain it. The attention and the activation function's Hub kernel are probably not what failed.
+- By the memory figures, the 2,048 MiB that the script requires to be left should avoid giving blocks back at this call. The diagnosis did not test this.
+
+**Not established.** Which operation failed, and which were still pending just before the `tanh`; whether the defect is in PyTorch, in the CUDA driver or elsewhere; a reproduction without the model (14 runs of synthetic sequences of the same operations all passed); and the behaviour on other GPUs, drivers and releases.
 
 ### The plain FLUNG 8B and Nemotron-Labs-Sigma 8B models against the publishers' code
 
