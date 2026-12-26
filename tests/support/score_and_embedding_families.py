@@ -42,7 +42,7 @@ from tests.plain import test_embedding_diffusion_method as gaussian
 from tests.plain import test_embedding_flow_method as flow
 from tests.plain import test_sedd_method as sedd
 from tests.plain import test_udlm_duo_method as udlm_duo
-from tests.plain.baseline import cases
+from tests.plain.baseline import cases, inputs
 from tests.support.published_families import Pair, ddit_network_name
 
 # --- the tensors' names, the states and the tasks -------------------------------
@@ -351,7 +351,8 @@ def give_its_inputs(family: str, replace: Callable[[Any, str, Any], Any]) -> Non
     (but for absorbing SEDD, which takes the baseline's, with context), the
     tasks of the callbacks, and the sampler, here the composed model's."""
     if not family.startswith("sedd") or family == "sedd_uniform":
-        replace(cases, "examples", whole_examples)
+        for module in (cases, inputs):
+            replace(module, "examples", whole_examples)
     replace(cases, "training_tasks", FAMILIES[family].tasks)
     replace(cases, "ancestral_sampler", FAMILIES[family].composed_sampler)
 

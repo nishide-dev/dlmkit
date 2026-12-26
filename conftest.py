@@ -60,7 +60,8 @@ another code path with a case's records; those of the required cases are
 required too. The second record set, whose initial weights need no composed
 model, has its own manifest there, ``weighted.json``, and its own tests,
 ``tests/plain/test_weighted_baseline.py``: every one that its manifest implies
-is required as well, and a missing manifest of either set stops the run. Like
+is required as well (it cannot list ``comparisons``). A missing or unreadable
+manifest of either set stops the run. Like
 the extras' variable, it is removed from the environment once read.
 
 Temporary directories
@@ -157,17 +158,30 @@ def _required_cases(manifest: dict[str, Any]) -> list[str]:
     ]
 
 
+def _manifest(path: Path) -> dict[str, Any]:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        raise pytest.UsageError(
+            f"{BASELINE_VARIABLE}=1 needs the manifest {path}: {error}"
+        ) from error
+
+
 def required_weighted_tests(directory: Path) -> set[str]:
     """The node ids of the tests of the second record set that a strict run
-    requires, from its manifest: the integrity checks, and per required case
-    the comparison and the agreement of the two sets."""
-    cases = _required_cases(json.loads((directory / "weighted.json").read_text()))
+    requires, from its manifest: the integrity checks, and the comparison of
+    each required case. That manifest cannot list other comparisons."""
+    manifest = _manifest(directory / "weighted.json")
+    if "comparisons" in manifest:
+        raise pytest.UsageError("weighted.json cannot list comparisons")
     names = [
         "test_the_weighted_records_match_their_manifest",
         "test_every_case_has_a_weighted_record",
     ]
-    names += [f"test_the_outputs_match_the_weighted_baseline[{c}]" for c in cases]
-    names += [f"test_the_two_record_sets_hold_the_same_outputs[{c}]" for c in cases]
+    names += [
+        f"test_the_outputs_match_the_weighted_baseline[{case}]"
+        for case in _required_cases(manifest)
+    ]
     return {WEIGHTED_TESTS + name for name in names}
 
 
@@ -175,7 +189,7 @@ def required_baseline_tests(directory: Path) -> set[str]:
     """The node ids of the baseline tests that a strict run requires, from
     the manifest: the integrity checks, per listed part and per required
     case, and the comparison of each required case."""
-    manifest = json.loads((directory / "baseline.json").read_text())
+    manifest = _manifest(directory / "baseline.json")
     parts = [part["name"] for part in manifest["parts"]]
     cases = _required_cases(manifest)
     names = [
@@ -235,13 +249,8 @@ def _start_baseline_guard() -> None:
     if value not in ("", "0", "1"):
         raise pytest.UsageError(f"{BASELINE_VARIABLE} must be 0 or 1, got {value!r}")
     if value == "1":
-        try:
-            required = required_baseline_tests(BASELINE_DIRECTORY)
-            required |= required_weighted_tests(BASELINE_DIRECTORY)
-        except FileNotFoundError as error:
-            raise pytest.UsageError(
-                f"{BASELINE_VARIABLE}=1 needs the manifest {error.filename}"
-            ) from error
+        required = required_baseline_tests(BASELINE_DIRECTORY)
+        required |= required_weighted_tests(BASELINE_DIRECTORY)
         _baseline.append(_BaselineGuard(required))
 
 

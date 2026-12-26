@@ -1,11 +1,12 @@
 """The spelling of the imports of the baseline's cases and procedure.
 
-``tests/plain/baseline/cases.py`` and ``record.py`` run at the pinned
-commit, so they should use only names that existed there, and the comparison
-should not route its expected values through code that later changes add.
+``tests/plain/baseline/cases.py`` and ``record.py``, and the modules they share
+with the second record set, run at the pinned commit, so they should use only
+names that existed there, and the comparison should not route its expected
+values through code that later changes add.
 This test checks a convention on the import statements only: each module
 imported is torch, safetensors, transformers, lightning, the standard
-library, ``tests.plain.baseline`` (for ``cases``), the test helper that
+library, one of those four modules (not ``weighted``), the test helper that
 restores the task registry (which changes no output), or a DLMKit module
 without a part or imported name that starts with an underscore or names the
 private modules the rebuilt foundation adds (``_methods``, ``_prediction``,
@@ -22,7 +23,8 @@ from pathlib import Path
 import pytest
 
 BASELINE = Path(__file__).resolve().parent / "baseline"
-FILES = ("cases.py", "record.py")
+FILES = ("cases.py", "inputs.py", "procedures.py", "record.py")
+SHARED = {"cases", "inputs", "procedures"}
 LIBRARIES = {"torch", "safetensors", "transformers", "lightning"}
 NEW_PRIVATE = ("_methods", "_prediction", "_plain_")
 """Parts of module names that only the new code has."""
@@ -50,7 +52,9 @@ def _problems(module: str, names: list[str]) -> list[str]:
         private += [name for name in names if name.startswith("_")]
         return [f"{module}: private {private}"] if private else []
     if module == "tests.plain.baseline":
-        return [] if names == ["cases"] else [f"{module}: {names}"]
+        return [] if set(names) <= SHARED else [f"{module}: {names}"]
+    if module in {f"tests.plain.baseline.{name}" for name in SHARED}:
+        return []
     if module == "tests.support.task_registry":
         return [] if names == ["restored_task_registry"] else [f"{module}: {names}"]
     if parts[0] in LIBRARIES or parts[0] in sys.stdlib_module_names:
@@ -78,6 +82,7 @@ def test_the_baseline_imports_only_public_names(name: str) -> None:
         ("dlmkit._optional", [], False),
         ("dlmkit.models", ["_loading"], False),
         ("tests.plain.baseline", ["cases"], True),
+        ("tests.plain.baseline", ["weighted"], False),
         ("tests.support.auto_registry", [], False),
         ("tests.support.task_registry", ["restored_task_registry"], True),
         ("tests.support.task_registry", ["_tasks"], False),

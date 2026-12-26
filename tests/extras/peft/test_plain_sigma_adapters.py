@@ -26,7 +26,7 @@ from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
 from dlmkit.samplers import NemotronSigmaSampler
 from tests.models.ports import sigma_cases
 from tests.models.ports.test_nemotron_sigma_published import write_published
-from tests.plain.baseline import cases, record
+from tests.plain.baseline import cases, inputs, record
 from tests.support.bits import assert_same_bits
 
 # The suite's configuration does not turn warnings into errors; this does.
@@ -44,7 +44,8 @@ EVERY_DTYPE = pytest.mark.parametrize("dtype", sorted(DTYPES))
 
 @pytest.fixture(autouse=True)
 def _published_width(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setattr(cases, "SIGMA_WIDTH", sigma_cases.EMBED_DIM)
+    for module in (cases, inputs):
+        monkeypatch.setattr(module, "SIGMA_WIDTH", sigma_cases.EMBED_DIM)
     with record.one_thread():
         yield
 

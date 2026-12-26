@@ -5,21 +5,20 @@ records whose initial weights need no composed model.
 and records it; the manifest ``weighted.json`` names the pinned commit, the
 record part with the SHA-256 of its files, the cases, and the order in which
 each family's weights are drawn. A case is compared by bit patterns, and only
-in the environment of the record (``record.environment``); elsewhere it is
+in the environment of the record (``procedures.environment``); elsewhere it is
 skipped, which counts as not run. With ``DLMKIT_BASELINE_STRICT=1`` the root
 ``conftest.py`` requires every test of this file that the manifest implies,
 beside those of ``tests/plain/test_baseline.py``.
 
-While the records of the composed model (``baseline.json``) exist, the two
-sets are also compared with each other. Together with the comparison of the
-composed model with its own records, this ties three things: the
-publisher-named model, the composed model, and what the composed model gave
-at the earlier commit.
+Nothing here imports the composed model by itself; ``import dlmkit.models``
+still loads it.
 """
 
+import ast
 import json
-from collections import Counter
+import re
 from functools import cache
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -27,48 +26,128 @@ import pytest
 from safetensors.torch import load_file
 from torch import Tensor
 
-from dlmkit.models import DiffusionLanguageModel
-from tests.plain.baseline import manifest, record, weighted
+from tests.plain.baseline import manifest, procedures, weighted
 from tests.support.bits import bit_differences, same_values
 
-MANIFEST = manifest.load(record.HERE, weighted.MANIFEST)
+MANIFEST = manifest.load(procedures.HERE, weighted.MANIFEST)
+BASELINE = "tests.plain.baseline"
 CASES = manifest.required_cases(MANIFEST)
 
 
 @cache
 def _part(name: str) -> tuple[dict[str, Any], dict[str, Tensor]]:
-    path = record.HERE / f"{name}.json"
+    path = procedures.HERE / f"{name}.json"
     return json.loads(path.read_text()), load_file(path.with_suffix(".safetensors"))
 
 
-def _recorded(source: dict[str, Any], case: str) -> tuple[record.Outputs, dict]:
+def _recorded(source: dict[str, Any], case: str) -> tuple[procedures.Outputs, dict]:
     """The recorded outputs of the case, and the environment of its record."""
     (name,) = [part["name"] for part in source["parts"] if case in part["cases"]]
     content, tensors = _part(name)
     entry = content["cases"][case]
-    outputs = record.Outputs(
+    outputs = procedures.Outputs(
         {key: tensors[f"{case}/{key}"] for key in entry["tensors"]}, entry["values"]
     )
     return outputs, content["provenance"]["environment"]
 
 
 def test_the_weighted_records_match_their_manifest() -> None:
-    assert manifest.part_problems(record.HERE, MANIFEST) == []
+    assert manifest.part_problems(procedures.HERE, MANIFEST) == []
     assert manifest.retirement_problems(MANIFEST) == []
+    for part in MANIFEST["parts"]:
+        content, tensors = _part(part["name"])
+        entries = content["cases"]
+        listed = [
+            f"{case}/{key}" for case in entries for key in entries[case]["tensors"]
+        ]
+        assert sorted(listed) == sorted(tensors)
+        assert [
+            c for c, e in entries.items() if not e["tensors"] and not e["values"]
+        ] == []
 
 
 def test_every_case_has_a_weighted_record() -> None:
-    assert sorted(CASES) == sorted(record.CASES)
+    assert sorted(CASES) == sorted(weighted.CASES)
+
+
+def test_the_manifest_cannot_list_other_comparisons(tmp_path: Path) -> None:
+    content = MANIFEST | {"comparisons": {}}
+    (tmp_path / weighted.MANIFEST).write_text(json.dumps(content))
+    with pytest.raises(ValueError, match="cannot list comparisons"):
+        manifest.load(tmp_path, weighted.MANIFEST)
+
+
+# --- the imports ------------------------------------------------------------------
+
+ROOT = Path(__file__).resolve().parents[2]
+COMPOSED = re.compile(
+    r"dlmkit\.models\.(diffusion_language_model|presets|conversion|_published)\b"
+    r"|dlmkit\.models\.\w+\.published$"
+    r"|dlmkit\.models\.(diffusion_gemma|dream|elf|flung|llada|nemotron_diffusion"
+    r"|nemotron_sigma)\.(configuration|modeling)_"
+)
+"""The composed model, its presets and formats, and the networks and
+configurations that the publisher-named classes replace."""
+
+
+def _imports(module: str) -> set[str]:
+    """What the source of ``module`` imports, inside functions too: each name
+    as the module that defines it and its own name."""
+    found = set()
+    path = ROOT.joinpath(*module.split(".")).with_suffix(".py")
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Import):
+            found |= {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            assert node.module is not None and node.level == 0
+            for alias in node.names:
+                name = f"{node.module}.{alias.name}"
+                value = getattr(import_module(node.module), alias.name, None)
+                home = getattr(value, "__module__", None)
+                found |= {node.module, name, f"{home or node.module}.{alias.name}"}
+    return found
+
+
+def _reached(module: str) -> set[str]:
+    """What ``module`` and the test modules it reaches import."""
+    waiting, seen, found = [module], {module}, set()
+    while waiting:
+        imports = _imports(waiting.pop())
+        found |= imports
+        for name in imports - seen:
+            if name.startswith("tests.") and (
+                ROOT.joinpath(*name.split(".")).with_suffix(".py").is_file()
+            ):
+                seen.add(name)
+                waiting.append(name)
+    return found
+
+
+def _composed(names: set[str]) -> list[str]:
+    old = ".DiffusionLanguageModule"
+    return sorted(n for n in names if COMPOSED.match(n) or n.endswith(old))
+
+
+def test_the_comparison_imports_nothing_of_the_composed_model() -> None:
+    """Of the test modules only: DLMKit's own imports are not followed."""
+    reached = _reached(__name__)
+    assert {f"{BASELINE}.{n}" for n in ("weighted", "procedures", "inputs")} <= reached
+    assert _composed(reached) == []
+    # The composed model's own records do need it.
+    old = _composed(_reached(f"{BASELINE}.record"))
+    assert any(name.endswith(".DiffusionLanguageModel") for name in old)
+    assert any(name.endswith(".DiffusionLanguageModule") for name in old)
+
+
+# --- the comparison ---------------------------------------------------------------
 
 
 @pytest.mark.recorded_environment
 @pytest.mark.parametrize("case", CASES)
-def test_the_outputs_match_the_weighted_baseline(
-    case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_outputs_match_the_weighted_baseline(case: str, tmp_path: Path) -> None:
     expected, environment = _recorded(MANIFEST, case)
-    with record.one_thread():
-        here = record.environment()
+    with procedures.one_thread():
+        here = procedures.environment()
     differences = [
         f"{name}: recorded {environment.get(name)!r}, here {here.get(name)!r}"
         for name in sorted(set(environment) | set(here))
@@ -80,11 +159,6 @@ def test_the_outputs_match_the_weighted_baseline(
             + "; ".join(differences)
             + ")"
         )
-
-    def refused(*_: Any, **__: Any) -> None:
-        raise AssertionError("the case built a composed model")
-
-    monkeypatch.setattr(DiffusionLanguageModel, "__init__", refused)
     outputs = weighted.run(case, tmp_path)
     assert sorted(outputs.tensors) == sorted(expected.tensors)
     unequal = {
@@ -94,54 +168,3 @@ def test_the_outputs_match_the_weighted_baseline(
     }
     assert not unequal, f"tensors that differ from the record: {unequal}"
     assert same_values(outputs.values, expected.values)
-
-
-# --- the two record sets ---------------------------------------------------------
-
-
-def _split(outputs: record.Outputs) -> tuple[dict[str, Tensor], Counter]:
-    """The tensors that are not named after a parameter, by name; and the
-    others (gradients, weights, averages), as counts of what comes before the
-    parameter's name, the dtype, the shape and the bytes."""
-    named, others = {}, Counter()
-    for key, value in outputs.tensors.items():
-        head, found, _ = key.partition("/grad/")
-        if not found:
-            head, _, _ = key.partition("/")
-        if found or head in ("weights", "ema"):
-            data = value.contiguous().numpy().tobytes()
-            others[head, str(value.dtype), tuple(value.shape), data] += 1
-        else:
-            named[key] = value
-    return named, others
-
-
-def _without_parameter_names(value: Any) -> Any:
-    """The value with each list of parameter names (those without a gradient,
-    those of an optimizer's group) replaced by its length."""
-    if isinstance(value, dict):
-        return {
-            key: len(item)
-            if key == "params" or key.endswith("without_gradient")
-            else _without_parameter_names(item)
-            for key, item in value.items()
-        }
-    if isinstance(value, list):
-        return [_without_parameter_names(item) for item in value]
-    return value
-
-
-@pytest.mark.parametrize("case", CASES)
-def test_the_two_record_sets_hold_the_same_outputs(case: str) -> None:
-    """The sets name parameters differently, so what is named after one is
-    compared without its name; everything else is compared by name. An
-    evaluation is compared by its results (``weighted.computed``)."""
-    ours, _ = _recorded(MANIFEST, case)
-    theirs, _ = _recorded(manifest.load(record.HERE), case)
-    (named, others), (their_named, their_others) = _split(ours), _split(theirs)
-    assert same_values(named, their_named)
-    assert others == their_others
-    assert same_values(
-        _without_parameter_names(ours.values),
-        _without_parameter_names(weighted.computed(theirs.values)),
-    )

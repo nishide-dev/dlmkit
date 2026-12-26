@@ -52,7 +52,7 @@ from dlmkit.samplers import NemotronSigmaSampler, nemotron_sigma
 from tests.models.ports import sigma_cases
 from tests.models.ports import test_nemotron_sigma_generation as generation
 from tests.models.ports.test_nemotron_sigma_published import DISTILLED, write_published
-from tests.plain.baseline import cases, record
+from tests.plain.baseline import cases, inputs, record
 from tests.plain.test_sigma_network import _skip_in_another_environment
 from tests.plain.test_transformer_mdlm import _compare_with_baseline
 from tests.support.bits import assert_same_bits
@@ -216,7 +216,8 @@ def test_a_published_file_predicts_and_generates_as_the_composed_model(
     convert: bool,
     distilled: bool,
 ) -> None:
-    monkeypatch.setattr(cases, "SIGMA_WIDTH", sigma_cases.EMBED_DIM)
+    for module in (cases, inputs):
+        monkeypatch.setattr(module, "SIGMA_WIDTH", sigma_cases.EMBED_DIM)
     composed, bound = _loaded(tmp_path, dtype, distilled=distilled, convert=convert)
     with torch.no_grad():
         assert_same_outputs(_calls(bound), _calls(composed))
