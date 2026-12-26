@@ -967,7 +967,7 @@
    }
   },
   "embedding_flow": {
-   "procedure_sha256": "41e8d1bf3f40a7dd7dc5c51643847877c63e8f213fce30ec8bb27434c4ceb11b",
+   "procedure_sha256": "baf8a239634fdd1ce2c20e4ae7470fa7296c6f58c2bddc8c165eb7f174e1b992",
    "tensors": [
     "encoded",
     "predict/estimate/log_probs",
@@ -1211,7 +1211,7 @@
    }
   },
   "embedding_flow_sampler": {
-   "procedure_sha256": "3f43db294993f8d49b2b387deed237c69399785bac542294967ab8de25f9cc18",
+   "procedure_sha256": "e1a4a5515d2c09aa6667fefafbaf5827c7d07509f02c1b73cfbf62feb20e2c00",
    "tensors": [
     "no_backtrack/generator_state",
     "no_backtrack/tokens",
@@ -1892,7 +1892,7 @@
   }
  },
  "provenance": {
-  "cases_sha256": "493a68f7783007f5a40a6e18a6c2bd702cf2f5e877d67a72e2c1e6fe8f7c0954",
+  "cases_sha256": "c823600679393f1e127a9f2e33c4edf2bf7ec6348b0887701278fd9e4d330069",
   "commit": "466115ab400e600a4e3a0c5954928461fc37c1b2",
   "date": "2026-12-26",
   "environment": {
@@ -1923,6 +1923,6 @@
    "transformers": "5.26.0"
   },
   "record_sha256": "4c968dd951e85270ee6c2f1bdfbd03f23040136bc9626567c4d22b8d73341c62",
-  "tensors_sha256": "43def280f74db2f53aa7150bd366b69fd64903f289ee6ac2a5f8d13ec70902c7"
+  "tensors_sha256": "d66e6dd49396639382750c7ed7c5426a3235f03b30d12f3add00a855d02d9cf6"
  }
 }

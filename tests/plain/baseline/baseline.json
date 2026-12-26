@@ -73,8 +73,8 @@
   },
   {
    "name": "466115ab400e-5",
-   "json_sha256": "b8dbbf286a6a856e0ec07e507a78e01c6667794deb1995a7e1bfc6636859d954",
-   "tensors_sha256": "43def280f74db2f53aa7150bd366b69fd64903f289ee6ac2a5f8d13ec70902c7",
+   "json_sha256": "2cd31e00d3b784a22b5517bb7348c745b942bca43ee892ed512c54d621b365ac",
+   "tensors_sha256": "d66e6dd49396639382750c7ed7c5426a3235f03b30d12f3add00a855d02d9cf6",
    "cases": [
     "d3pm_absorbing",
     "d3pm_absorbing_bound",
