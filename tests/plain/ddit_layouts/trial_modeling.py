@@ -7,8 +7,9 @@ expression of the rotary frequencies and with or without time conditioning.
 The classes in use fix those settings: ``SEDD`` and ``BD3LM`` (for
 ``sedd-noeos-owt``) in ``dlmkit.models.ddit._plain_modeling``, ``UDLM`` and
 ``DUO`` in ``dlmkit.models.ddit._plain_udlm_duo``, with tests of their own
-(``test_sedd_*.py``, ``test_udlm_duo_*.py``). Nothing in ``src/`` uses the classes here, nothing
-registers them on import, and their names are not an interface.
+(``test_sedd_*.py``, ``test_udlm_duo_*.py``). Nothing in ``src/`` uses the
+classes here, nothing registers them on import, and their names are not an
+interface.
 MDLM and BD3-LM have no trial.
 """
 
