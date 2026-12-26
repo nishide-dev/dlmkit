@@ -2,13 +2,14 @@
 explicitly, answers lm-evaluation-harness's requests as it does with the
 composed model that holds the same weights.
 
-The families are the publisher-named LLaDA, Dream, Nemotron-Labs-Diffusion
-and MDLM, and transformers' DiffusionGemma in the private
-wrapper (generation only: it has no loss, and the likelihood bound is of
-masked diffusion). The answers are compared exactly: the generated texts,
-the likelihood bounds as floats, and the harness's metrics and samples. The
-adapter's record is compared too, with the process and the parameterization;
-the rest of the model's identity is checked in
+The families are the publisher-named LLaDA, Dream, Nemotron-Labs-Diffusion,
+MDLM and SEDD (absorbing), and transformers' DiffusionGemma in the private
+wrapper. The last two only generate: the adapter's likelihood bound needs the
+log-probabilities of masked diffusion, SEDD predicts a log-score, and
+DiffusionGemma is no masked diffusion and has no loss. The answers are
+compared exactly: the generated texts, the likelihood bounds as floats, and the
+harness's metrics and samples. The adapter's record is compared too, with the
+process and the parameterization; the rest of the model's identity is checked in
 ``tests/evaluation/test_plain_evaluation.py``.
 
 The adapter, the samplers and the bound are the same code on both sides, so
@@ -24,6 +25,7 @@ The tasks are defined here and read a JSON Lines file written to
 import json
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +41,7 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.integrations.lm_eval import HarnessLM
 from dlmkit.models import DiffusionLanguageModel
 from dlmkit.samplers import (
+    AnalyticScoreSampler,
     DiffusionGemmaSampler,
     DreamSampler,
     LLaDASampler,
@@ -51,6 +54,7 @@ from tests.plain import test_dream_method as dream
 from tests.plain import test_llada_method as llada
 from tests.plain import test_mdlm_method as mdlm
 from tests.plain import test_nemotron_method as nemotron
+from tests.plain import test_sedd_method as sedd
 from tests.plain.baseline import cases
 
 SPECIAL = ["<pad>", "<eos>", "<unk>"]
@@ -122,6 +126,12 @@ FAMILIES = {
         likelihood=False,
     ),
     "mdlm": Family(mdlm.pair, MaskedAncestralSampler(LinearTimeGrid(4)), 1),
+    "sedd": Family(
+        partial(sedd.pair, "sedd-absorbing"),
+        AnalyticScoreSampler(LinearTimeGrid(4, t_end=1e-5), final_step="denoise"),
+        1,
+        likelihood=False,
+    ),
 }
 LIKELIHOOD = [name for name, family in FAMILIES.items() if family.likelihood]
 
@@ -174,12 +184,12 @@ def _record(lm: HarnessLM) -> dict[str, Any]:
 def _assert_same_records(
     name: str, bound: dict[str, Any], composed: dict[str, Any]
 ) -> None:
-    """The records are equal, but for one difference of the published MDLM:
-    its configuration states a context, which bounds a request's length, and
-    the network of the composed preset states none. No request here is as
-    long."""
+    """The records are equal, but for one difference of the published MDLM
+    and SEDD: the configuration states a context, which bounds a request's
+    length, and the network of the composed preset states none. No request
+    here is as long."""
     lengths = bound.pop("max_length"), composed.pop("max_length")
-    if name == "mdlm":
+    if name in ("mdlm", "sedd"):
         assert lengths == (1024, None)
     else:
         assert lengths[0] == lengths[1]

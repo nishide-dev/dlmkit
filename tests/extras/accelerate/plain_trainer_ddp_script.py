@@ -3,7 +3,8 @@ in each process that torch's launcher started (CPU, gloo, two processes),
 and save, from each process, what the test compares: the Transformer with
 MDLM (``transformer``), or the publisher-named LLaDA (``llada``), Dream
 (``dream``), MDLM (``mdlm``), BD3-LM (``bd3lm``) or Nemotron-Labs-Diffusion
-(``nemotron``) with its method.
+(``nemotron``), or a family of
+``tests/support/score_and_embedding_families.py``, with its method.
 
 Usage: python -m torch.distributed.run --standalone --nproc_per_node 2
 plain_trainer_ddp_script.py MODEL OUTPUT_DIRECTORY. Each process writes
@@ -47,13 +48,19 @@ from dlmkit.models.nemotron_diffusion._plain_modeling import (
 from dlmkit.training import DiffusionLanguageModelCollator, StepSeedCallback
 from dlmkit.training._plain_trainer import DiffusionTrainer
 
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from tests.support import score_and_embedding_families as scored  # noqa: E402
+
 STEPS = 3
 SEED = 13
 VOCAB = 16
 MASK = VOCAB - 1
 
 
-MODELS = ("transformer", "llada", "dream", "nemotron", "mdlm", "bd3lm")
+MODELS = ("transformer", "llada", "dream", "nemotron", "mdlm", "bd3lm", *scored.DDP)
 
 DDIT: dict[str, Any] = {
     "vocab_size": VOCAB, "hidden_dim": 16, "n_blocks": 1, "n_heads": 2,
@@ -65,6 +72,8 @@ TIME_RANGE = {"sampling_eps_min": 0.45, "sampling_eps_max": 0.95, "var_min": Tru
 
 def build(kind: str) -> nn.Module:
     torch.manual_seed(0)
+    if kind in scored.DDP:
+        return scored.FAMILIES[kind].pair(dropout=0.1)[1].network
     if kind == "llada":
         return LLaDAModelLM(
             LLaDAConfig(
@@ -118,6 +127,10 @@ def drawn(model: nn.Module) -> nn.Module:
 
 
 def method(kind: str) -> DiffusionMethod:
+    if kind in scored.DDP:
+        # Building seeds the default generator, as below.
+        with torch.random.fork_rng(devices=[]):
+            return scored.FAMILIES[kind].pair()[1].method
     if kind == "bd3lm":
         # Building seeds the default generator, from which a loss may be
         # about to draw.

@@ -1,5 +1,6 @@
-"""PEFT's LoRA on the DDiT with the published names: MDLM's class, and a trial
-class (``tests/plain/ddit_layouts``) of the same body without the prefix.
+"""PEFT's LoRA on the DDiT with the published names: the classes of MDLM, SEDD
+and UDLM, and a trial class (``tests/plain/ddit_layouts``) of the body without
+the prefix.
 
 The adapters target layers of the blocks and the token table, whose only
 parameter is the raw ``embedding``. The reference is today's ``DDiTModel``
@@ -12,17 +13,43 @@ import pytest
 import torch
 from peft import LoraConfig, PeftModel, get_peft_model
 from torch import nn
+from transformers import AutoConfig, AutoModel
 
-from tests.plain.ddit_layouts import checks, files
+from dlmkit.models.ddit._plain_configuration import SEDDConfig
+from dlmkit.models.ddit._plain_conversion import convert_sedd_checkpoint
+from dlmkit.models.ddit._plain_modeling import SEDD
+from dlmkit.models.ddit._plain_udlm_duo import UDLM, UDLMConfig
+from tests.plain.ddit_layouts import checks, files, sedd, udlm_duo
 from tests.support.bits import assert_same_bits, same_bits
 
 LINEAR = ["attn_qkv", "attn_out"]
-LAYOUTS = ["mdlm", "sedd_small"]
+LAYOUTS = ["mdlm", "sedd_small", "sedd", "udlm"]
+"""``sedd`` and ``udlm`` are the classes in use; ``sedd_small`` is the trial."""
+PREFIXES = {"mdlm": "backbone.", "udlm": "backbone.", "sedd": "", "sedd_small": ""}
+VOCAB = dict.fromkeys(LAYOUTS, files.VOCAB) | {"udlm": udlm_duo.VOCAB["udlm-lm1b"]}
 
 
 @pytest.fixture(autouse=True)
 def registered(plain_auto) -> None:
-    plain_auto(checks.register)
+    def register() -> None:
+        checks.register()
+        for config, model in ((SEDDConfig, SEDD), (UDLMConfig, UDLM)):
+            AutoConfig.register(config.model_type, config)
+            AutoModel.register(config, model)
+
+    plain_auto(register)
+
+
+def _write(layout: str, directory: Path) -> tuple[dict[str, torch.Tensor], nn.Module]:
+    """A checkpoint that ``checks.load`` reads (SEDD's after its conversion);
+    its tensors and today's network with the same weights."""
+    if layout == "udlm":
+        return udlm_duo.write(directory, "udlm-lm1b")
+    if layout == "sedd":
+        tensors, network = sedd.write_small(directory / "downloaded")
+        convert_sedd_checkpoint(directory / "downloaded").save_pretrained(directory)
+        return tensors, network
+    return files.write(directory, layout)
 
 
 def _lora(targets: list[str]) -> LoraConfig:
@@ -35,11 +62,11 @@ def _loss(model: nn.Module, call: dict[str, torch.Tensor]) -> torch.Tensor:
 
 def _adapted(layout: str, directory: Path):
     """The model and today's network with the same random adapters."""
-    tensors, network = files.write(directory, layout)
+    tensors, network = _write(layout, directory)
     model = checks.load(directory)
     adapted = get_peft_model(model, _lora([*LINEAR, "vocab_embed"])).eval()
     today = get_peft_model(network, _lora([*LINEAR, "embedding"])).eval()
-    prefix = files.LAYOUTS[layout].prefix
+    prefix = PREFIXES[layout]
 
     def renamed(name: str) -> str:
         name = name.removeprefix("base_model.model.")
@@ -67,9 +94,11 @@ def test_adapters_predict_and_train_as_on_todays_network(
     layout: str, tmp_path: Path
 ) -> None:
     _, adapted, today, pairs = _adapted(layout, tmp_path / "published")
-    timed = files.LAYOUTS[layout].time_conditioning
-    checks.assert_same_predictions(adapted, today, files.VOCAB, time_conditioning=timed)
-    call = next(iter(checks.inputs(files.VOCAB, time_conditioning=timed)))
+    timed = layout != "mdlm"
+    checks.assert_same_predictions(
+        adapted, today, VOCAB[layout], time_conditioning=timed
+    )
+    call = next(iter(checks.inputs(VOCAB[layout], time_conditioning=timed)))
     theirs = dict(today.named_parameters())
     for model in (adapted, today):
         optimizer = torch.optim.SGD(
@@ -88,18 +117,20 @@ def test_saved_adapters_reload_and_merge_under_the_published_names(
     layout: str, tmp_path: Path
 ) -> None:
     tensors, adapted, _, _ = _adapted(layout, tmp_path / "published")
-    timed = files.LAYOUTS[layout].time_conditioning
+    timed = layout != "mdlm"
     adapted.save_pretrained(str(tmp_path / "adapter"))
     base = checks.load(tmp_path / "published")
     again = PeftModel.from_pretrained(base, str(tmp_path / "adapter")).eval()
-    checks.assert_same_predictions(again, adapted, files.VOCAB, time_conditioning=timed)
+    checks.assert_same_predictions(
+        again, adapted, VOCAB[layout], time_conditioning=timed
+    )
     merged = again.merge_and_unload()
     state = merged.state_dict()
     assert sorted(state) == sorted(tensors)
-    table = f"{files.LAYOUTS[layout].prefix}vocab_embed.embedding"
+    table = f"{PREFIXES[layout]}vocab_embed.embedding"
     assert not same_bits(state[table], tensors[table])
     read = checks.assert_saves_as_published(merged, tmp_path / "merged", state)
-    call = next(iter(checks.inputs(files.VOCAB, time_conditioning=timed)))
+    call = next(iter(checks.inputs(VOCAB[layout], time_conditioning=timed)))
     with torch.no_grad():
         torch.testing.assert_close(read(**call).logits, adapted(**call).logits)
 

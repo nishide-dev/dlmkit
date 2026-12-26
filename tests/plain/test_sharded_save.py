@@ -1,7 +1,8 @@
 """A plain model saved in shards reads back whole: DLMKit's Transformer and
 the publisher-named LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, FLUNG
-8B and Nemotron-Labs-Sigma, and transformers'
-DiffusionGemma under DLMKit's wrapper (its own test, below).
+8B, Nemotron-Labs-Sigma, SEDD (in both layouts), UDLM and Duo, the
+``EmbeddingDiffusionModel``, and transformers' DiffusionGemma under DLMKit's
+wrapper (its own test, below).
 
 ``save_pretrained(d, max_shard_size=<less than the weights>)`` writes two or
 more safetensors files and their index; ``from_pretrained(d)`` reads them
@@ -12,6 +13,7 @@ predicts as the saved one. Nothing is pushed to the Hub.
 
 import json
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -39,6 +41,7 @@ from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases
 from tests.support import published_families as families
+from tests.support import score_and_embedding_families as scored
 from tests.support.bits import assert_same_bits
 from tests.support.bound_methods import network
 
@@ -89,6 +92,7 @@ MODELS: dict[str, Callable[[], tuple[PreTrainedModel, DiffusionMethod]]] = {
     "bd3lm": lambda: published(families.bd3lm_pair),
     "flung": lambda: published(families.flung_pair),
     "sigma": lambda: published(families.sigma_pair),
+    **{kind: partial(published, f.pair) for kind, f in scored.FAMILIES.items()},
 }
 
 STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
@@ -100,6 +104,7 @@ STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
     "bd3lm": llada.states,
     "flung": families.flung_states,
     "sigma": families.sigma_states,
+    **{kind: f.states for kind, f in scored.FAMILIES.items()},
 }
 
 

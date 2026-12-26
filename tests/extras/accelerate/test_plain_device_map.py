@@ -2,7 +2,9 @@
 as the same checkpoint read without one: DLMKit's Transformer with
 ``mdlm_method``, and the publisher-named LLaDA, Dream,
 Nemotron-Labs-Diffusion, MDLM, BD3-LM, FLUNG 8B and Nemotron-Labs-Sigma with
-their methods.
+their methods; and SEDD (in both layouts), UDLM, Duo and the plain
+``EmbeddingDiffusionModel`` (Gaussian and ``flung_config``'s) with theirs,
+from ``tests/support/score_and_embedding_families.py``.
 
 Two references, both in the same process, on the CPU, in float32 and eval
 mode: the same saved model read without ``device_map``, and the composed
@@ -29,6 +31,7 @@ parameter and ``device_map="auto"`` across accelerators are not.
 
 import copy
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -48,8 +51,10 @@ from dlmkit._methods.presets import (
     nemotron_diffusion_method,
 )
 from dlmkit.models import DiffusionLanguageModel, TransformerModel
-from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM
+from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD
+from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM
 from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
 from dlmkit.models.flung._plain_modeling import FlungModel
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.models.nemotron_diffusion._plain_modeling import (
@@ -75,6 +80,7 @@ from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases
 from tests.support import published_families as families
+from tests.support import score_and_embedding_families as scored
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -134,6 +140,7 @@ MODELS: dict[
     "bd3lm": lambda: published(families.bd3lm_pair),
     "flung": lambda: published(families.flung_pair),
     "sigma": lambda: published(families.sigma_pair),
+    **{kind: partial(published, f.pair) for kind, f in scored.FAMILIES.items()},
 }
 
 COMPOSED_NAMES: dict[str, Callable[[str], str]] = {
@@ -145,6 +152,7 @@ COMPOSED_NAMES: dict[str, Callable[[str], str]] = {
     "bd3lm": lambda name: f"network.{families.ddit_network_name(name)}",
     "flung": flung.composed_name,
     "sigma": lambda name: f"network.{families.sigma_network_name(name)}",
+    **{kind: f.composed_name for kind, f in scored.FAMILIES.items()},
 }
 """The composed model's name of a plain model's tensor."""
 
@@ -157,6 +165,14 @@ CLASSES: dict[str, type[PreTrainedModel]] = {
     "bd3lm": BD3LM,
     "flung": FlungModel,
     "sigma": NemotronLabsSigmaModel,
+    "sedd": SEDD,
+    "sedd_uniform": SEDD,
+    "sedd_noeos": BD3LM,
+    "udlm": UDLM,
+    "duo": DUO,
+    "gaussian": EmbeddingDiffusionModel,
+    "gaussian_velocity": EmbeddingDiffusionModel,
+    "embedding_flow": EmbeddingDiffusionModel,
 }
 
 STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
@@ -168,6 +184,7 @@ STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
     "bd3lm": llada.states,
     "flung": families.flung_states,
     "sigma": families.sigma_states,
+    **{kind: f.states for kind, f in scored.FAMILIES.items()},
 }
 
 # One block on the disk, every other module on the CPU (the blocks are the
@@ -184,6 +201,19 @@ SCALARS = {"sampling_eps_min": "cpu", "sampling_eps_max": "cpu"}
 """BD3-LM's range, held by the model itself and not by a module. A map with
 several places has to name it, and Accelerate warns of names that are not
 modules' (:func:`read_with_map`)."""
+
+UNPREFIXED_DDIT_MAP = {
+    name.removeprefix("backbone."): place for name, place in DDIT_MAP.items()
+}
+
+
+def _embedding_map(*network: str) -> dict[str, str]:
+    """The table on the CPU, and the modules of the network, of which block 1
+    on the disk."""
+    names = ["in_proj", "backbone.blocks.0", "backbone.blocks.1", *network]
+    places = {f"network.{name}": "cpu" for name in names}
+    return places | {"representation": "cpu", "network.backbone.blocks.1": "disk"}
+
 
 DISK_MAPS: dict[str, dict[str, str]] = {
     "transformer": {
@@ -242,6 +272,26 @@ DISK_MAPS: dict[str, dict[str, str]] = {
         "replaid_embedding_matrix": "cpu",
         "gamma_bounds": "cpu",
     },
+    "sedd": UNPREFIXED_DDIT_MAP,
+    "sedd_uniform": UNPREFIXED_DDIT_MAP,
+    "sedd_noeos": DDIT_MAP | SCALARS,
+    "udlm": DDIT_MAP,
+    "duo": DDIT_MAP,
+    "gaussian": _embedding_map(
+        "backbone.time_mlp",
+        "backbone.out_norm",
+        "backbone.out_modulation",
+        "out_proj",
+    ),
+    "gaussian_velocity": _embedding_map(
+        "backbone.sigma_map", "backbone.output_layer", "out_proj"
+    ),
+    "embedding_flow": _embedding_map(
+        "backbone.sigma_map",
+        "backbone.output_layer",
+        "self_condition_proj",
+        "head",
+    ),
 }
 
 BLOCKS = {
@@ -253,6 +303,8 @@ BLOCKS = {
     "bd3lm": "DDiTBlock",
     "flung": "FlungBlock",
     "sigma": "Ministral3DecoderLayer",
+    **dict.fromkeys(scored.FAMILIES, "DDiTBlock"),
+    "gaussian": "TransformerBlock",
 }
 
 
@@ -299,7 +351,7 @@ def assert_alike(
     theirs = composed.state_dict()
     rename = COMPOSED_NAMES[kind]
     assert sorted(actual) == sorted(expected)
-    # MDLM and BD3-LM also store tensors that the composed model does not hold.
+    # The DDiT family also stores tensors that the composed model does not hold.
     shared = families.ddit_shared(expected)
     assert sorted(rename(name) for name in shared) == sorted(theirs)
     for name, value in expected.items():
@@ -397,12 +449,14 @@ SAMPLERS: dict[str, Callable[[], Sampler]] = {
         eos_token_id=cases.ABSENT,
         pad_token_id=cases.PAD,
     ),
+    **{kind: f.sampler for kind, f in scored.FAMILIES.items()},
 }
 
 
 def first_on_disk(model: PreTrainedModel, path: Path) -> PreTrainedModel:
     """``model`` saved and read with the module of its first parameter (the
-    token embedding) on the disk and every other module on the CPU."""
+    token embedding; in an ``EmbeddingDiffusionModel``, a layer of the time's
+    network) on the disk and every other module on the CPU."""
     first = next(name for name, _ in model.named_parameters()).rpartition(".")[0]
     placed: dict[str, str] = {}
 
@@ -446,9 +500,12 @@ def in_chains(model: PreTrainedModel, path: Path) -> PreTrainedModel:
 
 def sample(kind: str, model: Any) -> tuple[Tensor, int | None, Tensor]:
     generator = torch.Generator().manual_seed(5)
+    given: dict[str, Any] = {"prompt_ids": torch.tensor([[3, 1, 4, 2]])}
+    if kind in scored.FAMILIES and not scored.FAMILIES[kind].takes_a_prompt:
+        given = {"batch_size": 1}
     out = SAMPLERS[kind]().sample(
         model,
-        prompt_ids=torch.tensor([[3, 1, 4, 2]]),
+        **given,
         seq_len=12,
         generator=generator,
     )
@@ -479,3 +536,35 @@ def test_a_sampler_without_a_device_runs_with_the_first_parameter_offloaded(
     assert nfe == expected_nfe
     assert torch.equal(state, expected_state)
     assert offloaded.device.type == "meta"
+
+
+@pytest.mark.parametrize("kind", ["gaussian", "gaussian_velocity", "embedding_flow"])
+def test_a_table_on_the_disk_decodes_and_scores_as_the_model_read_whole(
+    kind: str, tmp_path: Path
+) -> None:
+    """The table of an ``EmbeddingDiffusionModel`` is called by the sampler
+    and the objective, not by the model's ``forward``."""
+    composed, method = saved(kind, tmp_path / "model")
+    placed = DISK_MAPS[kind] | {
+        "network.backbone.blocks.1": "cpu",
+        "representation": "disk",
+    }
+    offloaded = read_with_map(
+        CLASSES[kind], tmp_path / "model", placed, tmp_path / "offload"
+    )
+    table = offloaded.get_parameter("representation.embedding.weight")
+    assert table.is_meta
+    whole = CLASSES[kind].from_pretrained(tmp_path / "model")
+    assert_alike(kind, offloaded, whole, composed)
+    assert_same_predictions(kind, method, offloaded, whole, composed)
+    batch = cases.whole_batches()[0]
+    samples, losses = [], []
+    for model in (method.bind(offloaded), method.bind(whole)):
+        samples.append(sample(kind, model))
+        with torch.no_grad():
+            generator = torch.Generator().manual_seed(3)
+            losses.append(method.loss(model.model, batch, generator=generator))
+    (tokens, nfe, state), (expected, expected_nfe, expected_state) = samples
+    assert torch.equal(tokens, expected) and nfe == expected_nfe
+    assert torch.equal(state, expected_state)
+    mdlm.assert_same(losses[0].loss, losses[1].loss, "loss")

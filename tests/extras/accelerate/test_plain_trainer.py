@@ -1,24 +1,26 @@
 """``DiffusionTrainer``, transformers' ``Trainer`` for a plain model and a
 diffusion method, trains as ``Trainer`` trains the composed model with the
 same weights (the Transformer with MDLM, and the publisher-named LLaDA, Dream,
-Nemotron-Labs-Diffusion, MDLM and BD3-LM with their methods), against two
-references:
+Nemotron-Labs-Diffusion, MDLM and BD3-LM with their methods; and SEDD,
+absorbing and uniform, UDLM, Gaussian embedding diffusion and
+``flung_config``'s flow, from
+``tests/support/score_and_embedding_families.py``), against two references:
 
 - the composed model's ``Trainer`` run in the same process, as the baseline's
   ``record.py`` runs it (``StepSeedCallback``, the collator, three optimizer
   steps, without and with gradient accumulation of two; for the Transformer
-  and MDLM also ``EMATrainerCallback`` and ``EvaluationTrainerCallback``): the loss of
-  every training forward call, the final weights (by the mapped name), the
-  moving average, and every field of the evaluation records but the identity
-  fields that differ by construction;
+  MDLM and the families from SEDD on also ``EMATrainerCallback`` and
+  ``EvaluationTrainerCallback``; SEDD and UDLM without gradient clipping, see
+  ``OTHER_ORDER``): the loss of every training forward call, the final weights
+  (by the mapped name), the moving average, and every field of the evaluation
+  records but the identity fields that differ by construction;
 - the baseline recorded at the pinned commit (``tests/plain/baseline``,
   cases ``trainer``, ``trainer_accumulation``, ``llada_trainer``,
   ``llada_trainer_accumulation`` and ``collator``), the same values, bit for
   bit, compared only where the environment is the recorded one (else
-  skipped as not run). It has no training case of Dream,
-  Nemotron-Labs-Diffusion, MDLM or BD3-LM: these are compared with the
-  composed model's ``Trainer`` only. The identity fields of the plain run's evaluation
-  records are computed here directly.
+  skipped as not run). It has no training case of the other families: these
+  are compared with the composed model's ``Trainer`` only. The identity fields
+  of the plain run's evaluation records are computed here directly.
 
 Both runs go through ``Trainer``'s loop and the same prediction and loss
 functions, so the same-process comparison does not catch a regression of
@@ -45,6 +47,7 @@ import sys
 import warnings
 import weakref
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 from typing import Any, NamedTuple
@@ -59,6 +62,7 @@ from dlmkit._methods.method import DiffusionMethod
 from dlmkit._methods.presets import mdlm_method
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import DiffusionLanguageModel, TransformerModel
+from dlmkit.samplers import Sampler
 from dlmkit.training import (
     DiffusionLanguageModelCollator,
     EMATrainerCallback,
@@ -75,6 +79,7 @@ from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases, record
 from tests.support import published_families as families
+from tests.support import score_and_embedding_families as scored
 from tests.support.bits import same_values
 from tests.support.sessions import run_sessions
 from tests.support.weighted_methods import WEIGHTS, weighted_method
@@ -89,6 +94,7 @@ def _whole_blocks(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     families.give_bd3lm_whole_blocks(request, monkeypatch)
+    scored.give_a_test_its_inputs(request, monkeypatch)
 
 
 # --- the plain models with their methods, and the composed names ------------------
@@ -139,6 +145,17 @@ def plain_bd3lm(seed: int = 7) -> tuple[nn.Module, DiffusionMethod]:
     return bound.network, bound.method
 
 
+def plain_scored(kind: str) -> tuple[nn.Module, DiffusionMethod]:
+    """The plain model of a family of ``score_and_embedding_families`` with
+    the weights of its composed model, and its method."""
+    _, bound = scored.FAMILIES[kind].pair(seed=7, dropout=0.1)
+    return bound.network, bound.method
+
+
+def composed_scored(kind: str) -> DiffusionLanguageModel:
+    return scored.FAMILIES[kind].pair(seed=7, dropout=0.1)[0]
+
+
 def transformer_name(name: str) -> str:
     return f"network.{name}"
 
@@ -166,6 +183,7 @@ MODELS: dict[str, Callable[[], tuple[nn.Module, DiffusionMethod]]] = {
     "nemotron": plain_nemotron,
     "mdlm": plain_mdlm,
     "bd3lm": plain_bd3lm,
+    **{kind: partial(plain_scored, kind) for kind in scored.TRAINED},
 }
 
 COMPOSED: dict[str, Callable[[], DiffusionLanguageModel]] = {
@@ -175,6 +193,7 @@ COMPOSED: dict[str, Callable[[], DiffusionLanguageModel]] = {
     "nemotron": lambda: cases.nemotron(seed=7),
     "mdlm": lambda: published_mdlm.pair(seed=7, dropout=0.1)[0],
     "bd3lm": lambda: families.bd3lm_pair(seed=7, dropout=0.1)[0],
+    **{kind: partial(composed_scored, kind) for kind in scored.TRAINED},
 }
 """The composed model with each plain model's weights."""
 
@@ -192,6 +211,10 @@ class Case(NamedTuple):
     name: Callable[[str], str]
     accumulation: int
     callbacks: bool
+    sampler: Callable[[], Sampler] = cases.ancestral_sampler
+    """The sampler of the plain run's evaluation callback."""
+    clipped: bool = True
+    """Whether the gradients are clipped, as ``Trainer`` does by default."""
 
 
 CASES = {
@@ -227,6 +250,26 @@ UNRECORDED = {
     )
     for suffix, accumulation in (("", 1), ("_accumulation", 2))
 }
+OTHER_ORDER = ("sedd", "sedd_uniform", "udlm")
+"""The kinds compared without clipping. Clipping divides by the norm of all
+gradients, summed in the order of the parameters, and the plain model's order
+(the publisher's) is not the composed one's. From equal gradients the norm
+can so differ in its last bit, and every weight after it: it does for UDLM."""
+UNRECORDED |= {
+    f"{kind}_trainer{suffix}": Unrecorded(
+        COMPOSED[kind],
+        Case(
+            MODELS[kind],
+            scored.FAMILIES[kind].composed_name,
+            accumulation,
+            callbacks=not suffix,
+            sampler=scored.FAMILIES[kind].sampler,
+            clipped=kind not in OTHER_ORDER,
+        ),
+    )
+    for kind in scored.TRAINED
+    for suffix, accumulation in (("", 1), ("_accumulation", 2))
+}
 
 
 # --- the procedure of record._trainer, with DiffusionTrainer ----------------------
@@ -255,6 +298,9 @@ def record_arguments(
     return TrainingArguments(**values)
 
 
+UNCLIPPED = {"max_grad_norm": 0.0}
+
+
 def plain_run(work: Path, case: Case) -> record.Outputs:
     """``record._trainer`` with ``DiffusionTrainer`` on the plain model: the
     loss of every training call of the objective, the final weights and the
@@ -268,7 +314,7 @@ def plain_run(work: Path, case: Case) -> record.Outputs:
         name="baseline",
         every_n_steps=record.TRAINING_STEPS,
         seed=70,
-        sampler=cases.ancestral_sampler(),
+        sampler=case.sampler(),
         ema=ema,
         weights_sha256=True,
     )
@@ -277,7 +323,9 @@ def plain_run(work: Path, case: Case) -> record.Outputs:
     run = DiffusionTrainer(
         model,
         method,
-        record_arguments(work, case.accumulation),
+        record_arguments(
+            work, case.accumulation, **({} if case.clipped else UNCLIPPED)
+        ),
         train_dataset=record._Examples(cases.examples()),
         data_collator=cases.collator(),
         callbacks=[StepSeedCallback(), ema, evaluation]
@@ -362,9 +410,16 @@ def test_the_plain_trainer_matches_the_composed_trainer(
 
 @pytest.mark.parametrize("case", sorted(UNRECORDED))
 def test_the_plain_trainer_matches_the_composed_trainer_without_a_record(
-    case: str, tmp_path: Path
+    case: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     build, plain_case = UNRECORDED[case]
+    if not plain_case.clipped:
+        # record._trainer imports the class when it runs.
+        monkeypatch.setattr(
+            sys.modules["transformers"],
+            "TrainingArguments",
+            partial(TrainingArguments, **UNCLIPPED),
+        )
     with record.one_thread():
         model = build()
         start = record.state_dict(model)
@@ -974,7 +1029,9 @@ def test_a_resumed_run_gives_the_weights_of_an_uninterrupted_one(
         assert "MDLMObjective" not in text and "MaskedDiffusion" not in text, path
 
 
-@pytest.mark.parametrize("kind", ["dream", "nemotron", "mdlm", "bd3lm"])
+@pytest.mark.parametrize(
+    "kind", ["dream", "nemotron", "mdlm", "bd3lm", *scored.TRAINED]
+)
 def test_a_run_resumed_on_the_model_read_from_the_checkpoint_is_the_same(
     kind: str, tmp_path: Path
 ) -> None:
@@ -1288,8 +1345,13 @@ def _local_gradients(
     return {n: p.grad for n, p in model.named_parameters() if p.grad is not None}
 
 
+SELF_CONDITIONED = ("embedding_flow",)
+"""The kinds whose loss first calls the model for an estimate, which the drawn
+rows read as their self-conditioning input."""
+
+
 @pytest.mark.ddp
-@pytest.mark.parametrize("kind", sorted(MODELS))
+@pytest.mark.parametrize("kind", sorted({*MODELS} - {"gaussian_velocity"}))
 def test_ddp_synchronises_the_gradients_of_the_loss_through_the_wrapper(
     kind: str, tmp_path: Path
 ) -> None:
@@ -1301,9 +1363,13 @@ def test_ddp_synchronises_the_gradients_of_the_loss_through_the_wrapper(
     for run in runs:
         assert run["world_size"] == 2
         assert len(run["steps"]) == script.STEPS
-        # Every loss was computed on the DDP wrapper and called it once.
+        # Every loss was computed on the DDP wrapper and called it.
         assert {step["class"] for step in run["steps"]} == {"DistributedDataParallel"}
-        assert run["wrapper_calls"] == script.STEPS
+        if kind in SELF_CONDITIONED:
+            # A step with a self-conditioned row calls it twice.
+            assert script.STEPS < run["wrapper_calls"] <= 2 * script.STEPS
+        else:
+            assert run["wrapper_calls"] == script.STEPS
     with record.one_thread():
         for index in range(script.STEPS):
             steps = [run["steps"][index] for run in runs]

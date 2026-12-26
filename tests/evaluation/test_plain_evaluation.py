@@ -29,6 +29,11 @@ compared with their composed models in the same process only: MDLM on every
 task, BD3-LM on the block-diffusion bound and on generation, the other two,
 which have no loss, on the prompted task.
 
+So are SEDD, UDLM, Duo, D3PM (absorbing and uniform), Gaussian embedding
+diffusion and ``flung_config``'s flow: each on the likelihood bounds that apply
+to it (none to the last two), the held-out loss, a user's loss task and
+generation, with prompts under absorbing diffusion.
+
 The composed model and the bound object run the same evaluation code, so
 the same-process comparison does not catch a regression of that code; the
 baseline does.
@@ -85,6 +90,8 @@ from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases, record
 from tests.support import published_families as families
+from tests.support import score_and_embedding_families as scored
+from tests.support.bits import same_values
 from tests.support.bound_methods import TableSchedule
 from tests.support.task_registry import restored_task_registry
 
@@ -618,6 +625,62 @@ def test_the_block_tasks_give_the_composed_record_of_bd3lm(sampler: str) -> None
     for label, result in block_evaluations(other, sampler).items():
         field = "per_example" if label == "bound" else "tokens"
         assert result[field] != mine[label][field], label
+
+
+# --- SEDD, UDLM, Duo, D3PM and diffusion over embeddings ------------------------------
+
+
+def scored_evaluations(family: str, model: Any, sampler: Any) -> dict[str, Any]:
+    """The family's tasks (its likelihood bounds, the held-out loss and
+    generation), a user's loss task, and generation with prompts where the
+    sampler takes them."""
+    tasks = scored.EVALUATED[family].tasks()
+    tasks["user_loss"] = cases.TokenLoss(cases.evaluation_sequences()[:3])
+    if scored.EVALUATED[family].takes_a_prompt:
+        tasks["prompted"] = cases.evaluation_tasks()["prompted"]
+    return {
+        label: evaluate(
+            model,
+            task,
+            generator=record.seeded(80 + index),
+            sampler=sampler if isinstance(task, GenerationTask) else None,
+            batch_size=2,
+            keep_tokens=isinstance(task, GenerationTask),
+            weights_sha256=True,
+        ).to_dict()
+        for index, (label, task) in enumerate(tasks.items())
+    }
+
+
+@pytest.mark.parametrize("family", list(scored.EVALUATED))
+def test_the_tasks_give_the_composed_record_of_each_family(family: str) -> None:
+    given = scored.EVALUATED[family]
+    composed, bound = given.pair(seed=5)
+    theirs = scored_evaluations(family, composed, given.composed_sampler())
+    mine = scored_evaluations(family, bound, given.sampler())
+    _, other = given.pair(seed=6)
+    others = scored_evaluations(family, other, given.sampler())
+    assert list(mine) == list(theirs) and {"heldout", "uncond"} <= set(mine)
+    assert ("bound" in mine or "discrete_bound" in mine) == (
+        family not in ("gaussian", "gaussian_velocity", "embedding_flow")
+    )
+    # Every tensor is the composed model's, a table in the representation too.
+    held = tensor_hashes(families.ddit_shared(bound.network.state_dict()))
+    assert {given.composed_name(name): value for name, value in held.items()} == (
+        tensor_hashes(composed.state_dict())
+    )
+    for label, result in mine.items():
+        identity = result["conditions"]["model"]
+        assert_bound_identity(identity, bound, None, hashed=True)
+        families.without_stored_buffers([identity], bound.network)
+        assert result["per_example"] and result["metrics"], label
+        assert same_values(
+            without_identity(result, bound=True),
+            without_identity(theirs[label], bound=False),
+        ), label
+        # The record is the weights': another model's differs.
+        field = "tokens" if result.get("tokens") else "per_example"
+        assert others[label][field] != result[field], label
 
 
 GENERATED: dict[str, tuple[Callable[..., families.Pair], Any]] = {
