@@ -2,12 +2,12 @@
 random weights, and today's network (``DDiTModel``) with the same weights.
 
 The names of the ``mdlm-owt``, ``udlm-lm1b``, ``duo`` and four BD3-LM files
-come from their safetensors headers. Those of the two SEDD files
-(``sedd-small`` without the prefix, ``sedd-noeos-owt`` with it and the two
-scalars) are assumed from what ``dlmkit.models.conversion`` accepts and
-drops: no SEDD header was read, so that the published files have exactly
-these layouts is not verified. The ``config.json`` of MDLM and
-BD3-LM has the published fields at small widths. The other files have no
+come from their safetensors headers. So do those of ``sedd-noeos-owt`` (with
+the prefix and the two scalars); those of ``sedd-small`` (without the prefix)
+come from the names and shapes in its pickle, listed without unpickling it.
+The two SEDD entries below are read by trial classes; ``sedd.py`` writes the
+files that the classes in use read. The ``config.json`` of MDLM and BD3-LM
+has the published fields at small widths. The other files here have no
 ``config.json`` that these tests read: theirs is written with a trial
 ``model_type``.
 """

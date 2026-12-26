@@ -1,6 +1,6 @@
 """The published DDiT networks under the publishers' parameter names
 (private): the body they share, in its two arrangements, and the classes of
-MDLM and BD3-LM.
+MDLM, BD3-LM and SEDD.
 
 The published names, after an optional leading ``backbone.``, are
 ``vocab_embed.embedding``, ``rotary_emb.inv_freq``, ``sigma_map.mlp.{0, 2}``,
@@ -18,8 +18,8 @@ publishers'; the code is DLMKit's own.
 
 Two classes, because one could not write both layouts back: transformers adds
 or strips ``base_model_prefix`` when it reads a file and not when it saves
-one. The class of a publisher's ``model_type`` (:class:`MDLM`,
-:class:`BD3LM`) is one of the two with its configuration.
+one. The class of a ``model_type`` (:class:`MDLM`, :class:`BD3LM`,
+:class:`SEDD`) is one of the two with its configuration.
 """
 
 import math
@@ -40,6 +40,7 @@ from dlmkit.models._network import (
     refuse_output_replacement,
     refuse_resizing,
 )
+from dlmkit.models.conversion import _check_rotary
 from dlmkit.models.ddit._network_call import (
     BackboneLayers,
     DDiTBlock,
@@ -54,6 +55,7 @@ from dlmkit.models.ddit._plain_configuration import (
     BD3LMConfig,
     MDLMConfig,
     PublishedDDiTConfig,
+    SEDDConfig,
 )
 
 
@@ -115,6 +117,35 @@ class RotaryFrequencies(nn.Module):
     def reset_parameters(self) -> None:
         init.copy_(self.inv_freq, self.computed(self.inv_freq.device))
 
+    def check_stored(self) -> None:
+        """Refuse stored values that deviate from the formula.
+
+        Accepted: values within a relative ``2^-20`` of ``1 / 10000^(2j /
+        d)``, the tolerance of the conversion of the published checkpoints
+        (both float32 expressions are within it); and exactly the computed
+        values rounded to bfloat16 or float16, which a model cast with
+        ``model.to(dtype)`` saves.
+
+        Raises:
+            ValueError: For any other values.
+        """
+        with torch.device("cpu"):
+            values, computed = self._stored().cpu(), self.computed()
+            for dtype in (torch.bfloat16, torch.float16):
+                if torch.equal(values, computed.to(dtype).to(values.dtype)):
+                    return
+            _check_rotary("rotary_emb.inv_freq", values, self.head_dim)
+
+    def _stored(self) -> Tensor:
+        """The buffer, read from the disk when ``device_map`` put it there."""
+        if not self.inv_freq.is_meta:
+            return self.inv_freq
+        # Only Accelerate offloads a module, so it is installed here.
+        from accelerate.utils import align_module_device
+
+        with align_module_device(self):
+            return self.inv_freq.clone()
+
 
 class PublishedOutputLayer(_OutputLayer):
     """The final norm and modulation, and the projection to the vocabulary
@@ -147,6 +178,26 @@ class _PublishedNetwork(SDPAAttention, DiffusionNetwork):
         super().__init__(config)
         self.vocab_size = config.vocab_size
         self.reads_time = config.time_conditioning
+
+    @classmethod
+    def from_pretrained(cls, *args: Any, **kwargs: Any) -> Any:
+        """``PreTrainedModel.from_pretrained``, then, for a network that reads
+        the time, the check of the stored rotary frequencies
+        (:meth:`RotaryFrequencies.check_stored`).
+
+        A network that does not read the time (:class:`MDLM`, and
+        :class:`BD3LM` as published by its authors) loads whatever values the
+        file stores. Neither reads them in its computation.
+
+        Raises:
+            ValueError: If the network reads the time and the stored
+                frequencies deviate from the formula.
+        """
+        loaded = super().from_pretrained(*args, **kwargs)
+        model: Any = loaded[0] if isinstance(loaded, tuple) else loaded
+        if model.reads_time:
+            model.base_model.rotary_emb.check_stored()
+        return loaded
 
     def set_input_embeddings(self, value: nn.Module) -> None:
         """Refused (:func:`~dlmkit.models._network.refuse_resizing`)."""
@@ -346,9 +397,15 @@ class BD3LM(DDiTWithBackbone):
     ``"bd3lm"``).
 
     The published checkpoints' layout is read with ``from_pretrained`` as it
-    is, and ``save_pretrained`` writes the same names. The network does not
-    read the time, and the stored rotary frequencies are carried as in
-    :class:`MDLM`.
+    is, and ``save_pretrained`` writes the same names. In those files the
+    network does not read the time, and the stored rotary frequencies are
+    carried as in :class:`MDLM`.
+
+    ``kuleshov-group/sedd-noeos-owt``, a SEDD network, has the same layout and
+    ``model_type``, with ``config.time_conditioning`` True and one block: the
+    network then reads the time input of the call (the total noise in SEDD),
+    ``from_pretrained`` refuses stored rotary frequencies that deviate from
+    the formula, and the logits are unscaled, as in :class:`SEDD`.
 
     What a checkpoint says of its method is read from the model by the
     caller, who passes it to a method or a sampler; the network computes with
@@ -421,3 +478,30 @@ class BD3LM(DDiTWithBackbone):
                 )
         low, high = float(self.sampling_eps_min), float(self.sampling_eps_max)
         return shortest_decimal(low), shortest_decimal(high)
+
+
+class SEDD(DDiTBody):
+    """SEDD's DDiT (Lou et al., 2024) with the parameter names of
+    ``louaaron/sedd-small``, which have no prefix, and DLMKit's configuration
+    for it (:class:`SEDDConfig`, ``model_type`` ``"sedd"``).
+
+    The published repository has no ``config.json`` that transformers reads:
+    :func:`~dlmkit.models.ddit._plain_conversion.convert_sedd_checkpoint`
+    reads it once, and ``save_pretrained`` then writes a model that
+    ``from_pretrained`` reads back, under the same parameter names.
+
+    ``timestep`` is the total noise, ``[B]``. The logits are the raw output
+    of the last layer. The publisher's network also subtracts
+    ``log(expm1(noise)) + log(V - 1)`` and sets the entry of each input token
+    to 0; here that belongs to the method
+    (``LogScoreParameterization(scale_by_noise=True)``).
+
+    The stored rotary frequencies (``rotary_emb.inv_freq``) are carried as in
+    :class:`MDLM`, but values that deviate from the formula are refused by
+    ``from_pretrained``.
+
+    The model does not generate (it has no ``generate``): sampling is a
+    sampler's.
+    """
+
+    config_class = SEDDConfig

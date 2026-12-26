@@ -1,5 +1,5 @@
 """The configurations of the published DDiT networks under the publishers'
-field names (private): what they share, MDLM's and BD3-LM's."""
+field names (private): what they share, MDLM's, BD3-LM's and SEDD's."""
 
 from typing import Any, ClassVar
 
@@ -210,15 +210,20 @@ class BD3LMConfig(PublishedDDiTConfig):
       here): read :meth:`~dlmkit.models.ddit._plain_modeling.BD3LM.time_range`;
     - ``attn_backend``: the attention kernel of the publisher's code. Kept and
       not read, whatever its value: the network runs SDPA;
-    - ``adaln`` (True), ``causal`` (False) and ``time_conditioning`` (False)
-      must have the published values.
+    - ``adaln`` (True) and ``causal`` (False) must have the published values;
+    - ``time_conditioning``: False in the published BD3-LM files. True is
+      accepted only with one block (``block_size`` equal to ``model_length``,
+      so ``cross_attn`` False), as in the ``config.json`` of
+      ``kuleshov-group/sedd-noeos-owt``, a SEDD network published under this
+      ``model_type``.
 
     The rotary frequencies are computed as ``1 / 10000^(2j / d)`` in float32,
     the publisher's expression; the class fixes it.
 
     Raises:
         ValueError: Also if ``block_size`` does not divide ``model_length``,
-            ``cross_attn`` does not match it, or the range is not
+            ``cross_attn`` does not match it, ``time_conditioning`` is not a
+            bool or is True with more than one block, or the range is not
             ``0 < sampling_eps_min <= sampling_eps_max <= 1``.
     """
 
@@ -231,12 +236,12 @@ class BD3LMConfig(PublishedDDiTConfig):
         "sampling_eps_min": 1e-3,
         "sampling_eps_max": 0.999,
         "attn_backend": "flex",
+        "time_conditioning": False,
     }
     _checked: ClassVar[dict[str, object]] = {
         **PublishedDDiTConfig._checked,
         "adaln": True,
         "causal": False,
-        "time_conditioning": False,
     }
     rotary_frequencies: ClassVar[str] = "reciprocal"
 
@@ -259,9 +264,46 @@ class BD3LMConfig(PublishedDDiTConfig):
                 f"{block_size} and model_length {length}: it must be True for "
                 "blocks smaller than model_length and False for one block"
             )
+        conditioned = values["time_conditioning"]
+        if not isinstance(conditioned, bool) or (conditioned and block_size < length):
+            raise ValueError(
+                f"time_conditioning is {conditioned!r} with block_size {block_size} "
+                f"and model_length {length}: it must be False, or True with one "
+                "block (block_size equal to model_length)"
+            )
         low, high = values["sampling_eps_min"], values["sampling_eps_max"]
         if not 0 < low <= high <= 1:
             raise ValueError(
                 "the range must satisfy 0 < sampling_eps_min <= sampling_eps_max "
                 f"<= 1, got {low} and {high}"
             )
+
+
+class SEDDConfig(PublishedDDiTConfig):
+    """The configuration of SEDD's DDiT (Lou et al., 2024) in the layout of
+    ``louaaron/sedd-small``. The defaults are that model's values.
+
+    The publisher's ``config.json`` is a dump of the training settings
+    without a ``model_type``, so ``"sedd"`` is DLMKit's name and the fields are
+    those the published DDiT configurations share (see
+    :class:`PublishedDDiTConfig`);
+    ``dlmkit.models.ddit._plain_conversion`` builds one from the publisher's
+    file. ``vocab_size`` counts the mask token of the absorbing process.
+    ``time_conditioning`` must be True: the network reads the total noise.
+
+    The rotary frequencies are computed as ``1 / 10000^(2j / d)`` in float32,
+    the publisher's expression; the class fixes it. The composed preset
+    (``sedd_config``) uses ``10000^(-2j / d)`` by default, so its outputs can
+    differ from this network's in the last bits.
+    """
+
+    model_type = "sedd"
+    _checked: ClassVar[dict[str, object]] = {
+        **PublishedDDiTConfig._checked,
+        "time_conditioning": True,
+    }
+    rotary_frequencies: ClassVar[str] = "reciprocal"
+
+    # transformers would generate an __init__ that does not set the fields.
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
