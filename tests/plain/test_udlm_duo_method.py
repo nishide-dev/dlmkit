@@ -159,7 +159,9 @@ def test_the_two_presets_differ_in_the_sampler_only() -> None:
         assert to_config(getattr(udlm, name)) == to_config(getattr(duo, name))
     assert udlm.time_input == duo.time_input
     samplers = udlm_sampler(), duo_sampler()
-    assert [s.time_grid.num_steps for s in samplers] == [128, 1024]
+    for sampler, steps in zip(samplers, (128, 1024), strict=True):
+        grid = LinearTimeGrid(steps, t_end=1e-5)
+        assert to_config(sampler.time_grid) == to_config(grid)
     assert [s.final_step for s in samplers] == ["stop", "denoise"]
     assert [s.sampling_dtype for s in samplers] == [None, "float64"]
 
