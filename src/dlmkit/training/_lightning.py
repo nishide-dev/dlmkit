@@ -409,12 +409,20 @@ class DiffusionModule(_SeededModule):
     parameters. The tests train a component that they define, on the
     CPU in float32: two processes under DDP against the mean of each one's
     own gradient, and a resumed run against the uninterrupted one. Two things
-    leave the method's weights out. ``module.model.save_pretrained`` saves
-    the model alone: the method's weights are in the module's checkpoints
-    and in ``module.method.state_dict()``. And :class:`EMACallback` averages
-    the model alone: while the average is swapped in, the method keeps its
-    training weights, so validation and evaluation then use the averaged
-    model with the method as last trained.
+    leave out the weights that only the method holds.
+    ``module.model.save_pretrained`` saves the model alone: those weights are
+    in the module's checkpoints and in ``module.method.state_dict()``. And
+    :class:`EMACallback` averages the model alone: while the average is
+    swapped in, those weights keep their training values, so the validation
+    during ``fit``, and :class:`EvaluationCallback` with ``ema``, use the
+    averaged model with the method as last trained.
+
+    A parameter that a component shares with the model (the same tensor
+    object) is the model's: the optimizer takes it once, ``save_pretrained``
+    writes it, and the average is swapped into it, so the method uses the
+    average too. A checkpoint names it under both prefixes. Build such a
+    method with ``DiffusionMethod(...)``: ``swap`` copies the components, and
+    the copy is not shared.
 
     Building the module binds the model to the method, so a model that does
     not fit is refused then, as is a wrapper whose declarations cannot be
@@ -536,6 +544,22 @@ class DiffusionModule(_SeededModule):
 
     def _evaluation_method(self) -> DiffusionMethod:
         return self.method
+
+    def on_save_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        super().on_save_checkpoint(checkpoint)
+        swapped_out = self._swapped_out_weights
+        if swapped_out is None:
+            return
+        # A tensor that the method shares with the model holds the average too:
+        # its entry under method. also gets the training weight.
+        names = {
+            id(value): name
+            for name, value in self.model.state_dict(keep_vars=True).items()
+        }
+        for name, value in self.method.state_dict(keep_vars=True).items():
+            shared = names.get(id(value))
+            if shared is not None:
+                checkpoint["state_dict"][f"method.{name}"] = swapped_out[shared]
 
     def on_fit_start(self) -> None:
         # As DiffusionLanguageModule's; the composed model's components train

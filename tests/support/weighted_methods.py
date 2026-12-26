@@ -1,11 +1,12 @@
-"""A diffusion method with trainable weights of its own, for tests only: no
-component that DLMKit ships has any."""
+"""Diffusion methods with trainable weights, their own or shared with the
+model, for tests only: no component that DLMKit ships has any."""
 
 import torch
 from torch import Tensor, nn
 
 from dlmkit._methods.method import DiffusionMethod
 from dlmkit._methods.presets import mdlm_method
+from dlmkit.models import TransformerModel
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.types import DiffusionState, Prediction
@@ -33,6 +34,31 @@ class AdaptedSUBS(SUBSParameterization):
         self, raw: Tensor, state: DiffusionState, *, process: GenerativeProcess
     ) -> Prediction:
         return super().forward(raw + self.adapter(raw), state, process=process)
+
+
+class TiedSUBS(SUBSParameterization):
+    """SUBS on the logits plus a map of them through a matrix that belongs to
+    the model (the same tensor object, registered here too) and a learned
+    bias of its own."""
+
+    def __init__(self, table: nn.Parameter) -> None:
+        super().__init__()
+        self.table = table
+        self.bias = nn.Parameter(torch.zeros(cases.VOCAB))
+
+    def forward(
+        self, raw: Tensor, state: DiffusionState, *, process: GenerativeProcess
+    ) -> Prediction:
+        mixed = raw @ self.table @ self.table.mT
+        return super().forward(raw + mixed + self.bias, state, process=process)
+
+
+def tied_method(model: TransformerModel) -> DiffusionMethod:
+    """MDLM with :class:`TiedSUBS` on the model's input embedding table. Not
+    built with ``swap``, which copies the components, the table included."""
+    preset = mdlm_method(mask_token_id=cases.MASK)
+    table = model.get_input_embeddings().get_parameter("weight")
+    return DiffusionMethod(preset.process, TiedSUBS(table), preset.objective)
 
 
 def weighted_method(seed: int) -> DiffusionMethod:

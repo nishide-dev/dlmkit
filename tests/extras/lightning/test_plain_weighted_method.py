@@ -1,6 +1,6 @@
 """``DiffusionModule`` trains a method whose components have weights of their
-own, with a component that exists only in the tests (MDLM on the small
-Transformer, its logits passed through a learned linear map).
+own, or shared with the model, with components that exist only in the tests
+(MDLM on the small Transformer, its logits passed through a learned map).
 
 The references: for two processes under DDP, the mean of each process's own
 gradient, computed here; for a resumed run, the uninterrupted one. All on the
@@ -23,21 +23,31 @@ from safetensors.torch import load_file
 from torch import Tensor, nn
 
 from dlmkit._methods.method import DiffusionMethod
+from dlmkit._methods.presets import mdlm_method
 from dlmkit.data import ShuffledBatches
+from dlmkit.evaluation import evaluate
 from dlmkit.models import TransformerModel
-from dlmkit.training import EMACallback, Muon
+from dlmkit.training import (
+    EMACallback,
+    EvaluationCallback,
+    Muon,
+    derive_seed,
+    muon_param_groups,
+)
 from dlmkit.training._lightning import DiffusionModule
 from dlmkit.training._seeds import seeded_step
 from tests.plain.baseline import cases
-from tests.support.bits import same_values
+from tests.support.bits import assert_same_bits, same_values
 from tests.support.bound_methods import network
 from tests.support.sessions import run_sessions
-from tests.support.weighted_methods import WEIGHTS, weighted_method
+from tests.support.weighted_methods import WEIGHTS, tied_method, weighted_method
 
 SCRIPT = Path(__file__).with_name("weighted_method_ddp_script.py")
 ROOT = Path(__file__).resolve().parents[3]
 DDP_SECONDS = 600.0
 """The wall-clock bound of the DDP run."""
+RTOL, ATOL = 1e-5, 1e-7
+"""The tolerance of a synchronised gradient against the mean of the local ones."""
 IN_THE_MODULE = [f"method.{name}" for name in WEIGHTS]
 """The method's weights as the module (so a checkpoint) names them."""
 
@@ -79,6 +89,28 @@ def test_muon_takes_the_methods_parameters_by_its_rules() -> None:
     assert rules[id(method.get_parameter(WEIGHTS[1]))] == "adam"
     both = (*model.parameters(), *method.parameters())
     assert rules.keys() == {id(p) for p in both if p.requires_grad}
+
+
+def test_a_method_without_weights_leaves_the_optimizers_the_models_alone() -> None:
+    def ids(groups: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [{**g, "params": [id(p) for p in g["params"]]} for g in groups]
+
+    settings: dict[str, Any] = {"learning_rate": 0.02, "betas": (0.8, 0.95)}
+    model, method = network(), mdlm_method(mask_token_id=cases.MASK)
+    own = DiffusionModule(model, method, **settings).configure_optimizers()
+    alone = torch.optim.AdamW(
+        list(model.parameters()), lr=0.02, betas=(0.8, 0.95), weight_decay=0.0
+    )
+    assert isinstance(own, torch.optim.AdamW)
+    assert ids(own.param_groups) == ids(alone.param_groups)
+
+    model.get_input_embeddings().requires_grad_(False)
+    own = DiffusionModule(
+        model, method, optimizer="muon", **settings
+    ).configure_optimizers()
+    muon = Muon(muon_param_groups(model), lr=0.02, betas=(0.8, 0.95))
+    assert isinstance(own, Muon)
+    assert ids(own.param_groups) == ids(muon.param_groups)
 
 
 # --- resuming -----------------------------------------------------------------------
@@ -166,9 +198,10 @@ def test_a_resumed_run_equals_the_uninterrupted_one(
             assert own.state[module.method.get_parameter(name)], name
     assert same_values(*[own.state_dict() for own in optimizers])
 
-    assert torch.equal(
+    assert_same_bits(
         prediction(resumed.model, resumed.method),
         prediction(straight.model, straight.method),
+        "prediction",
     )
 
 
@@ -236,14 +269,14 @@ def test_ddp_keeps_the_methods_weights_in_sync(tmp_path: Path) -> None:
         assert here["grads"].keys() == there["grads"].keys() == local[0].keys()
         for name, grad in here["grads"].items():
             # The same in both processes, the mean of each one's own.
-            assert torch.equal(there["grads"][name], grad), f"{step}/{name}"
+            assert_same_bits(there["grads"][name], grad, f"{step}/{name}")
             mean = (local[0][name] + local[1][name]) / 2
-            torch.testing.assert_close(grad, mean, rtol=1e-5, atol=1e-7)
-        for name in IN_THE_MODULE:
-            # Without synchronisation, the two would differ.
-            assert not torch.allclose(
-                local[0][name], local[1][name], rtol=1e-5, atol=1e-7
-            ), f"{step}/{name}"
+            torch.testing.assert_close(grad, mean, rtol=RTOL, atol=ATOL)
+            # Neither process's own gradient would pass for the mean: each is
+            # far outside the tolerance somewhere.
+            for rank in (0, 1):
+                distance = (local[rank][name] - mean).abs() / (RTOL * mean.abs() + ATOL)
+                assert distance.max() > 100, f"{step}/{name}/{rank}"
 
     assert same_values(ranks[0]["weights"], ranks[1]["weights"])
     for name in IN_THE_MODULE:
@@ -293,17 +326,176 @@ def test_the_saved_model_leaves_the_methods_weights_out_and_a_checkpoint_has_the
     assert torch.equal(prediction(loaded.model, loaded.method), trained)
 
 
-def test_the_moving_average_leaves_the_methods_weights_out(
+class ValidationState(L.Callback):
+    """What a validation during ``fit`` runs on, and the loss it logs."""
+
+    def __init__(self) -> None:
+        self.weights: dict[str, Tensor] = {}
+        self.loss: Tensor | None = None
+
+    def on_validation_batch_start(
+        self,
+        trainer: L.Trainer,
+        pl_module: L.LightningModule,
+        batch: Any,
+        batch_idx: int,
+        dataloader_idx: int = 0,
+    ) -> None:
+        self.weights = {n: v.clone() for n, v in pl_module.state_dict().items()}
+
+    def on_validation_end(
+        self, trainer: L.Trainer, pl_module: L.LightningModule
+    ) -> None:
+        self.loss = trainer.callback_metrics["val/loss"].clone()
+
+
+def test_the_average_is_validated_and_evaluated_with_the_training_method(
     make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
 ) -> None:
     ema = EMACallback(decay=0.5)
-    module, _ = _trained(make_trainer, make_loader, [ema])
-    model, method = module.model, module.method
-    weights = method_weights(method)
-    trained = {name: value.clone() for name, value in model.state_dict().items()}
+    evaluation = EvaluationCallback(
+        cases.training_tasks(),
+        name="weighted",
+        every_n_steps=2,
+        seed=60,
+        sampler=cases.ancestral_sampler(),
+        ema=ema,
+    )
+    seen = ValidationState()
+    module = DiffusionModule(network(), weighted_method(1), seed=3, learning_rate=1e-2)
+    batches = cases.batches()
+    # Two steps, evaluated and then validated after the second.
+    make_trainer(max_steps=2, callbacks=[ema, evaluation, seen]).fit(
+        module, make_loader(batches), make_loader(batches[:1])
+    )
+    weights = method_weights(module.method)
+    built = method_weights(weighted_method(1))
+    assert not any(torch.equal(weights[name], built[name]) for name in WEIGHTS)
+
+    # The averaged model, in a model of its own, with the trained method.
+    model = network()
     with ema.ema_weights(module):
-        assert any(
-            not torch.equal(value, trained[name])
-            for name, value in model.state_dict().items()
-        )
-        assert same_values(method_weights(method), weights)
+        average = {n: v.clone() for n, v in module.model.state_dict().items()}
+        assert same_values(method_weights(module.method), weights)
+    trained = module.model.state_dict()
+    assert any(not torch.equal(value, trained[n]) for n, value in average.items())
+    model.load_state_dict(average)
+    model.eval()
+    module.method.eval()
+
+    assert same_values(
+        seen.weights,
+        {f"model.{name}": value for name, value in average.items()}
+        | {f"method.{name}": value for name, value in weights.items()},
+    )
+    parts = ("val", 0, 0, 0, 0)
+    with torch.no_grad(), seeded_step(parts, torch.device("cpu")) as generator:
+        loss = module.method.loss(model, batches[0], generator=generator).loss
+    assert seen.loss is not None
+    assert_same_bits(seen.loss, loss, "validation loss")
+
+    assert evaluation.latest_step == 2
+    bound: Any = module.method.bind(model)
+    for label, task in cases.training_tasks().items():
+        generator = torch.Generator().manual_seed(derive_seed("evaluation", 60, label))
+        sampler = cases.ancestral_sampler() if label == "uncond" else None
+        expected = evaluate(bound, task, generator=generator, sampler=sampler)
+        assert same_values(evaluation.latest[label].metrics, expected.metrics), label
+
+
+# --- a parameter that the method shares with the model --------------------------------
+
+SHARED = "parameterization.table"
+OWN = "parameterization.bias"
+
+
+def tied_module() -> tuple[DiffusionModule, nn.Parameter]:
+    """A module whose method shares the model's embedding table, and the
+    table."""
+    model = network()
+    module = DiffusionModule(model, tied_method(model), seed=3, learning_rate=1e-2)
+    table = model.get_input_embeddings().weight
+    assert module.method.get_parameter(SHARED) is table
+    return module, table
+
+
+def table_name(module: DiffusionModule) -> str:
+    """The shared table's name in the model."""
+    table = module.method.get_parameter(SHARED)
+    (name,) = [n for n, p in module.model.named_parameters() if p is table]
+    return name
+
+
+def test_adamw_takes_a_shared_parameter_once() -> None:
+    module, _ = tied_module()
+    optimizer = module.configure_optimizers()
+    assert isinstance(optimizer, torch.optim.AdamW)
+    (group,) = optimizer.param_groups
+    expected = [*module.model.parameters(), module.method.get_parameter(OWN)]
+    assert [id(p) for p in group["params"]] == [id(p) for p in expected]
+
+
+def test_a_shared_parameter_is_trained_saved_and_averaged_as_the_models(
+    tmp_path: Path,
+    make_trainer: Callable[..., L.Trainer],
+    make_loader: Callable[..., Any],
+) -> None:
+    module, table = tied_module()
+    start = table.detach().clone()
+    model, method = module.model, module.method
+    assert isinstance(model, TransformerModel)
+    ema = EMACallback(decay=0.5)
+    trainer = make_trainer(max_steps=2, limit_val_batches=0, callbacks=[ema])
+    batches = cases.batches()
+    trainer.fit(module, make_loader(batches), make_loader(batches[:1]))
+    # Still one tensor, trained.
+    assert method.get_parameter(SHARED) is table
+    assert model.get_input_embeddings().weight is table
+    assert not torch.equal(table, start)
+
+    # The saved model has the shared weight, and not the method's own.
+    model.save_pretrained(tmp_path / "model")
+    saved = load_file(tmp_path / "model" / "model.safetensors")
+    assert saved.keys() == set(model.state_dict())
+    assert_same_bits(saved[table_name(module)], table.detach(), "saved table")
+
+    # The average is swapped into the shared weight, so the method uses it
+    # too, and the training weight comes back; the method's own stays.
+    trained, own = table.detach().clone(), method.get_parameter(OWN).detach().clone()
+    average = trainer_average(ema)[table_name(module)]
+    with ema.ema_weights(module):
+        assert_same_bits(method.get_parameter(SHARED).detach(), average, "average")
+        assert not torch.equal(average, trained)
+        assert_same_bits(method.get_parameter(OWN).detach(), own, "own")
+    assert_same_bits(method.get_parameter(SHARED).detach(), trained, "restored")
+
+
+def trainer_average(ema: EMACallback) -> dict[str, Tensor]:
+    assert ema._ema is not None
+    return ema._ema
+
+
+@pytest.mark.parametrize("weights_only", [False, True])
+def test_a_checkpoint_saved_during_the_swap_has_the_shared_training_weight(
+    weights_only: bool,
+    tmp_path: Path,
+    make_trainer: Callable[..., L.Trainer],
+    make_loader: Callable[..., Any],
+) -> None:
+    module, table = tied_module()
+    ema = EMACallback(decay=0.5)
+    trainer = make_trainer(max_steps=2, limit_val_batches=0, callbacks=[ema])
+    batches = cases.batches()
+    trainer.fit(module, make_loader(batches), make_loader(batches[:1]))
+    expected = {name: value.clone() for name, value in module.state_dict().items()}
+    path = tmp_path / "swapped.ckpt"
+    with ema.ema_weights(module):
+        assert not torch.equal(table, expected[f"method.{SHARED}"])
+        trainer.save_checkpoint(path, weights_only=weights_only)
+    saved = torch.load(path, weights_only=True)["state_dict"]
+    assert same_values(dict(saved), expected)
+    model = network()
+    loaded = DiffusionModule.load_from_checkpoint(
+        path, model=model, method=tied_method(model)
+    )
+    assert same_values(dict(loaded.state_dict()), expected)
