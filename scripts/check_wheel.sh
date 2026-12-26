@@ -45,7 +45,8 @@ done
 
 # The extras that the plain models' tests use, and those tests: the plain
 # models with a method outside them, their evaluation, their integrations
-# with the extras (the DDP tests included) and the examples of their two
+# with the extras (the DDP tests included), the reading of a stored float32
+# scalar that the plain BD3LM uses and the examples of their two
 # documents (their blocks of the extras too); and the training collator's
 # tests, with rows of datasets.Dataset among them, which every training path
 # shares. tests/test_installed_package.py
@@ -55,6 +56,7 @@ TEST_EXTRAS="accelerate,datasets,lightning,lm-eval,peft"
 TESTS=(
     tests/test_installed_package.py
     tests/plain
+    tests/test_shortest_decimal.py
     tests/data/test_collator.py
     tests/extras/datasets/test_collator_datasets.py
     tests/evaluation/test_plain_evaluation.py
