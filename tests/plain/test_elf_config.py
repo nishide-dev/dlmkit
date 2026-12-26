@@ -255,11 +255,20 @@ def test_a_value_the_model_does_not_implement_is_refused(
 ) -> None:
     with pytest.raises(error, match=re.escape(reason)):
         _small(**{field: value})
-    # Changed after it was built, the configuration builds no model (an
-    # encoder is refused when it is set).
+    # Changed after it was built, the configuration builds no model.
     config = _small()
-    with pytest.raises(error, match=re.escape(reason)):
+    if field == "encoder":
+        # Setting an encoder refuses it and keeps the one held; written past
+        # the setter, the value is refused by the model's constructor too.
+        held = config.encoder
+        with pytest.raises(error, match=re.escape(reason)):
+            config.encoder = value
+        assert config.encoder is held
+        vars(config)[field] = value
+    else:
         setattr(config, field, value)
+    assert getattr(config, field) is value
+    with pytest.raises(error, match=re.escape(reason)):
         ELF(config)
 
 

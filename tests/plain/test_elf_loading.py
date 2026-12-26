@@ -547,6 +547,8 @@ def test_enabling_gradient_checkpointing_is_refused(published: Any) -> None:
     refusal = "ELF does not support activation checkpointing"
     with pytest.raises(ValueError, match=refusal):
         model.activation_checkpointing_enable()
+    # Of every module of the model, the encoder's included.
+    assert not model.is_activation_checkpointing
     with (
         pytest.warns(FutureWarning, match="gradient_checkpointing_enable"),
         pytest.raises(ValueError, match=refusal),
