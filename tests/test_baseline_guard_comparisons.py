@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.test_baseline_guard import write_weighted
+
 ROOT = Path(__file__).resolve().parents[1]
 COMMIT = "0123456789ab" + "0" * 28
 PART = f"{COMMIT[:12]}-1"
@@ -109,6 +111,7 @@ def _run(
     (baseline / "baseline.json").write_text(json.dumps(manifest))
     (tree / "tests" / "plain" / "test_baseline.py").write_text(BASELINE_STAND_IN)
     (tree / "tests" / "plain" / "test_new_path.py").write_text(PATH_STAND_IN)
+    write_weighted(tree)
     environment = {k: v for k, v in os.environ.items() if k != "DLMKIT_BASELINE_STRICT"}
     environment.update(COMPARISON_SKIP=skip, DLMKIT_BASELINE_STRICT=strict)
     command = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider"]

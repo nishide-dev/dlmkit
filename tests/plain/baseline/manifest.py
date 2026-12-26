@@ -25,7 +25,9 @@ be left out, lists by case the node ids of tests elsewhere that compare
 another code path with the case's records; the strict mode requires those
 of the required cases as well. The root ``conftest.py``
 reads the same file for the strict mode; ``tests/plain/test_baseline.py``
-runs the checks below.
+runs the checks below. The manifest ``weighted.json`` of the second record
+set (``weighted.py``) has the same form, with the key ``parameter_order``
+beside these; ``tests/plain/test_weighted_baseline.py`` checks it.
 """
 
 import hashlib
@@ -37,8 +39,8 @@ MANIFEST = "baseline.json"
 RETIREMENT_KEYS = {"case", "reason", "replacement"}
 
 
-def load(directory: Path) -> dict[str, Any]:
-    return json.loads((directory / MANIFEST).read_text())
+def load(directory: Path, name: str = MANIFEST) -> dict[str, Any]:
+    return json.loads((directory / name).read_text())
 
 
 def listed_cases(manifest: dict[str, Any]) -> list[str]:

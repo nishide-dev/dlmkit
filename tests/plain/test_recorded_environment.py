@@ -3,7 +3,8 @@ environment carry the marker ``recorded_environment``, so that a run in
 another environment (the lowest declared dependencies,
 ``scripts/check_wheel.sh --lowest --tests``) deselects them instead of
 skipping them: the comparison of the current
-classes with the baseline, every comparison of another code path that the
+classes with the baseline, that of the publisher-named models with its second
+record set, every comparison of another code path that the
 baseline's manifest lists, and the comparisons of the publisher-named FLUNG 8B
 and Nemotron-Labs-Sigma networks, and of their samplers on the bound models,
 with the outputs recorded from their publishers' code. They skip unless every
@@ -41,6 +42,8 @@ OTHER_RECORDED = [
     "::test_a_changed_weight_fails_the_comparison",
     "tests/plain/test_flung_method.py::test_the_tokens_and_calls_are_the_publishers",
     "tests/plain/test_baseline.py::test_the_current_classes_match_the_baseline",
+    "tests/plain/test_weighted_baseline.py"
+    "::test_the_outputs_match_the_weighted_baseline",
     "tests/plain/test_flung_network.py"
     "::test_the_calls_give_the_publishers_values_and_layouts",
     "tests/plain/test_sigma_network.py"
@@ -48,10 +51,10 @@ OTHER_RECORDED = [
     "tests/plain/test_sigma_method.py::test_the_generation_gives_the_publishers_bits",
 ]
 """The marked comparisons that the manifest's ``comparisons`` does not list, by
-test function: one with the baseline, and those of the publisher-named FLUNG 8B
-and Nemotron-Labs-Sigma networks, of their samplers on the bound models, and of
-the tool of their published comparisons on tiny checkpoints, with the outputs
-recorded from their publishers' code."""
+test function: one with each record set of the baseline, and those of the
+publisher-named FLUNG 8B and Nemotron-Labs-Sigma networks, of their samplers on
+the bound models, and of the tool of their published comparisons on tiny
+checkpoints, with the outputs recorded from their publishers' code."""
 
 COMPARED_IN_ANY_ENVIRONMENT = [
     "tests/plain/test_transformer_mdlm.py::test_the_golden_predictions",
