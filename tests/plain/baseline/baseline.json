@@ -241,6 +241,24 @@
   ],
   "sigma_sampler": [
    "tests/plain/test_sigma_method.py::test_the_bound_procedures_match_the_baseline[sigma_sampler]"
+  ],
+  "d3pm_absorbing": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_absorbing_outputs_match_the_baseline"
+  ],
+  "d3pm_absorbing_sampler": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_absorbing_samples_match_the_baseline"
+  ],
+  "d3pm_absorbing_bound": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_likelihood_matches_the_baseline[absorbing]"
+  ],
+  "d3pm_uniform": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_uniform_outputs_match_the_baseline"
+  ],
+  "d3pm_uniform_sampler": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_uniform_samples_match_the_baseline"
+  ],
+  "d3pm_uniform_bound": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_likelihood_matches_the_baseline[uniform]"
   ]
  }
 }
