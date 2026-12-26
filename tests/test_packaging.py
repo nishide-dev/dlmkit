@@ -133,7 +133,13 @@ def test_the_tests_at_the_lower_bounds_name_every_plain_test_file() -> None:
     assert plain >= NOT_AT_THE_LOWER_BOUNDS
     assert not NOT_AT_THE_LOWER_BOUNDS & named
     assert plain - NOT_AT_THE_LOWER_BOUNDS <= named
-    assert {"tests/test_installed_package.py", "tests/plain"} <= named
+    # The entries that the pattern test_plain_*.py does not find.
+    assert {
+        "tests/test_installed_package.py",
+        "tests/plain",
+        # The plain BD3LM's time_range() reads its stored scalars with it.
+        "tests/test_shortest_decimal.py",
+    } <= named
     for entry in named:
         assert (ROOT / entry.split("::")[0]).exists(), entry
 

@@ -39,8 +39,9 @@ choice; pytest and pytest-xdist at their locked versions), checks that each
 pinned version is the installed one, and runs the tests of the plain models
 against it from the repository's root: `tests/plain`, their evaluation and
 extras tests (`test_plain_*.py`, the DDP tests and the plain-model pages'
-blocks of the extras included), the examples of the two plain-model pages, and
-the tests of the training collator (`tests/data/test_collator.py` and, with
+blocks of the extras included), the examples of the two plain-model pages,
+`tests/test_shortest_decimal.py` (the reading of a stored float32 scalar that
+the plain BD3-LM model uses), and the tests of the training collator (`tests/data/test_collator.py` and, with
 rows of a `datasets.Dataset`, `tests/extras/datasets/test_collator_datasets.py`).
 `tests/test_installed_package.py` checks that `dlmkit` is imported from that
 environment, not from `src/`, in the test process and in a process it starts
@@ -88,6 +89,28 @@ Investigate the mismatch and decide deliberately: a future lower bound need
 not reproduce the recorded tokens, and marking the comparison
 `recorded_environment` again (and moving it out of the list of the guard) is
 such a decision, to be stated in the pull request, not a silent fix.
+
+Measured at commit `b721c87` on the CPU with Python 3.11: 3090 tests passed,
+none failed and none was skipped, with torch 2.7.0, transformers 5.24.0,
+safetensors 0.8.0, huggingface-hub 1.31.0, accelerate 1.15.0, datasets 5.1.0,
+lightning 2.5.0, lm-eval 0.4.13 and peft 0.22.0. Not run at the lower bounds:
+
+- The comparisons marked `recorded_environment`: 141 tests of the listed files,
+  deselected by the marker, so they appear in the report neither as passed nor
+  as skipped.
+- The plain-model test files that `NOT_AT_THE_LOWER_BOUNDS` in
+  `tests/test_packaging.py` names, with the reasons: the torchao tests, the
+  tests of the `plain_gate*.py` harnesses, and
+  `tests/models/ports/test_plain_published_ddit.py`, which needs the published
+  weights.
+- The two tests named `test_the_kept_reference_gives_the_ignored_tensors_digests`,
+  in `tests/models/ports/test_flung_8b_validation.py` and
+  `tests/models/ports/test_sigma_8b_validation.py`. They check the digests that
+  `compare_plain_8b.py` pins against records that are not in the repository,
+  and are skipped without them; the check does not list these two files.
+- `tests/test_packaging.py`: checks of the repository and of the built
+  distributions, among them the guard of the lower-bound check's list of tests.
+  The check does not list it.
 
 ## The documentation site
 
