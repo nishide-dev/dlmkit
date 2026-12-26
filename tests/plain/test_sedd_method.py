@@ -10,7 +10,7 @@ diffusion, and ``BD3LM`` with time conditioning and one block (the layout of
   prediction, with padding, a structure and positions, in float64, float32
   and bfloat16 on the CPU; the loss, the metrics and the gradients, with
   independent times on ``[1e-3, 1]`` and on a stored range; the tokens, the
-  number of network calls and the generator afterwards of
+  time input of every network call and the generator afterwards of
   ``AnalyticScoreSampler``, in the loop form and the step form; the
   score-entropy estimate of the likelihood bound. The two models share the
   prediction, the loss and the network's call, so a regression of that shared
@@ -60,7 +60,7 @@ from dlmkit.objectives import (
     Objective,
     ScoreEntropyObjective,
 )
-from dlmkit.registry import to_config
+from dlmkit.registry import from_config, to_config
 from dlmkit.samplers import AnalyticScoreSampler, Sampler, StepSampler
 from dlmkit.schedules import (
     ClippedUniformTimeSampler,
@@ -230,11 +230,11 @@ def test_the_method_needs_what_the_caller_knows() -> None:
     another objective comes with ``swap``."""
     given: dict[str, Any] = {"mask_token_id": 5, "time_range": None}
     for name in given:
-        with pytest.raises(TypeError, match=name):
+        with pytest.raises(TypeError, match=rf"missing 1 .* argument: '{name}'"):
             sedd_method(**{k: v for k, v in given.items() if k != name})
-    with pytest.raises(TypeError, match="vocab_size"):
+    with pytest.raises(TypeError, match=r"missing 1 .* argument: 'vocab_size'"):
         sedd_uniform_method()  # ty: ignore[missing-argument] - missing on purpose
-    with pytest.raises(ValueError, match="low"):
+    with pytest.raises(ValueError, match="range must satisfy 0 < low <= high"):
         sedd_method(mask_token_id=5, time_range=(0.0, 0.5))
     stratified = ScoreEntropyObjective(score_from="log_score")
     swapped = sedd_method(**given).swap(objective=stratified)
@@ -250,7 +250,8 @@ def test_bd3lms_own_method_is_refused_for_the_network_that_reads_the_time() -> N
         block_size=network.config.block_size,
         time_range=network.time_range(),
     )
-    with pytest.raises(IncompatibleComponentsError, match="positionwise_time"):
+    refusal = "BlockDiffusionObjective requires a network with positionwise_time"
+    with pytest.raises(IncompatibleComponentsError, match=refusal):
         method.bind(network)
 
 
@@ -492,7 +493,9 @@ def test_enabling_gradient_checkpointing_is_refused(
     composed, bound = pair(variant)
     network: Any = bound.network
     name = type(network).__name__
-    with pytest.raises(ValueError, match=rf"{name} does not support .*checkpointing"):
+    with pytest.raises(
+        ValueError, match=f"{name} does not support activation checkpointing"
+    ):
         enable(network)
     with pytest.raises(ValueError, match="not compatible with gradient checkpointing"):
         composed.activation_checkpointing_enable()
@@ -502,11 +505,14 @@ def test_enabling_gradient_checkpointing_is_refused(
 
 
 def test_a_configuration_asking_for_gradient_checkpointing_is_refused() -> None:
-    with pytest.raises(ValueError, match="gradient_checkpointing"):
+    """As a field that the network does not implement, when the configuration
+    is built with it and when a network is built from one changed since."""
+    refusal = r"fields the port does not know: \['gradient_checkpointing'\]"
+    with pytest.raises(ValueError, match=refusal):
         SEDDConfig(**files.SIZES, gradient_checkpointing=True)
     config = SEDDConfig(**files.SIZES)
     config.gradient_checkpointing = True
-    with pytest.raises(ValueError, match="gradient_checkpointing"):
+    with pytest.raises(ValueError, match=refusal):
         SEDD(config)
 
 
@@ -514,7 +520,7 @@ def test_a_configuration_asking_for_gradient_checkpointing_is_refused() -> None:
 
 
 def _short_preset() -> AnalyticScoreSampler:
-    """The preset sampler at 8 steps."""
+    """The options of the preset sampler at 8 steps."""
     return AnalyticScoreSampler(LinearTimeGrid(8, t_end=1e-5), final_step="denoise")
 
 
@@ -526,10 +532,14 @@ SAMPLER_CALLS: dict[str, dict[str, Any]] = {
 
 def _sample(
     sampler: Sampler, model: Any, form: str, **options: Any
-) -> tuple[Any, Tensor, int]:
-    """The output, the generator afterwards and the number of network calls."""
-    calls: list[None] = []
-    handle = model.network.register_forward_hook(lambda *_: calls.append(None))
+) -> tuple[Any, Tensor, Tensor]:
+    """The output, the generator afterwards and the time input of every call
+    of the network, ``[calls, B]``."""
+    calls: list[Tensor] = []
+    handle = model.network.register_forward_hook(
+        lambda _module, _args, kwargs, _output: calls.append(kwargs["timestep"]),
+        with_kwargs=True,
+    )
     sample = sampler.sample
     if form == "step":
         sample = StepSampler(sampler.scheduler(model)).sample
@@ -538,7 +548,7 @@ def _sample(
         output = sample(model, generator=generator, **options)
     finally:
         handle.remove()
-    return output, generator.get_state(), len(calls)
+    return output, generator.get_state(), torch.stack(calls)
 
 
 def _assert_same_samples(actual: Any, expected: Any) -> None:
@@ -546,7 +556,8 @@ def _assert_same_samples(actual: Any, expected: Any) -> None:
     assert mine.keys() == theirs.keys()
     assert_same(mine.tokens, theirs.tokens, "tokens")
     assert_same(mine.num_masked, theirs.num_masked, "num_masked")
-    assert my_calls == their_calls == mine.nfe == theirs.nfe
+    assert_same(my_calls, their_calls, "time inputs")
+    assert len(my_calls) == mine.nfe == theirs.nfe
     assert torch.equal(my_state, their_state)
 
 
@@ -567,21 +578,27 @@ def test_the_sampler_gives_the_composed_models_samples(
     variant: str, call: str, label: str, form: str
 ) -> None:
     composed, bound = pair(variant, seed=10)
-    sampler = cases.analytic_samplers()[label]
+    sampler, theirs = (cases.analytic_samplers()[label] for _ in range(2))
     options = SAMPLER_CALLS[call]
     actual = _sample(sampler, bound, form, **options)
-    _assert_same_samples(actual, _sample(sampler, composed, form, **options))
+    _assert_same_samples(actual, _sample(theirs, composed, form, **options))
     # 8 steps, and one more prediction for the last denoising step.
-    assert actual[2] == (9 if sampler.final_step == "denoise" else 8)
+    assert len(actual[2]) == (9 if sampler.final_step == "denoise" else 8)
 
 
 @each_variant
 def test_the_preset_sampler_gives_the_composed_models_samples(variant: str) -> None:
+    """The composed model samples with the sampler that ``sedd_config``
+    stored, rebuilt from its configuration, and not with the plain preset's."""
     composed, bound = pair(variant, seed=10)
+    stored = composed.config.sampler
+    assert stored is not None
+    theirs = from_config(stored, kind=Sampler)
+    assert isinstance(theirs, Sampler)
     options = {"batch_size": 2, "seq_len": 8}
     actual = _sample(sedd_sampler(), bound, "loop", **options)
-    _assert_same_samples(actual, _sample(sedd_sampler(), composed, "loop", **options))
-    assert actual[2] == 1025
+    _assert_same_samples(actual, _sample(theirs, composed, "loop", **options))
+    assert len(actual[2]) == 1025
 
 
 @each_variant
@@ -596,7 +613,9 @@ def test_the_canvas_is_bounded_by_the_published_context(variant: str) -> None:
     composed.network.config.max_position_embeddings = 1024
     messages = set()
     for model in (composed, bound):
-        with pytest.raises(ValueError, match="max_position_embeddings") as refused:
+        with pytest.raises(
+            ValueError, match="seq_len 1025 is above the 1024"
+        ) as refused:
             _sample(_short_preset(), model, "loop", **options)
         messages.add(str(refused.value))
     assert len(messages) == 1
