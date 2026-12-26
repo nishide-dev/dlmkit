@@ -294,10 +294,13 @@ def test_every_task_gives_the_composed_models_record() -> None:
     for label, result in actual.items():
         theirs = expected[label]
         kinds.add(type(cases.evaluation_tasks()[label]).__name__)
-        assert result.per_example == theirs.per_example and result.per_example, label
-        assert result.metrics == theirs.metrics and result.metrics, label
-        assert without_identity(result.to_dict(), bound=True) == without_identity(
-            theirs.to_dict(), bound=False
+        assert (
+            same_values(result.per_example, theirs.per_example) and result.per_example
+        ), label
+        assert same_values(result.metrics, theirs.metrics) and result.metrics, label
+        assert same_values(
+            without_identity(result.to_dict(), bound=True),
+            without_identity(theirs.to_dict(), bound=False),
         ), label
         assert_bound_identity(result.conditions["model"], bound, composed, hashed=True)
     assert kinds == {
@@ -314,8 +317,9 @@ def test_a_sweep_gives_the_composed_models_records() -> None:
     expected = sweep(composed).to_dict()
     actual = sweep(bound).to_dict()
     assert len(actual["results"]) == 2
-    assert without_identities(actual, bound=True) == without_identities(
-        expected, bound=False
+    assert same_values(
+        without_identities(actual, bound=True),
+        without_identities(expected, bound=False),
     )
     for identity in models_in(actual):
         assert_bound_identity(identity, bound, composed, hashed=False)
@@ -326,8 +330,8 @@ def test_the_prompted_llada_task_gives_the_composed_models_record() -> None:
     expected = prompted(composed).to_dict()
     actual = prompted(bound).to_dict()
     assert actual["tokens"] and actual["per_example"]
-    assert without_identity(actual, bound=True) == without_identity(
-        expected, bound=False
+    assert same_values(
+        without_identity(actual, bound=True), without_identity(expected, bound=False)
     )
     assert_bound_identity(
         actual["conditions"]["model"],
@@ -407,7 +411,7 @@ def prompted_with(
         model,
         family_prompted_task(),
         generator=record.seeded(95),
-        sampler=sampler,
+        sampler=copy.deepcopy(sampler),
         batch_size=2,
         keep_tokens=True,
         weights_sha256=True,
@@ -423,8 +427,8 @@ def test_the_prompted_task_gives_each_familys_composed_record(name: str) -> None
     expected = prompted_with(composed, sampler, pad_token_id)
     actual = prompted_with(bound, sampler, pad_token_id)
     assert actual["tokens"] and actual["per_example"]
-    assert without_identity(actual, bound=True) == without_identity(
-        expected, bound=False
+    assert same_values(
+        without_identity(actual, bound=True), without_identity(expected, bound=False)
     )
     assert_bound_identity(
         actual["conditions"]["model"],
@@ -455,7 +459,7 @@ def test_the_scoring_tasks_give_each_familys_composed_record(family: str) -> Non
         theirs, mine = (
             evaluate(
                 model,
-                task,
+                copy.deepcopy(task),
                 generator=record.seeded(80 + index),
                 batch_size=2,
                 weights_sha256=True,
@@ -463,8 +467,8 @@ def test_the_scoring_tasks_give_each_familys_composed_record(family: str) -> Non
             for model in (composed, bound)
         )
         assert mine["per_example"] and mine["metrics"], label
-        assert without_identity(mine, bound=True) == without_identity(
-            theirs, bound=False
+        assert same_values(
+            without_identity(mine, bound=True), without_identity(theirs, bound=False)
         ), label
         assert_bound_identity(
             mine["conditions"]["model"],
@@ -495,7 +499,7 @@ def test_the_prompted_task_gives_the_composed_diffusion_gemmas_record(
     theirs = expected["conditions"].pop("model")
     mine = actual["conditions"].pop("model")
     assert actual["tokens"] and actual["per_example"]
-    assert actual == expected
+    assert same_values(actual, expected)
     # The identity: the wrapper with everything it holds (the vision tower
     # included), under the upstream model's configuration.
     cls = type(wrapper)
@@ -533,8 +537,8 @@ def assert_ddit_record(
     )
     families.without_stored_buffers([identity], bound.network)
     assert actual["per_example"] and actual["metrics"]
-    assert without_identity(actual, bound=True) == without_identity(
-        expected, bound=False
+    assert same_values(
+        without_identity(actual, bound=True), without_identity(expected, bound=False)
     )
 
 
@@ -893,10 +897,11 @@ def test_registered_user_tasks_evaluate_the_bound_model_as_the_composed_one() ->
             theirs, mine = results
             assert type(mine) is type(theirs) is EvaluationResult
             assert mine.task == name
-            assert mine.metrics == theirs.metrics and mine.metrics
-            assert mine.per_example == theirs.per_example
-            assert without_identity(mine.to_dict(), bound=True) == without_identity(
-                theirs.to_dict(), bound=False
+            assert same_values(mine.metrics, theirs.metrics) and mine.metrics
+            assert same_values(mine.per_example, theirs.per_example)
+            assert same_values(
+                without_identity(mine.to_dict(), bound=True),
+                without_identity(theirs.to_dict(), bound=False),
             )
 
 
@@ -951,15 +956,15 @@ def test_a_scheduled_evaluation_with_a_method_evaluates_the_bound_model() -> Non
     metrics = mine.run(
         model, 4, optimizers=[], training={"framework": "x"}, method=method
     )
-    assert metrics == expected and metrics
+    assert same_values(metrics, expected) and metrics
     assert set(mine.latest) == set(theirs.latest) == set(cases.training_tasks())
     for label, result in mine.latest.items():
         record_ = result.to_dict()
         other = theirs.latest[label].to_dict()
         for value in (record_, other):
             value["conditions"]["training"].pop("seconds")
-        assert without_identity(record_, bound=True) == without_identity(
-            other, bound=False
+        assert same_values(
+            without_identity(record_, bound=True), without_identity(other, bound=False)
         ), label
         assert_bound_identity(
             record_["conditions"]["model"], bound, composed, hashed=True
@@ -1081,8 +1086,9 @@ def _compare_records_with_baseline(case: str, values: dict[str, Any]) -> None:
     # caller.
     assert len(models_in(entry["values"])) == len(models_in(values)) > 0
     computed = record.finish(record.Outputs(values=values)).values
-    assert without_identities(computed, bound=True) == without_identities(
-        entry["values"], bound=False
+    assert same_values(
+        without_identities(computed, bound=True),
+        without_identities(entry["values"], bound=False),
     )
 
 

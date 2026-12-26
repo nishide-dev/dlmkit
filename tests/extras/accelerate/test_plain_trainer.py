@@ -845,15 +845,15 @@ def test_evaluate_and_predict_give_the_loss_of_the_method(
         assert sorted(seen) == sorted(batch)
         for key, value in batch.items():
             mdlm.assert_same(seen[key], value, key)
-    assert torch.equal(*trainer.generator_states)
+    mdlm.assert_same(*trainer.generator_states, "generator state")
     # That batch and state, through the method directly, in eval mode.
     with torch.random.fork_rng(devices=[]), torch.no_grad():
         torch.set_rng_state(trainer.generator_states[0])
-        expected = method.loss(model.eval(), batch).loss
-    assert metrics["eval_loss"] == expected.item()
+        expected = copy.deepcopy(method).loss(model.eval(), batch).loss
+    assert same_values(metrics["eval_loss"], expected.item())
     assert predicted.predictions is None and predicted.label_ids is None
     assert predicted.metrics is not None
-    assert predicted.metrics["test_loss"] == expected.item()
+    assert same_values(predicted.metrics["test_loss"], expected.item())
     # The composed model's Trainer with the same weights gives the same loss.
     composed = COMPOSED[kind]()
     # Seeded after construction, as above: Trainer seeds the generators
@@ -861,11 +861,11 @@ def test_evaluate_and_predict_give_the_loss_of_the_method(
     reference = Trainer(
         model=composed,
         args=eval_arguments(tmp_path),
-        eval_dataset=rows,
+        eval_dataset=cases.examples()[:4],
         data_collator=cases.collator(),
     )
     torch.manual_seed(21)
-    assert metrics["eval_loss"] == reference.evaluate()["eval_loss"]
+    assert same_values(metrics["eval_loss"], reference.evaluate()["eval_loss"])
 
 
 def test_the_method_follows_the_models_mode(tmp_path: Path) -> None:
@@ -1050,6 +1050,53 @@ def test_a_run_resumed_on_the_model_read_from_the_checkpoint_is_the_same(
     assert resumed.state_dict().keys() == expected.keys()
     for name, value in expected.items():
         mdlm.assert_same(resumed.state_dict()[name], value, name)
+
+
+# --- clipping -----------------------------------------------------------------------
+
+
+PUBLISHED_ORDER: dict[str, tuple[Callable[..., Any], Callable[[str], str]]] = {
+    "mdlm": (published_mdlm.pair, ddit_name),
+    "bd3lm": (families.bd3lm_pair, ddit_name),
+    **{
+        kind: (scored.FAMILIES[kind].pair, scored.FAMILIES[kind].composed_name)
+        for kind in ("sedd", "udlm", "duo")
+    },
+}
+
+
+@pytest.mark.parametrize("kind", sorted(PUBLISHED_ORDER))
+def test_equal_gradients_clip_to_other_bits_in_the_published_order(kind: str) -> None:
+    """Why ``OTHER_ORDER`` is compared without clipping: the plain model holds
+    the composed model's parameters in another order, and
+    ``clip_grad_norm_``, which ``Trainer`` calls, sums the squares of the
+    gradients' norms in that order. For some of 50 seeded draws of equal
+    gradients the two norms, and gradients clipped by them, differ in bits;
+    no norm by more than a few units in the last place."""
+    make, rename = PUBLISHED_ORDER[kind]
+    composed, bound = make(seed=7)
+    theirs = {n: p for n, p in composed.named_parameters() if p.requires_grad}
+    mine = {rename(n): p for n, p in bound.network.named_parameters()}
+    assert mine.keys() == theirs.keys() and list(mine) != list(theirs)
+    generator = torch.Generator().manual_seed(12)
+    norms_differ = gradients_differ = 0
+    for _ in range(50):
+        for name, parameter in theirs.items():
+            gradient = torch.randn(parameter.shape, generator=generator)
+            parameter.grad, mine[name].grad = gradient.clone(), gradient.clone()
+        norm, expected = (
+            torch.nn.utils.clip_grad_norm_(list(side.values()), 1.0)
+            for side in (mine, theirs)
+        )
+        assert expected > 1.0
+        torch.testing.assert_close(
+            norm, expected, rtol=8 * torch.finfo(torch.float32).eps, atol=0.0
+        )
+        norms_differ += not same_values(norm, expected)
+        gradients_differ += any(
+            not same_values(mine[n].grad, p.grad) for n, p in theirs.items()
+        )
+    assert norms_differ and gradients_differ
 
 
 # --- the method of the evaluation callbacks ---------------------------------------
@@ -1358,6 +1405,8 @@ def test_ddp_with_the_default_arguments_stops_on_elf(tmp_path: Path) -> None:
     run stops at the first backward pass; it does not train wrongly."""
     result = _launch("elf", tmp_path, 300)
     assert result.returncode != 0
+    error = "RuntimeError: Expected to mark a variable ready only once"
+    assert error in result.stderr
     assert "unembed_bias has been marked as ready twice" in result.stderr
     assert not list(tmp_path.glob("rank*.pt"))
 
@@ -1397,10 +1446,10 @@ def test_ddp_synchronises_the_gradients_of_the_loss_through_the_wrapper(
             assert synced[0].keys() == synced[1].keys() == local[0].keys()
             differ = False
             for name in synced[0]:
-                assert torch.equal(synced[0][name], synced[1][name]), (index, name)
+                mdlm.assert_same(synced[0][name], synced[1][name], f"{index}/{name}")
                 mean = (local[0][name] + local[1][name]) / 2
-                assert torch.equal(synced[0][name], mean), (index, name)
+                mdlm.assert_same(synced[0][name], mean, f"{index}/{name}: mean")
                 differ |= not torch.equal(local[0][name], local[1][name])
             assert differ, index
     for name, value in runs[0]["final"].items():
-        assert torch.equal(value, runs[1]["final"][name]), name
+        mdlm.assert_same(value, runs[1]["final"][name], name)

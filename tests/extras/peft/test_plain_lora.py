@@ -537,8 +537,10 @@ def test_saved_adapters_reload_to_the_same_predictions(
     for name, value in adapters(reloaded).items():
         mdlm.assert_same(value, expected[name], name)
 
-    bound, before = method.bind(reloaded), method.bind(peft_model)
-    base = method.bind(AutoModel.from_pretrained(tmp_path / "base").eval())
+    base = AutoModel.from_pretrained(tmp_path / "base").eval()
+    bound, before, unadapted = (
+        copy.deepcopy(method).bind(each) for each in (reloaded, peft_model, base)
+    )
     # Each call is given its own copy of the state.
     copies = zip(
         reload_states(kind).items(),
@@ -549,7 +551,7 @@ def test_saved_adapters_reload_to_the_same_predictions(
     for (name, state), again, once_more in copies:
         with torch.no_grad():
             actual, wanted = bound.predict(state), before.predict(again)
-            without = base.predict(once_more)
+            without = unadapted.predict(once_more)
         for field in mdlm.FIELDS:
             mdlm.assert_same(
                 getattr(actual, field), getattr(wanted, field), f"{name}: {field}"
@@ -710,8 +712,9 @@ def seeded_peft_model(model: PreTrainedModel, kind: str) -> PeftModel:
 
 
 def predictions(kind: str, model: nn.Module, method: DiffusionMethod) -> dict[str, Any]:
-    """The bound prediction of every state, each call given its own copy."""
-    bound = method.bind(model)
+    """The bound prediction of every state, each call given its own copy, by a
+    copy of the method."""
+    bound = copy.deepcopy(method).bind(model)
     with torch.no_grad():
         return {
             name: bound.predict(reload_states(kind)[name])
@@ -720,7 +723,9 @@ def predictions(kind: str, model: nn.Module, method: DiffusionMethod) -> dict[st
 
 
 def losses(model: nn.Module, method: DiffusionMethod) -> list[Tensor]:
-    """The loss of each batch under a seeded generator."""
+    """The loss of each batch under a seeded generator, by a copy of the
+    method."""
+    method = copy.deepcopy(method)
     with torch.no_grad():
         return [
             method.loss(model, batch, generator=torch.Generator().manual_seed(3)).loss

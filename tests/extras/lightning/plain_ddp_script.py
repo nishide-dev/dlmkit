@@ -231,7 +231,8 @@ class Record(L.Callback):
         inner = copy.deepcopy(self.network)
         wrapper = DistributedDataParallel(inner)
         bound = self.method.bind(wrapper).eval()
-        bare = self.method.bind(copy.deepcopy(self.network)).eval()
+        method = copy.deepcopy(self.method)
+        bare = method.bind(copy.deepcopy(self.network)).eval()
         calls = Calls(wrapper, inner)
         with torch.no_grad():
             through = bound.predict(state(self.kind))

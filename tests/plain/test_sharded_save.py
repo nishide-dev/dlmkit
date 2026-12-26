@@ -11,6 +11,7 @@ saved model's under the same name, and the model bound to its method
 predicts as the saved one. Nothing is pushed to the Hub.
 """
 
+import copy
 import json
 from collections.abc import Callable
 from functools import partial
@@ -44,6 +45,7 @@ from tests.support import published_families as families
 from tests.support import score_and_embedding_families as scored
 from tests.support.bits import assert_same_bits
 from tests.support.bound_methods import network
+from tests.support.copies import on_copies
 
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
 INDEX = "model.safetensors.index.json"
@@ -150,7 +152,7 @@ def test_a_sharded_save_reads_back_whole(kind: str, tmp_path: Path) -> None:
         if name not in tied:
             mdlm.assert_same(stored[name], value, name)
 
-    bound, reference = method.bind(again), method.bind(model)
+    bound, reference = method.bind(again), copy.deepcopy(method).bind(model)
     # Each call is given its own copy of the state.
     for (name, state), again in zip(
         STATES[kind]().items(), STATES[kind]().values(), strict=True
@@ -215,7 +217,7 @@ def test_a_sharded_save_of_the_upstream_diffusion_gemma_reads_back_whole(
         tokens = gemma.port._tokens(2, prompt + gemma.C, seed=81)
         state = gemma.port._state(tokens, prompt)
         with torch.no_grad():
-            actual, wanted = reloaded.predict(state), bound.predict(state)
+            actual, wanted = on_copies(state, reloaded.predict, bound.predict)
         gemma.assert_same_prediction(actual, wanted, f"prompt {prompt}")
 
 

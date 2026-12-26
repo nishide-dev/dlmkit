@@ -22,6 +22,7 @@ The tasks are defined here and read a JSON Lines file written to
 ``tmp_path``; nothing is downloaded.
 """
 
+import copy
 import json
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -56,6 +57,8 @@ from tests.plain import test_mdlm_method as mdlm
 from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_sedd_method as sedd
 from tests.plain.baseline import cases
+from tests.support.bits import same_values
+from tests.support.copies import on_copies
 
 SPECIAL = ["<pad>", "<eos>", "<unk>"]
 SYMBOLS = [*"0123456789", "=", "+", "yes", "no", "is"]
@@ -150,7 +153,7 @@ def _harness(family: Family, model: Any) -> HarnessLM:
     return HarnessLM(
         model,
         _tokenizer(),
-        sampler=family.sampler,
+        sampler=copy.deepcopy(family.sampler),
         seed=3,
         max_gen_toks=6,
         batch_size=family.batch_size,
@@ -160,7 +163,8 @@ def _harness(family: Family, model: Any) -> HarnessLM:
 
 
 def _harnesses(name: str, seed: int = 8) -> tuple[HarnessLM, HarnessLM]:
-    """The adapter around the composed model and around the bound one."""
+    """The adapter around the composed model and around the bound one, each
+    with a sampler of its own."""
     family = FAMILIES[name]
     composed, bound = family.pair(seed=seed)
     assert type(bound) is BoundMethod
@@ -193,7 +197,7 @@ def _assert_same_records(
         assert lengths == (1024, None)
     else:
         assert lengths[0] == lengths[1]
-    assert bound == composed
+    assert same_values(bound, composed), (bound, composed)
 
 
 GENERATION = [
@@ -207,10 +211,11 @@ GENERATION = [
 def test_generation_requests_get_the_composed_models_texts(name: str) -> None:
     requests = [_request("generate_until", *arguments) for arguments in GENERATION]
     composed, bound = _harnesses(name)
-    expected = composed.generate_until(requests)
     before = torch.random.get_rng_state()
-    actual = bound.generate_until(requests)
-    assert torch.equal(torch.random.get_rng_state(), before)
+    expected, actual = on_copies(
+        requests, composed.generate_until, bound.generate_until
+    )
+    assert same_values(torch.random.get_rng_state(), before)
     assert actual == expected
     assert any(actual)
     _assert_same_records(name, _record(bound), _record(composed))
@@ -230,9 +235,12 @@ def test_likelihood_requests_get_the_composed_models_bounds(name: str) -> None:
     ]
     texts = [_request("loglikelihood_rolling", text) for text in ("1 2 3", "yes")]
     composed, bound = _harnesses(name)
-    expected = composed.loglikelihood(pairs), composed.loglikelihood_rolling(texts)
-    actual = bound.loglikelihood(pairs), bound.loglikelihood_rolling(texts)
-    assert actual == expected
+    expected, actual = zip(
+        on_copies(pairs, composed.loglikelihood, bound.loglikelihood),
+        on_copies(texts, composed.loglikelihood_rolling, bound.loglikelihood_rolling),
+        strict=True,
+    )
+    assert same_values(actual, expected), (actual, expected)
     assert all(value < 0 for value, _ in actual[0])
     assert all(value < 0 for value in actual[1])
     _assert_same_records(name, _record(bound), _record(composed))
@@ -245,7 +253,10 @@ def test_the_length_limit_is_read_from_the_model_inside() -> None:
     composed, bound = _harnesses("dream")
     assert bound.max_length == composed.max_length == 160
     request = _request("generate_until", " ".join(["1"] * 170), {})
-    assert bound.generate_until([request]) == composed.generate_until([request])
+    actual, expected = on_copies(
+        [request], bound.generate_until, composed.generate_until
+    )
+    assert actual == expected
     assert _record(bound)["counts"]["cut_contexts"] == 1
 
 
@@ -260,7 +271,7 @@ def test_what_the_composed_model_is_refused_for_the_bound_one_is_too() -> None:
         messages = []
         for model in FAMILIES[name].pair(seed=8):
             with pytest.raises(IncompatibleComponentsError) as raised:
-                HarnessLM(model, _tokenizer(), **options)
+                HarnessLM(model, _tokenizer(), **copy.deepcopy(options))
             messages.append(str(raised.value))
         assert messages[0] == messages[1], name
 
@@ -318,15 +329,18 @@ def test_the_harness_gives_the_composed_models_results(
     outcomes = []
     for lm in _harnesses(name):
         results = simple_evaluate(
-            model=lm, tasks=list(tasks.values()), bootstrap_iters=0, log_samples=True
+            model=lm,
+            tasks=copy.deepcopy(list(tasks.values())),
+            bootstrap_iters=0,
+            log_samples=True,
         )
         assert results is not None
         outcomes.append((results["results"], results["samples"], _record(lm)))
     (metrics, samples, record), theirs = outcomes[1], outcomes[0]
     assert set(metrics) == set(samples) == {task["task"] for task in tasks.values()}
     assert all(len(rows) == 3 for rows in samples.values())
-    assert metrics == theirs[0]
-    assert samples == theirs[1]
+    assert same_values(metrics, theirs[0]), (metrics, theirs[0])
+    assert same_values(samples, theirs[1])
     _assert_same_records(name, record, theirs[2])
     assert record["counts"]["generate_until"] == 3
     assert record["counts"]["loglikelihood"] == (6 if "choice" in tasks else 0)

@@ -42,7 +42,7 @@ import importlib.util
 import os
 import sys
 from collections.abc import Callable
-from functools import cache
+from functools import cache, partial
 from pathlib import Path
 from types import ModuleType
 from typing import Any, Literal
@@ -79,6 +79,7 @@ from tests.support import published_families as families
 from tests.support import score_and_embedding_families as scored
 from tests.support.bits import same_values
 from tests.support.bound_methods import TableSchedule, network, table_of
+from tests.support.copies import on_copies
 from tests.support.sessions import run_sessions
 
 Names = Callable[[str], str]
@@ -471,6 +472,15 @@ def test_the_muon_groups_and_settings_are_the_composed_modules(kind: str) -> Non
 # --- validation ---------------------------------------------------------------------
 
 
+def _validated(
+    trainer: L.Trainer,
+    module: L.LightningModule,
+    make_loader: Callable[..., Any],
+    batches: list[Any],
+) -> Any:
+    return trainer.validate(module, make_loader(batches), verbose=False)
+
+
 @pytest.mark.parametrize("kind", TRAINED_KINDS)
 def test_the_validation_metrics_are_the_composed_modules(
     kind: str,
@@ -478,14 +488,17 @@ def test_the_validation_metrics_are_the_composed_modules(
     make_loader: Callable[..., Any],
 ) -> None:
     composed, plain, method, _ = models(kind, seed=SEEDS[kind])
-    loader = make_loader(cases.batches())
-    theirs = make_trainer().validate(
-        DiffusionLanguageModule(composed, val_seed=9), loader, verbose=False
+    theirs, mine = on_copies(
+        cases.batches(),
+        *(
+            partial(_validated, make_trainer(), module, make_loader)
+            for module in (
+                DiffusionLanguageModule(composed, val_seed=9),
+                DiffusionModule(plain, method, val_seed=9),
+            )
+        ),
     )
-    mine = make_trainer().validate(
-        DiffusionModule(plain, method, val_seed=9), loader, verbose=False
-    )
-    assert mine == theirs
+    assert same_values(mine, theirs), (mine, theirs)
     assert "val/loss" in mine[0]
 
 
@@ -597,7 +610,7 @@ def test_a_checkpoint_holds_the_models_and_the_methods_tensors_only(
     assert dict(module.hparams) == {}
     assert list(checkpoint["state_dict"]) == keys
     for name, value in module.state_dict().items():
-        assert torch.equal(checkpoint["state_dict"][name], value), name
+        mdlm.assert_same(checkpoint["state_dict"][name], value, name)
     # The average is of the model alone.
     assert list(checkpoint["ema_state_dict"]) == list(plain.state_dict())
 
@@ -607,7 +620,7 @@ def test_a_checkpoint_holds_the_models_and_the_methods_tensors_only(
     make_trainer(max_steps=3, limit_val_batches=0).fit(
         resumed, make_loader(batches), make_loader(batches[:1]), ckpt_path=path
     )
-    assert torch.equal(table_of(other), torch.ones(3))
+    mdlm.assert_same(table_of(other), torch.ones(3), "table")
 
 
 def _saved(
@@ -646,7 +659,7 @@ def test_loading_from_a_checkpoint_needs_the_model_and_the_method(
     )
     assert loaded.state_dict().keys() == saved.keys()
     for name, value in saved.items():
-        assert torch.equal(loaded.state_dict()[name], value), name
+        mdlm.assert_same(loaded.state_dict()[name], value, name)
     # The settings are the defaults unless they are passed again.
     assert (loaded.seed, loaded.learning_rate, loaded.warmup_steps) == (0, 3e-4, 0)
     again = DiffusionModule.load_from_checkpoint(
@@ -799,7 +812,13 @@ def _run_ddp(kind: str, output: Path) -> dict[str, list[dict[str, Any]]]:
     that, before this returns or raises. The waits add up to about
     ``DDP_SECONDS`` and three times that module's ``STOP_SECONDS``; the
     cleanup is bounded, not a guarantee that every process stopped."""
-    environment = {**os.environ, "CUDA_VISIBLE_DEVICES": ""}
+    # One thread, as where the test computes each process's gradients again.
+    environment = {
+        **os.environ,
+        "CUDA_VISIBLE_DEVICES": "",
+        "OMP_NUM_THREADS": "1",
+        "MKL_NUM_THREADS": "1",
+    }
     for name in ("MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK", "NODE_RANK", "WORLD_SIZE"):
         environment.pop(name, None)
     entries = ("plain", "composed")
@@ -910,17 +929,20 @@ def test_ddp_synchronises_the_gradients_and_trains_as_the_composed_module(
         # Each process had the same weights before the step.
         for name, value in steps[0]["weights"].items():
             mdlm.assert_same(steps[1]["weights"][name], value, name)
-        local = [
-            _local_gradients(kind, steps[0]["weights"], step, rank) for rank in (0, 1)
-        ]
+        with record.one_thread():
+            local = [
+                _local_gradients(kind, steps[0]["weights"], step, rank)
+                for rank in (0, 1)
+            ]
         grads = steps[0]["grads"]
         assert grads.keys() == steps[1]["grads"].keys() == local[0].keys()
         differ = False
         for name, grad in grads.items():
-            # The same in both processes, the mean of each one's own.
+            # The same in both processes, and exactly the mean of each one's
+            # own: DDP halves each and adds the two, and a halving is exact.
             mdlm.assert_same(steps[1]["grads"][name], grad, f"{step}/{name}")
             mean = (local[0][name] + local[1][name]) / 2
-            torch.testing.assert_close(grad, mean, rtol=1e-5, atol=1e-7)
+            mdlm.assert_same(grad, mean, f"{step}/{name}: mean")
             differ = differ or not torch.equal(local[0][name], local[1][name])
         assert differ, step
         # As the composed module's run, in each process.

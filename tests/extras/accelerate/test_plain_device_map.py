@@ -85,6 +85,7 @@ from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases
 from tests.support import published_families as families
 from tests.support import score_and_embedding_families as scored
+from tests.support.copies import on_copies
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -399,7 +400,7 @@ def assert_alike(
     assert sorted(rename(name) for name in shared) == sorted(theirs)
     for name, value in expected.items():
         assert actual[name].dtype == value.dtype == torch.float32, name
-        assert torch.equal(actual[name].cpu(), value), name
+        mdlm.assert_same(actual[name].cpu(), value, name)
         if name in shared:
             mdlm.assert_same(theirs[rename(name)], value, name)
     for model in (mapped, whole, composed):
@@ -416,7 +417,7 @@ def assert_same_predictions(
     """Every field of the mapped model's bound prediction equals that of
     the model read whole and that of the composed model, each call given
     its own copy of the state."""
-    bound, reference = method.bind(mapped), method.bind(whole)
+    bound, reference = method.bind(mapped), copy.deepcopy(method).bind(whole)
     assert bound.network is mapped and bound.device == torch.device("cpu")
     copies = zip(
         STATES[kind]().items(),
@@ -494,6 +495,24 @@ SAMPLERS: dict[str, Callable[[], Sampler]] = {
     ),
     **{kind: f.sampler for kind, f in scored.FAMILIES.items()},
 }
+
+
+def assert_same_losses(actual: Any, expected: Any) -> None:
+    """The loss of a bound or composed model on a batch, each given its own
+    copy and a generator of its own."""
+
+    def loss_of(model: Any) -> Callable[[Any], Tensor]:
+        def loss(batch: Any) -> Tensor:
+            generator = torch.Generator().manual_seed(3)
+            return model(**batch, generator=generator).loss
+
+        return loss
+
+    with torch.no_grad():
+        mine, theirs = on_copies(
+            cases.whole_batches()[0], loss_of(actual), loss_of(expected)
+        )
+    mdlm.assert_same(mine, theirs, "loss")
 
 
 def first_on_disk(model: PreTrainedModel, path: Path) -> PreTrainedModel:
@@ -582,13 +601,14 @@ def test_a_sampler_without_a_device_runs_with_the_first_parameter_offloaded(
     assert offloaded.device.type == "meta"
     model, reference = offloaded, whole
     if form == "bound":
-        model, reference = method.bind(offloaded), method.bind(whole)
+        model = method.bind(offloaded)
+        reference = copy.deepcopy(method).bind(whole)
         assert model.device == torch.device("cpu")
     tokens, nfe, state = sample(kind, model)
     expected, expected_nfe, expected_state = sample(kind, reference)
-    assert torch.equal(tokens, expected)
+    mdlm.assert_same(tokens, expected, "tokens")
     assert nfe == expected_nfe
-    assert torch.equal(state, expected_state)
+    mdlm.assert_same(state, expected_state, "generator state")
     assert offloaded.device.type == "meta"
 
 
@@ -611,17 +631,14 @@ def test_a_table_on_the_disk_decodes_and_scores_as_the_model_read_whole(
     whole = CLASSES[kind].from_pretrained(tmp_path / "model")
     assert_alike(kind, offloaded, whole, composed)
     assert_same_predictions(kind, method, offloaded, whole, composed)
-    batch = cases.whole_batches()[0]
-    samples, losses = [], []
-    for model in (method.bind(offloaded), method.bind(whole)):
-        samples.append(sample(kind, model))
-        with torch.no_grad():
-            generator = torch.Generator().manual_seed(3)
-            losses.append(method.loss(model.model, batch, generator=generator))
-    (tokens, nfe, state), (expected, expected_nfe, expected_state) = samples
-    assert torch.equal(tokens, expected) and nfe == expected_nfe
-    assert torch.equal(state, expected_state)
-    mdlm.assert_same(losses[0].loss, losses[1].loss, "loss")
+    sides = [copy.deepcopy(method).bind(model) for model in (offloaded, whole)]
+    (tokens, nfe, state), (expected, expected_nfe, expected_state) = (
+        sample(kind, side) for side in sides
+    )
+    mdlm.assert_same(tokens, expected, "tokens")
+    assert nfe == expected_nfe
+    mdlm.assert_same(state, expected_state, "generator state")
+    assert_same_losses(*sides)
 
 
 @pytest.mark.parametrize("place", ["cpu", "block_on_disk"])
@@ -646,9 +663,4 @@ def test_elf_with_a_referenced_encoder_kept_in_memory(
         assert model.get_parameter("blocks.1.attn.qkv.weight").is_meta
     assert model.encoder_loaded
     layout.assert_same_predictions(model, composed)
-    batch = cases.whole_batches()[0]
-    losses = [
-        target(**batch, generator=torch.Generator().manual_seed(3)).loss
-        for target in (elf_method().bind(model), composed)
-    ]
-    mdlm.assert_same(losses[0], losses[1], "loss")
+    assert_same_losses(elf_method().bind(model), composed)
