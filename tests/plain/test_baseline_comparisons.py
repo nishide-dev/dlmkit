@@ -28,6 +28,7 @@ BOUND_SIGMA = "tests/plain/test_sigma_method.py::"
 BOUND_D3PM = "tests/plain/test_d3pm_method.py::"
 BOUND_GAUSSIAN = "tests/plain/test_embedding_diffusion_method.py::"
 BOUND_SEDD = "tests/plain/test_sedd_method.py::"
+BOUND_UDLM_DUO = "tests/plain/test_udlm_duo_method.py::"
 BOUND_EVALUATION = "tests/evaluation/test_plain_evaluation.py::"
 PLAIN_TRAINER = "tests/extras/accelerate/test_plain_trainer.py::"
 PLAIN_MODULE = "tests/extras/lightning/test_plain_module.py::"
@@ -181,6 +182,18 @@ BOUND_SEDD_COMPARISONS = {
     )
 }
 
+BOUND_UDLM_DUO_COMPARISONS = {
+    f"{family}{kind}": [
+        BOUND_UDLM_DUO + f"test_the_bound_{what}_the_baseline[{family}]"
+    ]
+    for family in ("udlm", "duo")
+    for kind, what in (
+        ("", "predictions_losses_and_gradients_match"),
+        ("_sampler", "samples_match"),
+        ("_bound", "likelihoods_match"),
+    )
+}
+
 BOUND_EVALUATION_COMPARISONS = {
     "evaluation": [BOUND_EVALUATION + "test_the_bound_evaluation_matches_the_baseline"],
     "llada_evaluation": [
@@ -241,6 +254,7 @@ def test_the_bound_comparisons_are_listed() -> None:
         | BOUND_D3PM_COMPARISONS
         | BOUND_GAUSSIAN_COMPARISONS
         | BOUND_SEDD_COMPARISONS
+        | BOUND_UDLM_DUO_COMPARISONS
         | BOUND_EVALUATION_COMPARISONS
         | PLAIN_TRAINER_COMPARISONS
         | PLAIN_MODULE_COMPARISONS
