@@ -14,6 +14,7 @@ from dlmkit.models.ddit._plain_configuration import (
     SEDDConfig,
 )
 from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD
+from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from dlmkit.models.dream._plain_configuration import DreamConfig
 from dlmkit.models.dream._plain_modeling import DreamModel
 from dlmkit.models.flung._plain_configuration import FlungConfig
@@ -35,6 +36,8 @@ PLAIN_MODELS: tuple[tuple[type[PreTrainedConfig], type[PreTrainedModel]], ...] =
     (NemotronLabsDiffusionConfig, NemotronLabsDiffusionModel),
     (FlungConfig, FlungModel),
     (MDLMConfig, MDLM),
+    (UDLMConfig, UDLM),
+    (DUOConfig, DUO),
     (BD3LMConfig, BD3LM),
     (SEDDConfig, SEDD),
     (NemotronLabsSigmaConfig, NemotronLabsSigmaModel),
