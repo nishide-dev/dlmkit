@@ -172,12 +172,37 @@ def test_settings_the_network_does_not_implement_are_not_converted(
         convert_sedd_checkpoint(tmp_path)
 
 
-def test_the_existing_conversion_still_has_its_fixed_size(tmp_path: Path) -> None:
-    """``convert_checkpoint("sedd-small", ...)`` builds the composed model of
-    the published size, whatever ``config.json`` says."""
+def test_the_existing_conversion_has_the_published_size_whatever_the_settings_say(
+    tmp_path: Path,
+) -> None:
+    """``convert_checkpoint("sedd-small", ...)`` with a ``config.json`` that
+    states the small sizes: a checkpoint of the published size is converted,
+    and one of the stated size is refused."""
     sedd.write_small(tmp_path)
-    with pytest.raises(ValueError, match="does not fit sedd-small"):
+    with pytest.raises(
+        ValueError, match=r"does not fit sedd-small: missing .*blocks\.11\."
+    ):
         convert_checkpoint("sedd-small", tmp_path)
+    # Each tensor repeats one stored number, so the file is small.
+    layout = {
+        name.removeprefix("backbone."): size
+        for name, size in _published_layout(50258).items()
+    }
+    tensors = {
+        name: torch.tensor(float(index)).expand(size)
+        for index, (name, size) in enumerate(layout.items())
+    }
+    tensors[sedd.FREQUENCIES] = files.stored_frequencies()
+    torch.save(tensors, tmp_path / "pytorch_model.bin")
+    network = convert_checkpoint("sedd-small", tmp_path).network
+    found = {
+        files.published_name(name, ""): value
+        for name, value in network.state_dict().items()
+    }
+    assert found.keys() == tensors.keys() - {sedd.FREQUENCIES}
+    for name, value in found.items():
+        assert value.shape == layout[name], name
+        assert bool((value == tensors[name]).all()), name
 
 
 # --- the stored rotary frequencies ---------------------------------------------------
@@ -253,13 +278,21 @@ def test_a_model_cast_and_saved_is_read_back(
     tmp_path: Path, layout: str, dtype: torch.dtype
 ) -> None:
     """``Module.to(dtype)`` casts the stored frequencies with the weights; the
-    rounded formula is not taken for another one."""
+    rounded formula is not taken for another one. The model read back has the
+    cast model's weights and predictions, and its frequencies in float32."""
     directory, name = _saved_model(tmp_path / "model", layout)
     model_class = SEDD if layout == "small" else BD3LM
-    model_class.from_pretrained(directory).to(dtype).save_pretrained(tmp_path / "cast")
-    stored = load_file(tmp_path / "cast" / "model.safetensors")[name]
-    assert stored.dtype == dtype
-    model_class.from_pretrained(tmp_path / "cast")
+    cast = model_class.from_pretrained(directory).to(dtype)
+    cast.save_pretrained(tmp_path / "cast")
+    stored = load_file(tmp_path / "cast" / "model.safetensors")
+    checks.assert_same_tensors(stored, cast.state_dict())
+    assert {value.dtype for value in stored.values()} == {dtype}
+    again = model_class.from_pretrained(tmp_path / "cast")
+    checks.assert_same_tensors(
+        dict(again.named_parameters()), dict(cast.named_parameters())
+    )
+    assert_same_bits(again.state_dict()[name], stored[name].float(), name)
+    checks.assert_same_predictions(again, cast, files.VOCAB, time_conditioning=True)
     _change(tmp_path / "cast", name, lambda v: v * 1.05)
     with pytest.raises(ValueError, match="inv_freq deviates"):
         model_class.from_pretrained(tmp_path / "cast")
@@ -314,11 +347,13 @@ def test_the_two_rotary_expressions_are_told_apart(tmp_path: Path, layout: str) 
 @pytest.mark.parametrize("key", ["a", "b", "c"])
 @pytest.mark.parametrize("name", ["sedd_absorbing_ddit", "sedd_uniform_ddit"])
 @pytest.mark.parametrize("layout", list(NEGATIVE_POWER))
-def test_the_golden_network_outputs(
+def test_the_golden_network_outputs_by_the_goldens_rule(
     golden_case, layout: str, name: str, key: str
 ) -> None:
     """With the expression the outputs were recorded with, which the product
-    classes do not have."""
+    classes do not have. ``golden.assert_matches`` compares bit for bit only
+    under the recorded torch release with one intra-op thread; otherwise it
+    allows a tolerance."""
     case = golden_case(name)
     today = golden_model(case).network
     assert isinstance(today, DDiTModel)

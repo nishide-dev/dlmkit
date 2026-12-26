@@ -114,6 +114,26 @@ def test_a_missing_setting_is_refused_and_not_guessed(name: str) -> None:
         sedd_config_from_published(config)
 
 
+@pytest.mark.parametrize("first", [False, True])
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize(
+    ("name", "value"), [("model.dropout", 0.5), ("graph.type", "absorb")]
+)
+def test_a_dotted_key_does_not_stand_for_a_nested_setting(
+    name: str, value: object, nested: bool, first: bool
+) -> None:
+    """A top-level key ``"model.dropout"`` is an unknown field, before or
+    after the section and whether or not the section has the setting."""
+    section, field = name.split(".")
+    settings = sedd.changed(name, sedd.PUBLISHED[section][field])
+    if not nested:
+        del settings[section][field]
+    dotted = {name: value}
+    settings = dotted | settings if first else settings | dotted
+    with pytest.raises(ValueError, match=rf"does not know: \['{name}'\]"):
+        sedd_config_from_published(settings)
+
+
 # --- the configuration ----------------------------------------------------------
 
 

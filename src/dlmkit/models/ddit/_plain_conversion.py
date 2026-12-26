@@ -53,6 +53,11 @@ _IGNORED = frozenset(
         # Read by the publisher's geometric noise only.
         "noise.sigma_min",
         "noise.sigma_max",
+    }
+)
+
+_RUN = frozenset(
+    {
         # The training run, its data, its evaluation and its sampling.
         "ngpus",
         "training",
@@ -63,13 +68,16 @@ _IGNORED = frozenset(
         "work_dir",
     }
 )
+"""The top-level fields that are ignored whole: what they hold is not
+checked. The publisher's network reads none of them."""
 
 
 def sedd_config_from_published(config: Mapping[str, Any]) -> SEDDConfig:
     """The :class:`~dlmkit.models.ddit._plain_configuration.SEDDConfig` of a
     ``config.json`` in the layout of ``louaaron/sedd-small`` (read as a dict).
 
-    Every field is accounted for:
+    Every top-level field, and every field of ``model``, ``graph`` and
+    ``noise``, is accounted for:
 
     - read: ``tokens`` (``vocab_size`` is one more, the mask token), and of
       ``model``: ``hidden_size``, ``n_blocks``, ``n_heads``, ``cond_dim``,
@@ -80,29 +88,31 @@ def sedd_config_from_published(config: Mapping[str, Any]) -> SEDDConfig:
     - ignored: ``model.name``, the other fields of ``graph`` and ``noise``
       that the published file has, and the settings of the training run
       (``ngpus``, ``training``, ``data``, ``sampling``, ``eval``, ``optim``,
-      ``work_dir``).
+      ``work_dir``), whose contents are not checked.
 
     Raises:
         TypeError: If a size is not an integer.
-        ValueError: If a field is unknown, a read or required field is absent
-            or has a value the network does not implement, or a section is
-            not a mapping.
+        ValueError: If a top-level field or a field of those three sections is
+            unknown, a read or required field is absent or has a value the
+            network does not implement, or one of the three is not a mapping.
     """
+    # The top level first, on its own: a key "model.dropout" there is unknown,
+    # and not the field of the section, which has that name below.
+    check_published(config, frozenset({"tokens", *_SECTIONS}), {}, _RUN)
     fields: dict[str, Any] = {}
-    for key, value in config.items():
-        if key not in _SECTIONS:
-            fields[key] = value
-            continue
-        if not isinstance(value, Mapping):
-            raise ValueError(f"the published {key} is {value!r}, not a mapping")
-        fields |= {f"{key}.{name}": item for name, item in value.items()}
-    read = frozenset({"tokens", *_READ})
-    absent = sorted({*read, *_REQUIRED} - set(fields))
+    for section in _SECTIONS:
+        values = config.get(section, {})
+        if not isinstance(values, Mapping):
+            raise ValueError(f"the published {section} is {values!r}, not a mapping")
+        fields |= {f"{section}.{name}": value for name, value in values.items()}
+    absent = sorted({*_READ, *_REQUIRED} - set(fields))
+    if "tokens" not in config:
+        absent.append("tokens")
     if absent:
         raise ValueError(f"the published configuration has no {', '.join(absent)}")
-    check_published(fields, read, _REQUIRED, _IGNORED)
+    check_published(fields, frozenset(_READ), _REQUIRED, _IGNORED)
     return SEDDConfig(
-        vocab_size=positive_int("tokens", fields["tokens"]) + 1,
+        vocab_size=positive_int("tokens", config["tokens"]) + 1,
         **{name: fields[key] for key, name in _READ.items()},
     )
 
