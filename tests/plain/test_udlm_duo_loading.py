@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 import torch
 from torch import Tensor
-from transformers import AutoConfig, AutoModel
+from transformers import AutoConfig, AutoModel, AutoModelForMaskedLM
 from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
 import dlmkit.models
@@ -273,6 +273,25 @@ def test_the_pairs_are_registered_only_when_called_and_in_either_order(
         for name in FILES:
             assert type(checks.load(tmp_path / name)) is udlm_duo.CLASSES[name]
         assert type(checks.load(tmp_path / "today")) is DDiTModel
+
+
+@pytest.mark.parametrize("trust_remote_code", [None, False, True])
+@pytest.mark.parametrize("name", FILES)
+def test_the_registered_classes_come_before_the_publishers_code(
+    tmp_path: Path, plain_auto: Register, name: str, trust_remote_code: bool | None
+) -> None:
+    """The file's ``auto_map`` names modules that are not in the directory, so
+    following it would fail. transformers prefers a registered class that is
+    not its own, whatever ``trust_remote_code`` says."""
+    plain_auto(register_plain_models)
+    udlm_duo.write(tmp_path, name)
+    assert "AutoConfig" in udlm_duo.small_config(name)["auto_map"]
+    options = {"trust_remote_code": trust_remote_code}
+    config = AutoConfig.from_pretrained(tmp_path, **options)
+    assert type(config) is udlm_duo.CLASSES[name].config_class
+    assert type(checks.load(tmp_path, **options)) is udlm_duo.CLASSES[name]
+    # The other Auto class that the file's auto_map names is not registered.
+    assert type(config) not in AutoModelForMaskedLM._model_mapping
 
 
 def test_a_duo_file_goes_to_its_own_class_and_not_to_bd3lms(

@@ -14,7 +14,7 @@ from transformers import AutoConfig, AutoModel
 from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.ddit._plain_configuration import PublishedDDiTConfig
 from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
-from tests.plain.ddit_layouts import files, udlm_duo
+from tests.plain.ddit_layouts import checks, files, udlm_duo
 
 Register = Callable[[Callable[[], object]], None]
 
@@ -156,16 +156,79 @@ def test_an_override_at_loading_is_refused(
             entry.from_pretrained(tmp_path, **override)
 
 
+@pytest.mark.parametrize(
+    ("name", "field", "value"),
+    [
+        ("udlm-lm1b", "time_conditioning", False),
+        ("udlm-lm1b", "cfg", True),
+        ("udlm-lm1b", "rotary_frequencies", "negative_power"),
+        ("duo", "time_conditioning", False),
+        ("duo", "time_conditioning", True),
+        ("duo", "causal", True),
+        ("duo", "rotary_frequencies", "negative_power"),
+    ],
+)
+def test_an_override_of_a_configuration_read_alone_is_refused_by_the_model(
+    tmp_path: Path, plain_auto: Register, name: str, field: str, value: object
+) -> None:
+    """transformers sets the keyword arguments of a configuration's
+    ``from_pretrained`` as attributes after the configuration was built and
+    checked: it returns one with the refused value, and no model is built
+    from it, nor is its save read back."""
+    plain_auto(register_plain_models)
+    udlm_duo.write(tmp_path, name)
+    model_class = udlm_duo.CLASSES[name]
+    override: dict[str, Any] = {field: value}
+    for entry in (CONFIGS[name], AutoConfig):
+        config = entry.from_pretrained(tmp_path, **override)
+        assert getattr(config, field) == value
+        with pytest.raises(ValueError, match=field):
+            model_class(config)
+        with pytest.raises(ValueError, match=field):
+            model_class.from_pretrained(tmp_path, config=config)
+    config.save_pretrained(tmp_path / "saved")
+    with pytest.raises(ValueError, match=field):
+        CONFIGS[name].from_pretrained(tmp_path / "saved")
+
+
+@pytest.mark.parametrize("name", ["udlm-lm1b", "duo"])
+def test_an_unknown_override_is_dropped_from_a_configuration_read_alone(
+    tmp_path: Path, name: str
+) -> None:
+    """transformers leaves out a keyword argument that names no attribute,
+    and says so only with ``return_unused_kwargs``: the configuration is the
+    file's. The model's ``from_pretrained`` refuses the argument."""
+    udlm_duo.write(tmp_path, name)
+    config = CONFIGS[name].from_pretrained(tmp_path, new_option=1)
+    assert not hasattr(config, "new_option")
+    assert config.to_dict() == CONFIGS[name].from_pretrained(tmp_path).to_dict()
+    read: Any = CONFIGS[name].from_pretrained(
+        tmp_path, return_unused_kwargs=True, new_option=1
+    )
+    assert read[1] == {"new_option": 1}
+    with pytest.raises(TypeError, match="new_option"):
+        udlm_duo.CLASSES[name].from_pretrained(tmp_path, new_option=1)
+
+
 # --- kept ------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("value", [True, False])
-def test_duos_var_min_is_kept_and_not_read(tmp_path: Path, value: bool) -> None:
-    model = DUO(DUOConfig(**files.SIZES, var_min=value))
-    assert len(model.state_dict()) == 31  # 11 outside the blocks, 10 in each
-    model.save_pretrained(tmp_path)
-    assert json.loads((tmp_path / "config.json").read_text())["var_min"] is value
-    assert DUO.from_pretrained(tmp_path).config.var_min is value
+def test_duos_var_min_is_kept_and_does_not_change_the_network(tmp_path: Path) -> None:
+    """The same weights under both values: the same tensors, saved field and
+    predictions."""
+    tensors, network = udlm_duo.write(tmp_path / "published", "duo")
+    for value in (True, False):
+        config = udlm_duo.small_config("duo") | {"var_min": value}
+        (tmp_path / "published" / "config.json").write_text(json.dumps(config))
+        model = DUO.from_pretrained(tmp_path / "published")
+        assert model.config.var_min is value
+        checks.assert_same_tensors(model.state_dict(), tensors)
+        checks.assert_same_predictions(
+            model, network, files.VOCAB, time_conditioning=True
+        )
+        model.save_pretrained(tmp_path / "saved")
+        saved = json.loads((tmp_path / "saved" / "config.json").read_text())
+        assert saved["var_min"] is value
 
 
 @pytest.mark.parametrize("name", ["udlm-lm1b", "duo"])
@@ -182,7 +245,9 @@ def test_the_field_that_trainer_writes_is_kept_and_read_back(
 
 
 @pytest.mark.parametrize("name", ["udlm-lm1b", "duo"])
-def test_the_standard_names_read_and_write_the_publishers_fields(name: str) -> None:
+def test_the_standard_names_read_and_write_the_publishers_fields(
+    tmp_path: Path, name: str
+) -> None:
     config = CONFIGS[name](
         hidden_size=64,
         num_hidden_layers=2,
@@ -191,5 +256,12 @@ def test_the_standard_names_read_and_write_the_publishers_fields(name: str) -> N
     )
     assert (config.hidden_dim, config.n_blocks, config.n_heads) == (64, 2, 4)
     assert config.model_length == 32
+    for standard, field in config.attribute_map.items():
+        setattr(config, standard, 8)
+        assert getattr(config, field) == getattr(config, standard) == 8
+    config.save_pretrained(tmp_path)
+    saved = json.loads((tmp_path / "config.json").read_text())
+    assert {saved[field] for field in config.attribute_map.values()} == {8}
+    assert not set(config.attribute_map) & set(saved)
     with pytest.raises(ValueError, match=r"hidden_size .*hidden_dim"):
         CONFIGS[name](hidden_dim=64, hidden_size=128)
