@@ -372,13 +372,18 @@ import tempfile
 
 import torch
 
-from dlmkit._methods.presets import gaussian_ancestral_sampler, gaussian_embedding_method
+from dlmkit._methods.presets import (
+    gaussian_ancestral_sampler,
+    gaussian_embedding_method,
+)
 from dlmkit.models import EmbeddingRepresentationConfig, TransformerConfig
 from dlmkit.models.embedding._plain_configuration import EmbeddingDiffusionConfig
 from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
 
 config = EmbeddingDiffusionConfig(
-    network=TransformerConfig(embedding_dim=8, hidden_size=16, num_layers=2, num_heads=2),
+    network=TransformerConfig(
+        embedding_dim=8, hidden_size=16, num_layers=2, num_heads=2
+    ),
     representation=EmbeddingRepresentationConfig(vocab_size=32, embedding_dim=8),
 )
 torch.manual_seed(0)
@@ -391,7 +396,10 @@ loss.backward()
 assert model.representation.embedding.weight.grad is not None  # the table learns
 
 output = gaussian_ancestral_sampler(8).sample(
-    method.bind(model), batch_size=2, seq_len=8, generator=torch.Generator().manual_seed(1)
+    method.bind(model),
+    batch_size=2,
+    seq_len=8,
+    generator=torch.Generator().manual_seed(1),
 )
 assert output.tokens.shape == (2, 8) and output.nfe == 8
 
