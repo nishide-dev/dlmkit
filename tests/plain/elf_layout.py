@@ -24,6 +24,7 @@ from dlmkit.models.elf import _plain_conversion
 from dlmkit.models.elf._plain_modeling import ELF
 from dlmkit.models.presets import elf_config
 from tests.support.bits import assert_same_bits
+from tests.support.copies import on_copies
 
 PUBLISHED: dict[str, Any] = {
     "data_path": "embedded-language-flows/openwebtext-t5",
@@ -291,25 +292,34 @@ def assert_same_predictions(
     model: ELF, reference: DiffusionLanguageModel, dtype: torch.dtype = torch.float32
 ) -> None:
     """The network's output, the encoder's states and the unembedding, bit for
-    bit with the composed model's."""
+    bit with the composed model's. Each model gets its own copy of the inputs,
+    which it must leave as they are."""
     network, representation = reference.network, reference.representation
     assert isinstance(network, ELFModel)
     assert isinstance(representation, ELFRepresentation)
     with torch.no_grad():
         for index, call in enumerate(calls(dtype)):
-            expected = network(**call).logits
-            assert expected.isfinite().all() and expected.std() > 0
-            assert_same_bits(model(**call).logits, expected, f"call {index}")
-            logits = representation.unembed_logits(expected)
-            assert_same_bits(model.unembed_logits(expected), logits, "logits")
-            assert_same_bits(
-                model.unembed(expected), representation.unembed(expected), "tokens"
+            actual, expected = on_copies(
+                call,
+                lambda given: model(**given).logits,
+                lambda given: network(**given).logits,
             )
+            assert expected.isfinite().all() and expected.std() > 0
+            assert_same_bits(actual, expected, f"call {index}")
+            for what in ("unembed_logits", "unembed"):
+                mine, theirs = on_copies(
+                    expected, getattr(model, what), getattr(representation, what)
+                )
+                assert_same_bits(mine, theirs, what)
         ids, mask = tokens()
         for given in (None, mask):
-            states = representation.encode(ids, given)
+            mine, states = on_copies(
+                (ids, given),
+                lambda inputs: model.encode(*inputs),
+                lambda inputs: representation.encode(*inputs),
+            )
             assert states.std() > 0
-            assert_same_bits(model.encode(ids, given), states, "states")
+            assert_same_bits(mine, states, "states")
         assert not torch.equal(model.encode(ids, mask), model.encode(ids))
 
 

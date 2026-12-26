@@ -29,6 +29,11 @@ compared with their composed models in the same process only: MDLM on every
 task, BD3-LM on the block-diffusion bound and on generation, the other two,
 which have no loss, on the prompted task.
 
+So are SEDD, UDLM, Duo, D3PM (absorbing and uniform), Gaussian embedding
+diffusion, ``flung_config``'s flow and ELF: each on the likelihood bounds that
+apply to it (none to the last three), the held-out loss, a user's loss task and
+generation, with prompts under absorbing diffusion.
+
 The composed model and the bound object run the same evaluation code, so
 the same-process comparison does not catch a regression of that code; the
 baseline does.
@@ -85,6 +90,8 @@ from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases, record
 from tests.support import published_families as families
+from tests.support import score_and_embedding_families as scored
+from tests.support.bits import same_values
 from tests.support.bound_methods import TableSchedule
 from tests.support.task_registry import restored_task_registry
 
@@ -287,10 +294,13 @@ def test_every_task_gives_the_composed_models_record() -> None:
     for label, result in actual.items():
         theirs = expected[label]
         kinds.add(type(cases.evaluation_tasks()[label]).__name__)
-        assert result.per_example == theirs.per_example and result.per_example, label
-        assert result.metrics == theirs.metrics and result.metrics, label
-        assert without_identity(result.to_dict(), bound=True) == without_identity(
-            theirs.to_dict(), bound=False
+        assert (
+            same_values(result.per_example, theirs.per_example) and result.per_example
+        ), label
+        assert same_values(result.metrics, theirs.metrics) and result.metrics, label
+        assert same_values(
+            without_identity(result.to_dict(), bound=True),
+            without_identity(theirs.to_dict(), bound=False),
         ), label
         assert_bound_identity(result.conditions["model"], bound, composed, hashed=True)
     assert kinds == {
@@ -307,8 +317,9 @@ def test_a_sweep_gives_the_composed_models_records() -> None:
     expected = sweep(composed).to_dict()
     actual = sweep(bound).to_dict()
     assert len(actual["results"]) == 2
-    assert without_identities(actual, bound=True) == without_identities(
-        expected, bound=False
+    assert same_values(
+        without_identities(actual, bound=True),
+        without_identities(expected, bound=False),
     )
     for identity in models_in(actual):
         assert_bound_identity(identity, bound, composed, hashed=False)
@@ -319,8 +330,8 @@ def test_the_prompted_llada_task_gives_the_composed_models_record() -> None:
     expected = prompted(composed).to_dict()
     actual = prompted(bound).to_dict()
     assert actual["tokens"] and actual["per_example"]
-    assert without_identity(actual, bound=True) == without_identity(
-        expected, bound=False
+    assert same_values(
+        without_identity(actual, bound=True), without_identity(expected, bound=False)
     )
     assert_bound_identity(
         actual["conditions"]["model"],
@@ -400,7 +411,7 @@ def prompted_with(
         model,
         family_prompted_task(),
         generator=record.seeded(95),
-        sampler=sampler,
+        sampler=copy.deepcopy(sampler),
         batch_size=2,
         keep_tokens=True,
         weights_sha256=True,
@@ -416,8 +427,8 @@ def test_the_prompted_task_gives_each_familys_composed_record(name: str) -> None
     expected = prompted_with(composed, sampler, pad_token_id)
     actual = prompted_with(bound, sampler, pad_token_id)
     assert actual["tokens"] and actual["per_example"]
-    assert without_identity(actual, bound=True) == without_identity(
-        expected, bound=False
+    assert same_values(
+        without_identity(actual, bound=True), without_identity(expected, bound=False)
     )
     assert_bound_identity(
         actual["conditions"]["model"],
@@ -448,7 +459,7 @@ def test_the_scoring_tasks_give_each_familys_composed_record(family: str) -> Non
         theirs, mine = (
             evaluate(
                 model,
-                task,
+                copy.deepcopy(task),
                 generator=record.seeded(80 + index),
                 batch_size=2,
                 weights_sha256=True,
@@ -456,8 +467,8 @@ def test_the_scoring_tasks_give_each_familys_composed_record(family: str) -> Non
             for model in (composed, bound)
         )
         assert mine["per_example"] and mine["metrics"], label
-        assert without_identity(mine, bound=True) == without_identity(
-            theirs, bound=False
+        assert same_values(
+            without_identity(mine, bound=True), without_identity(theirs, bound=False)
         ), label
         assert_bound_identity(
             mine["conditions"]["model"],
@@ -488,7 +499,7 @@ def test_the_prompted_task_gives_the_composed_diffusion_gemmas_record(
     theirs = expected["conditions"].pop("model")
     mine = actual["conditions"].pop("model")
     assert actual["tokens"] and actual["per_example"]
-    assert actual == expected
+    assert same_values(actual, expected)
     # The identity: the wrapper with everything it holds (the vision tower
     # included), under the upstream model's configuration.
     cls = type(wrapper)
@@ -526,8 +537,8 @@ def assert_ddit_record(
     )
     families.without_stored_buffers([identity], bound.network)
     assert actual["per_example"] and actual["metrics"]
-    assert without_identity(actual, bound=True) == without_identity(
-        expected, bound=False
+    assert same_values(
+        without_identity(actual, bound=True), without_identity(expected, bound=False)
     )
 
 
@@ -618,6 +629,62 @@ def test_the_block_tasks_give_the_composed_record_of_bd3lm(sampler: str) -> None
     for label, result in block_evaluations(other, sampler).items():
         field = "per_example" if label == "bound" else "tokens"
         assert result[field] != mine[label][field], label
+
+
+# --- SEDD, UDLM, Duo, D3PM and diffusion over embeddings ------------------------------
+
+
+def scored_evaluations(family: str, model: Any, sampler: Any) -> dict[str, Any]:
+    """The family's tasks (its likelihood bounds, the held-out loss and
+    generation), a user's loss task, and generation with prompts where the
+    sampler takes them."""
+    tasks = scored.EVALUATED[family].tasks()
+    tasks["user_loss"] = cases.TokenLoss(cases.evaluation_sequences()[:3])
+    if scored.EVALUATED[family].takes_a_prompt:
+        tasks["prompted"] = cases.evaluation_tasks()["prompted"]
+    return {
+        label: evaluate(
+            model,
+            task,
+            generator=record.seeded(80 + index),
+            sampler=sampler if isinstance(task, GenerationTask) else None,
+            batch_size=2,
+            keep_tokens=isinstance(task, GenerationTask),
+            weights_sha256=True,
+        ).to_dict()
+        for index, (label, task) in enumerate(tasks.items())
+    }
+
+
+@pytest.mark.parametrize("family", list(scored.EVALUATED))
+def test_the_tasks_give_the_composed_record_of_each_family(family: str) -> None:
+    given = scored.EVALUATED[family]
+    composed, bound = given.pair(seed=5)
+    theirs = scored_evaluations(family, composed, given.composed_sampler())
+    mine = scored_evaluations(family, bound, given.sampler())
+    _, other = given.pair(seed=6)
+    others = scored_evaluations(family, other, given.sampler())
+    assert list(mine) == list(theirs) and {"heldout", "uncond"} <= set(mine)
+    assert ("bound" in mine or "discrete_bound" in mine) == (
+        family not in ("gaussian", "gaussian_velocity", "embedding_flow", "elf")
+    )
+    # Every tensor is the composed model's, a table in the representation too.
+    held = tensor_hashes(families.ddit_shared(bound.network.state_dict()))
+    assert {given.composed_name(name): value for name, value in held.items()} == (
+        tensor_hashes(composed.state_dict())
+    )
+    for label, result in mine.items():
+        identity = result["conditions"]["model"]
+        assert_bound_identity(identity, bound, None, hashed=True)
+        families.without_stored_buffers([identity], bound.network)
+        assert result["per_example"] and result["metrics"], label
+        assert same_values(
+            without_identity(result, bound=True),
+            without_identity(theirs[label], bound=False),
+        ), label
+        # The record is the weights': another model's differs.
+        field = "tokens" if result.get("tokens") else "per_example"
+        assert others[label][field] != result[field], label
 
 
 GENERATED: dict[str, tuple[Callable[..., families.Pair], Any]] = {
@@ -830,10 +897,11 @@ def test_registered_user_tasks_evaluate_the_bound_model_as_the_composed_one() ->
             theirs, mine = results
             assert type(mine) is type(theirs) is EvaluationResult
             assert mine.task == name
-            assert mine.metrics == theirs.metrics and mine.metrics
-            assert mine.per_example == theirs.per_example
-            assert without_identity(mine.to_dict(), bound=True) == without_identity(
-                theirs.to_dict(), bound=False
+            assert same_values(mine.metrics, theirs.metrics) and mine.metrics
+            assert same_values(mine.per_example, theirs.per_example)
+            assert same_values(
+                without_identity(mine.to_dict(), bound=True),
+                without_identity(theirs.to_dict(), bound=False),
             )
 
 
@@ -888,15 +956,15 @@ def test_a_scheduled_evaluation_with_a_method_evaluates_the_bound_model() -> Non
     metrics = mine.run(
         model, 4, optimizers=[], training={"framework": "x"}, method=method
     )
-    assert metrics == expected and metrics
+    assert same_values(metrics, expected) and metrics
     assert set(mine.latest) == set(theirs.latest) == set(cases.training_tasks())
     for label, result in mine.latest.items():
         record_ = result.to_dict()
         other = theirs.latest[label].to_dict()
         for value in (record_, other):
             value["conditions"]["training"].pop("seconds")
-        assert without_identity(record_, bound=True) == without_identity(
-            other, bound=False
+        assert same_values(
+            without_identity(record_, bound=True), without_identity(other, bound=False)
         ), label
         assert_bound_identity(
             record_["conditions"]["model"], bound, composed, hashed=True
@@ -1018,8 +1086,9 @@ def _compare_records_with_baseline(case: str, values: dict[str, Any]) -> None:
     # caller.
     assert len(models_in(entry["values"])) == len(models_in(values)) > 0
     computed = record.finish(record.Outputs(values=values)).values
-    assert without_identities(computed, bound=True) == without_identities(
-        entry["values"], bound=False
+    assert same_values(
+        without_identities(computed, bound=True),
+        without_identities(entry["values"], bound=False),
     )
 
 
