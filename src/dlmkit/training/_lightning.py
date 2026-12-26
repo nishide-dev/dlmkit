@@ -550,14 +550,15 @@ class DiffusionModule(_SeededModule):
         swapped_out = self._swapped_out_weights
         if swapped_out is None:
             return
-        # A tensor that the method shares with the model holds the average too:
-        # its entry under method. also gets the training weight.
+        # A parameter that the method shares with the model (the same tensor
+        # object) holds the average too: its entry under method. also gets the
+        # training weight. Every other entry of the method stays as it is.
         names = {
-            id(value): name
-            for name, value in self.model.state_dict(keep_vars=True).items()
+            id(parameter): name
+            for name, parameter in self.model.named_parameters(remove_duplicate=False)
         }
-        for name, value in self.method.state_dict(keep_vars=True).items():
-            shared = names.get(id(value))
+        for name, parameter in self.method.named_parameters(remove_duplicate=False):
+            shared = names.get(id(parameter))
             if shared is not None:
                 checkpoint["state_dict"][f"method.{name}"] = swapped_out[shared]
 

@@ -34,13 +34,18 @@ from dlmkit.training import (
     derive_seed,
     muon_param_groups,
 )
-from dlmkit.training._lightning import DiffusionModule
+from dlmkit.training._lightning import DiffusionModule, _SeededModule
 from dlmkit.training._seeds import seeded_step
 from tests.plain.baseline import cases
 from tests.support.bits import assert_same_bits, same_values
 from tests.support.bound_methods import network
 from tests.support.sessions import run_sessions
-from tests.support.weighted_methods import WEIGHTS, tied_method, weighted_method
+from tests.support.weighted_methods import (
+    WEIGHTS,
+    TiedSUBS,
+    tied_method,
+    weighted_method,
+)
 
 SCRIPT = Path(__file__).with_name("weighted_method_ddp_script.py")
 ROOT = Path(__file__).resolve().parents[3]
@@ -499,3 +504,111 @@ def test_a_checkpoint_saved_during_the_swap_has_the_shared_training_weight(
         path, model=model, method=tied_method(model)
     )
     assert same_values(dict(loaded.state_dict()), expected)
+
+
+def _checkpoint_during_the_swap(
+    module: DiffusionModule,
+    directory: Path,
+    make_trainer: Callable[..., L.Trainer],
+    make_loader: Callable[..., Any],
+    before: Callable[[], None] = lambda: None,
+    during: Callable[[], None] = lambda: None,
+) -> dict[str, Tensor]:
+    """Train ``module`` two steps, run ``before``, and save full and
+    weights-only checkpoints while the average is swapped in (after
+    ``during``); the full one's tensors.
+
+    Each is saved a second time without the module's own hook (with the
+    base's, which writes the model's training weights only), and the two files
+    must have the same bytes."""
+    ema = EMACallback(decay=0.5)
+    trainer = make_trainer(max_steps=2, limit_val_batches=0, callbacks=[ema])
+    batches = cases.batches()
+    trainer.fit(module, make_loader(batches), make_loader(batches[:1]))
+    before()
+    with ema.ema_weights(module):
+        during()
+        for weights_only in (False, True):
+            paths = [
+                directory / which / f"{weights_only}.ckpt" for which in ("with", "base")
+            ]
+            trainer.save_checkpoint(paths[0], weights_only=weights_only)
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(
+                    DiffusionModule,
+                    "on_save_checkpoint",
+                    _SeededModule.on_save_checkpoint,
+                )
+                trainer.save_checkpoint(paths[1], weights_only=weights_only)
+            assert paths[0].read_bytes() == paths[1].read_bytes()
+    return torch.load(directory / "with" / "False.ckpt", weights_only=True)[
+        "state_dict"
+    ]
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_the_hook_leaves_a_checkpoint_without_sharing_as_it_was(
+    weighted: bool,
+    tmp_path: Path,
+    make_trainer: Callable[..., L.Trainer],
+    make_loader: Callable[..., Any],
+) -> None:
+    method = weighted_method(1) if weighted else mdlm_method(mask_token_id=cases.MASK)
+    assert bool(list(method.parameters())) is weighted
+    module = DiffusionModule(network(), method, seed=3, learning_rate=1e-2)
+    saved = _checkpoint_during_the_swap(module, tmp_path, make_trainer, make_loader)
+    # The training weights, which the module has again after the swap.
+    assert same_values(dict(saved), dict(module.state_dict()))
+
+
+def test_the_hook_leaves_an_equal_parameter_that_is_not_shared_as_it_was(
+    tmp_path: Path,
+    make_trainer: Callable[..., L.Trainer],
+    make_loader: Callable[..., Any],
+) -> None:
+    model = network()
+    table = model.get_input_embeddings().get_parameter("weight")
+    own = nn.Parameter(table.detach().clone())
+    preset = mdlm_method(mask_token_id=cases.MASK)
+    method = DiffusionMethod(preset.process, TiedSUBS(own), preset.objective)
+    module = DiffusionModule(model, method, seed=3, learning_rate=1e-2)
+
+    def equal() -> None:
+        with torch.no_grad():
+            own.copy_(table)
+
+    # Equal to the average that the model holds when the checkpoint is saved.
+    saved = _checkpoint_during_the_swap(
+        module, tmp_path, make_trainer, make_loader, during=equal
+    )
+    assert_same_bits(saved[f"method.{SHARED}"], own.detach(), "the method's own")
+    name = f"model.{next(n for n, p in model.named_parameters() if p is table)}"
+    assert_same_bits(saved[name], table.detach(), "the model's")
+    assert not torch.equal(saved[name], saved[f"method.{SHARED}"])
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_the_hook_leaves_a_shared_buffer_as_it_was(
+    changed: bool,
+    tmp_path: Path,
+    make_trainer: Callable[..., L.Trainer],
+    make_loader: Callable[..., Any],
+) -> None:
+    model, method = network(), weighted_method(1)
+    buffer = torch.ones(3)
+    model.register_buffer("both", buffer)
+    method.parameterization.register_buffer("both", buffer)
+    module = DiffusionModule(model, method, seed=3, learning_rate=1e-2)
+
+    def change() -> None:
+        if changed:
+            buffer.fill_(2.0)
+
+    saved = _checkpoint_during_the_swap(
+        module, tmp_path, make_trainer, make_loader, before=change
+    )
+    # The swap writes the average's copy, taken at the last step, into every
+    # buffer of the model. It is another value only for a buffer changed since.
+    assert torch.equal(saved["model.both"], torch.full((3,), 2.0 if changed else 1.0))
+    assert torch.equal(saved["method.parameterization.both"], torch.ones(3))
+    assert torch.equal(buffer, saved["model.both"])
