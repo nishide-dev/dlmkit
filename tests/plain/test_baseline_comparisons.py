@@ -26,6 +26,7 @@ BOUND_FLUNG = "tests/plain/test_flung_method.py::"
 BOUND_BLOCK = "tests/plain/test_block_diffusion_method.py::"
 BOUND_SIGMA = "tests/plain/test_sigma_method.py::"
 BOUND_D3PM = "tests/plain/test_d3pm_method.py::"
+BOUND_SEDD = "tests/plain/test_sedd_method.py::"
 BOUND_EVALUATION = "tests/evaluation/test_plain_evaluation.py::"
 PLAIN_TRAINER = "tests/extras/accelerate/test_plain_trainer.py::"
 PLAIN_MODULE = "tests/extras/lightning/test_plain_module.py::"
@@ -148,6 +149,22 @@ BOUND_D3PM_COMPARISONS = {
     )
 }
 
+BOUND_SEDD_COMPARISONS = {
+    f"{case}{kind}": [
+        BOUND_SEDD + f"test_the_bound_{what}_the_baseline[{variant}]"
+        for variant in variants
+    ]
+    for case, variants in (
+        ("sedd", ("bd3lm-absorbing", "sedd-absorbing")),
+        ("sedd_uniform", ("sedd-uniform",)),
+    )
+    for kind, what in (
+        ("", "predictions_losses_and_gradients_match"),
+        ("_sampler", "samples_match"),
+        ("_bound", "likelihood_matches"),
+    )
+}
+
 BOUND_EVALUATION_COMPARISONS = {
     "evaluation": [BOUND_EVALUATION + "test_the_bound_evaluation_matches_the_baseline"],
     "llada_evaluation": [
@@ -206,6 +223,7 @@ def test_the_bound_comparisons_are_listed() -> None:
         | BOUND_FLUNG_COMPARISONS
         | BOUND_SIGMA_COMPARISONS
         | BOUND_D3PM_COMPARISONS
+        | BOUND_SEDD_COMPARISONS
         | BOUND_EVALUATION_COMPARISONS
         | PLAIN_TRAINER_COMPARISONS
         | PLAIN_MODULE_COMPARISONS
