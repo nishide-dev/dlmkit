@@ -1,5 +1,6 @@
 """The methods and samplers of MDLM, BD3-LM, SEDD, LLaDA, Dream, DiffusionGemma,
-Nemotron-Labs-Diffusion, FLUNG 8B and Nemotron-Labs-Sigma, without a network.
+Nemotron-Labs-Diffusion, FLUNG 8B and Nemotron-Labs-Sigma, without a network,
+and those of Gaussian embedding diffusion, which has no composed preset.
 
 Each method has the components of the composed model's preset
 (:func:`dlmkit.models.mdlm_config`, :func:`dlmkit.models.bd3lm_config`,
@@ -7,7 +8,8 @@ Each method has the components of the composed model's preset
 :func:`dlmkit.models.dream_config`), and each
 sampler is the one those presets store as ``config.sampler``; the docstrings of
 DiffusionGemma's, Nemotron-Labs-Diffusion's and FLUNG 8B's say where they
-differ. The network is chosen apart from the method: the mask token of MDLM,
+differ. The Gaussian embedding diffusion functions name their own choices.
+The network is chosen apart from the method: the mask token of MDLM,
 BD3-LM and SEDD (for uniform diffusion, SEDD's vocabulary), which the composed
 presets took from the network's vocabulary, is an argument without a default, and
 so are the block length of BD3-LM and the time range of BD3-LM and SEDD: a method
@@ -19,6 +21,7 @@ from collections.abc import Sequence
 from dlmkit._methods.method import DiffusionMethod
 from dlmkit.objectives import (
     BlockDiffusionObjective,
+    GaussianX0Objective,
     InferenceOnlyObjective,
     MDLMObjective,
     ScoreEntropyObjective,
@@ -28,6 +31,8 @@ from dlmkit.parameterizations import (
     LogScoreParameterization,
     SoftmaxParameterization,
     SUBSParameterization,
+    VelocityParameterization,
+    X0Parameterization,
 )
 from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
 from dlmkit.samplers import (
@@ -36,6 +41,8 @@ from dlmkit.samplers import (
     DiffusionGemmaSampler,
     DreamSampler,
     FLUNGBlockSampler,
+    GaussianAncestralSampler,
+    GaussianODESampler,
     LLaDASampler,
     MaskedAncestralSampler,
     NemotronDiffusionSampler,
@@ -451,6 +458,92 @@ def nemotron_sigma_distilled_sampler(steps: int) -> NemotronSigmaSampler:
     return NemotronSigmaSampler(
         steps, method="fresh_x0", block_length=32, score_temp=1.0
     )
+
+
+GAUSSIAN_PREDICTIONS = ("x0", "velocity")
+"""What the network of :func:`gaussian_embedding_method` predicts."""
+
+
+def gaussian_embedding_method(
+    *, prediction: str = "x0", objective: Objective | None = None
+) -> DiffusionMethod:
+    """Gaussian diffusion of a learned embedding table, in the style of
+    Diffusion-LM (Li et al., 2022; ``docs/continuous-diffusion.md`` lists
+    where it differs from the paper).
+
+    No composed preset is this method's and no published weights exist for
+    it, so the two combinations are DLMKit's, those of its tests:
+
+    - ``prediction="x0"``: ``GaussianDiffusion(CosineGaussianSchedule())``,
+      ``X0Parameterization()`` and ``GaussianX0Objective()``, the network
+      predicting the clean state;
+    - ``prediction="velocity"``: ``GaussianDiffusion(LinearGaussianSchedule())``
+      (the straight path ``x_t = (1 - t) x_0 + t noise``),
+      ``VelocityParameterization()`` and
+      ``GaussianX0Objective(weighting="velocity")``, the network predicting
+      the velocity and the squared error weighted for it.
+
+    The objective encodes the data and rounds the predictions with the
+    model's table, which the model declares (its ``token_representation``,
+    as ``EmbeddingDiffusionModel`` does); ``bind`` refuses a model that
+    declares none.
+
+    Args:
+        prediction: ``"x0"`` or ``"velocity"``.
+        objective: Another objective, in place of the combination's.
+
+    Raises:
+        ValueError: If ``prediction`` is not one of the two.
+    """
+    if prediction not in GAUSSIAN_PREDICTIONS:
+        raise ValueError(
+            f"prediction must be one of {GAUSSIAN_PREDICTIONS}, got {prediction!r}"
+        )
+    if prediction == "x0":
+        return DiffusionMethod(
+            GaussianDiffusion(CosineGaussianSchedule()),
+            X0Parameterization(),
+            GaussianX0Objective() if objective is None else objective,
+        )
+    return DiffusionMethod(
+        GaussianDiffusion(LinearGaussianSchedule()),
+        VelocityParameterization(),
+        GaussianX0Objective(weighting="velocity") if objective is None else objective,
+    )
+
+
+def gaussian_ancestral_sampler(
+    num_steps: int, *, float64_posterior: bool = False
+) -> GaussianAncestralSampler:
+    """Ancestral sampling of :func:`gaussian_embedding_method`:
+    ``GaussianAncestralSampler(LinearTimeGrid(num_steps),
+    float64_posterior=float64_posterior)``. No composed preset stores a
+    sampler for the method, so the number of steps has no default.
+
+    Args:
+        num_steps: The number of steps, each one model call.
+        float64_posterior: Compute the posterior in float64.
+    """
+    return GaussianAncestralSampler(
+        LinearTimeGrid(num_steps), float64_posterior=float64_posterior
+    )
+
+
+def gaussian_ode_sampler(
+    num_steps: int, *, method: str = "euler"
+) -> GaussianODESampler:
+    """The probability-flow ODE of :func:`gaussian_embedding_method`:
+    ``GaussianODESampler(LinearTimeGrid(num_steps, t_end=0.0),
+    method=method)``. The grid ends at 0, so that the last time used
+    approaches 0 as the steps increase. No composed preset stores a sampler
+    for the method, so the number of steps has no default.
+
+    Args:
+        num_steps: The number of steps (``num_steps`` model calls with
+            ``"euler"``, ``2 * num_steps - 1`` with ``"heun"``).
+        method: ``"euler"`` or ``"heun"``.
+    """
+    return GaussianODESampler(LinearTimeGrid(num_steps, t_end=0.0), method=method)
 
 
 DREAM_MASK_TOKEN_ID = 151666
