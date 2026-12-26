@@ -1,6 +1,6 @@
 """The published DDiT networks under the publishers' parameter names
 (private): the body they share, in its two arrangements, and the classes of
-MDLM and BD3-LM.
+MDLM, BD3-LM and SEDD.
 
 The published names, after an optional leading ``backbone.``, are
 ``vocab_embed.embedding``, ``rotary_emb.inv_freq``, ``sigma_map.mlp.{0, 2}``,
@@ -18,8 +18,8 @@ publishers'; the code is DLMKit's own.
 
 Two classes, because one could not write both layouts back: transformers adds
 or strips ``base_model_prefix`` when it reads a file and not when it saves
-one. The class of a publisher's ``model_type`` (:class:`MDLM`,
-:class:`BD3LM`) is one of the two with its configuration.
+one. The class of a ``model_type`` (:class:`MDLM`, :class:`BD3LM`,
+:class:`SEDD`) is one of the two with its configuration.
 """
 
 import math
@@ -55,6 +55,7 @@ from dlmkit.models.ddit._plain_configuration import (
     BD3LMConfig,
     MDLMConfig,
     PublishedDDiTConfig,
+    SEDDConfig,
 )
 
 
@@ -396,9 +397,15 @@ class BD3LM(DDiTWithBackbone):
     ``"bd3lm"``).
 
     The published checkpoints' layout is read with ``from_pretrained`` as it
-    is, and ``save_pretrained`` writes the same names. The network does not
-    read the time, and the stored rotary frequencies are carried as in
-    :class:`MDLM`.
+    is, and ``save_pretrained`` writes the same names. In those files the
+    network does not read the time, and the stored rotary frequencies are
+    carried as in :class:`MDLM`.
+
+    ``kuleshov-group/sedd-noeos-owt``, a SEDD network, has the same layout and
+    ``model_type``, with ``config.time_conditioning`` True and one block: the
+    network then reads the time input of the call (the total noise in SEDD),
+    ``from_pretrained`` refuses stored rotary frequencies that deviate from
+    the formula, and the logits are unscaled, as in :class:`SEDD`.
 
     What a checkpoint says of its method is read from the model by the
     caller, who passes it to a method or a sampler; the network computes with
@@ -471,3 +478,30 @@ class BD3LM(DDiTWithBackbone):
                 )
         low, high = float(self.sampling_eps_min), float(self.sampling_eps_max)
         return shortest_decimal(low), shortest_decimal(high)
+
+
+class SEDD(DDiTBody):
+    """SEDD's DDiT (Lou et al., 2024) with the parameter names of
+    ``louaaron/sedd-small``, which have no prefix, and DLMKit's configuration
+    for it (:class:`SEDDConfig`, ``model_type`` ``"sedd"``).
+
+    The published repository has no ``config.json`` that transformers reads:
+    :func:`~dlmkit.models.ddit._plain_conversion.convert_sedd_checkpoint`
+    reads it once, and ``save_pretrained`` then writes a model that
+    ``from_pretrained`` reads back, under the same parameter names.
+
+    ``timestep`` is the total noise, ``[B]``. The logits are the raw output
+    of the last layer. The publisher's network also subtracts
+    ``log(expm1(noise)) + log(V - 1)`` and sets the entry of each input token
+    to 0; here that belongs to the method
+    (``LogScoreParameterization(scale_by_noise=True)``).
+
+    The stored rotary frequencies (``rotary_emb.inv_freq``) are carried as in
+    :class:`MDLM`, but values that deviate from the formula are refused by
+    ``from_pretrained``.
+
+    The model does not generate (it has no ``generate``): sampling is a
+    sampler's.
+    """
+
+    config_class = SEDDConfig

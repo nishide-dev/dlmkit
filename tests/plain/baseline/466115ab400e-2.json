@@ -497,9 +497,9 @@
   }
  },
  "provenance": {
-  "cases_sha256": "7565f70df0cc3f7d70b5dd59754e93439903150c43e816b1da5aaa5bb72696b9",
-  "commit": "0b04cbf77dba75f8c6555e986f6f2c52cec029f2",
-  "date": "2026-12-25",
+  "cases_sha256": "493a68f7783007f5a40a6e18a6c2bd702cf2f5e877d67a72e2c1e6fe8f7c0954",
+  "commit": "466115ab400e600a4e3a0c5954928461fc37c1b2",
+  "date": "2026-12-26",
   "environment": {
    "accelerate": "1.16.0",
    "blas": "mkl",
@@ -527,7 +527,7 @@
    "torch_commit": "d0f2af8b66b20da4baa50644c0cd3f887a2eae2e",
    "transformers": "5.26.0"
   },
-  "record_sha256": "ec1621d9e22c72c5f14101c6ee5032dd68c127b346e31375aa14d743dcb48393",
+  "record_sha256": "4c968dd951e85270ee6c2f1bdfbd03f23040136bc9626567c4d22b8d73341c62",
   "tensors_sha256": "335906470ea1ce60b161c5bdf29ba6c19dc1cb73e5d508597a11217159d2c2c8"
  }
 }

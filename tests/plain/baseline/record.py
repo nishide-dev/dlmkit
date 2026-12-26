@@ -103,8 +103,10 @@ import dlmkit
 from dlmkit.evaluation import (
     EvaluationResult,
     GenerationTask,
+    discrete_time_nelbo,
     evaluate,
     masked_diffusion_nelbo,
+    score_entropy_nelbo,
     sweep_samplers,
 )
 from dlmkit.models import DiffusionLanguageModel
@@ -1185,6 +1187,388 @@ def sigma_sampler(work: Path) -> Outputs:
     return outputs
 
 
+DTYPES = ("float32", "float64", "bfloat16")
+"""The precisions of a model whose predictions are recorded in several."""
+
+
+def add_discrete_predictions(
+    outputs: Outputs, build: Callable[[], DiffusionLanguageModel], state: Any, pad: Any
+) -> None:
+    """The prediction on ``state`` in each of :data:`DTYPES`, and on the state
+    ``pad``, which has padding, in float32."""
+    with torch.no_grad():
+        for dtype in DTYPES:
+            model = build().eval().to(getattr(torch, dtype))
+            add_prediction(outputs, f"predict/{dtype}", model.predict(state))
+        add_prediction(outputs, "padded", build().eval().predict(pad))
+
+
+def add_samples(
+    outputs: Outputs,
+    model: DiffusionLanguageModel,
+    samplers: dict[str, Any],
+    seq_len: int,
+    seed: int,
+) -> None:
+    """Each sampler without a prompt."""
+    for index, (name, sampler) in enumerate(samplers.items()):
+        generator = seeded(seed + index)
+        sample = sampler.sample(
+            model, batch_size=2, seq_len=seq_len, generator=generator
+        )
+        add_sample(outputs, name, sample, generator)
+
+
+def add_bound(outputs: Outputs, prefix: str, bound: Any) -> None:
+    """A likelihood bound: its summary and each of its tensors."""
+    outputs.values[f"{prefix}/bound"] = bound.to_dict()
+    for name, value in vars(bound).items():
+        if isinstance(value, Tensor):
+            outputs.tensors[f"{prefix}/{name}"] = value
+
+
+def add_score_entropy_bound(
+    outputs: Outputs, model: DiffusionLanguageModel, context: bool, seed: int
+) -> None:
+    """The bound of the continuous-time chain of a log-score, on whole rows
+    and, with ``context``, also with a context."""
+    ids = cases.tokens(2, 10, seed=seed)
+    masks = {"whole": None}
+    if context:
+        masks["context"] = cases.bound_context(ids)
+    for index, (name, mask) in enumerate(masks.items()):
+        bound = score_entropy_nelbo(
+            model,
+            ids,
+            target_mask=mask,
+            num_time_samples=3,
+            num_replicates=2,
+            generator=seeded(seed + 1 + index),
+        )
+        add_bound(outputs, f"score_entropy/{name}", bound)
+
+
+def add_discrete_time_bound(
+    outputs: Outputs, model: DiffusionLanguageModel, context: bool, seed: int
+) -> None:
+    """The bound of the discrete-time chain of the ancestral sampler, on whole
+    rows (every step, and a sample of the steps) and, with ``context``, also
+    with a context."""
+    ids = cases.tokens(2, 10, seed=seed)
+    runs = {"every_step": (None, None), "sampled_steps": (None, 3)}
+    if context:
+        runs["context"] = (cases.bound_context(ids), None)
+    for index, (name, (mask, steps)) in enumerate(runs.items()):
+        bound = discrete_time_nelbo(
+            model,
+            ids,
+            sampler=cases.bound_sampler(),
+            target_mask=mask,
+            num_step_samples=steps,
+            num_replicates=2,
+            generator=seeded(seed + 1 + index),
+        )
+        add_bound(outputs, f"discrete_time/{name}", bound)
+
+
+def sedd(work: Path) -> Outputs:
+    """SEDD on absorbing diffusion with the DDiT network: the log-score in
+    three precisions and with left padding, and the training loss, metrics and
+    gradients on two batches with context."""
+    outputs = Outputs()
+
+    def build() -> DiffusionLanguageModel:
+        return cases.sedd(22, "absorbing")
+
+    state = cases.masked_state(cases.tokens(2, 12, seed=300), seed=301)
+    padded = cases.padded_state(cases.tokens(2, 12, seed=302), [3, 0], seed=303)
+    add_discrete_predictions(outputs, build, state, padded)
+    add_training(outputs, "train", build(), cases.batches(), seed=304)
+    return outputs
+
+
+def sedd_sampler(work: Path) -> Outputs:
+    """``AnalyticScoreSampler`` (each of ``cases.analytic_samplers``) on
+    absorbing diffusion, without and with a prompt."""
+    outputs = Outputs()
+    model = cases.sedd(23, "absorbing")
+    prompt = cases.tokens(2, 3, seed=306)
+    samplers: dict[str, Any] = dict(cases.analytic_samplers())
+    add_canvas_samples(outputs, model, samplers, prompt, seq_len=12, seed=307)
+    return outputs
+
+
+def sedd_bound(work: Path) -> Outputs:
+    """The score-entropy bound of SEDD on absorbing diffusion, without and
+    with a context."""
+    outputs = Outputs()
+    model = cases.sedd(23, "absorbing")
+    add_score_entropy_bound(outputs, model, context=True, seed=315)
+    return outputs
+
+
+def _uniform_procedure(
+    build: Callable[[], DiffusionLanguageModel], seed: int
+) -> Outputs:
+    """A model on uniform diffusion: its prediction in three precisions and
+    with right padding, and the training loss, metrics and gradients on two
+    batches."""
+    outputs = Outputs()
+    state = cases.uniform_state(cases.tokens(2, 12, seed=seed), seed=seed + 1)
+    padded = cases.with_right_padding(
+        cases.uniform_state(cases.tokens(2, 12, seed=seed + 2), seed=seed + 3), [3, 0]
+    )
+    add_discrete_predictions(outputs, build, state, padded)
+    add_training(outputs, "train", build(), cases.whole_batches(), seed=seed + 4)
+    return outputs
+
+
+def sedd_uniform(work: Path) -> Outputs:
+    """SEDD on uniform diffusion with the DDiT network
+    (``_uniform_procedure``)."""
+    return _uniform_procedure(lambda: cases.sedd(24, "uniform"), seed=320)
+
+
+def sedd_uniform_sampler(work: Path) -> Outputs:
+    """``AnalyticScoreSampler`` (each of ``cases.analytic_samplers``) on
+    uniform diffusion."""
+    outputs = Outputs()
+    model = cases.sedd(25, "uniform")
+    samplers: dict[str, Any] = dict(cases.analytic_samplers())
+    add_samples(outputs, model, samplers, seq_len=12, seed=326)
+    return outputs
+
+
+def sedd_uniform_bound(work: Path) -> Outputs:
+    """The score-entropy bound of SEDD on uniform diffusion."""
+    outputs = Outputs()
+    model = cases.sedd(25, "uniform")
+    add_score_entropy_bound(outputs, model, context=False, seed=330)
+    return outputs
+
+
+def udlm(work: Path) -> Outputs:
+    """UDLM with the DDiT network (``_uniform_procedure``)."""
+    return _uniform_procedure(lambda: cases.udlm(26), seed=340)
+
+
+def udlm_sampler(work: Path) -> Outputs:
+    """``InterpolatingAncestralSampler`` with each last step, in the model's
+    precision, with UDLM's preset."""
+    outputs = Outputs()
+    samplers: dict[str, Any] = dict(cases.interpolating_samplers(None))
+    add_samples(outputs, cases.udlm(27), samplers, seq_len=12, seed=346)
+    return outputs
+
+
+def udlm_bound(work: Path) -> Outputs:
+    """The score-entropy and the discrete-time bounds of UDLM."""
+    outputs = Outputs()
+    model = cases.udlm(27)
+    add_score_entropy_bound(outputs, model, context=False, seed=350)
+    add_discrete_time_bound(outputs, model, context=False, seed=353)
+    return outputs
+
+
+def duo(work: Path) -> Outputs:
+    """Duo with the DDiT network (``_uniform_procedure``)."""
+    return _uniform_procedure(lambda: cases.duo(28), seed=360)
+
+
+def duo_sampler(work: Path) -> Outputs:
+    """``InterpolatingAncestralSampler`` with each last step, in float64,
+    with Duo's preset."""
+    outputs = Outputs()
+    samplers: dict[str, Any] = dict(cases.interpolating_samplers("float64"))
+    add_samples(outputs, cases.duo(29), samplers, seq_len=12, seed=366)
+    return outputs
+
+
+def duo_bound(work: Path) -> Outputs:
+    """The score-entropy and the discrete-time bounds of Duo."""
+    outputs = Outputs()
+    model = cases.duo(29)
+    add_score_entropy_bound(outputs, model, context=False, seed=370)
+    add_discrete_time_bound(outputs, model, context=False, seed=373)
+    return outputs
+
+
+def d3pm_absorbing(work: Path) -> Outputs:
+    """D3PM's objective on absorbing diffusion with the Transformer network:
+    the prediction without and with left padding, and the training loss,
+    metrics and gradients on two batches with context."""
+    outputs = Outputs()
+    model = cases.d3pm(30, "absorbing").eval()
+    state = cases.masked_state(cases.tokens(2, 12, seed=380), seed=381)
+    padded = cases.padded_state(cases.tokens(2, 12, seed=382), [3, 0], seed=383)
+    with torch.no_grad():
+        add_prediction(outputs, "predict", model.predict(state))
+        add_prediction(outputs, "padded", model.predict(padded))
+    add_training(outputs, "train", model, cases.batches(), seed=384)
+    return outputs
+
+
+def d3pm_absorbing_sampler(work: Path) -> Outputs:
+    """``InterpolatingAncestralSampler`` on absorbing diffusion with the two
+    last steps that leave no mask, without and with a prompt."""
+    outputs = Outputs()
+    model = cases.d3pm(31, "absorbing")
+    prompt = cases.tokens(2, 3, seed=386)
+    every = cases.interpolating_samplers(None)
+    samplers: dict[str, Any] = {name: every[name] for name in ("to_zero", "denoise")}
+    add_canvas_samples(outputs, model, samplers, prompt, seq_len=12, seed=387)
+    return outputs
+
+
+def d3pm_absorbing_bound(work: Path) -> Outputs:
+    """The discrete-time bound on absorbing diffusion, without and with a
+    context."""
+    outputs = Outputs()
+    model = cases.d3pm(31, "absorbing")
+    add_discrete_time_bound(outputs, model, context=True, seed=396)
+    return outputs
+
+
+def d3pm_uniform(work: Path) -> Outputs:
+    """D3PM's objective on uniform diffusion with the Transformer network: the
+    prediction without and with right padding, and the training loss, metrics
+    and gradients on two batches."""
+    outputs = Outputs()
+    model = cases.d3pm(32, "uniform").eval()
+    state = cases.uniform_state(cases.tokens(2, 12, seed=400), seed=401)
+    other = cases.uniform_state(cases.tokens(2, 12, seed=402), seed=403)
+    with torch.no_grad():
+        add_prediction(outputs, "predict", model.predict(state))
+        padded = cases.with_right_padding(other, [3, 0])
+        add_prediction(outputs, "padded", model.predict(padded))
+    add_training(outputs, "train", model, cases.whole_batches(), seed=404)
+    return outputs
+
+
+def d3pm_uniform_sampler(work: Path) -> Outputs:
+    """``InterpolatingAncestralSampler`` with each last step on uniform
+    diffusion."""
+    outputs = Outputs()
+    samplers: dict[str, Any] = dict(cases.interpolating_samplers(None))
+    add_samples(outputs, cases.d3pm(33, "uniform"), samplers, seq_len=12, seed=406)
+    return outputs
+
+
+def d3pm_uniform_bound(work: Path) -> Outputs:
+    """The discrete-time bound on uniform diffusion."""
+    outputs = Outputs()
+    model = cases.d3pm(33, "uniform")
+    add_discrete_time_bound(outputs, model, context=False, seed=410)
+    return outputs
+
+
+def _gaussian(prediction: str, model_seed: int, seed: int) -> Outputs:
+    """Gaussian diffusion over a learned embedding table: the encoded tokens,
+    the predictions without and with right padding, and the training loss,
+    metrics and gradients (the table's among them) on two batches."""
+    outputs = Outputs()
+    model = cases.gaussian(model_seed, prediction).eval()
+    states = cases.continuous_states(2, 10, cases.EMBEDDING_WIDTH, seed=seed)
+    with torch.no_grad():
+        ids = cases.tokens(2, 10, seed=seed + 1)
+        outputs.tensors["encoded"] = model.representation.encode(ids)
+        for name in ("whole", "padded"):
+            add_prediction(outputs, f"predict/{name}", model.predict(states[name]))
+    add_training(outputs, "train", model, cases.whole_batches(), seed=seed + 2)
+    return outputs
+
+
+def gaussian_x0(work: Path) -> Outputs:
+    """The prediction of the clean state with the Transformer network
+    (``_gaussian``)."""
+    return _gaussian("x0", model_seed=34, seed=420)
+
+
+def gaussian_x0_sampler(work: Path) -> Outputs:
+    """Each of ``cases.gaussian_samplers`` on the cosine schedule."""
+    outputs = Outputs()
+    samplers: dict[str, Any] = dict(cases.gaussian_samplers())
+    add_samples(outputs, cases.gaussian(35, "x0"), samplers, seq_len=10, seed=425)
+    return outputs
+
+
+def gaussian_velocity(work: Path) -> Outputs:
+    """The prediction of the velocity with the DDiT network
+    (``_gaussian``)."""
+    return _gaussian("velocity", model_seed=36, seed=430)
+
+
+def gaussian_velocity_sampler(work: Path) -> Outputs:
+    """Each of ``cases.gaussian_samplers`` on the straight path."""
+    outputs = Outputs()
+    model = cases.gaussian(37, "velocity")
+    samplers: dict[str, Any] = dict(cases.gaussian_samplers())
+    add_samples(outputs, model, samplers, seq_len=10, seed=435)
+    return outputs
+
+
+def embedding_flow(work: Path) -> Outputs:
+    """FLUNG's method over a learned embedding: the encoded tokens, the
+    predictions without and with a self-conditioning input and right padding,
+    and the training loss, metrics and gradients on two batches with the
+    preset's objective and with no row and every row self-conditioned."""
+    outputs = Outputs()
+    model = cases.embedding_flow(38).eval()
+    states = cases.continuous_states(2, 10, cases.FLOW_WIDTH, seed=440)
+    with torch.no_grad():
+        ids = cases.tokens(2, 10, seed=441)
+        outputs.tensors["encoded"] = model.representation.encode(ids)
+        for name, state in states.items():
+            add_prediction(outputs, f"predict/{name}", model.predict(state))
+    batches = cases.whole_batches()
+    add_training(outputs, "train/preset", model, batches, seed=442)
+    for name, probability in (("never", 0.0), ("always", 1.0)):
+        other = cases.embedding_flow(38, probability)
+        add_training(outputs, f"train/{name}", other, batches, seed=442)
+    return outputs
+
+
+def embedding_flow_sampler(work: Path) -> Outputs:
+    """``FLUNGSampler`` (each of ``cases.embedding_flow_samplers``)."""
+    outputs = Outputs()
+    samplers: dict[str, Any] = dict(cases.embedding_flow_samplers())
+    add_samples(outputs, cases.embedding_flow(39), samplers, seq_len=10, seed=446)
+    return outputs
+
+
+def elf(work: Path) -> Outputs:
+    """ELF with a tiny random encoder: the encoded tokens without and with
+    padding, the predictions of both modes (each of ``cases.elf_states``) and
+    the logits of the unembedding, and the training loss, metrics and
+    gradients on two batches with each of ``cases.elf_objectives``."""
+    outputs = Outputs()
+    model = cases.elf(40).eval()
+    batches = cases.whole_batches()
+    with torch.no_grad():
+        ids = cases.tokens(2, 10, seed=450)
+        valid = torch.arange(10)[None] < torch.tensor([7, 10])[:, None]
+        encode = model.representation.encode
+        outputs.tensors["encoded/whole"] = encode(ids)
+        outputs.tensors["encoded/padded"] = encode(ids, valid)
+        for name, state in cases.elf_states(2, 10, 16, seed=451).items():
+            prediction = model.predict(state)
+            add_prediction(outputs, f"predict/{name}", prediction)
+            logits = model.representation.unembed_logits(prediction.x0)
+            outputs.tensors[f"predict/{name}/unembedded"] = logits
+    for name, objective in cases.elf_objectives().items():
+        trained = cases.elf(40, objective)
+        add_training(outputs, f"train/{name}", trained, batches, seed=452)
+    return outputs
+
+
+def elf_sampler(work: Path) -> Outputs:
+    """``ELFSampler`` (each of ``cases.elf_samplers``)."""
+    outputs = Outputs()
+    samplers: dict[str, Any] = dict(cases.elf_samplers())
+    add_samples(outputs, cases.elf(41), samplers, seq_len=10, seed=456)
+    return outputs
+
+
 CASES: dict[str, Callable[[Path], Outputs]] = {
     "transformer_mdlm": transformer_mdlm,
     "transformer_mdlm_sampler": transformer_mdlm_sampler,
@@ -1228,6 +1612,32 @@ CASES: dict[str, Callable[[Path], Outputs]] = {
     "flung_sampler": flung_sampler,
     "sigma": sigma,
     "sigma_sampler": sigma_sampler,
+    "sedd": sedd,
+    "sedd_sampler": sedd_sampler,
+    "sedd_bound": sedd_bound,
+    "sedd_uniform": sedd_uniform,
+    "sedd_uniform_sampler": sedd_uniform_sampler,
+    "sedd_uniform_bound": sedd_uniform_bound,
+    "udlm": udlm,
+    "udlm_sampler": udlm_sampler,
+    "udlm_bound": udlm_bound,
+    "duo": duo,
+    "duo_sampler": duo_sampler,
+    "duo_bound": duo_bound,
+    "d3pm_absorbing": d3pm_absorbing,
+    "d3pm_absorbing_sampler": d3pm_absorbing_sampler,
+    "d3pm_absorbing_bound": d3pm_absorbing_bound,
+    "d3pm_uniform": d3pm_uniform,
+    "d3pm_uniform_sampler": d3pm_uniform_sampler,
+    "d3pm_uniform_bound": d3pm_uniform_bound,
+    "gaussian_x0": gaussian_x0,
+    "gaussian_x0_sampler": gaussian_x0_sampler,
+    "gaussian_velocity": gaussian_velocity,
+    "gaussian_velocity_sampler": gaussian_velocity_sampler,
+    "embedding_flow": embedding_flow,
+    "embedding_flow_sampler": embedding_flow_sampler,
+    "elf": elf,
+    "elf_sampler": elf_sampler,
 }
 """The cases, by the name of their function; each takes a directory for its
 files."""
