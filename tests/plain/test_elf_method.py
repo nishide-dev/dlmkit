@@ -1012,6 +1012,20 @@ def test_enabling_gradient_checkpointing_is_refused(
     assert len(mine) == 4
 
 
+def test_the_composed_elf_enables_gradient_checkpointing_in_its_encoder() -> None:
+    """Unlike the plain model: transformers' T5 encoder has checkpointed layers,
+    and the composed model does not refuse them. The network has none."""
+    composed, _ = pair()
+    composed.activation_checkpointing_enable()
+    assert composed.is_activation_checkpointing
+    enabled = {
+        name.split(".")[0]
+        for name, module in composed.named_modules()
+        if getattr(module, "gradient_checkpointing", False)
+    }
+    assert enabled == {"representation"}
+
+
 # --- the baseline recorded at the pinned commit ---------------------------------------
 
 
