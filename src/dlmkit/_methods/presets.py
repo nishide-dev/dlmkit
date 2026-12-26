@@ -1,16 +1,17 @@
-"""The methods and samplers of MDLM, BD3-LM, LLaDA, Dream, DiffusionGemma,
+"""The methods and samplers of MDLM, BD3-LM, SEDD, LLaDA, Dream, DiffusionGemma,
 Nemotron-Labs-Diffusion, FLUNG 8B and Nemotron-Labs-Sigma, without a network.
 
 Each method has the components of the composed model's preset
 (:func:`dlmkit.models.mdlm_config`, :func:`dlmkit.models.bd3lm_config`,
-:func:`dlmkit.models.llada_config`, :func:`dlmkit.models.dream_config`), and each
+:func:`dlmkit.models.sedd_config`, :func:`dlmkit.models.llada_config`,
+:func:`dlmkit.models.dream_config`), and each
 sampler is the one those presets store as ``config.sampler``; the docstrings of
 DiffusionGemma's, Nemotron-Labs-Diffusion's and FLUNG 8B's say where they
-differ. The network is chosen apart from the method: the mask token of MDLM and
-BD3-LM, which the composed presets took from the network's vocabulary, is an
-argument without a default, and so are the block length and the time range of
-BD3-LM: a method reads nothing from a model, so the caller passes what a
-checkpoint holds.
+differ. The network is chosen apart from the method: the mask token of MDLM,
+BD3-LM and SEDD (for uniform diffusion, SEDD's vocabulary), which the composed
+presets took from the network's vocabulary, is an argument without a default, and
+so are the block length of BD3-LM and the time range of BD3-LM and SEDD: a method
+reads nothing from a model, so the caller passes what a checkpoint holds.
 """
 
 from collections.abc import Sequence
@@ -20,11 +21,17 @@ from dlmkit.objectives import (
     BlockDiffusionObjective,
     InferenceOnlyObjective,
     MDLMObjective,
+    ScoreEntropyObjective,
 )
 from dlmkit.objectives.base import Objective
-from dlmkit.parameterizations import SoftmaxParameterization, SUBSParameterization
+from dlmkit.parameterizations import (
+    LogScoreParameterization,
+    SoftmaxParameterization,
+    SUBSParameterization,
+)
 from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
 from dlmkit.samplers import (
+    AnalyticScoreSampler,
     BlockDiffusionSampler,
     DiffusionGemmaSampler,
     DreamSampler,
@@ -172,6 +179,101 @@ def bd3lm_sampler(*, block_size: int) -> BlockDiffusionSampler:
     ``BlockDiffusionSampler(block_size)`` (first hitting, no nucleus, no
     cache)."""
     return BlockDiffusionSampler(block_size)
+
+
+def sedd_method(
+    *,
+    mask_token_id: int,
+    time_range: tuple[float, float] | None,
+    schedule: InterpolatingSchedule | None = None,
+) -> DiffusionMethod:
+    """SEDD (Lou et al., 2024) on absorbing diffusion: score entropy on the
+    log-score that the network outputs.
+
+    The components of :func:`dlmkit.models.sedd_config`:
+    ``MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3),
+    mask_token_id)``, ``LogScoreParameterization(scale_by_noise=True)`` and
+    ``ScoreEntropyObjective(time_sampler, score_from="log_score")``, with the
+    total noise as the network's time input. The network returns raw logits;
+    the parameterization scales them by the noise, so a network that scales
+    its own output must not be bound. The training times are independent and
+    uniform: ``UniformTimeSampler(eps=1e-3, low_discrepancy=False)`` with
+    ``time_range=None``, else ``ClippedUniformTimeSampler(*time_range,
+    low_discrepancy=False, independent_strata=False)``. The range ``(0.001,
+    1.0)`` gives the same times as ``None``.
+
+    For the two published layouts::
+
+        # SEDD, converted from louaaron/sedd-small
+        sedd_method(mask_token_id=50257, time_range=None)
+        # BD3LM, read from kuleshov-group/sedd-noeos-owt
+        sedd_method(mask_token_id=50257, time_range=model.time_range())
+
+    Args:
+        mask_token_id: The mask token, an id of the network's vocabulary
+            (50257 for the published models).
+        time_range: The smallest and the largest time of the training loss,
+            or ``None`` for ``[1e-3, 1]``. Required, since a checkpoint may
+            store one and the method does not look inside a model. Sampling
+            and the likelihood bound do not read it.
+        schedule: Another schedule of the masked process.
+
+    For another objective, use ``method.swap(objective=...)``.
+    """
+    return DiffusionMethod(
+        MaskedDiffusion(_sedd_schedule(schedule), mask_token_id),
+        LogScoreParameterization(scale_by_noise=True),
+        ScoreEntropyObjective(
+            UniformTimeSampler(eps=1e-3, low_discrepancy=False)
+            if time_range is None
+            else ClippedUniformTimeSampler(
+                *time_range, low_discrepancy=False, independent_strata=False
+            ),
+            score_from="log_score",
+        ),
+        time_input="total_noise",
+    )
+
+
+def sedd_uniform_method(
+    *, vocab_size: int, schedule: InterpolatingSchedule | None = None
+) -> DiffusionMethod:
+    """SEDD (Lou et al., 2024) on uniform diffusion.
+
+    The components of ``sedd_config(graph="uniform")``:
+    ``UniformDiffusion(LogLinearInterpolatingSchedule(eps=1e-3),
+    vocab_size)``, ``LogScoreParameterization()`` (not scaled by the noise)
+    and the objective of :func:`sedd_method` with ``time_range=None``, with
+    the total noise as the network's time input.
+
+    Args:
+        vocab_size: The number of token ids of the network; there is no mask
+            token.
+        schedule: Another schedule of the uniform process.
+
+    For another objective, use ``method.swap(objective=...)``.
+    """
+    return DiffusionMethod(
+        UniformDiffusion(_sedd_schedule(schedule), vocab_size),
+        LogScoreParameterization(),
+        ScoreEntropyObjective(
+            UniformTimeSampler(eps=1e-3, low_discrepancy=False),
+            score_from="log_score",
+        ),
+        time_input="total_noise",
+    )
+
+
+def _sedd_schedule(schedule: InterpolatingSchedule | None) -> InterpolatingSchedule:
+    return LogLinearInterpolatingSchedule(eps=1e-3) if schedule is None else schedule
+
+
+def sedd_sampler() -> AnalyticScoreSampler:
+    """The sampler that :func:`dlmkit.models.sedd_config` stores, for both
+    processes: ``AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5),
+    final_step="denoise")``, 1,024 updates and a denoising step (1,025 model
+    calls)."""
+    return AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")
 
 
 def llada_sampler() -> LLaDASampler:

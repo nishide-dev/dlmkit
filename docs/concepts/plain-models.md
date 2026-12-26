@@ -1,6 +1,6 @@
 # Plain models and methods
 
-This page describes a second form of DLMKit's models: the network is a plain transformers model (a `PreTrainedModel` with its own configuration and weights), and the diffusion method (the process, the parameterization and the objective) is an object outside it, given to the network when it is used. It covers the method, binding a model to it, the LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, FLUNG 8B and Nemotron-Labs-Sigma networks under the publishers' names, transformers' own DiffusionGemma model, training with Lightning and with transformers' `Trainer`, evaluation, known limitations, and what was checked. [Train and sample a plain model](../guides/plain-models.md) is the step-by-step version.
+This page describes a second form of DLMKit's models: the network is a plain transformers model (a `PreTrainedModel` with its own configuration and weights), and the diffusion method (the process, the parameterization and the objective) is an object outside it, given to the network when it is used. It covers the method, binding a model to it, the LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, SEDD, FLUNG 8B and Nemotron-Labs-Sigma networks under the publishers' names, transformers' own DiffusionGemma model, training with Lightning and with transformers' `Trainer`, evaluation, known limitations, and what was checked. [Train and sample a plain model](../guides/plain-models.md) is the step-by-step version.
 
 Status: implemented, not public. The plain-model API this page describes is in private modules (their names start with an underscore: `dlmkit._methods`, `dlmkit.models._plain_registry`, `dlmkit.models.ddit._plain_udlm_duo`, the `_plain_configuration` and `_plain_modeling` modules of `dlmkit.models.llada`, `dlmkit.models.dream`, `dlmkit.models.nemotron_diffusion`, `dlmkit.models.ddit`, `dlmkit.models.flung` and `dlmkit.models.nemotron_sigma`, `dlmkit.models.diffusion_gemma._plain_modeling`, `dlmkit.training._lightning`, `dlmkit.training._plain_trainer`). It ships with DLMKit but is not part of the public API: the public names and places are decided in a later stage of this work, and these names may change until then. The examples import it from the private modules for that reason. The samplers, objectives, evaluation functions and exceptions it is used with are DLMKit's public ones. The composed model ([Model structure](model.md)) is unchanged and remains the public form.
 
@@ -18,7 +18,7 @@ In the composed model, one `DiffusionLanguageModel` holds the network and the co
 
 The prediction and the loss of a bound model are computed by the same functions as the composed model's. With the same weights, components, inputs and random numbers, they gave bit-for-bit the same values in the comparisons listed under ["What was checked"](#what-was-checked); that is a result for those cases, not a guarantee for every wrapper, precision, device or custom component (under `DiffusionTrainer`'s mixed precision the computation differs, [Training](#training)).
 
-No method object is saved with the model, and no method is chosen for it automatically: the caller builds the method in code each time. A checkpoint may still hold values that belong to its method, which the caller reads from the model and passes to a preset: a published BD3-LM checkpoint holds its block length and its range of training times ([BD3-LM](#bd3-lm)), and a distilled Nemotron-Labs-Sigma checkpoint its number of steps. Samplers generate: there is no `generate` on the method, the bound object, or the plain LLaDA, Dream, MDLM, BD3-LM, FLUNG 8B and Nemotron-Labs-Sigma networks. Two models have one: `NemotronLabsDiffusionModel`, [on trial](#the-trial-generate), and transformers' DiffusionGemma model, whose `generate` is transformers' own and does not go through DLMKit.
+No method object is saved with the model, and no method is chosen for it automatically: the caller builds the method in code each time. A checkpoint may still hold values that belong to its method, which the caller reads from the model and passes to a preset: a published BD3-LM checkpoint holds its block length and its range of training times ([BD3-LM](#bd3-lm)), and a distilled Nemotron-Labs-Sigma checkpoint its number of steps. Samplers generate: there is no `generate` on the method, the bound object, or the plain LLaDA, Dream, MDLM, BD3-LM, SEDD, FLUNG 8B and Nemotron-Labs-Sigma networks. Two models have one: `NemotronLabsDiffusionModel`, [on trial](#the-trial-generate), and transformers' DiffusionGemma model, whose `generate` is transformers' own and does not go through DLMKit.
 
 ## The method
 
@@ -32,6 +32,8 @@ No method object is saved with the model, and no method is chosen for it automat
 |---|---|---|
 | `mdlm_method(*, mask_token_id, schedule=None, objective=None)` | `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), mask_token_id)`, `SUBSParameterization()`, `MDLMObjective(UniformTimeSampler(eps=1e-3, independent_strata=True))` | `mdlm_config` |
 | `bd3lm_method(*, mask_token_id, block_size, time_range)` | `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), mask_token_id)`, `SUBSParameterization()`, `BlockDiffusionObjective(block_size, ClippedUniformTimeSampler(*time_range))`; with `time_range=None` the objective's own `UniformTimeSampler(eps=1e-3, independent_strata=True)` | `bd3lm_config` |
+| `sedd_method(*, mask_token_id, time_range, schedule=None)` | `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), mask_token_id)`, `LogScoreParameterization(scale_by_noise=True)`, `ScoreEntropyObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False), score_from="log_score")`, `time_input="total_noise"`; with a `time_range`, the times are `ClippedUniformTimeSampler(*time_range, low_discrepancy=False, independent_strata=False)` | `sedd_config`, with `time_range=None` |
+| `sedd_uniform_method(*, vocab_size, schedule=None)` | `UniformDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), vocab_size)`, `LogScoreParameterization()`, the objective of `sedd_method` with `time_range=None`, `time_input="total_noise"` | `sedd_config(graph="uniform")` |
 | `llada_method(*, mask_token_id=126336, objective=None)` | `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), mask_token_id)`, `SoftmaxParameterization()`, `MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False))` | `llada_config` |
 | `dream_method(*, mask_token_id=151666, objective=None)` | Those of `llada_method`, with Dream's mask token | `dream_config` and `diffucoder_config` |
 | `nemotron_diffusion_method(*, mask_token_id=100, objective=None)` | Those of `llada_method`, with Nemotron-Labs-Diffusion's mask token | `nemotron_diffusion_config` |
@@ -40,6 +42,7 @@ No method object is saved with the model, and no method is chosen for it automat
 | `nemotron_sigma_method()` | `GaussianDiffusion(CosineGaussianSchedule())`, `SoftmaxParameterization()`, `InferenceOnlyObjective()` | `nemotron_sigma_config` |
 | `mdlm_sampler()` | `MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5), final_step="argmax")` | `mdlm_config`'s `sampler` |
 | `bd3lm_sampler(*, block_size)` | `BlockDiffusionSampler(block_size)` | `bd3lm_config`'s `sampler` |
+| `sedd_sampler()` | `AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")` | `sedd_config`'s `sampler`, for both processes |
 | `llada_sampler()` | `LLaDASampler()` | `llada_config`'s `sampler` |
 | `dream_sampler()` | `DreamSampler()` | `dream_config`'s `sampler` |
 | `diffucoder_sampler()` | `DreamSampler(eps=1e-12)` | `diffucoder_config`'s `sampler` |
@@ -49,7 +52,7 @@ No method object is saved with the model, and no method is chosen for it automat
 | `nemotron_sigma_sampler()` | `NemotronSigmaSampler()` | `nemotron_sigma_config`'s `sampler` |
 | `nemotron_sigma_distilled_sampler(steps)` | `NemotronSigmaSampler(steps, method="fresh_x0", block_length=32, score_temp=1.0)` | The `sampler` of a composed model read from a distilled checkpoint |
 
-`mdlm_method` and `bd3lm_method` have no default mask token: the composed presets took it from the network's vocabulary, and the method is built apart from the network. `bd3lm_method` also requires the block length and the range of training times (or `None`), which a published BD3-LM checkpoint holds: a method reads nothing from a model, so the caller reads them from the network under the publisher's names, `model.config.block_size` and `model.time_range()`, and passes them. When to read the range, and what a file without it gives, is in [BD3-LM](#bd3-lm). The defaults of the other masked methods are the mask tokens of the published models. Each call builds new components, except that a `schedule` or `objective` passed in is used as it is, not copied (`swap`, by contrast, copies every component, the replacements included).
+`mdlm_method`, `bd3lm_method` and `sedd_method` have no default mask token, and `sedd_uniform_method` no default vocabulary: the composed presets took them from the network's vocabulary, and the method is built apart from the network. `bd3lm_method` also requires the block length and the range of training times (or `None`), which a published BD3-LM checkpoint holds: a method reads nothing from a model, so the caller reads them from the network under the publisher's names, `model.config.block_size` and `model.time_range()`, and passes them. When to read the range, and what a file without it gives, is in [BD3-LM](#bd3-lm). `sedd_method` requires the range (or `None`) for the same reason: [SEDD](#sedds-networks). The defaults of the other masked methods are the mask tokens of the published models. Each call builds new components, except that a `schedule` or `objective` passed in is used as it is, not copied (`swap`, by contrast, copies every component, the replacements included).
 
 ## Binding
 
@@ -131,13 +134,14 @@ assert not hasattr(model, "generate") and not hasattr(method.bind(model), "gener
 | Nemotron-Labs-Diffusion | `NemotronLabsDiffusionModel`, with `from_pretrained` | `nemotron_diffusion_method()` | `nemotron_diffusion_sampler()` (other values for the Base models, [below](#the-end-of-sequence-id-of-the-base-models)) | Yes |
 | MDLM | `MDLM`, with `from_pretrained` | `mdlm_method(mask_token_id=...)` | `mdlm_sampler()` | Yes |
 | BD3-LM | `BD3LM`, with `from_pretrained` | `bd3lm_method(...)`, with the values the checkpoint holds ([below](#bd3-lm)) | `bd3lm_sampler(block_size=...)` | Yes |
+| SEDD | `SEDD`, converted once with `convert_sedd_checkpoint`; or `BD3LM`, with `from_pretrained`, for `sedd-noeos-owt` ([below](#sedds-networks)) | `sedd_method(mask_token_id=..., time_range=...)`, or `sedd_uniform_method(vocab_size=...)` | `sedd_sampler()` | The loss runs and was compared; the training entry points and LoRA have not been tried |
 | FLUNG 8B | `FlungModel`, with `from_pretrained` | `flung_8b_method()` | `flung_8b_sampler()` | No: inference only, the loss raises `ValueError` |
 | Nemotron-Labs-Sigma | `NemotronLabsSigmaModel`, with `from_pretrained` | `nemotron_sigma_method()` | `nemotron_sigma_sampler()`, or `nemotron_sigma_distilled_sampler(steps)` for a distilled checkpoint | No: inference only, the loss raises `ValueError` |
 | DiffusionGemma | transformers' `DiffusionGemmaForBlockDiffusion`, with its own `from_pretrained`, then `DiffusionGemmaWrapper(upstream)` | `diffusion_gemma_method()` | `diffusion_gemma_sampler()` | No: inference only, the loss raises `ValueError` |
 
 "Yes" means that the loss, the two training entry points and LoRA run and were compared with the composed model at small sizes; it does not mean that the publishers' training is reproduced. In particular, the published Nemotron-Labs-Diffusion loss also has an autoregressive term, which `nemotron_diffusion_method` leaves out.
 
-`register_plain_models()` (in `dlmkit.models._plain_registry`) registers the classes of every family of the table but DiffusionGemma, and of [UDLM's, Duo's](#udlms-and-duos-networks) and [SEDD's](#sedds-networks) networks, with `AutoConfig` and `AutoModel` for the process. Only that call registers them: importing DLMKit registers none. Calling it again changes nothing. It raises `ValueError`, registering nothing, if another configuration class already holds one of the ten `model_type`s (`"llada"`, `"Dream"`, `"nemotron_labs_diffusion"`, `"mdlm"`, `"udlm"`, `"DUO"`, `"bd3lm"`, `"sedd"`, `"flung"`, `"nemotron_labs_sigma"`), or if `AutoModel` already maps one of the configuration classes to another model. Without the registration, `from_pretrained` of the model class itself still reads a checkpoint; `AutoConfig` and `AutoModel` need it. DiffusionGemma is registered by transformers, and DLMKit adds nothing to that.
+`register_plain_models()` (in `dlmkit.models._plain_registry`) registers the classes of every family of the table but DiffusionGemma, and of [UDLM's and Duo's](#udlms-and-duos-networks) networks, with `AutoConfig` and `AutoModel` for the process. Only that call registers them: importing DLMKit registers none. Calling it again changes nothing. It raises `ValueError`, registering nothing, if another configuration class already holds one of the ten `model_type`s (`"llada"`, `"Dream"`, `"nemotron_labs_diffusion"`, `"mdlm"`, `"udlm"`, `"DUO"`, `"bd3lm"`, `"sedd"`, `"flung"`, `"nemotron_labs_sigma"`), or if `AutoModel` already maps one of the configuration classes to another model. Without the registration, `from_pretrained` of the model class itself still reads a checkpoint; `AutoConfig` and `AutoModel` need it. DiffusionGemma is registered by transformers, and DLMKit adds nothing to that.
 
 ## LLaDA under the publishers' names
 
@@ -275,14 +279,57 @@ The two scalars (present when `config.var_min` is `True`) belong to the model it
 
 ### SEDD's networks
 
-Only the networks are here so far: there is no preset of a method or a sampler for them yet.
-
 - **`louaaron/sedd-small`** has no `config.json` that transformers reads, and its weights are a pickle. `convert_sedd_checkpoint(directory)` (in `dlmkit.models.ddit._plain_conversion`) reads the two files once into `SEDD` (`model_type` `"sedd"`, DLMKit's name), and `save_pretrained` then writes a model that `from_pretrained` reads. The parameter names stay the published ones. The pickle is read with `weights_only=True`. The sizes come from the publisher's settings: `tokens`, and `hidden_size`, `n_blocks`, `n_heads`, `cond_dim`, `dropout` and `length` of the section `model`. The sections `model`, `graph` and `noise` are checked field by field: an unknown field is refused, and so is another value than the published one of `model.type`, `model.scale_by_sigma`, `graph.type` and `noise.type`; `model.name`, `graph.file`, `graph.report_all`, `noise.sigma_min` and `noise.sigma_max` are ignored. The sections `training`, `data`, `sampling`, `eval` and `optim`, and the fields `ngpus` and `work_dir`, are ignored whole, so an unknown setting inside them is not noticed. Any other top-level field is refused. In the publisher's source, which was read and not run, the network's code reads only `tokens`, `graph.type` and the section `model`.
 - **`kuleshov-group/sedd-noeos-owt`** has BD3-LM's layout and `model_type`, with `time_conditioning` true. `BD3LM.from_pretrained` reads that layout as it is. `BD3LMConfig` accepts `time_conditioning=True` only with one block (`block_size` equal to `model_length`, `cross_attn` false).
-- **The output** is the raw logits in both. The publisher's `sedd-small` network also scales its output by the noise; here that belongs to the method (`LogScoreParameterization(scale_by_noise=True)`).
+- **The output** is the raw logits in both. The publisher's `sedd-small` network also scales its output by the noise; here that belongs to the method (`LogScoreParameterization(scale_by_noise=True)` in `sedd_method`).
+- **The method.** For the two published models it is `sedd_method(mask_token_id=50257, time_range=...)`. A file in the layout of `sedd-noeos-owt` stores a range of times in the two scalars `sampling_eps_min` and `sampling_eps_max`, as BD3-LM's do: read it with `model.time_range()` ([when](#bd3-lm)) and pass it. For `SEDD`, which has no such tensors, pass `None`. Only the training loss reads the range; the prediction, the sampler and the likelihood bound do not. The composed reading of `sedd-noeos-owt` (`convert_checkpoint`) drops the two scalars and has the times of `None`, uniform on `[0.001, 1]`. The range `(0.001, 1.0)` gives those same times; another range, such as the 0.001 and 0.999 of the published `config.json`, gives another loss than the composed model. `bd3lm_method` is refused for this network with `IncompatibleComponentsError`, since it reads one time per row.
+- **Uniform diffusion.** `sedd_uniform_method` takes a `SEDD` network built from a `SEDDConfig`, whose `vocab_size` then counts no mask token. The conversion accepts only the published absorbing graph.
+- **No gradient checkpointing.** Enabling it raises `ValueError`, as over the composed model.
 - **The rotary frequencies** are computed as `1 / 10000^(2j / d)` in float32, the expression in the source of both publishers' networks. That source was read, not run: the values were not compared with its output, nor with the frequencies stored in `sedd-noeos-owt`. `sedd_config` uses `10000^(-2j / d)` by default: the same numbers rounded differently, so the logits of the two can differ in the last bits. With `sedd_config(rotary_frequencies="reciprocal")` the expression is the same. The conversion and `from_pretrained` raise `ValueError` for stored frequencies that deviate from the formula by more than a relative `2^-20`; `from_pretrained` also accepts the formula rounded to bfloat16 or float16, which a model cast with `model.to(dtype)` saves.
 
-The tests use small files with random weights in the two layouts, on the CPU. Not verified: the published weights of either file, and `louaaron/sedd-medium`.
+```python
+import torch
+
+from dlmkit._methods.presets import sedd_method, sedd_sampler
+from dlmkit.models.ddit._plain_configuration import SEDDConfig
+from dlmkit.models.ddit._plain_modeling import SEDD
+from dlmkit.samplers import AnalyticScoreSampler
+from dlmkit.schedules import LinearTimeGrid
+
+torch.manual_seed(0)
+sedd = SEDD(
+    SEDDConfig(
+        vocab_size=64,
+        hidden_dim=32,
+        n_blocks=2,
+        n_heads=4,
+        cond_dim=16,
+        model_length=16,
+    )
+)
+method = sedd_method(mask_token_id=63, time_range=None)
+batch = {"input_ids": torch.randint(0, 63, (2, 16))}
+loss = method.loss(sedd, batch, generator=torch.Generator().manual_seed(0)).loss
+assert loss.ndim == 0 and torch.isfinite(loss)
+
+assert sedd_sampler().time_grid.num_steps == 1024
+sampler = AnalyticScoreSampler(LinearTimeGrid(8, t_end=1e-5), final_step="denoise")
+output = sampler.sample(
+    method.bind(sedd),
+    batch_size=2,
+    seq_len=16,
+    generator=torch.Generator().manual_seed(0),
+)
+assert output.nfe == 9 and not (output.tokens == 63).any()
+```
+
+The tests use small networks with random weights, on the CPU: `SEDD` on absorbing and on uniform diffusion, and `BD3LM` in the layout of `sedd-noeos-owt` on absorbing diffusion.
+
+- **The composed model** (`sedd_config` with `rotary_frequencies="reciprocal"`) with the same weights in the same process, bit for bit: the predictions in float64, float32 and bfloat16; the loss, its metrics and the gradients in the same three dtypes, without and with dropout, and for the `BD3LM` network also with a clipped range; the samples of `AnalyticScoreSampler` at 8 steps in the loop and the step forms, and those of `sedd_sampler()` in the loop form against the sampler that `sedd_config` stores; and the estimate of `score_entropy_nelbo`.
+- **The recorded baseline** of the composed model, bit for bit where the environment is the recorded one: predictions in the three dtypes, and the loss, its metrics and the gradients without dropout, the samples in the loop form and the bound in float32.
+- **The recorded outputs of the earlier implementation** (`tests/golden/tiny`), bit for bit only under the recorded torch release with one intra-op thread, and within a tolerance otherwise: predictions, losses and samples. They were made with `10000^(-2j / d)`, so they are compared with classes of the tests that compute that expression, not with `SEDD` and `BD3LM` themselves.
+
+Not verified: the published weights of either file, and with them the values of the two scalars and of the frequencies that `sedd-noeos-owt` stores; that the time input and the training times of `sedd_method` are those its publishers used; an agreement with the publishers' code; and `louaaron/sedd-medium`.
 
 ## FLUNG 8B under the publisher's names
 
