@@ -230,6 +230,36 @@
   "bd3lm_bound": [
    "tests/plain/test_bd3lm_method.py::test_the_bound_likelihood_matches_the_baseline"
   ],
+  "flung": [
+   "tests/plain/test_flung_method.py::test_the_bound_predictions_match_the_baseline"
+  ],
+  "flung_sampler": [
+   "tests/plain/test_flung_method.py::test_the_bound_samples_match_the_baseline"
+  ],
+  "sigma": [
+   "tests/plain/test_sigma_method.py::test_the_bound_procedures_match_the_baseline[sigma]"
+  ],
+  "sigma_sampler": [
+   "tests/plain/test_sigma_method.py::test_the_bound_procedures_match_the_baseline[sigma_sampler]"
+  ],
+  "d3pm_absorbing": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_absorbing_outputs_match_the_baseline"
+  ],
+  "d3pm_absorbing_sampler": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_absorbing_samples_match_the_baseline"
+  ],
+  "d3pm_absorbing_bound": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_likelihood_matches_the_baseline[absorbing]"
+  ],
+  "d3pm_uniform": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_uniform_outputs_match_the_baseline"
+  ],
+  "d3pm_uniform_sampler": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_uniform_samples_match_the_baseline"
+  ],
+  "d3pm_uniform_bound": [
+   "tests/plain/test_d3pm_method.py::test_the_bound_likelihood_matches_the_baseline[uniform]"
+  ],
   "sedd": [
    "tests/plain/test_sedd_method.py::test_the_bound_predictions_losses_and_gradients_match_the_baseline[bd3lm-absorbing]",
    "tests/plain/test_sedd_method.py::test_the_bound_predictions_losses_and_gradients_match_the_baseline[sedd-absorbing]"
@@ -250,18 +280,6 @@
   ],
   "sedd_uniform_bound": [
    "tests/plain/test_sedd_method.py::test_the_bound_likelihood_matches_the_baseline[sedd-uniform]"
-  ],
-  "flung": [
-   "tests/plain/test_flung_method.py::test_the_bound_predictions_match_the_baseline"
-  ],
-  "flung_sampler": [
-   "tests/plain/test_flung_method.py::test_the_bound_samples_match_the_baseline"
-  ],
-  "sigma": [
-   "tests/plain/test_sigma_method.py::test_the_bound_procedures_match_the_baseline[sigma]"
-  ],
-  "sigma_sampler": [
-   "tests/plain/test_sigma_method.py::test_the_bound_procedures_match_the_baseline[sigma_sampler]"
   ]
  }
 }

@@ -18,7 +18,6 @@ MANIFEST = manifest.load(BASELINE)
 BOUND_MDLM = "tests/plain/test_transformer_mdlm.py::"
 BOUND_PUBLISHED_MDLM = "tests/plain/test_mdlm_method.py::"
 BOUND_BD3LM = "tests/plain/test_bd3lm_method.py::"
-BOUND_SEDD = "tests/plain/test_sedd_method.py::"
 BOUND_LLADA = "tests/plain/test_llada_method.py::"
 BOUND_DIFFUSION_GEMMA = "tests/plain/test_diffusion_gemma_method.py::"
 BOUND_NEMOTRON = "tests/plain/test_nemotron_method.py::"
@@ -26,6 +25,8 @@ BOUND_DREAM = "tests/plain/test_dream_method.py::"
 BOUND_FLUNG = "tests/plain/test_flung_method.py::"
 BOUND_BLOCK = "tests/plain/test_block_diffusion_method.py::"
 BOUND_SIGMA = "tests/plain/test_sigma_method.py::"
+BOUND_D3PM = "tests/plain/test_d3pm_method.py::"
+BOUND_SEDD = "tests/plain/test_sedd_method.py::"
 BOUND_EVALUATION = "tests/evaluation/test_plain_evaluation.py::"
 PLAIN_TRAINER = "tests/extras/accelerate/test_plain_trainer.py::"
 PLAIN_MODULE = "tests/extras/lightning/test_plain_module.py::"
@@ -59,21 +60,6 @@ BOUND_BD3LM_COMPARISONS = {
         ("bd3lm", "predictions_losses_and_gradients_match"),
         ("bd3lm_sampler", "samples_match"),
         ("bd3lm_bound", "likelihood_matches"),
-    )
-}
-BOUND_SEDD_COMPARISONS = {
-    f"{case}{kind}": [
-        BOUND_SEDD + f"test_the_bound_{what}_the_baseline[{variant}]"
-        for variant in variants
-    ]
-    for case, variants in (
-        ("sedd", ("bd3lm-absorbing", "sedd-absorbing")),
-        ("sedd_uniform", ("sedd-uniform",)),
-    )
-    for kind, what in (
-        ("", "predictions_losses_and_gradients_match"),
-        ("_sampler", "samples_match"),
-        ("_bound", "likelihood_matches"),
     )
 }
 BOUND_LLADA_COMPARISONS = {
@@ -153,6 +139,32 @@ BOUND_SIGMA_COMPARISONS = {
     for case in ("sigma", "sigma_sampler")
 }
 
+BOUND_D3PM_COMPARISONS = {
+    f"d3pm_{graph}{kind}": [BOUND_D3PM + test.format(graph)]
+    for graph in ("absorbing", "uniform")
+    for kind, test in (
+        ("", "test_the_bound_{}_outputs_match_the_baseline"),
+        ("_sampler", "test_the_bound_{}_samples_match_the_baseline"),
+        ("_bound", "test_the_bound_likelihood_matches_the_baseline[{}]"),
+    )
+}
+
+BOUND_SEDD_COMPARISONS = {
+    f"{case}{kind}": [
+        BOUND_SEDD + f"test_the_bound_{what}_the_baseline[{variant}]"
+        for variant in variants
+    ]
+    for case, variants in (
+        ("sedd", ("bd3lm-absorbing", "sedd-absorbing")),
+        ("sedd_uniform", ("sedd-uniform",)),
+    )
+    for kind, what in (
+        ("", "predictions_losses_and_gradients_match"),
+        ("_sampler", "samples_match"),
+        ("_bound", "likelihood_matches"),
+    )
+}
+
 BOUND_EVALUATION_COMPARISONS = {
     "evaluation": [BOUND_EVALUATION + "test_the_bound_evaluation_matches_the_baseline"],
     "llada_evaluation": [
@@ -203,7 +215,6 @@ def test_the_bound_comparisons_are_listed() -> None:
         BOUND_MDLM_COMPARISONS
         | BOUND_PUBLISHED_MDLM_COMPARISONS
         | BOUND_BD3LM_COMPARISONS
-        | BOUND_SEDD_COMPARISONS
         | BOUND_LLADA_COMPARISONS
         | BOUND_DIFFUSION_GEMMA_COMPARISONS
         | BOUND_NEMOTRON_COMPARISONS
@@ -211,6 +222,8 @@ def test_the_bound_comparisons_are_listed() -> None:
         | BOUND_BLOCK_COMPARISONS
         | BOUND_FLUNG_COMPARISONS
         | BOUND_SIGMA_COMPARISONS
+        | BOUND_D3PM_COMPARISONS
+        | BOUND_SEDD_COMPARISONS
         | BOUND_EVALUATION_COMPARISONS
         | PLAIN_TRAINER_COMPARISONS
         | PLAIN_MODULE_COMPARISONS
