@@ -1,13 +1,14 @@
-"""TRIAL, not product code: the published DDiT layouts that have no class in
-``src/`` yet, as thin classes over the shared body
-(``dlmkit.models.ddit._plain_modeling``).
+"""TRIAL, not product code: published DDiT layouts as thin classes over the
+shared body (``dlmkit.models.ddit._plain_modeling``).
 
 They exist to check that the body, unchanged, reads and writes these layouts
 (SEDD, UDLM, Duo) in both of its arrangements, with either
 expression of the rotary frequencies and with or without time conditioning.
-Nothing in ``src/`` uses them, nothing registers them on import, and their
-names are not an interface: a class built for use replaces its trial here.
-MDLM and BD3-LM have one (``MDLM``, ``BD3LM``), and so no trial.
+The classes in use fix those settings: those of UDLM and Duo are in
+``dlmkit.models.ddit._plain_udlm_duo``, with tests of their own
+(``test_udlm_duo_*.py``). Nothing in ``src/`` uses the classes here, nothing
+registers them on import, and their names are not an interface.
+MDLM and BD3-LM have no trial.
 """
 
 from typing import Any, ClassVar
