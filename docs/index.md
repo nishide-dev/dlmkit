@@ -24,8 +24,8 @@ pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.3.0"
 pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.3.0"
 ```
 
-The required dependencies are torch, transformers, safetensors and
-huggingface_hub. Optional features are extras, imported only when used; a
+The required dependencies are torch, transformers, safetensors,
+huggingface_hub and PyYAML. Optional features are extras, imported only when used; a
 missing one is reported with the extra to install:
 
 - `accelerate`: transformers' `Trainer` and loading with `device_map`.
@@ -52,8 +52,8 @@ print(dlmkit.__version__)
 - **Python**: 3.11 or later. CI runs the tests on Python 3.11 and installs
   and imports the wheel on Python 3.11 and 3.15.
 - **Required dependencies**: torch 2.7 or later, transformers 5.24.0 or
-  later, safetensors 0.8.0 or later, huggingface_hub 1.31.0 or later. The
-  tests run with the versions in `uv.lock` (torch 2.15.0, transformers
+  later, safetensors 0.8.0 or later, huggingface_hub 1.31.0 or later, PyYAML
+  6.0.1 or later. The tests run with the versions in `uv.lock` (torch 2.15.0, transformers
   5.26.0). At the lower bounds (torch 2.7.0, transformers 5.24.0), CI
   imports the wheel and runs the tests of the plain models and of the training
   collator ([Development](development.md#the-wheel)), without the comparisons
