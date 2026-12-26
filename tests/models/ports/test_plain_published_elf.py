@@ -42,7 +42,7 @@ import json
 import sys
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import torch
@@ -291,7 +291,7 @@ def test_the_outputs_and_the_samples_are_the_composed_models(
     # The preset against the sampler that the composed model stores, then the
     # options of both at 4 steps.
     assert to_config(elf_sampler()) == composed.config.sampler
-    stored: Any = from_config(composed.config.sampler)
+    stored = cast(Sampler, from_config(composed.config.sampler, kind=Sampler))
     short = PUBLISHED_SAMPLERS["elf-b"]
     samplers: list[tuple[Sampler, Sampler, int]] = [
         (elf_sampler(), stored, 33),
