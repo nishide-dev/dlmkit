@@ -20,6 +20,7 @@ from tests.plain.ddit_layouts.trial_modeling import (
     TrialPrefixedDDiTConfig,
 )
 from tests.support.bits import assert_same_bits
+from tests.support.copies import on_copies
 
 PAIRS = {
     "mdlm": (MDLMConfig, MDLM),
@@ -79,13 +80,19 @@ def inputs(vocab_size: int, *, time_conditioning: bool) -> Iterator[dict[str, An
 def assert_same_predictions(
     model: nn.Module, reference: nn.Module, vocab_size: int, *, time_conditioning: bool
 ) -> None:
-    """The logits of every call of :func:`inputs`, bit for bit, in eval mode."""
+    """The logits of every call of :func:`inputs`, bit for bit, in eval mode.
+    Each model gets its own copy of the inputs, which it must leave as they
+    are."""
     assert not model.training and not reference.training
     for index, call in enumerate(
         inputs(vocab_size, time_conditioning=time_conditioning)
     ):
         with torch.no_grad():
-            actual, expected = model(**call).logits, reference(**call).logits
+            actual, expected = on_copies(
+                call,
+                lambda given: model(**given).logits,
+                lambda given: reference(**given).logits,
+            )
         assert expected.isfinite().all() and expected.std() > 0
         assert_same_bits(actual, expected, f"call {index}")
 
