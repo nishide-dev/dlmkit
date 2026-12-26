@@ -237,9 +237,9 @@ def recorded(model: Any, run: Callable[[], Any]) -> tuple[Any, list[Call]]:
 
 def on_a_copy(run: Callable[[Any], Any], given: Any) -> Any:
     """The result of ``run`` on a copy of ``given`` (a state, a tensor or a dict
-    of tensors), which ``run`` must leave as it was. The two models compared
-    never get the same object, so that a change made by one in place cannot
-    reach the other."""
+    of tensors), which ``run`` must leave as it was. Two calls whose results are
+    compared never get the same tensors, so that a change made by one in place
+    cannot reach the other."""
     own = copy.deepcopy(given)
     result = run(own)
     before, after = (
@@ -539,8 +539,8 @@ def test_the_prediction_reads_each_input_of_the_state(field: str) -> None:
         same = same_values(getattr(changed, name), getattr(state, name))
         assert same == (name != field), name
     with torch.no_grad():
-        first = bound.eval().predict(state).x0
-        second = bound.predict(changed).x0
+        first = on_a_copy(bound.eval().predict, state).x0
+        second = on_a_copy(bound.predict, changed).x0
     assert first is not None and second is not None
     assert bool((first != second)[:, :7].flatten(1).any(dim=1).all())
 
