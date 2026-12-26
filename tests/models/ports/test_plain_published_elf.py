@@ -13,8 +13,9 @@ T5-small encoder, on the CPU in float32 with one intra-op thread:
   what the first one does;
 - against the composed model that ``convert_checkpoint`` reads from the same
   files, in the same process, bit for bit: the predictions of both modes, the
-  encoder's states, the unembedding, a short sample, and the loss, the metrics
-  and the gradients of one batch. The two models share the computation, so an
+  encoder's states, the unembedding, a sample of ``elf_sampler()`` as it is and
+  one with its options at 4 steps, and the loss, the metrics and the gradients
+  of one batch. The two models share the computation, so an
   error in it does not show here. Each of the two gets its own copy of the
   inputs, which it must leave as they are;
 - against the outputs recorded from the earlier implementation (not the
@@ -23,6 +24,9 @@ T5-small encoder, on the CPU in float32 with one intra-op thread:
   comparison follows the goldens' rule (``tests/golden/golden.py``): bit for
   bit with the torch release they were recorded with and one thread, within a
   tolerance with another.
+
+The method is ``elf_method()`` as it is. The recorded samples have 4 steps, so
+they are not compared with ``elf_sampler()``, which has 32.
 
 Nothing is compared with the publisher's code. The files are not distributed
 and are never downloaded here. The tests are marked ``golden_published`` and
@@ -47,6 +51,7 @@ from torch import Tensor
 from transformers.models.t5.modeling_t5 import T5EncoderModel
 
 from dlmkit._methods.method import BoundMethod
+from dlmkit._methods.presets import elf_method, elf_sampler
 from dlmkit.models import DiffusionLanguageModel, convert_checkpoint
 from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.conversion import _read
@@ -54,8 +59,8 @@ from dlmkit.models.elf._plain_conversion import convert_elf_checkpoint
 from dlmkit.models.elf._plain_modeling import ELF
 from dlmkit.models.elf.configuration_elf import T5_SMALL_REVISION, T5_SMALL_SOURCE
 from dlmkit.objectives import ELFState
-from dlmkit.registry import to_config
-from dlmkit.samplers import StepSampler
+from dlmkit.registry import from_config, to_config
+from dlmkit.samplers import Sampler, StepSampler
 from tests.golden import golden
 from tests.models.ports.test_plain_published_score_ddit import check_digests
 from tests.models.ports.test_published_ports import (
@@ -65,7 +70,6 @@ from tests.plain import elf_layout as layout
 from tests.plain.ddit_layouts import checks
 from tests.plain.test_elf_loading import (
     _assert_the_published_tensors,
-    _method,
     _without_encoder,
 )
 from tests.plain.test_llada_method import assert_same, assert_same_prediction
@@ -258,7 +262,7 @@ def test_the_checkpoint_is_converted_saved_and_read_back(
     assert type(again) is ELF
     checks.assert_same_tensors(again.state_dict(), model.state_dict())
     layout.assert_same_encoder(again, source)
-    _assert_same_outputs(_method().bind(again), _method().bind(model))
+    _assert_same_outputs(elf_method().bind(again), elf_method().bind(model))
 
 
 # --- against the composed model of the same files ------------------------------------
@@ -271,11 +275,11 @@ def _pair() -> tuple[DiffusionLanguageModel, BoundMethod]:
     composed = convert_checkpoint(
         "elf-b", weights / "checkpoint_95085", encoder=encoder, local_files_only=True
     )
-    return composed, _method().bind(_convert())
+    return composed, elf_method().bind(_convert())
 
 
 @pytest.mark.golden_published
-def test_the_outputs_and_a_short_sample_are_the_composed_models(
+def test_the_outputs_and_the_samples_are_the_composed_models(
     one_thread: None,  # noqa: F811
 ) -> None:
     composed, bound = _pair()
@@ -284,16 +288,25 @@ def test_the_outputs_and_a_short_sample_are_the_composed_models(
         assert type(mine) is type(theirs) and to_config(mine) == to_config(theirs)
     assert bound.time_input == composed.config.time_input
     _assert_same_outputs(bound, composed)
-    results = []
-    for model in (composed, bound):
-        sampler = PUBLISHED_SAMPLERS["elf-b"]()
-        results.append(run(sampler.sample, model, batch_size=2, seq_len=32))
-    expected, actual = results
-    assert_same(actual.output.tokens, expected.output.tokens, "tokens")
-    assert_same(actual.output.final_state, expected.output.final_state, "final state")
-    assert_same(actual.call_times, expected.call_times, "times")
-    assert actual.output.nfe == expected.output.nfe == len(actual.calls) == 5
-    assert actual.generator_state_sha256 == expected.generator_state_sha256
+    # The preset against the sampler that the composed model stores, then the
+    # options of both at 4 steps.
+    assert to_config(elf_sampler()) == composed.config.sampler
+    stored: Any = from_config(composed.config.sampler)
+    short = PUBLISHED_SAMPLERS["elf-b"]
+    samplers: list[tuple[Sampler, Sampler, int]] = [
+        (elf_sampler(), stored, 33),
+        (short(), short(), 5),
+    ]
+    for mine, theirs, calls in samplers:
+        actual = run(mine.sample, bound, batch_size=2, seq_len=32)
+        expected = run(theirs.sample, composed, batch_size=2, seq_len=32)
+        assert_same(actual.output.tokens, expected.output.tokens, "tokens")
+        assert_same(
+            actual.output.final_state, expected.output.final_state, "final state"
+        )
+        assert_same(actual.call_times, expected.call_times, "times")
+        assert actual.output.nfe == expected.output.nfe == len(actual.calls) == calls
+        assert actual.generator_state_sha256 == expected.generator_state_sha256
 
 
 @pytest.mark.golden_published
@@ -348,7 +361,7 @@ def test_the_loss_and_the_gradients_are_the_composed_models(
 def test_the_recorded_outputs(published_golden) -> None:
     recorded = published_golden("elf-b")
     network = _convert()
-    bound = _method().bind(network)
+    bound = elf_method().bind(network)
     seen: dict[str, Any] = {}
     original = network._run_backbone
 
@@ -414,7 +427,7 @@ def test_the_recorded_outputs(published_golden) -> None:
 @pytest.mark.parametrize("form", ["loop", "step"])
 def test_the_recorded_samples(published_golden, form: str) -> None:
     recorded = published_golden("elf-b")
-    bound = _method().bind(_convert())
+    bound = elf_method().bind(_convert())
     sampler = PUBLISHED_SAMPLERS["elf-b"]()
     sample = sampler.sample
     if form == "step":
