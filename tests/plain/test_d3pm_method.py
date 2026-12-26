@@ -242,6 +242,7 @@ def test_uniform_diffusion_refuses_a_context_alike() -> None:
     batch = cases.batches()[0]
     assert bool((batch["labels"][batch["attention_mask"].bool()] == -100).any())
     (message,) = _messages(models, lambda model: model(**batch), ValueError)
+    assert "D3PMObjective does not support a target mask" in message
     assert "under uniform diffusion a clean context position" in message
 
 
@@ -302,9 +303,13 @@ def test_the_sampler_gives_the_composed_models_samples(
 @pytest.mark.parametrize(
     ("final_step", "reason"),
     [
-        ("stop", "'stop' may leave mask tokens in the output"),
+        (
+            "stop",
+            "final_step 'stop' may leave mask tokens in the output under the "
+            "absorbing process MaskedDiffusion",
+        ),
         # SUBS gives no logits, which is found before the last step's own rule.
-        ("greedy", "requires a prediction with logits"),
+        ("greedy", "requires a prediction with logits, but SUBSParameterization"),
     ],
 )
 def test_absorbing_diffusion_refuses_two_last_steps_alike(
@@ -321,12 +326,13 @@ def test_absorbing_diffusion_refuses_two_last_steps_alike(
 
 def test_uniform_diffusion_refuses_a_prompt_alike() -> None:
     sampler = cases.interpolating_samplers(None)["to_zero"]
-    messages = _messages(
+    (message,) = _messages(
         pair("uniform"),
         lambda model: sampler.sample(model, prompt_ids=PROMPT, seq_len=12),
         IncompatibleComponentsError,
     )
-    assert len(messages) == 1
+    assert "keeps a prompt fixed under absorbing diffusion only" in message
+    assert message.endswith("but the model has UniformDiffusion")
 
 
 # --- the discrete-time likelihood bound ---------------------------------------------
