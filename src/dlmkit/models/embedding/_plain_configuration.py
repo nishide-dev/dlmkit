@@ -1,6 +1,7 @@
 """The configuration of a plain model that holds an embedding table and a
 network over continuous states (private)."""
 
+import inspect
 from collections.abc import Mapping
 from typing import Any, ClassVar
 
@@ -48,7 +49,39 @@ def _nested(
             f"the {name} configuration has model_type {model_type!r}; it must be "
             f"one of {sorted(by_type)}"
         )
-    return by_type[model_type](**fields)
+    return _build(name, by_type[model_type], fields)
+
+
+def _build(
+    name: str, config_class: type[PreTrainedConfig], fields: dict[str, Any]
+) -> PreTrainedConfig:
+    """``config_class(**fields)``, with the child's name before the message
+    of a refusal."""
+    try:
+        return config_class(**fields)
+    except (TypeError, ValueError) as error:
+        kind = TypeError if isinstance(error, TypeError) else ValueError
+        raise kind(
+            f"the {name} configuration ({config_class.__name__}): {error}"
+        ) from error
+
+
+def _check_values(config: PreTrainedConfig, name: str) -> None:
+    """Refuse the current values of a nested configuration that its own
+    constructor refuses, by building another one with them, and store the
+    values as that constructor stores them (``output`` ``None`` resolved, a
+    number as a float, ...)."""
+    parameters = inspect.signature(type(config).__init__).parameters.values()
+    names = [
+        each.name
+        for each in parameters
+        if each.name != "self" and each.kind is not inspect.Parameter.VAR_KEYWORD
+    ]
+    # Checked by the constructors too, but one of their **kwargs.
+    names.append("tie_word_embeddings")
+    built = _build(name, type(config), {each: getattr(config, each) for each in names})
+    for each in names:
+        setattr(config, each, getattr(built, each))
 
 
 def _unknown_fields(config: PreTrainedConfig) -> list[str]:
@@ -94,6 +127,10 @@ class EmbeddingDiffusionConfig(PreTrainedConfig):
     - a network of another class, or one that reads tokens;
     - a field of a nested configuration that its class does not define (the
       nested classes themselves keep any field given to them);
+    - a value of a nested configuration that its own constructor refuses,
+      with that constructor's error (``TypeError`` or ``ValueError``) and
+      message, also when it was set after the nested configuration was built.
+      Values that the constructor takes are stored as it stores them;
     - a network whose ``embedding_dim`` is not the table's, or whose logits
       (``output="logits"``) are over another number of tokens than the
       table's;
@@ -110,7 +147,7 @@ class EmbeddingDiffusionConfig(PreTrainedConfig):
 
     Raises:
         TypeError: If a nested configuration is neither a configuration nor a
-            dict.
+            dict, or holds a value of a wrong type.
         ValueError: As listed above.
     """
 
@@ -148,6 +185,7 @@ class EmbeddingDiffusionConfig(PreTrainedConfig):
         one without a network or a table.
 
         Raises:
+            TypeError: If a nested configuration holds a value of a wrong type.
             ValueError: As the configuration's arguments, or if a nested
                 configuration is absent.
         """
@@ -186,6 +224,7 @@ class EmbeddingDiffusionConfig(PreTrainedConfig):
                     f"the {name} configuration ({type(value).__name__}) does not "
                     f"define {', '.join(unknown)}"
                 )
+            _check_values(value, name)
         if network is not None and network.embedding_dim is None:
             raise ValueError(
                 "the network must read continuous states: give its "

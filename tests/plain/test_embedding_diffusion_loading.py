@@ -186,12 +186,17 @@ def test_the_model_declares_its_networks_declarations_and_the_table(
     assert model.get_input_embeddings() is network.in_proj
     assert model.get_output_embeddings() is None
     assert not model.can_generate() and not hasattr(model, "generate")
-    for refused in (
-        lambda: model.resize_token_embeddings(4),
-        lambda: model.set_input_embeddings(network.in_proj),
-        lambda: model.set_output_embeddings(network.out_proj),
+    for refused, reason in (
+        (lambda: model.resize_token_embeddings(4), "resize its vocabulary"),
+        (lambda: model.set_input_embeddings(network.in_proj), "resize its vocabulary"),
+        (
+            lambda: model.set_output_embeddings(network.out_proj),
+            "replace its output layer",
+        ),
     ):
-        with pytest.raises(NotImplementedError, match="EmbeddingDiffusionModel"):
+        with pytest.raises(
+            NotImplementedError, match=f"^EmbeddingDiffusionModel does not {reason}: "
+        ):
             refused()
 
 

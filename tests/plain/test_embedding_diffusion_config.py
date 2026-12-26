@@ -87,7 +87,9 @@ def test_the_configuration_built_without_arguments_holds_nothing() -> None:
         ("network", {"representation": table()}),
         ("representation", {"network": transformer()}),
     ):
-        with pytest.raises(ValueError, match=f"has no {missing}"):
+        with pytest.raises(
+            ValueError, match=f"^EmbeddingDiffusionConfig has no {missing}$"
+        ):
             EmbeddingDiffusionModel(EmbeddingDiffusionConfig(**given))
 
 
@@ -106,7 +108,11 @@ def test_the_configuration_is_registered_only_when_called(
     EmbeddingDiffusionConfig(
         network=transformer(), representation=table()
     ).save_pretrained(tmp_path)
-    with pytest.raises(ValueError, match="dlmkit_embedding_diffusion"):
+    with pytest.raises(
+        ValueError,
+        match="model type `dlmkit_embedding_diffusion` but Transformers does not "
+        "recognize",
+    ):
         AutoConfig.from_pretrained(tmp_path)
     plain_auto(register_plain_models)
     assert type(AutoConfig.from_pretrained(tmp_path)) is EmbeddingDiffusionConfig
@@ -115,18 +121,24 @@ def test_the_configuration_is_registered_only_when_called(
 # --- refused -----------------------------------------------------------------------
 
 REFUSED: list[tuple[str, dict[str, Any], type[Exception], str]] = [
-    ("unknown", {"new_option": 1}, ValueError, "does not take new_option"),
+    (
+        "unknown",
+        {"new_option": 1},
+        ValueError,
+        "^EmbeddingDiffusionConfig does not take new_option: ",
+    ),
     (
         "tied",
         {"tie_word_embeddings": True},
         ValueError,
-        "tie_word_embeddings is not supported",
+        "^tie_word_embeddings is not supported for EmbeddingDiffusionConfig: ",
     ),
     (
         "tokens",
         {"network": TransformerConfig(VOCAB, hidden_size=16, num_heads=2)},
         ValueError,
-        "the network must read continuous states",
+        "^the network must read continuous states: give its configuration "
+        "embedding_dim$",
     ),
     (
         "another_network",
@@ -229,21 +241,186 @@ def test_a_nested_field_added_after_the_configuration_was_built_builds_no_model(
     config = EmbeddingDiffusionConfig(network=transformer(), representation=table())
     assert config.network is not None
     config.network.new_option = 1
-    with pytest.raises(ValueError, match="does not define new_option"):
+    with pytest.raises(
+        ValueError,
+        match=r"^the network configuration \(TransformerConfig\) does not define "
+        "new_option$",
+    ):
         EmbeddingDiffusionModel(config)
+
+
+NETWORK_VALUE = r"^the network configuration \({}\): "
+TABLE_VALUE = r"^the representation configuration \(EmbeddingRepresentationConfig\): "
+
+
+def _changed(config: Any, field: str, value: object) -> Any:
+    """``config`` with an attribute set after it was built."""
+    setattr(config, field, value)
+    return config
+
+
+@pytest.mark.parametrize(
+    ("child", "nested", "field", "value", "error", "match"),
+    [
+        (
+            "network",
+            transformer,
+            "num_heads",
+            3,
+            ValueError,
+            NETWORK_VALUE.format("TransformerConfig")
+            + r"hidden_size \(16\) must be divisible by num_heads \(3\)$",
+        ),
+        (
+            "network",
+            transformer,
+            "num_hidden_layers",
+            0,
+            ValueError,
+            NETWORK_VALUE.format("TransformerConfig") + "num_layers must be",
+        ),
+        (
+            "network",
+            transformer,
+            "tie_word_embeddings",
+            True,
+            ValueError,
+            NETWORK_VALUE.format("TransformerConfig")
+            + "tie_word_embeddings is not supported for TransformerConfig: ",
+        ),
+        (
+            "network",
+            ddit,
+            "rotary_frequencies",
+            "other",
+            ValueError,
+            NETWORK_VALUE.format("DDiTConfig") + "rotary_frequencies must be one of",
+        ),
+        (
+            "network",
+            ddit,
+            "time_conditioning",
+            "yes",
+            TypeError,
+            NETWORK_VALUE.format("DDiTConfig")
+            + "time_conditioning must be a bool, got 'yes'$",
+        ),
+        (
+            "representation",
+            lambda: table(normalize=False),
+            "row_norm",
+            1.0,
+            ValueError,
+            TABLE_VALUE + "row_norm sets the norm of normalised rows; it needs "
+            "normalize=True$",
+        ),
+        (
+            "representation",
+            table,
+            "row_norm",
+            -1.0,
+            ValueError,
+            TABLE_VALUE + "row_norm must be positive and finite, got -1.0$",
+        ),
+        (
+            "representation",
+            table,
+            "normalize",
+            1,
+            TypeError,
+            TABLE_VALUE + "normalize must be a bool, got 1$",
+        ),
+    ],
+)
+def test_a_nested_value_changed_after_it_was_built_is_refused_as_when_building(
+    child: str,
+    nested: Any,
+    field: str,
+    value: object,
+    error: type[Exception],
+    match: str,
+) -> None:
+    """With the nested configuration's own message: by the model, for a value
+    set on the configuration it is built from; and by the configuration, for
+    a nested one changed before it is given."""
+    config = EmbeddingDiffusionConfig(**_fields({child: nested()}))
+    _changed(getattr(config, child), field, value)
+    with pytest.raises(error, match=match):
+        EmbeddingDiffusionModel(config)
+    with pytest.raises(error, match=match):
+        EmbeddingDiffusionConfig(**_fields({child: _changed(nested(), field, value)}))
+
+
+def test_a_nested_value_set_later_is_read_as_the_nested_constructor_reads_it() -> None:
+    """Values that a nested constructor takes and stores in another form."""
+    config = EmbeddingDiffusionConfig(network=transformer(), representation=table())
+    assert config.network is not None and config.representation is not None
+    config.network.output = None
+    config.network.vocab_size = 7
+    config.representation.row_norm = 2
+    model = EmbeddingDiffusionModel(config)
+    assert model.config.network is not None and model.config.representation is not None
+    assert model.config.network.output == "state"
+    assert model.config.network.vocab_size is None
+    row_norm = model.config.representation.row_norm
+    assert type(row_norm) is float and row_norm == 2.0
 
 
 @pytest.mark.parametrize(
     ("override", "match"),
     [
-        ({"tie_word_embeddings": True}, "tie_word_embeddings is not supported"),
+        (
+            {"network": {"num_heads": 3}},
+            r"^hidden_size \(16\) must be divisible by num_heads \(3\)$",
+        ),
+        (
+            {"representation": {"normalize": False, "row_norm": 1.0}},
+            "^row_norm sets the norm of normalised rows; it needs normalize=True$",
+        ),
+    ],
+    ids=["network", "representation"],
+)
+def test_an_override_with_the_dict_of_a_child_is_refused_by_the_child(
+    tmp_path: Path, override: dict[str, Any], match: str
+) -> None:
+    """transformers builds the child again with the dict's values, so its
+    constructor refuses them, for the configuration read alone too."""
+    EmbeddingDiffusionModel(
+        EmbeddingDiffusionConfig(network=transformer(), representation=table())
+    ).save_pretrained(tmp_path)
+    for entry in (EmbeddingDiffusionConfig, EmbeddingDiffusionModel):
+        with pytest.raises(ValueError, match=match):
+            entry.from_pretrained(tmp_path, **override)
+
+
+@pytest.mark.parametrize(
+    ("override", "match"),
+    [
+        (
+            {"tie_word_embeddings": True},
+            "^tie_word_embeddings is not supported for EmbeddingDiffusionConfig: ",
+        ),
         (
             {"network": TransformerConfig(VOCAB, hidden_size=16, num_heads=2)},
-            "the network must read continuous states",
+            "^the network must read continuous states: give its configuration "
+            "embedding_dim$",
         ),
-        ({"representation": table(embedding_dim=4)}, "embedding_dim 4"),
+        (
+            {"representation": table(embedding_dim=4)},
+            "^the network has embedding_dim 8 but the representation has "
+            "embedding_dim 4; they must be equal$",
+        ),
+        (
+            {"network": _changed(ddit(), "rotary_frequencies", "other")},
+            NETWORK_VALUE.format("DDiTConfig") + "rotary_frequencies must be one of",
+        ),
+        (
+            {"representation": _changed(table(normalize=False), "row_norm", 1.0)},
+            TABLE_VALUE + "row_norm sets the norm of normalised rows; it needs "
+            "normalize=True$",
+        ),
     ],
-    ids=["tied", "tokens", "width"],
+    ids=["tied", "tokens", "width", "network_value", "representation_value"],
 )
 def test_an_override_of_a_configuration_read_alone_is_refused_by_the_model(
     tmp_path: Path, plain_auto: Any, override: dict[str, Any], match: str
@@ -285,5 +462,5 @@ def test_an_unknown_override_is_dropped_from_a_configuration_read_alone(
     assert (
         config.to_dict() == EmbeddingDiffusionConfig.from_pretrained(tmp_path).to_dict()
     )
-    with pytest.raises(TypeError, match="new_option"):
+    with pytest.raises(TypeError, match="unexpected keyword argument 'new_option'"):
         EmbeddingDiffusionModel.from_pretrained(tmp_path, new_option=1)

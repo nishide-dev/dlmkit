@@ -160,7 +160,9 @@ def test_the_two_combinations_are_the_documented_ones() -> None:
     )
     objective = GaussianX0Objective(rounding_weight=0.5)
     assert gaussian_embedding_method(objective=objective).objective is objective
-    with pytest.raises(ValueError, match=r"prediction must be one of .*'eps'"):
+    with pytest.raises(
+        ValueError, match=r"^prediction must be one of \('x0', 'velocity'\), got 'eps'"
+    ):
         gaussian_embedding_method(prediction="eps")
 
 
@@ -228,6 +230,21 @@ def test_a_self_conditioning_input_is_refused_for_want_of_the_capability(
 # --- the loss, the metrics and the gradients --------------------------------------
 
 
+def _assert_same_gradients(
+    network: torch.nn.Module, composed: DiffusionLanguageModel
+) -> None:
+    """Every parameter's gradient, under the same names (the plain model's
+    children are the composed model's), and the table's is not zero."""
+    mine = {name: p.grad for name, p in network.named_parameters()}
+    theirs = {name: p.grad for name, p in composed.named_parameters()}
+    assert mine.keys() == theirs.keys()
+    for name, gradient in theirs.items():
+        assert gradient is not None, name
+        assert_same(mine[name], gradient, name)
+    table = theirs["representation.embedding.weight"]
+    assert table is not None and bool(table.any())
+
+
 @pytest.mark.parametrize("dropout", [0.0, 0.3])
 @pytest.mark.parametrize("index", [0, 1])
 @pytest.mark.parametrize("dtype", list(DTYPES))
@@ -254,16 +271,7 @@ def test_the_loss_metrics_and_gradients_are_the_composed_models(
     assert actual.metrics.keys() == expected.metrics.keys()
     for name, value in expected.metrics.items():
         assert_same(actual.metrics[name], value, name)
-    # The same names: the plain model's children are the composed model's.
-    mine = {name: p.grad for name, p in bound.network.named_parameters()}
-    theirs = {name: p.grad for name, p in composed.named_parameters()}
-    assert mine.keys() == theirs.keys()
-    assert "representation.embedding.weight" in mine
-    for name, gradient in theirs.items():
-        assert gradient is not None, name
-        assert_same(mine[name], gradient, name)
-    table = theirs["representation.embedding.weight"]
-    assert table is not None and bool(table.any())
+    _assert_same_gradients(bound.network, composed)
 
 
 # --- the samplers -----------------------------------------------------------------
@@ -283,13 +291,19 @@ def test_the_sampler_presets_are_the_baselines_samplers() -> None:
         assert to_config(SAMPLER_PRESETS[name]()) == to_config(sampler), name
 
 
-def _sample(sampler: Sampler, model: Any, form: str) -> tuple[Any, Tensor, int]:
-    """The output, the generator afterwards and the number of network calls."""
-    calls: list[None] = []
+def _sample(
+    sampler: Sampler, model: Any, form: str
+) -> tuple[Any, Tensor, list[Tensor]]:
+    """The output, the generator afterwards and the time given to the network
+    at each of its calls."""
+    times: list[Tensor] = []
     network = model.network
     if isinstance(network, EmbeddingDiffusionModel):
         network = network.network
-    handle = network.register_forward_hook(lambda *_: calls.append(None))
+    handle = network.register_forward_pre_hook(
+        lambda _module, _args, given: times.append(given["timestep"].clone()),
+        with_kwargs=True,
+    )
     sample = sampler.sample
     if form == "step":
         sample = StepSampler(sampler.scheduler(model)).sample
@@ -298,7 +312,7 @@ def _sample(sampler: Sampler, model: Any, form: str) -> tuple[Any, Tensor, int]:
         output = sample(model, batch_size=2, seq_len=10, generator=generator)
     finally:
         handle.remove()
-    return output, generator.get_state(), len(calls)
+    return output, generator.get_state(), times
 
 
 @pytest.mark.parametrize("form", ["loop", "step"])
@@ -307,16 +321,21 @@ def _sample(sampler: Sampler, model: Any, form: str) -> tuple[Any, Tensor, int]:
 def test_the_samplers_give_the_composed_models_samples(
     prediction: str, name: str, form: str
 ) -> None:
+    """The preset's sampler on the bound model, and on the composed model the
+    baseline's sampler, which is built without the presets."""
     composed, bound = pair(prediction, seed=35)
-    sampler = SAMPLER_PRESETS[name]()
-    mine, my_state, my_calls = _sample(sampler, bound, form)
-    theirs, their_state, their_calls = _sample(sampler, composed, form)
+    mine, my_state, my_times = _sample(SAMPLER_PRESETS[name](), bound, form)
+    theirs, their_state, their_times = _sample(
+        cases.gaussian_samplers()[name], composed, form
+    )
     assert mine.keys() == theirs.keys()
     assert_same(mine.tokens, theirs.tokens, "tokens")
     assert_same(mine.final_state, theirs.final_state, "final_state")
     assert torch.equal(my_state, their_state)
     expected = 7 if name == "ode/heun" else 8
-    assert my_calls == their_calls == mine.nfe == theirs.nfe == expected
+    assert len(my_times) == len(their_times) == mine.nfe == theirs.nfe == expected
+    for index, (time, their_time) in enumerate(zip(my_times, their_times, strict=True)):
+        assert_same(time, their_time, f"the time of call {index}")
 
 
 # --- gradient checkpointing: refused ----------------------------------------------
@@ -357,14 +376,22 @@ def test_enabling_gradient_checkpointing_is_refused(
         match=r"^EmbeddingDiffusionModel does not support activation checkpointing",
     ):
         enable(model)
-    with pytest.raises(ValueError, match="not compatible with gradient checkpointing"):
+    with pytest.raises(
+        ValueError,
+        match=r"^DiffusionLanguageModel is not compatible with gradient checkpointing",
+    ):
         composed.activation_checkpointing_enable()
     assert not model.is_activation_checkpointing
     assert not any(hasattr(m, "gradient_checkpointing") for m in model.modules())
+    composed.train()
+    bound.train()
     batch = cases.whole_batches()[0]
     expected = composed(**batch, generator=record.seeded(3))
+    expected.loss.backward()
     actual = bound(**batch, generator=record.seeded(3))
+    actual.loss.backward()
     assert_same(actual.loss, expected.loss, "loss")
+    _assert_same_gradients(model, composed)
 
 
 # --- the baseline recorded at the pinned commit -----------------------------------
