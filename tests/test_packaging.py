@@ -143,6 +143,10 @@ def test_the_tests_at_the_lower_bounds_name_every_plain_test_file() -> None:
         "tests/plain",
         # The plain BD3LM's time_range() reads its stored scalars with it.
         "tests/test_shortest_decimal.py",
+        # The plain models' comparisons give each side its inputs with it.
+        "tests/test_copies.py",
+        # The composed ELF's checks, which the plain ELFConfig shares.
+        "tests/models/test_elf_configuration.py",
     } <= named
     for entry in named:
         assert (ROOT / entry.split("::")[0]).exists(), entry

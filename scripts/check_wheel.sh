@@ -46,7 +46,9 @@ done
 # The extras that the plain models' tests use, and those tests: the plain
 # models with a method outside them, their evaluation, their integrations
 # with the extras (the DDP tests included), the reading of a stored float32
-# scalar that the plain BD3LM uses and the examples of their two
+# scalar that the plain BD3LM uses, the helper that gives each side of a
+# comparison its own inputs, the checks of the ELF configuration that share
+# their code with the plain one's, and the examples of their two
 # documents (their blocks of the extras too); and the training collator's
 # tests, with rows of datasets.Dataset among them, which every training path
 # shares. tests/test_installed_package.py
@@ -57,6 +59,8 @@ TESTS=(
     tests/test_installed_package.py
     tests/plain
     tests/test_shortest_decimal.py
+    tests/test_copies.py
+    tests/models/test_elf_configuration.py
     tests/data/test_collator.py
     tests/extras/datasets/test_collator_datasets.py
     tests/evaluation/test_plain_evaluation.py
