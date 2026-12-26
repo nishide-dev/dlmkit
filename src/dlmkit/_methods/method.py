@@ -157,8 +157,10 @@ class DiffusionMethod(nn.Module):
     ``requires_representation`` is empty (the objective itself is not
     changed), so every other check of the objective runs. A malformed
     requirement (not a tuple of classes) is not left out, and is refused
-    here. An objective whose own ``check`` refuses a missing representation
-    by other means than the declaration is refused here too. A method that
+    here. An objective's own ``check`` sees ``None`` as the representation
+    here: one that refuses ``None`` by other means than the declaration, or
+    reads the representation without allowing for ``None``, fails here,
+    although it might accept a model's declaration. A method that
     fails the check is not built. Nothing checks the method again: not after
     ``.to(...)``, nor after a schedule's tensors are changed in place.
 
@@ -255,25 +257,28 @@ class DiffusionMethod(nn.Module):
         ``DataParallel``, a PEFT ``PeftModel``): the declarations are read
         from the model inside (see :func:`unwrapped`), and every call goes
         through ``model`` as given. A ``torch.compile`` wrapper is not
-        removed: the declarations are then read from the wrapper's class,
-        which declares no capability, so a compiled model can be refused for
-        what it supports. Binding moves nothing (see the class).
+        removed: the capabilities are then read from the wrapper's class,
+        which declares none, so a compiled model can be refused for what it
+        supports (the representation is read through the wrapper, which
+        passes attributes on). Binding moves nothing (see the class).
 
         The representation is the one the model inside its wrappers declares
         (its ``token_representation``; ``None`` when it declares none), which
-        the bound object gives as its ``representation``. When the objective
-        requires a representation, the components are checked with it first,
-        as the composed model checks them with its own
+        the bound object gives as its ``representation``. When the model
+        declares one, or the objective requires one, the components are
+        checked with it first, as the composed model checks them with its own
         (:func:`dlmkit.protocols.check_components`: the objective's ``check``,
         then the parameterization's declarations), so that a model that
-        declares none, or one whose declaration lacks what the objective
-        requires, is refused with the composed model's message. Then the
+        declares none, or one whose declaration the objective refuses, is
+        refused with the composed model's message. Otherwise construction has
+        made that check, without a representation. Then the
         composed model's second check
         (:func:`~dlmkit.models.diffusion_language_model.modeling_diffusion_language_model.check_network`,
         with that representation); the rest of the first ran at
-        construction. It reads declarations (and, when the objective requires
-        a representation, whatever that objective's ``check`` reads); it
-        cannot tell which method the weights were trained with.
+        construction. It reads declarations, and in the check of the
+        components whatever the objective's ``check`` reads (which may
+        evaluate the schedule, on its device as at construction); it cannot
+        tell which method the weights were trained with.
 
         Raises:
             TypeError: If ``model`` is not an ``nn.Module``.
@@ -286,13 +291,17 @@ class DiffusionMethod(nn.Module):
             )
         network = unwrapped(model)
         representation = declared_representation(network)
-        if _requires_representation(self.objective):
-            check_components(
-                process=self.process,
-                parameterization=self.parameterization,
-                objective=self.objective,
-                representation=representation,
-            )
+        # Without a declaration and a requirement, construction has made this
+        # very check. It is not repeated: bind runs at every loss, and an
+        # objective's check may evaluate the schedule.
+        if representation is not None or _requires_representation(self.objective):
+            with torch.device(_probe_device(self.process)):
+                check_components(
+                    process=self.process,
+                    parameterization=self.parameterization,
+                    objective=self.objective,
+                    representation=representation,
+                )
         composed_model.check_network(
             network=network,
             representation=representation,
