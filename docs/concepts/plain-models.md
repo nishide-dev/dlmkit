@@ -41,6 +41,7 @@ No method object is saved with the model, and no method is chosen for it automat
 | `nemotron_diffusion_method(*, mask_token_id=100, objective=None)` | Those of `llada_method`, with Nemotron-Labs-Diffusion's mask token | `nemotron_diffusion_config` |
 | `diffusion_gemma_method(*, vocab_size=262144)` | `UniformDiffusion(LogLinearInterpolatingSchedule(eps=0.0), vocab_size)`, `SoftmaxParameterization()`, `InferenceOnlyObjective()` | `diffusion_gemma_config`, but for the objective (there `D3PMObjective()`); both refuse the loss |
 | `flung_8b_method()` | `GaussianDiffusion(LinearGaussianSchedule())`, `SoftmaxParameterization()`, `InferenceOnlyObjective()` | `flung_8b_config`, but for the objective (there `GaussianCrossEntropyObjective`, which needs a representation that rounds, `decode_logits`: `bind` refuses it with `FlungModel`, whose declaration does not round) |
+| `flung_method(*, vocab_size, embedding_dim, row_norm, time_mean=None, objective=None)` | `GaussianDiffusion(LinearGaussianSchedule())`, `SoftmaxParameterization()`, `GaussianCrossEntropyObjective(0.5, LogitNormalMixtureTimeSampler(time_mean))`; with `time_mean=None`, the logit of the decodability boundary of the three sizes | `flung_config` (DLMKit's composed model, not FLUNG 8B) |
 | `nemotron_sigma_method()` | `GaussianDiffusion(CosineGaussianSchedule())`, `SoftmaxParameterization()`, `InferenceOnlyObjective()` | `nemotron_sigma_config` |
 | `gaussian_embedding_method(*, prediction="x0", objective=None)` | `GaussianDiffusion(CosineGaussianSchedule())`, `X0Parameterization()`, `GaussianX0Objective()`; with `prediction="velocity"`, `GaussianDiffusion(LinearGaussianSchedule())`, `VelocityParameterization()`, `GaussianX0Objective(weighting="velocity")` | No composed preset: DLMKit's choices, the combinations of its tests ([Gaussian embedding diffusion](#gaussian-embedding-diffusion-a-table-and-a-network)) |
 | `mdlm_sampler()` | `MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5), final_step="argmax")` | `mdlm_config`'s `sampler` |
@@ -54,12 +55,13 @@ No method object is saved with the model, and no method is chosen for it automat
 | `nemotron_diffusion_sampler(*, block_length=32, threshold=0.9, eos_token_id=11, pad_token_id=11, use_cache=True)` | `NemotronDiffusionSampler` with these values | No composed preset stores one |
 | `diffusion_gemma_sampler()` | `DiffusionGemmaSampler()` | No composed preset stores one |
 | `flung_8b_sampler()` | `FLUNGBlockSampler(eos_token_id=151645, pad_token_id=151643)` | `flung_8b_config`'s `sampler` |
+| `flung_sampler()` | `FLUNGSampler(LinearTimeGrid(128, t_end=0.01))` | `flung_config`'s `sampler` |
 | `nemotron_sigma_sampler()` | `NemotronSigmaSampler()` | `nemotron_sigma_config`'s `sampler` |
 | `nemotron_sigma_distilled_sampler(steps)` | `NemotronSigmaSampler(steps, method="fresh_x0", block_length=32, score_temp=1.0)` | The `sampler` of a composed model read from a distilled checkpoint |
 | `gaussian_ancestral_sampler(num_steps, *, float64_posterior=False)` | `GaussianAncestralSampler(LinearTimeGrid(num_steps), float64_posterior=float64_posterior)` | No composed preset stores one |
 | `gaussian_ode_sampler(num_steps, *, method="euler")` | `GaussianODESampler(LinearTimeGrid(num_steps, t_end=0.0), method=method)` | No composed preset stores one |
 
-`mdlm_method`, `bd3lm_method` and `sedd_method` have no default mask token, and `sedd_uniform_method`, `udlm_method` and `duo_method` no default vocabulary: the composed presets took them from the network's vocabulary, and the method is built apart from the network. `bd3lm_method` also requires the block length and the range of training times (or `None`), which a published BD3-LM checkpoint holds: a method reads nothing from a model, so the caller reads them from the network under the publisher's names, `model.config.block_size` and `model.time_range()`, and passes them. When to read the range, and what a file without it gives, is in [BD3-LM](#bd3-lm). `sedd_method` requires the range (or `None`) for the same reason: [SEDD](#sedds-networks). The defaults of the other masked methods are the mask tokens of the published models. Each call builds new components, except that a `schedule` or `objective` passed in is used as it is, not copied (`swap`, by contrast, copies every component, the replacements included).
+`mdlm_method`, `bd3lm_method` and `sedd_method` have no default mask token, and `sedd_uniform_method`, `udlm_method` and `duo_method` no default vocabulary: the composed presets took them from the network's vocabulary, and the method is built apart from the network. `bd3lm_method` also requires the block length and the range of training times (or `None`), which a published BD3-LM checkpoint holds: a method reads nothing from a model, so the caller reads them from the network under the publisher's names, `model.config.block_size` and `model.time_range()`, and passes them. When to read the range, and what a file without it gives, is in [BD3-LM](#bd3-lm). `sedd_method` requires the range (or `None`) for the same reason: [SEDD](#sedds-networks). `flung_method` requires the number of tokens, the width and the row norm of the model's table, which place its default distribution of times, for the same reason: [FLUNG's flow](#flungs-flow-over-a-learned-embedding). The defaults of the other masked methods are the mask tokens of the published models. Each call builds new components, except that a `schedule` or `objective` passed in is used as it is, not copied (`swap`, by contrast, copies every component, the replacements included).
 
 ## Binding
 
@@ -147,6 +149,7 @@ assert not hasattr(model, "generate") and not hasattr(method.bind(model), "gener
 | FLUNG 8B | `FlungModel`, with `from_pretrained` | `flung_8b_method()` | `flung_8b_sampler()` | No: inference only, the loss raises `ValueError` |
 | Nemotron-Labs-Sigma | `NemotronLabsSigmaModel`, with `from_pretrained` | `nemotron_sigma_method()` | `nemotron_sigma_sampler()`, or `nemotron_sigma_distilled_sampler(steps)` for a distilled checkpoint | No: inference only, the loss raises `ValueError` |
 | Gaussian embedding diffusion | `EmbeddingDiffusionModel`, built in code; no published weights exist | `gaussian_embedding_method(...)` | `gaussian_ancestral_sampler(num_steps)` or `gaussian_ode_sampler(num_steps)` | The loss only: the two entry points and LoRA were not checked |
+| FLUNG's flow over a learned embedding (`flung_config`) | `EmbeddingDiffusionModel` with `flung_config`'s DDiT, built in code; no published weights exist | `flung_method(...)`, with the sizes of the model's table ([below](#flungs-flow-over-a-learned-embedding)) | `flung_sampler()` | The loss only, self-conditioning included: the two entry points and LoRA were not checked |
 | DiffusionGemma | transformers' `DiffusionGemmaForBlockDiffusion`, with its own `from_pretrained`, then `DiffusionGemmaWrapper(upstream)` | `diffusion_gemma_method()` | `diffusion_gemma_sampler()` | No: inference only, the loss raises `ValueError` |
 
 "Yes" means that the loss, the two training entry points and LoRA run and were compared with the composed model at small sizes; it does not mean that the publishers' training is reproduced. In particular, the published Nemotron-Labs-Diffusion loss also has an autoregressive term, which `nemotron_diffusion_method` leaves out.
@@ -418,7 +421,7 @@ Not verified: the published weights of either file, and with them the values of 
 - **No gradient checkpointing.** Neither network has checkpointed layers: enabling it raises `ValueError` (`EmbeddingDiffusionModel does not support activation checkpointing`), and nothing is enabled.
 - **No `generate`.** Use a sampler.
 
-The method and the samplers have no composed preset to follow, so `gaussian_embedding_method`, `gaussian_ancestral_sampler` and `gaussian_ode_sampler` ([The method](#the-method)) are DLMKit's choices. The class also takes the network of `flung_config` (DDiT with logits over the table's tokens and a self-conditioning input), with which FLUNG's method binds; that method is not compared here.
+The method and the samplers have no composed preset to follow, so `gaussian_embedding_method`, `gaussian_ancestral_sampler` and `gaussian_ode_sampler` ([The method](#the-method)) are DLMKit's choices. The class also takes the network of `flung_config`, with `flung_method` and `flung_sampler` ([below](#flungs-flow-over-a-learned-embedding)).
 
 ```python
 import tempfile
@@ -461,6 +464,63 @@ with tempfile.TemporaryDirectory() as directory:
     again = EmbeddingDiffusionModel.from_pretrained(directory)
 assert "representation.embedding.weight" in again.state_dict()
 ```
+
+### FLUNG's flow over a learned embedding
+
+`flung_config` composes a flow over an embedding table of fixed row norm, trained with the cross-entropy of the clean tokens and self-conditioning (DLMKit's model of the method of FLUNG's paper; the published FLUNG 8B is [another model](#flung-8b-under-the-publishers-names)). Its plain form is `EmbeddingDiffusionModel` with the two configurations that `flung_config` holds: the DDiT with `output="logits"` and `self_condition=True`, and the table with its `row_norm`. The model then also declares the network's `vocab_size`, and its capabilities include `self_condition`. `flung_method` and `flung_sampler` return the components and the sampler of `flung_config` ([The method](#the-method)).
+
+- **The values of the model's table are the caller's.** Without `time_mean`, the objective centres its times at the decodability boundary of the table's number of tokens, width and row norm, as `flung_config` does. The method reads nothing from a model, so these three are required arguments: read them from `model.config.representation` (`vocab_size`, `embedding_dim`, `row_norm`). The three values are used only to compute the default time mean, and the method keeps none of them. The Gaussian process declares no vocabulary or width, so `bind` cannot compare them with the model's table: values that are not the model's bind without an error, and only the distribution of times moves. With `time_mean` or `objective` given, the three values are not used at all, though they are still required.
+- **Self-conditioning.** The objective chooses each row with probability 0.5 and gives the chosen rows the estimate of the clean state from a first pass without gradient, as in the composed model. `bind` and the loss refuse a network without `self_condition` with the message the composed model gives when it is built, naming `EmbeddingDiffusionModel`; with a probability of 0 (`method.swap(objective=GaussianCrossEntropyObjective(0.0, ...))`) the method binds it, and `FLUNGSampler` still refuses it when sampling starts. The sampler gives each call the previous step's estimate, zeros at the first.
+- **No gradient checkpointing**, as for the class.
+
+```python
+import torch
+
+from dlmkit._methods.presets import flung_method, flung_sampler
+from dlmkit.models import flung_config
+from dlmkit.models.embedding._plain_configuration import EmbeddingDiffusionConfig
+from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
+from dlmkit.samplers import FLUNGSampler
+from dlmkit.schedules import LinearTimeGrid
+
+composed = flung_config(
+    vocab_size=32,
+    embedding_dim=16,
+    hidden_size=32,
+    num_layers=2,
+    num_heads=2,
+    cond_dim=8,
+)
+torch.manual_seed(0)
+model = EmbeddingDiffusionModel(
+    EmbeddingDiffusionConfig(
+        network=composed.network, representation=composed.representation
+    )
+)
+table = model.config.representation
+method = flung_method(
+    vocab_size=table.vocab_size,
+    embedding_dim=table.embedding_dim,
+    row_norm=table.row_norm,
+)
+
+batch = {"input_ids": torch.randint(0, 32, (4, 8))}
+output = method.loss(model, batch, generator=torch.Generator().manual_seed(0))
+output.loss.backward()
+print(output.metrics["self_conditioned_rows"])  # the share of rows chosen
+
+assert flung_sampler().time_grid.num_steps == 128
+short = FLUNGSampler(LinearTimeGrid(8, t_end=0.01))  # the preset's, at 8 steps
+sample = short.sample(
+    method.bind(model),
+    batch_size=2,
+    seq_len=8,
+    generator=torch.Generator().manual_seed(1),
+)
+assert sample.tokens.shape == (2, 8) and sample.nfe == 8
+```
+
+What was checked (`tests/plain/test_embedding_flow_method.py`, the baseline's composed model of `flung_config` with a small DDiT and random weights, on the CPU). Against the composed model with a copy of the same weights in the same process, bit for bit: the components and the sampler against those `flung_config` stores, also at its full-size defaults and for other sizes; the predictions without and with a self-conditioning input, with padding and with a structure and positions, in float64, float32 and bfloat16; the loss, the metrics and the gradients, the table's among them, on two padded batches with the probability of self-conditioning at 0.5, 0 and 1, also with dropout; the tokens, the number of calls and the generator afterwards of `flung_sampler()` (128 steps; on the composed side the sampler built from the composed model's stored configuration) and of three settings of 8 steps, in the loop and the step forms. In the loss and in sampling, the inputs of every network call are compared too (the state, the time, the self-conditioning input and the mask), and each estimate is recomputed from the call before: in the loss, the first pass's on the chosen rows; in sampling, the previous step's. The save: the composed model's names and values, read back with nothing missing, unexpected or mismatched, and the predictions and the loss afterwards. The refusal of gradient checkpointing, after which the loss, the gradients and the calls are the composed model's. Against the baseline recorded at the pinned commit (cases `embedding_flow` and `embedding_flow_sampler`), bit for bit where the environment is the recorded one. The two models share the prediction, the loss, the network and the table, so a regression of that shared code shows only against the baseline. There are no golden outputs of the earlier implementation for this method. Not verified: training through the two entry points, LoRA, `device_map`, DDP, and anything against the publisher's code.
 
 ## DiffusionGemma: transformers' model in a wrapper
 
