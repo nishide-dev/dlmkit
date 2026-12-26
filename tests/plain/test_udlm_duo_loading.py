@@ -27,7 +27,7 @@ from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from tests.models.test_udlm_duo import _published_layout
 from tests.plain.ddit_layouts import checks, udlm_duo
 from tests.support.auto_registry import call_registration, restored_auto_registry
-from tests.support.bits import assert_same_bits, same_bits
+from tests.support.bits import assert_same_bits
 from tests.support.copies import on_copies
 from tests.support.stored_frequencies import check_stored_frequencies
 from tests.support.stored_time_range import NAMES
@@ -226,8 +226,8 @@ def test_the_time_and_the_rotary_expression_change_the_logits(
             lambda own: other(**own).logits,
             lambda own: model(**own | {"timestep": own["timestep"] + 1}).logits,
         )
-    assert not same_bits(logits, others)
-    assert not same_bits(logits, later)
+    assert not torch.equal(logits, others)
+    assert not torch.equal(logits, later)
 
 
 # --- the classes and their registration --------------------------------------------

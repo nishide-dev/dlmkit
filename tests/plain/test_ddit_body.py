@@ -47,7 +47,7 @@ from tests.plain.ddit_layouts.trial_modeling import (
     TrialPrefixedDDiTConfig,
 )
 from tests.support.auto_registry import call_registration, restored_auto_registry
-from tests.support.bits import assert_same_bits, same_bits
+from tests.support.bits import assert_same_bits
 
 CLASSES = {
     "bd3lm": BD3LM,
@@ -173,7 +173,7 @@ def test_the_comparison_separates_the_two_expressions(tmp_path: Path) -> None:
     other = checks.load(tmp_path / "published", rotary_frequencies="reciprocal")
     call = next(iter(checks.inputs(files.VOCAB, time_conditioning=False)))
     with torch.no_grad():
-        assert not same_bits(other(**call).logits, network(**call).logits)
+        assert not torch.equal(other(**call).logits, network(**call).logits)
 
 
 def test_the_cached_prefix_gives_todays_predictions(tmp_path: Path) -> None:

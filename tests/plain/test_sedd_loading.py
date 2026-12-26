@@ -32,7 +32,7 @@ from tests.golden import golden
 from tests.models.test_udlm_duo import _published_layout
 from tests.plain.ddit_layouts import checks, files, sedd
 from tests.support.auto_registry import call_registration, restored_auto_registry
-from tests.support.bits import assert_same_bits, same_bits
+from tests.support.bits import assert_same_bits
 from tests.support.copies import on_copies
 from tests.support.golden_models import golden_model
 from tests.support.stored_frequencies import check_stored_frequencies
@@ -342,7 +342,7 @@ def test_the_two_rotary_expressions_are_told_apart(tmp_path: Path, layout: str) 
         )
     call = next(iter(checks.inputs(files.VOCAB, time_conditioning=True)))
     with torch.no_grad():
-        assert not same_bits(
+        assert not torch.equal(
             *on_copies(
                 call,
                 lambda own: plain(**own).logits,

@@ -21,7 +21,7 @@ from dlmkit.models.ddit._plain_conversion import convert_sedd_checkpoint
 from dlmkit.models.ddit._plain_modeling import SEDD
 from dlmkit.models.ddit._plain_udlm_duo import UDLM, UDLMConfig
 from tests.plain.ddit_layouts import checks, files, sedd, udlm_duo
-from tests.support.bits import assert_same_bits, same_bits
+from tests.support.bits import assert_same_bits
 from tests.support.copies import on_copies
 
 LINEAR = ["attn_qkv", "attn_out"]
@@ -148,7 +148,7 @@ def test_saved_adapters_reload_and_merge_under_the_published_names(
     state = merged.state_dict()
     assert sorted(state) == sorted(tensors)
     table = f"{PREFIXES[layout]}vocab_embed.embedding"
-    assert not same_bits(state[table], tensors[table])
+    assert not torch.equal(state[table], tensors[table])
     read = checks.assert_saves_as_published(merged, tmp_path / "merged", state)
     call = next(iter(checks.inputs(VOCAB[layout], time_conditioning=timed)))
     with torch.no_grad():

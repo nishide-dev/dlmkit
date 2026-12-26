@@ -45,7 +45,7 @@ from dlmkit.protocols import (
 from dlmkit.schedules import LinearGaussianSchedule
 from tests.plain import elf_layout as layout
 from tests.plain.ddit_layouts import checks
-from tests.support.bits import assert_same_bits, same_bits
+from tests.support.bits import assert_same_bits
 from tests.support.copies import on_copies
 
 Register = Callable[[Callable[[], object]], None]
@@ -696,12 +696,12 @@ def test_adapters_on_the_two_kernels_give_the_composed_models_output(
                 lambda own: composed.network(**own).logits,
             )
             assert_same_bits(output, expected, "output")
-            changed = not same_bits(output, output_before)
+            changed = not torch.equal(output, output_before)
             assert changed == ("decode_proj" in targets)
             # Of the same states, so that only the unembedding can differ.
             unembed = (model.unembed_logits, composed.representation.unembed_logits)
             logits, reference = on_copies(output_before, *unembed)
-            changed = not same_bits(logits, logits_before)
+            changed = not torch.equal(logits, logits_before)
             assert changed == ("unembedding" in targets)
             assert_same_bits(logits, reference, "logits of the base output")
             assert_same_bits(*on_copies(expected, *unembed), "logits")
