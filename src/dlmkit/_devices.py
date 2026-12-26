@@ -9,10 +9,10 @@ from torch import nn
 from dlmkit.exceptions import IncompatibleComponentsError
 
 
-def _hooks(hook: object) -> Iterator[object]:
+def accelerate_hooks(hook: object) -> Iterator[object]:
     """An Accelerate hook, or those of a ``SequentialHook``, which may nest."""
     for one in getattr(hook, "hooks", ()):
-        yield from _hooks(one)
+        yield from accelerate_hooks(one)
     yield hook
 
 
@@ -66,7 +66,7 @@ def model_device(model: nn.Module, wrapper: nn.Module | None = None) -> torch.de
     if device.type != "meta":
         return device
     for module in (model if wrapper is None else wrapper).modules():
-        for hook in _hooks(getattr(module, "_hf_hook", None)):
+        for hook in accelerate_hooks(getattr(module, "_hf_hook", None)):
             found = _usable(getattr(hook, "execution_device", None))
             if found is not None:
                 return found
