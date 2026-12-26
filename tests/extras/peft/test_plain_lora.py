@@ -1,9 +1,11 @@
 """LoRA through the PEFT API on a plain model trained with a diffusion
 method: DLMKit's Transformer with ``mdlm_method`` and the publisher-named
-LLaDA, Dream and Nemotron-Labs-Diffusion with their methods, with
+LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM and BD3-LM with their methods, with
 ``LoraConfig(r=4, lora_alpha=8, lora_dropout=0.0)`` on ``qkv`` and
 ``attn_out`` (Transformer), ``q_proj``, ``v_proj`` and ``attn_out`` (LLaDA),
-``q_proj``, ``v_proj`` and ``o_proj`` (Dream, Nemotron-Labs-Diffusion).
+``q_proj``, ``v_proj`` and ``o_proj`` (Dream, Nemotron-Labs-Diffusion),
+``attn_qkv`` and ``attn_out`` (MDLM, BD3-LM). BD3-LM trains on examples of
+whole blocks (``block_examples``).
 
 Training, three steps with each entrance (``DiffusionModule`` with
 Lightning, ``DiffusionTrainer`` with transformers' ``Trainer``), one CPU
@@ -27,7 +29,8 @@ prediction bit for bit, each call given its own copy of the state;
 the adapters of the publisher-named models are saved under the publishers'
 names.
 
-Merging, for every model and both kinds of adapters: in eval mode, after
+Merging, for every model but MDLM and BD3-LM (whose merged network is compared
+in ``test_plain_ddit_adapters.py``) and both kinds of adapters: in eval mode, after
 ``merge_and_unload()`` the model is the plain model again (its class, no PEFT
 module) and the method binds it; every adapted weight is within the
 empirical ``WEIGHT_RTOL`` of ``W + scaling * (B @ A)`` computed in the test,
@@ -67,6 +70,7 @@ from transformers import AutoModel, PreTrainedModel, Trainer, TrainerCallback
 from dlmkit._methods.method import DiffusionMethod
 from dlmkit.models import DiffusionLanguageModel
 from dlmkit.models._plain_registry import register_plain_models
+from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM
 from dlmkit.models.dream._plain_modeling import DreamModel
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.models.nemotron_diffusion._plain_modeling import (
@@ -79,9 +83,11 @@ from dlmkit.types import DiffusionState
 from tests.extras.accelerate.test_plain_trainer import record_arguments
 from tests.plain import test_dream_method as dream
 from tests.plain import test_llada_method as llada
+from tests.plain import test_mdlm_method as published_mdlm
 from tests.plain import test_nemotron_method as nemotron
 from tests.plain import test_transformer_mdlm as mdlm
 from tests.plain.baseline import cases, record
+from tests.support import published_families as families
 
 Register = Callable[[Callable[[], object]], None]
 Weights = dict[str, Tensor]
@@ -91,19 +97,34 @@ TARGETS = {
     "llada": ["q_proj", "v_proj", "attn_out"],
     "dream": ["q_proj", "v_proj", "o_proj"],
     "nemotron": ["q_proj", "v_proj", "o_proj"],
+    "mdlm": ["attn_qkv", "attn_out"],
+    "bd3lm": ["attn_qkv", "attn_out"],
 }
 """The adapted layers of each plain model."""
+
+MERGED = ["dream", "llada", "nemotron", "transformer"]
+"""The models of the merging tests, for which their thresholds were
+measured."""
 
 COMPOSED_TARGETS = {
     "transformer": ["qkv", "attn_out"],
     "llada": ["q_proj", "v_proj", "o_proj"],
     "dream": ["q_proj", "v_proj", "o_proj"],
     "nemotron": ["q_proj", "v_proj", "o_proj"],
+    "mdlm": ["attn_qkv", "attn_out"],
+    "bd3lm": ["attn_qkv", "attn_out"],
 }
 """The same layers in the composed models (the port names LLaDA's output
 projection ``o_proj``)."""
 
 PEFT_PREFIX = "base_model.model."
+
+
+@pytest.fixture(autouse=True)
+def _whole_blocks(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    families.give_bd3lm_whole_blocks(request, monkeypatch)
 
 
 def lora(targets: list[str]) -> LoraConfig:
@@ -119,6 +140,8 @@ def composed_name(kind: str) -> Callable[[str], str]:
             inner = llada.port_name(inner)
         elif kind == "nemotron":
             inner = nemotron.port_name(inner)
+        elif kind in ("mdlm", "bd3lm"):
+            inner = families.ddit_network_name(inner)
         return f"{PEFT_PREFIX}network.{inner}"
 
     return name
@@ -133,6 +156,10 @@ def pair(kind: str) -> tuple[DiffusionLanguageModel, PreTrainedModel, DiffusionM
         composed, bound = llada.pair(seed=7)
     elif kind == "dream":
         composed, bound = dream.pair(seed=7)
+    elif kind == "mdlm":
+        composed, bound = published_mdlm.pair(seed=7, dropout=0.1)
+    elif kind == "bd3lm":
+        composed, bound = families.bd3lm_pair(seed=7, dropout=0.1)
     else:
         composed, bound = nemotron.pair(seed=7)
     network = bound.network
@@ -389,6 +416,8 @@ STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
     "llada": llada.states,
     "dream": dream.shifted_states,
     "nemotron": nemotron.states,
+    "mdlm": llada.states,
+    "bd3lm": llada.states,
 }
 
 
@@ -400,6 +429,8 @@ PUBLISHED: dict[str, tuple[type[PreTrainedModel], str]] = {
     "llada": (LLaDAModelLM, "model.transformer.blocks.{}"),
     "dream": (DreamModel, "model.layers.{}.self_attn"),
     "nemotron": (NemotronLabsDiffusionModel, "encoder.layers.{}.self_attn"),
+    "mdlm": (MDLM, "backbone.blocks.{}"),
+    "bd3lm": (BD3LM, "backbone.blocks.{}"),
 }
 """The publisher-named models: the class, and the publishers' name of the
 module that holds block ``{}``'s adapted layers."""
@@ -701,7 +732,7 @@ def expected_merges(model: PeftModel) -> dict[str, Tensor]:
 
 @ERRORS
 @pytest.mark.parametrize("how", ["random", "trained"])
-@pytest.mark.parametrize("kind", sorted(TARGETS))
+@pytest.mark.parametrize("kind", MERGED)
 def test_merged_adapters_match_the_adapted_model_within_thresholds(
     kind: str, how: str, tmp_path: Path, plain_auto: Register
 ) -> None:

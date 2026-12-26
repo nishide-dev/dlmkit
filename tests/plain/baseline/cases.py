@@ -15,6 +15,7 @@ Importing this module registers nothing: the user tasks are registered with
 call inside a restored task registry.
 """
 
+import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -35,27 +36,41 @@ from dlmkit.evaluation import (
 )
 from dlmkit.functional.block import block_causal_structure
 from dlmkit.models import (
+    DDiTConfig,
     DiffusionGemmaConfig,
     DiffusionLanguageModel,
     DreamConfig,
+    FLUNGConfig,
     LLaDAConfig,
     NemotronDiffusionConfig,
+    NemotronSigmaConfig,
     TransformerConfig,
+    bd3lm_config,
     diffusion_gemma_config,
     dream_config,
+    flung_8b_config,
     llada_config,
     mdlm_config,
     nemotron_diffusion_config,
+    nemotron_sigma_config,
 )
-from dlmkit.objectives import MDLMObjective
+from dlmkit.objectives import BlockDiffusionObjective, MDLMObjective
 from dlmkit.samplers import (
+    BlockDiffusionSampler,
     DiffusionGemmaSampler,
     DreamSampler,
+    FLUNGBlockSampler,
     LLaDASampler,
     MaskedAncestralSampler,
     NemotronDiffusionSampler,
+    NemotronSigmaSampler,
+    ReMDMSampler,
 )
-from dlmkit.schedules import LinearTimeGrid
+from dlmkit.schedules import (
+    ClippedUniformTimeSampler,
+    LinearTimeGrid,
+    UniformTimeSampler,
+)
 from dlmkit.types import DiffusionState
 
 VOCAB = 32
@@ -626,3 +641,407 @@ def diffusion_gemma_samplers() -> dict[str, DiffusionGemmaSampler]:
             use_cache=cached,
         )
     return samplers
+
+
+# --- the DDiT of MDLM and BD3-LM -----------------------------------------------
+
+
+def ddit_network(rotary_frequencies: str) -> DDiTConfig:
+    """A small DDiT without time conditioning, as the published MDLM and
+    BD3-LM weights have, with either expression of the rotary frequencies
+    (``"negative_power"`` for MDLM, ``"reciprocal"`` for BD3-LM). The width
+    per head is 16 (8 frequencies): the two expressions round to other
+    float32 values at some of them."""
+    return DDiTConfig(
+        vocab_size=VOCAB,
+        hidden_size=32,
+        num_layers=2,
+        num_heads=2,
+        cond_dim=8,
+        dropout=0.0,
+        time_conditioning=False,
+        rotary_frequencies=rotary_frequencies,
+    )
+
+
+def ddit_mdlm(seed: int) -> DiffusionLanguageModel:
+    """MDLM's preset with a small DDiT, with random weights."""
+    config = mdlm_config(network=ddit_network("negative_power"))
+    model = DiffusionLanguageModel(config)
+    randomize(model, seed)
+    return model
+
+
+def ddit_mdlm_samplers() -> dict[str, MaskedAncestralSampler | ReMDMSampler]:
+    """The ancestral sampler with each last step (``"argmax"`` is the
+    preset's), and the remasking sampler with each remasking schedule, once
+    without and once with the loop."""
+    grid = LinearTimeGrid(num_steps=8, t_end=1e-5)
+    return {
+        "ancestral": MaskedAncestralSampler(LinearTimeGrid(num_steps=8)),
+        "ancestral/argmax": MaskedAncestralSampler(grid, final_step="argmax"),
+        "remdm": ReMDMSampler(LinearTimeGrid(num_steps=8), eta=0.3, top_p=0.9),
+        "remdm/loop": ReMDMSampler(
+            grid,
+            eta=0.5,
+            sigma_schedule="rescaled",
+            t_on=0.8,
+            t_off=0.2,
+            alpha_on=0.5,
+            final_step="argmax",
+        ),
+    }
+
+
+# --- block diffusion -----------------------------------------------------------
+
+BLOCK = 4
+"""The block size of the block-diffusion cases."""
+
+
+def block_model(
+    network: DDiTConfig | LLaDAConfig | NemotronDiffusionConfig,
+    seed: int,
+    clipped: bool = False,
+) -> DiffusionLanguageModel:
+    """BD3-LM's preset over ``network``, with random weights; with
+    ``clipped``, the times of its objective are drawn in the range stored in
+    the published block-size-4 checkpoint."""
+    config = bd3lm_config(
+        block_size=BLOCK,
+        network=network,
+        time_sampler=ClippedUniformTimeSampler(0.45, 0.95) if clipped else None,
+    )
+    model = DiffusionLanguageModel(config)
+    randomize(model, seed)
+    return model
+
+
+def nemotron_causal_block(seed: int) -> DiffusionLanguageModel:
+    """Nemotron-Labs-Diffusion's preset with the objective of its joint
+    training: a clean stream causal token by token, one time per row, and the
+    autoregressive term on the clean stream."""
+    objective = BlockDiffusionObjective(
+        BLOCK,
+        UniformTimeSampler(eps=1e-3, low_discrepancy=False),
+        clean_stream="causal",
+        time_per="row",
+        ar_weight=1.0,
+        diffusion_weight=0.3,
+    )
+    model = DiffusionLanguageModel(
+        nemotron_diffusion_config(network=nemotron_network(), objective=objective)
+    )
+    randomize(model, seed)
+    return model
+
+
+def block_batches() -> list[dict[str, Tensor]]:
+    """Two training batches of a whole number of blocks (lengths 8 and 12),
+    with padding and context, through the collator."""
+    first = [
+        {"input_ids": [3, 4, 5, 6, 7, 8, 9, 10]},
+        {"input_ids": [11, 12, 13, 14, 15]},
+        {"input_ids": [2, 9, 4, 20, 21, 22], "labels": [-100, -100, 4, 20, 21, 22]},
+    ]
+    second = [
+        {"input_ids": [30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19]},
+        {"prompt_ids": [5, 6, 7, 8, 9], "completion_ids": [10, 11, 12, 13]},
+        {"input_ids": [16, 17, 18, 19, 20, 21, 22]},
+    ]
+    return [collator()(first), collator()(second)]
+
+
+def bound_batch() -> tuple[Tensor, Tensor, Tensor]:
+    """The input of the block likelihood bound (the ids, the valid positions
+    and the scored ones): a full row, and a row whose first positions are
+    context and whose last ones are padding."""
+    ids = tokens(2, 12, seed=170)
+    valid = torch.ones(2, 12, dtype=torch.bool)
+    valid[1, 10:] = False
+    target = valid.clone()
+    target[1, :3] = False
+    return ids.masked_fill(~valid, PAD), valid, target
+
+
+def block_samplers() -> dict[str, BlockDiffusionSampler]:
+    """Each way to reveal a block, each without and with the cache of the
+    clean prefix."""
+    samplers = {}
+    for cached in (False, True):
+        suffix = "/cached" if cached else ""
+        samplers["first_hitting" + suffix] = BlockDiffusionSampler(
+            BLOCK, use_cache=cached
+        )
+        samplers["ancestral" + suffix] = BlockDiffusionSampler(
+            BLOCK,
+            reveal="ancestral",
+            time_grid=LinearTimeGrid(num_steps=5),
+            top_p=0.9,
+            use_cache=cached,
+        )
+    return samplers
+
+
+# --- FLUNG 8B ------------------------------------------------------------------
+
+
+def flung(seed: int) -> DiffusionLanguageModel:
+    """FLUNG 8B's preset with a small network, with random weights."""
+    network = FLUNGConfig(
+        vocab_size=VOCAB,
+        hidden_size=16,
+        num_layers=2,
+        num_heads=2,
+        intermediate_size=24,
+    )
+    model = DiffusionLanguageModel(flung_8b_config(network=network))
+    randomize(model, seed)
+    return model
+
+
+def flung_states(
+    clean: Tensor, block: int, seed: int
+) -> list[tuple[str, DiffusionState, int | None]]:
+    """The calls of FLUNG's block generation over the clean states ``clean``
+    ``[B, L, D]``, in the order of a run with a cache, with the length to keep
+    in the cache after each (``None``: keep nothing). Per block after the
+    first: a step without an estimate (a zero self-conditioning input) and one
+    with an estimate, each at a time and with a target time; then every block
+    but the last is written (time 0, its clean state as its own
+    self-conditioning input, no target time)."""
+    generator = torch.Generator().manual_seed(seed)
+    batch, length, _ = clean.shape
+    calls: list[tuple[str, DiffusionState, int | None]] = []
+
+    def state(end: int, **fields: Any) -> DiffusionState:
+        return DiffusionState(
+            attention_structure=block_causal_structure(end, block),
+            position_ids=torch.arange(end)[None] + block,
+            **fields,
+        )
+
+    for lo in range(0, length, block):
+        hi = lo + block
+        x = clean[:, :hi]
+        for step, (time, target) in enumerate(((0.9, 0.7), (0.6, 0.25))):
+            if lo == 0:
+                break
+            noise = torch.randn(x[:, lo:].shape, generator=generator)
+            noisy = (1 - time) * x[:, lo:] + time * noise
+            estimate = torch.randn(noisy.shape, generator=generator) * SCALE * step
+            t = torch.zeros(batch, hi)
+            t[:, lo:] = time
+            calls.append(
+                (
+                    f"step/{lo}/{step}",
+                    state(
+                        hi,
+                        x=torch.cat([x[:, :lo], noisy], dim=1),
+                        t=t,
+                        self_condition=torch.cat([x[:, :lo], estimate], dim=1),
+                        target_time=torch.full((batch, hi), target),
+                    ),
+                    None,
+                )
+            )
+        if hi < length:
+            written = state(hi, x=x, t=torch.zeros(batch, hi), self_condition=x)
+            calls.append((f"write/{lo}", written, hi))
+    return calls
+
+
+def flung_row_states(
+    batch: int, length: int, width: int, seed: int
+) -> dict[str, DiffusionState]:
+    """States with one time and one target time per row and no structure:
+    without and with a self-conditioning input, at two target times."""
+    generator = torch.Generator().manual_seed(seed)
+    x = torch.randn(batch, length, width, generator=generator)
+    estimate = SCALE * torch.randn(x.shape, generator=generator)
+    t = torch.rand(batch, generator=generator) * 0.5 + 0.4
+    return {
+        "none": DiffusionState(x=x, t=t, target_time=t / 2),
+        "estimate": DiffusionState(
+            x=x, t=t, target_time=t / 2, self_condition=estimate
+        ),
+        "target": DiffusionState(x=x, t=t, target_time=t / 8, self_condition=estimate),
+    }
+
+
+ABSENT = VOCAB
+"""An end token outside the vocabulary, which no run generates."""
+FREQUENT = 29
+"""The token that the small FLUNG model of ``record.py`` generates most: a
+run that ends at it ends early."""
+
+
+def flung_samplers() -> dict[str, tuple[FLUNGBlockSampler, int]]:
+    """FLUNG's routine at a few steps with the length of its prompt: past
+    the end of its fixed block of 128 positions, without and with a prompt; a
+    block that the early stop ends; and a run that the end token ends."""
+
+    def sampler(
+        steps: int, new: int, stop: int, eos: int, **options: float
+    ) -> FLUNGBlockSampler:
+        return FLUNGBlockSampler(
+            steps,
+            stable_stop=stop,
+            max_new_tokens=new,
+            eos_token_id=eos,
+            pad_token_id=PAD,
+            **options,
+        )
+
+    return {
+        "blocks": (sampler(3, 140, 0, ABSENT), 0),
+        "blocks/prompt": (sampler(3, 140, 0, ABSENT), 5),
+        "stop": (sampler(24, 2, 1, ABSENT), 5),
+        "eos": (sampler(6, 12, 0, FREQUENT, temperature=1.0, top_p=1.0), 5),
+    }
+
+
+# --- Nemotron-Labs-Sigma -------------------------------------------------------
+
+SIGMA_WIDTH = 8
+"""The width of the continuous state of the Sigma configuration."""
+SIGMA_STEPS = 4
+
+
+def sigma(seed: int, distilled: bool = False) -> DiffusionLanguageModel:
+    """Nemotron-Labs-Sigma's preset with a small network, with random
+    weights and the noise-level ends of a new network; with ``distilled``,
+    the configuration of a distilled checkpoint (its number of steps and its
+    own ends of the noise level)."""
+    settings: dict[str, Any] = (
+        {
+            "native_family": "phased_dmd",
+            "native_nfe": SIGMA_STEPS,
+            "sampling_gamma_bounds": [-4.0, 5.0],
+        }
+        if distilled
+        else {}
+    )
+    network = NemotronSigmaConfig(
+        vocab_size=VOCAB,
+        hidden_size=16,
+        intermediate_size=24,
+        num_hidden_layers=2,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        head_dim=8,
+        embed_dim=SIGMA_WIDTH,
+        eos_token_id=EOS,
+        **settings,
+    )
+    model = DiffusionLanguageModel(nemotron_sigma_config(network=network))
+    ends = model.network.get_parameter("gamma_bounds.endpoint_values")
+    learned = ends.detach().clone()
+    randomize(model, seed)
+    with torch.no_grad():
+        ends.copy_(learned)
+    return model
+
+
+def sigma_states(
+    clean: Tensor, prompt: int, block: int, seed: int
+) -> list[tuple[str, DiffusionState, int | None]]:
+    """The calls of Sigma's block generation, in the order of a run with a
+    cache, with the length to keep in the cache after each (``None``: keep
+    nothing): the prompt (causal, at time 0), then per block a call without
+    an estimate, one with an estimate at a lower noise level, and, before the
+    next block, the causal write of the block."""
+    generator = torch.Generator().manual_seed(seed)
+    batch, length = clean.shape
+    calls: list[tuple[str, DiffusionState, int | None]] = []
+    calls.append(("prompt", _sigma_written(clean[:, :prompt]), prompt))
+    for lo in range(prompt, length, block):
+        hi = lo + block
+        for step, gamma in enumerate((3.0, -1.0)):
+            z = torch.zeros(batch, hi, SIGMA_WIDTH, dtype=torch.float64)
+            z[:, lo:] = torch.randn(
+                batch, block, SIGMA_WIDTH, generator=generator, dtype=torch.float64
+            )
+            estimate = torch.full((batch, hi, SIGMA_WIDTH), -math.inf)
+            if step:
+                estimate[:, lo:] = SCALE * torch.randn(
+                    batch, block, SIGMA_WIDTH, generator=generator
+                )
+            t = torch.zeros(batch, hi, dtype=torch.float64)
+            t[:, lo:] = _sigma_time(gamma)
+            state = DiffusionState(
+                x=z,
+                t=t,
+                attention_structure=prefix_block(lo, hi),
+                position_ids=torch.arange(hi)[None],
+                self_condition=estimate,
+                clean_tokens=clean[:, :hi],
+                log_snr=torch.tensor([-gamma], dtype=torch.float64),
+            )
+            calls.append((f"step/{lo}/{step}", state, None))
+        if hi < length:
+            calls.append((f"write/{lo}", _sigma_written(clean[:, :hi]), hi))
+    return calls
+
+
+def _sigma_time(gamma: float) -> float:
+    """The time of the preset's cosine process at the noise level ``gamma``."""
+    return math.atan(math.exp(gamma / 2)) * 2 / math.pi
+
+
+def _sigma_written(ids: Tensor) -> DiffusionState:
+    batch, length = ids.shape
+    return DiffusionState(
+        x=torch.zeros(batch, length, SIGMA_WIDTH, dtype=torch.float64),
+        t=torch.zeros(batch, length, dtype=torch.float64),
+        attention_structure=causal(length),
+        position_ids=torch.arange(length)[None],
+        self_condition=torch.full((batch, length, SIGMA_WIDTH), -math.inf),
+        clean_tokens=ids,
+    )
+
+
+def sigma_block_state(batch: int, first: int, block: int, seed: int) -> DiffusionState:
+    """The unconditional call of the guidance: a block alone at its
+    positions, every position noisy, without a structure or an estimate."""
+    generator = torch.Generator().manual_seed(seed)
+    z = torch.randn(batch, block, SIGMA_WIDTH, generator=generator, dtype=torch.float64)
+    gamma = 1.0
+    return DiffusionState(
+        x=z,
+        t=torch.full((batch, block), _sigma_time(gamma), dtype=torch.float64),
+        position_ids=torch.arange(first, first + block)[None],
+        log_snr=torch.tensor([-gamma], dtype=torch.float64),
+    )
+
+
+SIGMA_NEW_TOKENS = 10
+
+
+def sigma_samplers() -> dict[str, NemotronSigmaSampler]:
+    """The ancestral and the deterministic transitions, each without and with
+    guidance, over two whole blocks and a cut one."""
+    samplers = {}
+    for method in ("ddpm", "ddim"):
+        for guidance in (1.0, 1.5):
+            suffix = "" if guidance == 1.0 else "/guided"
+            samplers[method + suffix] = NemotronSigmaSampler(
+                SIGMA_STEPS,
+                method=method,
+                block_length=BLOCK,
+                guidance_scale=guidance,
+                max_new_tokens=SIGMA_NEW_TOKENS,
+            )
+    return samplers
+
+
+def distilled_sigma_sampler() -> NemotronSigmaSampler:
+    """The distilled checkpoints' generation (fresh noise around the clean
+    estimate, no score temperature), at the configuration's steps and ends."""
+    return NemotronSigmaSampler(
+        SIGMA_STEPS,
+        method="fresh_x0",
+        block_length=BLOCK,
+        score_temp=1.0,
+        max_new_tokens=SIGMA_NEW_TOKENS,
+    )

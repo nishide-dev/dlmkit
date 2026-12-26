@@ -2,8 +2,8 @@
 explicitly, answers lm-evaluation-harness's requests as it does with the
 composed model that holds the same weights.
 
-The families are the publisher-named LLaDA, Dream and
-Nemotron-Labs-Diffusion, and transformers' DiffusionGemma in the private
+The families are the publisher-named LLaDA, Dream, Nemotron-Labs-Diffusion
+and MDLM, and transformers' DiffusionGemma in the private
 wrapper (generation only: it has no loss, and the likelihood bound is of
 masked diffusion). The answers are compared exactly: the generated texts,
 the likelihood bounds as floats, and the harness's metrics and samples. The
@@ -42,11 +42,14 @@ from dlmkit.samplers import (
     DiffusionGemmaSampler,
     DreamSampler,
     LLaDASampler,
+    MaskedAncestralSampler,
     NemotronDiffusionSampler,
 )
+from dlmkit.schedules import LinearTimeGrid
 from tests.evaluation.test_plain_evaluation import diffusion_gemma_pair
 from tests.plain import test_dream_method as dream
 from tests.plain import test_llada_method as llada
+from tests.plain import test_mdlm_method as mdlm
 from tests.plain import test_nemotron_method as nemotron
 from tests.plain.baseline import cases
 
@@ -118,6 +121,7 @@ FAMILIES = {
         1,
         likelihood=False,
     ),
+    "mdlm": Family(mdlm.pair, MaskedAncestralSampler(LinearTimeGrid(4)), 1),
 }
 LIKELIHOOD = [name for name, family in FAMILIES.items() if family.likelihood]
 
@@ -167,6 +171,21 @@ def _record(lm: HarnessLM) -> dict[str, Any]:
     return {**info, **parts}
 
 
+def _assert_same_records(
+    name: str, bound: dict[str, Any], composed: dict[str, Any]
+) -> None:
+    """The records are equal, but for one difference of the published MDLM:
+    its configuration states a context, which bounds a request's length, and
+    the network of the composed preset states none. No request here is as
+    long."""
+    lengths = bound.pop("max_length"), composed.pop("max_length")
+    if name == "mdlm":
+        assert lengths == (1024, None)
+    else:
+        assert lengths[0] == lengths[1]
+    assert bound == composed
+
+
 GENERATION = [
     ("1 + 2 =", {"until": ["no"], "max_gen_toks": 6}),
     ("3 =", {"until": "no", "max_gen_toks": 6}),
@@ -184,7 +203,7 @@ def test_generation_requests_get_the_composed_models_texts(name: str) -> None:
     assert torch.equal(torch.random.get_rng_state(), before)
     assert actual == expected
     assert any(actual)
-    assert _record(bound) == _record(composed)
+    _assert_same_records(name, _record(bound), _record(composed))
     counts = _record(bound)["counts"]
     assert counts["generate_until"] == 3 and counts["generation_nfe"] > 0
     # The texts are the weights': another model's differ.
@@ -206,7 +225,7 @@ def test_likelihood_requests_get_the_composed_models_bounds(name: str) -> None:
     assert actual == expected
     assert all(value < 0 for value, _ in actual[0])
     assert all(value < 0 for value in actual[1])
-    assert _record(bound) == _record(composed)
+    _assert_same_records(name, _record(bound), _record(composed))
     assert _record(bound)["counts"]["likelihood_nfe"] > 0
     _, other = _harnesses(name, seed=9)
     assert other.loglikelihood(pairs) != actual[0]
@@ -298,6 +317,6 @@ def test_the_harness_gives_the_composed_models_results(
     assert all(len(rows) == 3 for rows in samples.values())
     assert metrics == theirs[0]
     assert samples == theirs[1]
-    assert record == theirs[2]
+    _assert_same_records(name, record, theirs[2])
     assert record["counts"]["generate_until"] == 3
     assert record["counts"]["loglikelihood"] == (6 if "choice" in tasks else 0)

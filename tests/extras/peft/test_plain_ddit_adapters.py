@@ -1,0 +1,141 @@
+"""PEFT's LoRA on the DDiT with the published names: MDLM's class, and a trial
+class (``tests/plain/ddit_layouts``) of the same body without the prefix.
+
+The adapters target layers of the blocks and the token table, whose only
+parameter is the raw ``embedding``. The reference is today's ``DDiTModel``
+with the same weights and the same adapters.
+"""
+
+from pathlib import Path
+
+import pytest
+import torch
+from peft import LoraConfig, PeftModel, get_peft_model
+from torch import nn
+
+from tests.plain.ddit_layouts import checks, files
+from tests.support.bits import assert_same_bits, same_bits
+
+LINEAR = ["attn_qkv", "attn_out"]
+LAYOUTS = ["mdlm", "sedd_small"]
+
+
+@pytest.fixture(autouse=True)
+def registered(plain_auto) -> None:
+    plain_auto(checks.register)
+
+
+def _lora(targets: list[str]) -> LoraConfig:
+    return LoraConfig(r=4, lora_alpha=8, lora_dropout=0.0, target_modules=targets)
+
+
+def _loss(model: nn.Module, call: dict[str, torch.Tensor]) -> torch.Tensor:
+    return model(**call).logits.square().mean()
+
+
+def _adapted(layout: str, directory: Path):
+    """The model and today's network with the same random adapters."""
+    tensors, network = files.write(directory, layout)
+    model = checks.load(directory)
+    adapted = get_peft_model(model, _lora([*LINEAR, "vocab_embed"])).eval()
+    today = get_peft_model(network, _lora([*LINEAR, "embedding"])).eval()
+    prefix = files.LAYOUTS[layout].prefix
+
+    def renamed(name: str) -> str:
+        name = name.removeprefix("base_model.model.")
+        if name.startswith("embedding."):
+            return f"base_model.model.{prefix}vocab_embed.{name.split('.', 1)[1]}"
+        return f"base_model.model.{prefix}{name.removeprefix('backbone.')}"
+
+    mine = dict(adapted.named_parameters())
+    generator = torch.Generator().manual_seed(3)
+    pairs = {}
+    with torch.no_grad():
+        for name, theirs in today.named_parameters():
+            if "lora_" in name:
+                theirs.normal_(0, 0.1, generator=generator)
+                pairs[name] = mine[renamed(name)]
+                pairs[name].copy_(theirs)
+    trained = {name for name, p in adapted.named_parameters() if p.requires_grad}
+    assert trained == {renamed(name) for name in pairs}
+    assert any("vocab_embed.lora_embedding_A" in name for name in trained)
+    return tensors, adapted, today, pairs
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_adapters_predict_and_train_as_on_todays_network(
+    layout: str, tmp_path: Path
+) -> None:
+    _, adapted, today, pairs = _adapted(layout, tmp_path / "published")
+    timed = files.LAYOUTS[layout].time_conditioning
+    checks.assert_same_predictions(adapted, today, files.VOCAB, time_conditioning=timed)
+    call = next(iter(checks.inputs(files.VOCAB, time_conditioning=timed)))
+    theirs = dict(today.named_parameters())
+    for model in (adapted, today):
+        optimizer = torch.optim.SGD(
+            [p for p in model.parameters() if p.requires_grad], lr=0.1
+        )
+        _loss(model, call).backward()
+        optimizer.step()
+    for name, parameter in pairs.items():
+        assert parameter.grad.abs().max() > 0, name
+        assert_same_bits(parameter.grad, theirs[name].grad, name)
+        assert_same_bits(parameter.detach(), theirs[name].detach(), name)
+
+
+@pytest.mark.parametrize("layout", LAYOUTS)
+def test_saved_adapters_reload_and_merge_under_the_published_names(
+    layout: str, tmp_path: Path
+) -> None:
+    tensors, adapted, _, _ = _adapted(layout, tmp_path / "published")
+    timed = files.LAYOUTS[layout].time_conditioning
+    adapted.save_pretrained(str(tmp_path / "adapter"))
+    base = checks.load(tmp_path / "published")
+    again = PeftModel.from_pretrained(base, str(tmp_path / "adapter")).eval()
+    checks.assert_same_predictions(again, adapted, files.VOCAB, time_conditioning=timed)
+    merged = again.merge_and_unload()
+    state = merged.state_dict()
+    assert sorted(state) == sorted(tensors)
+    table = f"{files.LAYOUTS[layout].prefix}vocab_embed.embedding"
+    assert not same_bits(state[table], tensors[table])
+    read = checks.assert_saves_as_published(merged, tmp_path / "merged", state)
+    call = next(iter(checks.inputs(files.VOCAB, time_conditioning=timed)))
+    with torch.no_grad():
+        torch.testing.assert_close(read(**call).logits, adapted(**call).logits)
+
+
+def test_all_linear_leaves_out_the_output_projection(tmp_path: Path) -> None:
+    files.write(tmp_path / "published", "mdlm")
+    adapted = get_peft_model(
+        checks.load(tmp_path / "published"),
+        LoraConfig(r=2, target_modules="all-linear"),
+    )
+    names = {name for name, _ in adapted.named_parameters() if "lora_" in name}
+    assert any("attn_qkv" in name for name in names)
+    assert not any("output_layer.linear" in name for name in names)
+
+
+def test_the_whole_table_can_be_trained_beside_the_adapters(
+    tmp_path: Path, recwarn: pytest.WarningsRecorder
+) -> None:
+    files.write(tmp_path / "published", "mdlm")
+    adapted = get_peft_model(
+        checks.load(tmp_path / "published"),
+        LoraConfig(r=2, target_modules=LINEAR, modules_to_save=["vocab_embed"]),
+    ).eval()
+    call = next(iter(checks.inputs(files.VOCAB, time_conditioning=False)))
+    _loss(adapted, call).backward()
+    (trained,) = (
+        parameter
+        for name, parameter in adapted.named_parameters()
+        if name.endswith("vocab_embed.modules_to_save.default.embedding")
+    )
+    assert trained.grad is not None and trained.grad.abs().max() > 0
+    with torch.no_grad():
+        trained.mul_(1.5)
+    adapted.save_pretrained(str(tmp_path / "adapter"))
+    again = PeftModel.from_pretrained(
+        checks.load(tmp_path / "published"), str(tmp_path / "adapter")
+    ).eval()
+    checks.assert_same_predictions(again, adapted, files.VOCAB, time_conditioning=False)
+    assert not recwarn.list

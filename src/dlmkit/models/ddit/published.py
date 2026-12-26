@@ -10,6 +10,7 @@ from typing import Any
 import torch
 from torch import Tensor
 
+from dlmkit._dtypes import shortest_decimal
 from dlmkit.models._published import KnownCheckpoint, PublishedFormat, check_published
 from dlmkit.models.ddit.configuration_ddit import DDiTConfig
 from dlmkit.models.presets import bd3lm_config
@@ -157,16 +158,6 @@ def bd3lm_network_from_published(config: Mapping[str, Any]) -> DDiTConfig:
 _ROTARY_TOLERANCE = 2.0**-20
 
 
-def _decimal(value: float) -> float:
-    """The shortest decimal whose float32 rounding is ``value`` (a float32
-    stored scalar): 0.45 for float32's 0.449999988..."""
-    for digits in range(1, 10):
-        candidate = float(f"{value:.{digits}g}")
-        if torch.tensor(candidate, dtype=torch.float32).item() == value:
-            return candidate
-    return value
-
-
 def bd3lm_check_checkpoint(
     config: Mapping[str, Any], tensors: Mapping[str, Tensor]
 ) -> None:
@@ -227,7 +218,7 @@ def bd3lm_method_options(
     low, high = tensors.get("sampling_eps_min"), tensors.get("sampling_eps_max")
     if low is not None and high is not None:
         options["time_sampler"] = ClippedUniformTimeSampler(
-            _decimal(float(low)), _decimal(float(high))
+            shortest_decimal(float(low)), shortest_decimal(float(high))
         )
     return options
 

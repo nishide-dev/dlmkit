@@ -45,7 +45,8 @@ done
 
 # The extras that the plain models' tests use, and those tests: the plain
 # models with a method outside them, their evaluation, their integrations
-# with the extras (the DDP tests included) and the examples of their two
+# with the extras (the DDP tests included), the reading of a stored float32
+# scalar that the plain BD3LM uses and the examples of their two
 # documents (their blocks of the extras too); and the training collator's
 # tests, with rows of datasets.Dataset among them, which every training path
 # shares. tests/test_installed_package.py
@@ -55,21 +56,28 @@ TEST_EXTRAS="accelerate,datasets,lightning,lm-eval,peft"
 TESTS=(
     tests/test_installed_package.py
     tests/plain
+    tests/test_shortest_decimal.py
     tests/data/test_collator.py
     tests/extras/datasets/test_collator_datasets.py
     tests/evaluation/test_plain_evaluation.py
     tests/extras/accelerate/test_plain_device_map.py
+    tests/extras/accelerate/test_plain_ddit_device_map.py
     tests/extras/accelerate/test_plain_diffusion_gemma_device_map.py
     tests/extras/accelerate/test_plain_documented_examples.py
     tests/extras/accelerate/test_plain_evaluation_callback.py
+    tests/extras/accelerate/test_plain_sigma_offload.py
     tests/extras/accelerate/test_plain_trainer.py
     tests/extras/lightning/test_plain_callback_types.py
     tests/extras/lightning/test_plain_documented_examples.py
     tests/extras/lightning/test_plain_module.py
     tests/extras/lm-eval/test_plain_harness.py
     tests/extras/peft/test_plain_bound.py
+    tests/extras/peft/test_plain_ddit_adapters.py
     tests/extras/peft/test_plain_diffusion_gemma_adapters.py
+    tests/extras/peft/test_plain_flung_adapters.py
     tests/extras/peft/test_plain_lora.py
+    tests/extras/peft/test_plain_sigma_adapters.py
+    tests/models/ports/test_plain_8b_validation.py
     "tests/test_docs.py::test_documented_examples_run[docs/concepts/plain-models.md]"
     "tests/test_docs.py::test_documented_examples_run[docs/guides/plain-models.md]"
 )

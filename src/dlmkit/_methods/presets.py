@@ -1,31 +1,44 @@
-"""The methods and samplers of MDLM, LLaDA, Dream, DiffusionGemma and
-Nemotron-Labs-Diffusion, without a network.
+"""The methods and samplers of MDLM, BD3-LM, LLaDA, Dream, DiffusionGemma,
+Nemotron-Labs-Diffusion, FLUNG 8B and Nemotron-Labs-Sigma, without a network.
 
 Each method has the components of the composed model's preset
-(:func:`dlmkit.models.mdlm_config`, :func:`dlmkit.models.llada_config`,
-:func:`dlmkit.models.dream_config`), and each sampler is the one those presets
-store as ``config.sampler``; the docstrings of DiffusionGemma's and
-Nemotron-Labs-Diffusion's say where they differ. The network is chosen apart
-from the method: the mask token of MDLM, which the composed preset took from
-the network's vocabulary, is an argument without a default.
+(:func:`dlmkit.models.mdlm_config`, :func:`dlmkit.models.bd3lm_config`,
+:func:`dlmkit.models.llada_config`, :func:`dlmkit.models.dream_config`), and each
+sampler is the one those presets store as ``config.sampler``; the docstrings of
+DiffusionGemma's, Nemotron-Labs-Diffusion's and FLUNG 8B's say where they
+differ. The network is chosen apart from the method: the mask token of MDLM and
+BD3-LM, which the composed presets took from the network's vocabulary, is an
+argument without a default, and so are the block length and the time range of
+BD3-LM: a method reads nothing from a model, so the caller passes what a
+checkpoint holds.
 """
 
 from collections.abc import Sequence
 
 from dlmkit._methods.method import DiffusionMethod
-from dlmkit.objectives import InferenceOnlyObjective, MDLMObjective
+from dlmkit.objectives import (
+    BlockDiffusionObjective,
+    InferenceOnlyObjective,
+    MDLMObjective,
+)
 from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations import SoftmaxParameterization, SUBSParameterization
-from dlmkit.processes import MaskedDiffusion, UniformDiffusion
+from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
 from dlmkit.samplers import (
+    BlockDiffusionSampler,
     DiffusionGemmaSampler,
     DreamSampler,
+    FLUNGBlockSampler,
     LLaDASampler,
     MaskedAncestralSampler,
     NemotronDiffusionSampler,
+    NemotronSigmaSampler,
 )
 from dlmkit.schedules import (
+    ClippedUniformTimeSampler,
+    CosineGaussianSchedule,
     InterpolatingSchedule,
+    LinearGaussianSchedule,
     LinearTimeGrid,
     LogLinearInterpolatingSchedule,
     UniformTimeSampler,
@@ -110,6 +123,55 @@ def mdlm_sampler() -> MaskedAncestralSampler:
     final_step="argmax")``, 1,000 updates and the argmax of one more
     prediction (1,001 model calls)."""
     return MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5), final_step="argmax")
+
+
+def bd3lm_method(
+    *, mask_token_id: int, block_size: int, time_range: tuple[float, float] | None
+) -> DiffusionMethod:
+    """BD3-LM (Arriola et al., 2025): block diffusion over masked diffusion.
+
+    The components of :func:`dlmkit.models.bd3lm_config`:
+    ``MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0),
+    mask_token_id)`` (the mask rate is ``t``), ``SUBSParameterization()`` and
+    ``BlockDiffusionObjective(block_size, time_sampler)``. The time sampler is
+    ``ClippedUniformTimeSampler(*time_range)``, or with ``None`` the
+    objective's own, ``UniformTimeSampler(eps=1e-3,
+    independent_strata=True)``. ``bd3lm_config`` says when the rows of each
+    training batch must be exchangeable.
+
+    Every argument is required: a checkpoint holds the last two, and the
+    method does not look inside a model. For a published checkpoint::
+
+        method = bd3lm_method(
+            mask_token_id=50257,
+            block_size=model.config.block_size,
+            time_range=model.time_range(),
+        )
+
+    Args:
+        mask_token_id: The mask token, an id of the network's vocabulary
+            (50257 for the published models).
+        block_size: Positions per block.
+        time_range: The smallest and the largest block time of the training
+            loss, or ``None`` for ``[1e-3, 1]``. Sampling does not read it.
+
+    For another objective, use ``method.swap(objective=...)``.
+    """
+    return DiffusionMethod(
+        MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), mask_token_id),
+        SUBSParameterization(),
+        BlockDiffusionObjective(
+            block_size,
+            None if time_range is None else ClippedUniformTimeSampler(*time_range),
+        ),
+    )
+
+
+def bd3lm_sampler(*, block_size: int) -> BlockDiffusionSampler:
+    """The sampler that :func:`dlmkit.models.bd3lm_config` stores:
+    ``BlockDiffusionSampler(block_size)`` (first hitting, no nucleus, no
+    cache)."""
+    return BlockDiffusionSampler(block_size)
 
 
 def llada_sampler() -> LLaDASampler:
@@ -242,6 +304,53 @@ def nemotron_diffusion_sampler(
     )
 
 
+def nemotron_sigma_method() -> DiffusionMethod:
+    """Nemotron-Labs-Sigma (NVIDIA, 2026, arXiv:2610.02665), for inference
+    only: Gaussian diffusion of token embeddings with the network's logits.
+
+    The components of :func:`dlmkit.models.nemotron_sigma_config`:
+    ``GaussianDiffusion(CosineGaussianSchedule())``, a nominal process (the
+    publisher's generation has only noise levels, and the network reads the
+    time only to tell the clean positions from the noisy ones),
+    ``SoftmaxParameterization()`` and ``InferenceOnlyObjective()``, which
+    refuses the loss: the publisher's training is not implemented.
+
+    The method holds nothing of a checkpoint: the embedding table and the
+    ends of the noise level are the network's, and the sampler reads them
+    there.
+    """
+    return DiffusionMethod(
+        GaussianDiffusion(CosineGaussianSchedule()),
+        SoftmaxParameterization(),
+        InferenceOnlyObjective(),
+    )
+
+
+def nemotron_sigma_sampler() -> NemotronSigmaSampler:
+    """The sampler that :func:`dlmkit.models.nemotron_sigma_config` stores:
+    ``NemotronSigmaSampler()``, the defaults of the publisher's generation
+    (the ancestral method, 32 steps, blocks of 64, score temperature 0.75, no
+    guidance, 128 new tokens). A distilled checkpoint refuses it: use
+    :func:`nemotron_sigma_distilled_sampler`."""
+    return NemotronSigmaSampler()
+
+
+def nemotron_sigma_distilled_sampler(steps: int) -> NemotronSigmaSampler:
+    """The generation of the distilled Nemotron-Labs-Sigma checkpoints:
+    ``NemotronSigmaSampler(steps, method="fresh_x0", block_length=32,
+    score_temp=1.0)``, as a composed model read from such a checkpoint stores
+    it.
+
+    Args:
+        steps: The number of steps the checkpoint is distilled for
+            (``native_nfe`` of its configuration: 2, 4, 8 or 16). The sampler
+            refuses a network whose configuration names another.
+    """
+    return NemotronSigmaSampler(
+        steps, method="fresh_x0", block_length=32, score_temp=1.0
+    )
+
+
 DREAM_MASK_TOKEN_ID = 151666
 """The mask token of the published Dream-7B and DiffuCoder-7B models."""
 
@@ -287,3 +396,39 @@ def diffucoder_sampler() -> DreamSampler:
     ``DreamSampler(eps=1e-12)``, :func:`dream_sampler` with the time grid
     ending where DiffuCoder's published routine ends it."""
     return DreamSampler(eps=1e-12)
+
+
+def flung_8b_method() -> DiffusionMethod:
+    """FLUNG 8B (Abdessaied et al., 2026, "Towards Training Your Language Flow
+    Model from Scratch"; ``black-forest-labs/flung-8b``), for inference only:
+    a flow over the embedding table, with the network's logits.
+
+    The process and the parameterization of
+    :func:`dlmkit.models.flung_8b_config`:
+    ``GaussianDiffusion(LinearGaussianSchedule())`` (the path ``x_t = (1 - t)
+    x_0 + t noise``) and ``SoftmaxParameterization()``. The objective is
+    ``InferenceOnlyObjective()``, which refuses the loss with its own message
+    before anything is computed. The composed preset has
+    ``GaussianCrossEntropyObjective``, which needs a representation among the
+    components, so a method refuses it; its loss is refused by the network,
+    for want of a target time.
+
+    The table is the model's: bound to ``FlungModel``
+    (``dlmkit.models.flung._plain_modeling``), the method's
+    ``representation`` is the model's declaration of how its table is read.
+    """
+    return DiffusionMethod(
+        GaussianDiffusion(LinearGaussianSchedule()),
+        SoftmaxParameterization(),
+        InferenceOnlyObjective(),
+    )
+
+
+def flung_8b_sampler() -> FLUNGBlockSampler:
+    """The sampler that :func:`dlmkit.models.flung_8b_config` stores:
+    ``FLUNGBlockSampler(eos_token_id=151645, pad_token_id=151643)``, the
+    publisher's generation routine with its default settings (64 steps, an
+    early stop after 4 unchanged steps, temperature 0.3, top-p 0.9, at most
+    2048 new tokens); the ids are those of the published tokenizer's
+    ``<|im_end|>`` and the published configuration's padding."""
+    return FLUNGBlockSampler(eos_token_id=151645, pad_token_id=151643)

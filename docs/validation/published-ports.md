@@ -552,6 +552,47 @@ Not a judgement, and no recorded result changes. The runs were made after the co
 
 **Not established.** Which operation failed, and which were still pending just before the `tanh`; whether the defect is in PyTorch, in the CUDA driver or elsewhere; a reproduction without the model (14 runs of synthetic sequences of the same operations all passed); and the behaviour on other GPUs, drivers and releases.
 
+### The plain FLUNG 8B and Nemotron-Labs-Sigma 8B models against the publishers' code
+
+Status: **run once, passed.** `FlungModel` and `NemotronLabsSigmaModel`, each bound to its method, were compared with the publishers' code on the published weights, by the items, the rule and the refusals of the two registered comparisons of the composed ports ([FLUNG 8B](#flung-8b-against-the-publishers-code-on-the-published-weights), [Nemotron-Labs-Sigma 8B](#nemotron-labs-sigma-8b-against-the-publishers-code-on-the-published-weights)). For each family the publisher's code was run again, and its one record served two comparisons: the registered tool on the composed port, and `tests/models/ports/compare_plain_8b.py` on the plain model. The three steps were separate processes, one after the other on one GPU, each from the clean tree of commit `0dd9abe7a40819189103156b32d7f45a46a79944`.
+
+| Compared with the publisher's code | Registered items passed | Items about the loading passed | Verdict |
+|---|---|---|---|
+| FLUNG 8B, composed | 189 of 189 | not part of it | pass |
+| FLUNG 8B, plain | 189 of 189 | 3 of 3 | pass |
+| Nemotron-Labs-Sigma 8B Instruct and distilled (one comparison), composed | 39 of 39 | not part of it | pass |
+| Nemotron-Labs-Sigma 8B Instruct and distilled (one comparison), plain | 39 of 39 | 6 of 6 | pass |
+
+No item failed, and none of the Sigma items was inconclusive (the FLUNG tool has no such outcome for the registered items). The items about the loading are three per checkpoint: `AutoModel` gives the plain class with no missing, unexpected or mismatched key and no error; the names in the files are those of the model and of the ignored tensors; and the ignored tensors (`flow_velocity_head.weight` and `.bias`; `noise_schedule.increment_values`; and the distilled model's `ar_head.weight`) have, in bfloat16, the values of the publisher's loaded model and the registered ones.
+
+- **Environment.** One NVIDIA RTX 6000 Ada Generation, CUDA 13.2, cuDNN 9.26.0, Python 3.11.17, torch 2.15.0, transformers 5.26.0, safetensors 0.8.0, tokenizers 0.23.3 and, compared for Sigma only, jinja2 3.1.6; weights in bfloat16. The publisher's side ran in a disposable environment without DLMKit, with the releases of this repository's lock file. The tools do not compare the releases of huggingface_hub and, for Sigma, of kernels, which the records hold (the FLUNG records do not hold kernels). The publisher's side of this run had huggingface_hub 2.5.0 (both families) and kernels 0.19.1 (Sigma), the same as DLMKit's side; in the earlier registered runs it had huggingface_hub 2.8.0 (both families) and kernels 0.19.3 (Sigma).
+- **Largest memory allocated on the GPU** (`peak_memory`): FLUNG 29,484,364,288 bytes on the publisher's side and 29,920,707,584 bytes for each of the two models; Sigma 19,158,319,616 bytes and 24,791,151,104 bytes.
+- **Records.** Kept outside the repository. `tests/models/ports/references/plain-flung-8b.records-manifest.json` and `plain-nemotron-labs-sigma-8b.records-manifest.json` list each with its SHA-256 and size and hold the totals above.
+
+**What this does not show.** The agreement is with the publishers' code on these items, in this run, on this GPU model and with these releases. The composed ports' results were not compared with the records of their earlier registered runs. Not verified: saving the published weights from the plain models and reading them back; the unrounded float32 values of `noise_schedule.increment_values` other than through the SHA-256 of the whole file; and everything the two registered comparisons list as not verified.
+
+## The plain MDLM and BD3-LM models on the published files
+
+The plain `MDLM` and `BD3LM` classes ([Plain models and methods](../concepts/plain-models.md#mdlm-and-bd3-lm-under-the-publishers-names)) were run on the published `mdlm-owt` and the four published BD3-LM checkpoints. The API is private. On 26 December 2026, at commit `cb8a656` (Python 3.11.17, torch 2.15.0+cu132, transformers 5.26.0; float32 on the CPU with one thread, GPUs hidden), all 23 tests of `tests/models/ports/test_plain_published_ddit.py` passed, none skipped; 21 of them read the published files. The files were earlier local copies, read offline.
+
+| Check | `mdlm-owt` | BD3-LM, block sizes 4, 8, 16 and 1024 |
+|---|---|---|
+| `AutoModel` gives the plain class with `trust_remote_code=False`, with nothing missing, unexpected or mismatched, and the file's names and bits are the model's | Pass | Pass |
+| A save has the same names and bits, and the model read back predicts the same, bit for bit | Pass | Pass |
+| The stored rotary frequencies are those of the formula, within the tolerance of the composed reading | Pass | Pass |
+| `config.block_size`, and `time_range()` | Not stored | Pass: `(0.45, 0.95)`, `(0.35, 0.85)`, `(0.3, 0.8)` and `(0.001, 1.0)` |
+| Predictions equal to the composed model's from the same file, bit for bit: padding, a block structure and position ids; for BD3-LM also the two-stream input and block by block with and without the cache | Pass | Pass |
+| Recorded outputs | The earlier implementation's predictions at two times and its four-step samples in both forms, bit for bit | The publishers' network on three inputs for each checkpoint, twelve in all: the argmax at every position, the recorded subset of the logits exactly, and the full logits bit for bit, which meets the registered criterion (identical argmax, largest difference at most `1e-4`) |
+
+What this does and does not show:
+
+- For BD3-LM the reference is the publishers' network, on [the twelve recorded inputs](bd3lm.md) only. The publishers' full logits are not in the repository; without them the tests check the argmax and the recorded subset.
+- For `mdlm-owt` the reference is the output of DLMKit's earlier implementation, **not the publisher's code**. The equal samples are weak evidence: four steps and discrete tokens can hide small differences of the logits.
+- Each file's SHA-256 is checked before it is read. For the weights and for `mdlm-owt`'s `config.json` the expected values are the repository's earlier records for the pinned revisions. For the four BD3-LM `config.json` they were taken from the local copies, and were **not checked against the Hub's revision**.
+- The 21 tests that read the published files need the weights and are skipped without them, as in CI, so a passing CI says nothing about the published files. The other two (`test_a_changed_file_is_refused`) check the SHA-256 check itself on small files and run in CI.
+
+**Not verified** on the published files: a GPU, bfloat16, the loss, gradients and training, BD3-LM's sampler, and the lower bounds of the dependencies.
+
 ## FLUNG 8B against the publisher's code on the published weights
 
 Status: **run once, passed.** The cases, the rule and the conditions below were fixed before any run on the published weights. The comparison then ran once, from the clean tree of commit `aded77c74ac3fb5caaf4960c41ed51d8d080f360`, and every one of its 189 registered items passed; the known checkpoint `flung-8b` is output-validated (`KnownCheckpoint.validated` is true). The port (`FLUNGModel` through `DiffusionLanguageModel.from_pretrained` and `model.predict`, and `FLUNGBlockSampler`) is judged against the publisher's code of `black-forest-labs/flung-8b` at the pinned revision `38e2406e4850e04e78f2032a7ad4c07e57ce81fe`: its `modeling_flung.py` and `generation_flung.py`, loaded by transformers' remote-code loading in a separate, disposable environment, run with the Hub library's offline mode on local files (not an isolation of the process from the network; see the conditions below), that has the same Python, torch, transformers, safetensors and tokenizers releases as this repository's lock file and no DLMKit. DLMKit does not contain or run that code (CC BY-NC 4.0); the reference script calls it as the publisher's own `generate` and `generate_chat` do. The scripts are in `tests/models/ports/`: `generate_flung_8b_references.py` (the publisher's side), `compare_flung_8b.py` (the port's side and the judgement) and `flung_validation.py` (the cases, the recording, the guards and the judgement). Their pure parts, and the comparison on a tiny seeded checkpoint on the CPU against a record made by the publisher's code, are tests (`test_flung_8b_validation.py`); the comparison on the published weights is not run by the test suite.
@@ -633,7 +674,7 @@ CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \
 **Not verified:**
 
 - Other GPU models, more than one GPU, other Python, torch, CUDA, cuDNN, transformers, safetensors or tokenizers releases, float32 or float16 weights, and the CPU with the published weights.
-- A second run: the comparison ran once; the GPU kernels are not made deterministic, and the agreement is between the two sides of that run (with each side's determinism probe in its own process).
+- That two runs give the same values: the registered comparison ran once, and a later run of both sides ([above](#the-plain-flung-8b-and-nemotron-labs-sigma-8b-models-against-the-publishers-code)) was not compared with its records; the GPU kernels are not made deterministic, and the agreement is between the two sides of that run (with each side's determinism probe in its own process).
 - Several rows, padded prompts, conversations of several turns or with a system message, other prompts, seeds and settings than the registered ones (temperature, top-p and the budget at their defaults only), and prompts longer than 16,100 tokens.
 - The publisher's update past the last noisy level (the velocity head's output), which its fixed grid never reaches, and self-conditioning guidance, which its fixed settings turn off.
 - `torch.compile`, quantised weights, attention implementations other than SDPA, SDPA kernels other than the flash-attention kernel chosen here, and training (the preset is for inference only).
@@ -765,7 +806,7 @@ The whole pipeline runs on the CPU with the tiny checkpoints (the publisher's si
 
 - The other ten known checkpoints (the 8B Base, the 3B models and the other distilled ones): they are read by the same code, but their outputs were not compared. The self-speculative distilled checkpoints are not supported.
 - Other GPU models, more than one GPU, other Python, torch, CUDA, cuDNN, transformers, safetensors, tokenizers or jinja2 releases, float32 or float16 weights, and the CPU with the published weights.
-- A second run: the comparison ran once; the GPU kernels are not made deterministic, and the agreement is between the two sides of that run (with each side's determinism probes in its own process).
+- That two runs give the same values: the registered comparison ran once, and a later run of both sides ([above](#the-plain-flung-8b-and-nemotron-labs-sigma-8b-models-against-the-publishers-code)) was not compared with its records; the GPU kernels are not made deterministic, and the agreement is between the two sides of that run (with each side's determinism probes in its own process).
 - Several rows, padded prompts, conversations of several turns, stop strings, other prompts, seeds and settings than the registered ones, and prompts longer than the registered ones in a generation run (40 to 79 tokens; the generation runs reach at most 335 positions).
 - The publisher's grid `"edm_sigma"`, its softmax readout of the last step and its self-speculative decoding.
 - The network case's states and estimates are synthetic, so it does not show that a state of the publisher's routine at that length would agree; positions between `max_position_embeddings` and the original context (16,384) on the published weights.
