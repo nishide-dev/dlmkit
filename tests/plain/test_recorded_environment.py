@@ -9,7 +9,7 @@ and Nemotron-Labs-Sigma networks, and of their samplers on the bound models,
 with the outputs recorded from their publishers' code. They skip unless every
 item of the record's environment is the same here.
 
-Fifteen other comparisons of the plain models with records are listed here as
+Eighteen other comparisons of the plain models with records are listed here as
 not carrying the marker: those with the goldens of the earlier
 implementation and with the recorded LLaDA samples. They compare in any
 environment, and the lower-bound run is meant to run them.
@@ -69,6 +69,9 @@ COMPARED_IN_ANY_ENVIRONMENT = [
     "tests/plain/test_embedding_diffusion_method.py::test_the_golden_representation",
     "tests/plain/test_embedding_diffusion_method.py::test_the_golden_losses",
     "tests/plain/test_embedding_diffusion_method.py::test_the_golden_samples",
+    "tests/plain/test_sedd_method.py::test_the_golden_predictions",
+    "tests/plain/test_sedd_method.py::test_the_golden_losses",
+    "tests/plain/test_sedd_method.py::test_the_golden_samples",
 ]
 """The comparisons with records that the lower-bound run selects, by test
 function. They pass at the declared lower bounds and at the locked versions;
