@@ -25,6 +25,7 @@ BOUND_DREAM = "tests/plain/test_dream_method.py::"
 BOUND_FLUNG = "tests/plain/test_flung_method.py::"
 BOUND_BLOCK = "tests/plain/test_block_diffusion_method.py::"
 BOUND_SIGMA = "tests/plain/test_sigma_method.py::"
+BOUND_D3PM = "tests/plain/test_d3pm_method.py::"
 BOUND_EVALUATION = "tests/evaluation/test_plain_evaluation.py::"
 PLAIN_TRAINER = "tests/extras/accelerate/test_plain_trainer.py::"
 PLAIN_MODULE = "tests/extras/lightning/test_plain_module.py::"
@@ -137,6 +138,16 @@ BOUND_SIGMA_COMPARISONS = {
     for case in ("sigma", "sigma_sampler")
 }
 
+BOUND_D3PM_COMPARISONS = {
+    f"d3pm_{graph}{kind}": [BOUND_D3PM + test.format(graph)]
+    for graph in ("absorbing", "uniform")
+    for kind, test in (
+        ("", "test_the_bound_{}_outputs_match_the_baseline"),
+        ("_sampler", "test_the_bound_{}_samples_match_the_baseline"),
+        ("_bound", "test_the_bound_likelihood_matches_the_baseline[{}]"),
+    )
+}
+
 BOUND_EVALUATION_COMPARISONS = {
     "evaluation": [BOUND_EVALUATION + "test_the_bound_evaluation_matches_the_baseline"],
     "llada_evaluation": [
@@ -194,6 +205,7 @@ def test_the_bound_comparisons_are_listed() -> None:
         | BOUND_BLOCK_COMPARISONS
         | BOUND_FLUNG_COMPARISONS
         | BOUND_SIGMA_COMPARISONS
+        | BOUND_D3PM_COMPARISONS
         | BOUND_EVALUATION_COMPARISONS
         | PLAIN_TRAINER_COMPARISONS
         | PLAIN_MODULE_COMPARISONS
