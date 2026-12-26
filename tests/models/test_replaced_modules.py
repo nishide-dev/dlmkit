@@ -4,12 +4,15 @@ the modules they replace.
 The composed model, its presets and formats, and the networks and
 configurations that the classes with the publishers' names replaced are to be
 removed. What the new side still imports of them, directly or through a module
-that stays, is listed in ``STILL_IMPORTED``, one entry per import: a new one
-fails here, and so does an entry that no longer applies.
+that stays, is listed in ``STILL_IMPORTED`` as pairs of the importing module
+and the replaced one: a pair that is not listed fails here, and so does a
+listed pair that no longer exists. A pair says nothing about the names: another
+name imported within a listed pair passes.
 
 The imports are read from the source, those inside functions and under
 ``TYPE_CHECKING`` included, because ``import dlmkit.models`` loads both sides.
-A module named in a string (``importlib.import_module``) is not seen.
+Relative imports are rejected in every module followed, since they are not
+resolved. A module named in a string (``importlib.import_module``) is not seen.
 """
 
 import ast
@@ -148,7 +151,7 @@ def _is_replaced(module: str) -> bool:
 
 
 def _new_side() -> set[str]:
-    files = [*SOURCE.rglob("_plain_*.py"), *(SOURCE / "_methods").glob("*.py")]
+    files = [*SOURCE.rglob("_plain_*.py"), *(SOURCE / "_methods").rglob("*.py")]
     names = {file.relative_to(SOURCE).with_suffix("").parts for file in files}
     return {".".join(("dlmkit", *name)).removesuffix(".__init__") for name in names}
 
@@ -178,5 +181,7 @@ def test_the_replaced_modules_and_the_new_side_exist() -> None:
 def test_the_new_side_imports_only_the_listed_replaced_modules() -> None:
     reached = _reached()
 
-    assert reached - STILL_IMPORTED == set(), "new imports of a replaced module"
-    assert STILL_IMPORTED - reached == set(), "entries that no longer apply"
+    assert reached - STILL_IMPORTED == set(), (
+        "new pairs of an importer and a replaced module"
+    )
+    assert STILL_IMPORTED - reached == set(), "listed pairs that no longer exist"

@@ -30,7 +30,6 @@ from dlmkit.models.diffusion_language_model import (
     DiffusionLanguageModel,
     DiffusionLanguageModelConfig,
 )
-from dlmkit.models.elf._plain_conversion import _ELF_AVERAGE
 from dlmkit.models.elf.modeling_elf import ELFRepresentation
 
 # --- the published checkpoints -------------------------------------------------
@@ -140,6 +139,8 @@ def _convert_ddit(
 def _convert_elf(
     source: dict[str, Any], config: DiffusionLanguageModelConfig
 ) -> dict[str, Tensor]:
+    from dlmkit.models.elf._plain_conversion import _ELF_AVERAGE
+
     del config
     weights = source.get(_ELF_AVERAGE)
     if not isinstance(weights, Mapping):

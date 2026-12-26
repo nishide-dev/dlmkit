@@ -53,7 +53,6 @@ from dlmkit.models.elf.configuration_elf import (
 from dlmkit.models.embedding.configuration_embedding import (
     EmbeddingRepresentationConfig,
 )
-from dlmkit.models.flung._plain_configuration import _FLUNG_8B_ROW_NORM
 from dlmkit.models.flung.configuration_flung import FLUNGConfig
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
@@ -905,6 +904,8 @@ def flung_8b_config(
         ValueError: If ``network`` is given with network options, or a value
             is rejected by its component.
     """
+    from dlmkit.models.flung._plain_configuration import _FLUNG_8B_ROW_NORM
+
     net = cast(FLUNGConfig, _network(network, network_options, FLUNGConfig))
     return DiffusionLanguageModelConfig(
         network=net,
