@@ -1,16 +1,17 @@
 """The methods and samplers of MDLM, BD3-LM, SEDD, UDLM, Duo, LLaDA, Dream,
 DiffusionGemma, Nemotron-Labs-Diffusion, FLUNG 8B, FLUNG's flow over a learned
-embedding and Nemotron-Labs-Sigma, without a network, and those of Gaussian
-embedding diffusion, which has no composed preset.
+embedding, ELF and Nemotron-Labs-Sigma, without a network, and those of
+Gaussian embedding diffusion, which has no composed preset.
 
 Each method has the components of the composed model's preset
 (:func:`dlmkit.models.mdlm_config`, :func:`dlmkit.models.bd3lm_config`,
 :func:`dlmkit.models.sedd_config`, :func:`dlmkit.models.udlm_config`,
 :func:`dlmkit.models.duo_config`, :func:`dlmkit.models.llada_config`,
-:func:`dlmkit.models.dream_config`, :func:`dlmkit.models.flung_config`), and each
-sampler is the one those presets store as ``config.sampler``; the docstrings of
-DiffusionGemma's, Nemotron-Labs-Diffusion's and FLUNG 8B's say where they
-differ. The Gaussian embedding diffusion functions name their own choices.
+:func:`dlmkit.models.dream_config`, :func:`dlmkit.models.flung_config`,
+:func:`dlmkit.models.elf_config`), and each sampler is the one those presets
+store as ``config.sampler``; the docstrings of DiffusionGemma's,
+Nemotron-Labs-Diffusion's and FLUNG 8B's say where they differ. The Gaussian
+embedding diffusion functions name their own choices.
 The network is chosen apart from the method: the mask token of MDLM,
 BD3-LM and SEDD (for uniform diffusion, the vocabulary of SEDD, UDLM and Duo),
 which the composed presets took from the network's vocabulary, is an argument
@@ -26,6 +27,7 @@ from dlmkit._methods.method import DiffusionMethod
 from dlmkit.functional.gaussian import decodability_boundary
 from dlmkit.objectives import (
     BlockDiffusionObjective,
+    ELFObjective,
     GaussianCrossEntropyObjective,
     GaussianX0Objective,
     InferenceOnlyObjective,
@@ -47,6 +49,7 @@ from dlmkit.samplers import (
     BlockDiffusionSampler,
     DiffusionGemmaSampler,
     DreamSampler,
+    ELFSampler,
     FLUNGBlockSampler,
     FLUNGSampler,
     GaussianAncestralSampler,
@@ -801,3 +804,57 @@ def flung_sampler() -> FLUNGSampler:
     temperature 1, top-p 1), 128 model calls; ``flung_config`` says which
     of these values are the paper's and which are DLMKit's."""
     return FLUNGSampler(LinearTimeGrid(128, t_end=0.01))
+
+
+def elf_method(*, objective: Objective | None = None) -> DiffusionMethod:
+    """ELF (Embedded Language Flows; Hu et al., 2026): a flow in the space of a
+    frozen T5 encoder, with a decoding head.
+
+    The components of :func:`dlmkit.models.elf_config`:
+    ``GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0))`` (the path
+    ``x_t = (1 - t) x_0 + 2 t noise``), ``X0Parameterization()`` and
+    ``ELFObjective`` with the values of the published training: a row is
+    decoded with probability 0.2, and otherwise denoised, self-conditioned with
+    probability 0.5. The time ``t`` is the network's time input. The published
+    training gives the network no padding mask, so
+    ``mask_padding_in_denoiser=False``, which is not the default of
+    ``ELFObjective``; the encoder and the losses use the mask.
+
+    The method has no argument for a value of a model: the encoder, the
+    normalisation of its states and the unembedding are the model's (``ELF``,
+    in ``dlmkit.models.elf._plain_modeling``, declares them), and the objective
+    reads them there. The values above are not recorded in a model, so
+    ``bind`` does not compare them with it.
+
+    Args:
+        objective: Another objective.
+    """
+    return DiffusionMethod(
+        GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0)),
+        X0Parameterization(),
+        # Times in DLMKit's direction (t = 0 is data): ELF's own time runs from
+        # noise to data, so its location -1.5 is 1.5 here.
+        ELFObjective(
+            decode_probability=0.2,
+            self_condition_probability=0.5,
+            min_time=0.05,
+            time_mean=1.5,
+            time_std=0.8,
+            guidance_low=0.5,
+            guidance_high=5.0,
+            decode_signal_mean=0.8,
+            decode_signal_std=0.8,
+            decode_noise_scale=5.0,
+            mask_padding_in_denoiser=False,
+        )
+        if objective is None
+        else objective,
+    )
+
+
+def elf_sampler() -> ELFSampler:
+    """The sampler that :func:`dlmkit.models.elf_config` stores:
+    ``ELFSampler(32, gamma=1.5, guidance_scale=3.0)``, 32 steps and a decoding
+    call (33 model calls). The guidance scale is an input of the network, so
+    no call is made without guidance."""
+    return ELFSampler(32, gamma=1.5, guidance_scale=3.0)
