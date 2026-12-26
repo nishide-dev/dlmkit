@@ -260,6 +260,12 @@
   "d3pm_uniform_bound": [
    "tests/plain/test_d3pm_method.py::test_the_bound_likelihood_matches_the_baseline[uniform]"
   ],
+  "elf": [
+   "tests/plain/test_elf_method.py::test_the_bound_predictions_losses_and_gradients_match_the_baseline"
+  ],
+  "elf_sampler": [
+   "tests/plain/test_elf_method.py::test_the_bound_samples_match_the_baseline"
+  ],
   "embedding_flow": [
    "tests/plain/test_embedding_flow_method.py::test_the_bound_predictions_losses_and_gradients_match_the_baseline"
   ],
