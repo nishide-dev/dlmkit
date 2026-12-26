@@ -93,12 +93,12 @@ not reproduce the recorded tokens, and marking the comparison
 `recorded_environment` again (and moving it out of the list of the guard) is
 such a decision, to be stated in the pull request, not a silent fix.
 
-Measured at commit `b721c87` on the CPU with Python 3.11: 3090 tests passed,
+Measured at commit `54f9b00` on the CPU with Python 3.11: 4554 tests passed,
 none failed and none was skipped, with torch 2.7.0, transformers 5.24.0,
 safetensors 0.8.0, huggingface-hub 1.31.0, PyYAML 6.0.1, accelerate 1.15.0,
 datasets 5.1.0, lightning 2.5.0, lm-eval 0.4.13 and peft 0.22.0. Not run at the lower bounds:
 
-- The comparisons marked `recorded_environment`: 141 tests of the listed files,
+- The comparisons marked `recorded_environment`: 196 tests of the listed files,
   deselected by the marker, so they appear in the report neither as passed nor
   as skipped.
 - The plain-model test files that `NOT_AT_THE_LOWER_BOUNDS` in
