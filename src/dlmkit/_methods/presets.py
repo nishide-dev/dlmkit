@@ -409,9 +409,10 @@ def flung_8b_method() -> DiffusionMethod:
     x_0 + t noise``) and ``SoftmaxParameterization()``. The objective is
     ``InferenceOnlyObjective()``, which refuses the loss with its own message
     before anything is computed. The composed preset has
-    ``GaussianCrossEntropyObjective``, which needs a representation among the
-    components, so a method refuses it; its loss is refused by the network,
-    for want of a target time.
+    ``GaussianCrossEntropyObjective``, which needs a representation that
+    rounds (``decode_logits``): ``bind`` refuses it with ``FlungModel``,
+    whose declaration does not round. The composed model's loss is refused
+    by the network, for want of a target time.
 
     The table is the model's: bound to ``FlungModel``
     (``dlmkit.models.flung._plain_modeling``), the method's
