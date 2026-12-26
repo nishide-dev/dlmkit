@@ -108,8 +108,10 @@ def test_the_extras_of_the_tests_at_the_lower_bounds_each_have_one_lower_bound()
 #   repository's files, not from an installed wheel.
 #
 # test_plain_published_ddit.py needs the published weights of MDLM and BD3-LM,
-# which are not distributed: without them its tests skip, and that run fails on
-# a skipped test.
+# test_plain_published_score_ddit.py those of SEDD, UDLM and Duo, and
+# test_plain_published_elf.py those of ELF-B and T5-small, which are not
+# distributed: without them their tests skip, and that run fails on a skipped
+# test.
 NOT_AT_THE_LOWER_BOUNDS = {
     "tests/extras/torchao/test_plain_torchao.py",
     "tests/models/ports/test_plain_gate.py",
@@ -117,6 +119,8 @@ NOT_AT_THE_LOWER_BOUNDS = {
     "tests/models/ports/test_plain_gate_families.py",
     "tests/models/ports/test_plain_gate_gpu.py",
     "tests/models/ports/test_plain_published_ddit.py",
+    "tests/models/ports/test_plain_published_elf.py",
+    "tests/models/ports/test_plain_published_score_ddit.py",
 }
 
 

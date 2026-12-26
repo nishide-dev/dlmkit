@@ -101,8 +101,9 @@ lightning 2.5.0, lm-eval 0.4.13 and peft 0.22.0. Not run at the lower bounds:
 - The plain-model test files that `NOT_AT_THE_LOWER_BOUNDS` in
   `tests/test_packaging.py` names, with the reasons: the torchao tests, the
   tests of the `plain_gate*.py` harnesses, and
-  `tests/models/ports/test_plain_published_ddit.py`, which needs the published
-  weights.
+  `tests/models/ports/test_plain_published_ddit.py`,
+  `test_plain_published_score_ddit.py` and `test_plain_published_elf.py`, which
+  need the published weights.
 - The two tests named `test_the_kept_reference_gives_the_ignored_tensors_digests`,
   in `tests/models/ports/test_flung_8b_validation.py` and
   `tests/models/ports/test_sigma_8b_validation.py`. They check the digests that

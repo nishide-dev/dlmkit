@@ -75,6 +75,7 @@ from tests.plain.baseline import cases, record
 from tests.plain.ddit_layouts import files, sedd
 from tests.plain.test_llada_method import assert_same, assert_same_prediction
 from tests.plain.test_transformer_mdlm import _collated_labels, _compare_with_baseline
+from tests.support.copies import on_copies
 from tests.support.golden_models import golden_model
 from tests.support.golden_samplers import SAMPLERS, run
 
@@ -357,13 +358,21 @@ def _compare_losses(
     bound.train()
     before = record.seeded(12).get_state()
     generators = (record.seeded(12), record.seeded(12))
+
     # Dropout draws from the global generator, seeded alike.
-    torch.manual_seed(5)
-    expected = composed(**batch, generator=generators[0])
-    expected.loss.backward()
-    torch.manual_seed(5)
-    actual = bound.method.loss(bound.model, batch, generator=generators[1])
-    actual.loss.backward()
+    def theirs_on(own: dict[str, Tensor]) -> Any:
+        torch.manual_seed(5)
+        output = composed(**own, generator=generators[0])
+        output.loss.backward()
+        return output
+
+    def mine_on(own: dict[str, Tensor]) -> Any:
+        torch.manual_seed(5)
+        output = bound.method.loss(bound.model, own, generator=generators[1])
+        output.loss.backward()
+        return output
+
+    expected, actual = on_copies(batch, theirs_on, mine_on)
     after = [generator.get_state() for generator in generators]
     assert torch.equal(after[1], after[0]) and not torch.equal(after[0], before)
     assert_same(actual.loss, expected.loss, "loss")
