@@ -230,6 +230,27 @@
   "bd3lm_bound": [
    "tests/plain/test_bd3lm_method.py::test_the_bound_likelihood_matches_the_baseline"
   ],
+  "sedd": [
+   "tests/plain/test_sedd_method.py::test_the_bound_predictions_losses_and_gradients_match_the_baseline[bd3lm-absorbing]",
+   "tests/plain/test_sedd_method.py::test_the_bound_predictions_losses_and_gradients_match_the_baseline[sedd-absorbing]"
+  ],
+  "sedd_sampler": [
+   "tests/plain/test_sedd_method.py::test_the_bound_samples_match_the_baseline[bd3lm-absorbing]",
+   "tests/plain/test_sedd_method.py::test_the_bound_samples_match_the_baseline[sedd-absorbing]"
+  ],
+  "sedd_bound": [
+   "tests/plain/test_sedd_method.py::test_the_bound_likelihood_matches_the_baseline[bd3lm-absorbing]",
+   "tests/plain/test_sedd_method.py::test_the_bound_likelihood_matches_the_baseline[sedd-absorbing]"
+  ],
+  "sedd_uniform": [
+   "tests/plain/test_sedd_method.py::test_the_bound_predictions_losses_and_gradients_match_the_baseline[sedd-uniform]"
+  ],
+  "sedd_uniform_sampler": [
+   "tests/plain/test_sedd_method.py::test_the_bound_samples_match_the_baseline[sedd-uniform]"
+  ],
+  "sedd_uniform_bound": [
+   "tests/plain/test_sedd_method.py::test_the_bound_likelihood_matches_the_baseline[sedd-uniform]"
+  ],
   "flung": [
    "tests/plain/test_flung_method.py::test_the_bound_predictions_match_the_baseline"
   ],
