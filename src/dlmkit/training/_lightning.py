@@ -378,8 +378,8 @@ class DiffusionModule(_SeededModule):
     so the distributed strategies, which wrap the module's step, synchronise
     the gradients. The arguments, their checks and meaning, the batches, the
     logged loss and metrics, the per-step seeds of the training and
-    validation draws, the optimizers (of the model's trainable parameters
-    only; the method's are never trained) and the warmup are those of
+    validation draws, the optimizers (of the trainable parameters of the
+    model and of the method) and the warmup are those of
     :class:`DiffusionLanguageModule`, which has its own copy of the same
     steps; ``fit`` puts the model and the method in training mode when it
     starts. :class:`EMACallback` averages the model alone, and
@@ -401,16 +401,29 @@ class DiffusionModule(_SeededModule):
 
     Other combinations, methods, models and precisions are not compared.
 
-    The method must have no trainable parameter (a method with weights of
-    its own is not trained here). Building the module binds the model to
-    the method, so a model that does not fit is refused then, as is a
-    wrapper whose declarations cannot be read through it (a
+    **A method with weights.** The components of DLMKit's methods have no
+    trainable parameter; one of your own may. Its trainable parameters are
+    trained with the model's, by the same optimizer and settings, and DDP
+    synchronises them, since the method is a submodule; under DDP every step
+    must use them all, unless the strategy is told to look for unused
+    parameters. The tests train a component that they define, on the
+    CPU in float32: two processes under DDP against the mean of each one's
+    own gradient, and a resumed run against the uninterrupted one. Two things
+    leave the method's weights out. ``module.model.save_pretrained`` saves
+    the model alone: the method's weights are in the module's checkpoints
+    and in ``module.method.state_dict()``. And :class:`EMACallback` averages
+    the model alone: while the average is swapped in, the method keeps its
+    training weights, so validation and evaluation then use the averaged
+    model with the method as last trained.
+
+    Building the module binds the model to the method, so a model that does
+    not fit is refused then, as is a wrapper whose declarations cannot be read through it (a
     ``torch.compile`` model, see :meth:`DiffusionMethod.bind`); every step
     binds again.
 
     **Checkpoints.** The module's state, so a checkpoint's ``state_dict``,
     holds the model's tensors under ``model.`` and the method's own tensors
-    (a schedule's buffers, for example; the presets have none) under
+    (its weights, or a schedule's buffers; the presets have none) under
     ``method.``; resuming restores both, strictly (a missing or unexpected
     entry of the method is an error). Nothing else about the method is
     saved, and the module saves no hyperparameters: to resume, build the
@@ -440,8 +453,7 @@ class DiffusionModule(_SeededModule):
             finite and positive, or ``None``. Not taken with AdamW.
 
     Raises:
-        ValueError: For an invalid setting, or a method with trainable
-            parameters.
+        ValueError: For an invalid setting.
         TypeError: If ``method`` is not a ``DiffusionMethod``, or
             ``warmup_offset``, ``seed`` or ``val_seed`` is not an integer.
         IncompatibleComponentsError: If the model does not fit the method.
@@ -507,12 +519,6 @@ class DiffusionModule(_SeededModule):
         if not isinstance(method, DiffusionMethod):
             raise TypeError(
                 f"method must be a DiffusionMethod, got {type(method).__name__}"
-            )
-        trainable = [name for name, p in method.named_parameters() if p.requires_grad]
-        if trainable:
-            raise ValueError(
-                "the method has trainable parameters, which this module does "
-                f"not train: {', '.join(trainable)}"
             )
         method.bind(model)
         self.model = model
@@ -598,6 +604,9 @@ class DiffusionModule(_SeededModule):
         return output.loss
 
     def configure_optimizers(self) -> OptimizerLRScheduler:
+        # The model and the method as one module: the model's parameters, then
+        # the method's (none for most methods), each once.
+        trained = self.method.bind(self.model)
         optimizer: torch.optim.Optimizer
         if self.optimizer == "muon":
             trainer = self._trainer
@@ -607,7 +616,7 @@ class DiffusionModule(_SeededModule):
                     "leave the trainer's gradient_clip_val unset"
                 )
             optimizer = Muon(
-                muon_param_groups(self.model),
+                muon_param_groups(trained),
                 lr=self.learning_rate,
                 betas=self.betas,
                 eps=self.eps,
@@ -615,7 +624,7 @@ class DiffusionModule(_SeededModule):
             )
         else:
             optimizer = torch.optim.AdamW(
-                [p for p in self.model.parameters() if p.requires_grad],
+                [p for p in trained.parameters() if p.requires_grad],
                 lr=self.learning_rate,
                 betas=self.betas,
                 eps=self.eps,

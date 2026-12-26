@@ -77,6 +77,7 @@ from tests.plain.baseline import cases, record
 from tests.support import published_families as families
 from tests.support.bits import same_values
 from tests.support.sessions import run_sessions
+from tests.support.weighted_methods import WEIGHTS, weighted_method
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -1144,6 +1145,21 @@ def test_a_method_with_trained_parameters_is_refused(tmp_path: Path) -> None:
     # it either.
     method.objective.get_parameter("scale").requires_grad_(False)
     trainer_of(method, tmp_path)
+
+
+def test_a_component_with_weights_is_refused_for_what_the_optimizer_leaves_out(
+    tmp_path: Path,
+) -> None:
+    # The Lightning module trains this method; Trainer's optimizer would leave
+    # its weights as they are.
+    with pytest.raises(ValueError) as refused:
+        trainer_of(weighted_method(1), tmp_path)
+    assert str(refused.value) == (
+        "the method has parameters that require a gradient "
+        f"({', '.join(WEIGHTS)}); Trainer's optimizer trains the model's "
+        "parameters only, so a method with trained parameters is not "
+        "supported: freeze them (requires_grad_(False))"
+    )
 
 
 def test_what_is_not_a_method_is_refused(tmp_path: Path) -> None:
