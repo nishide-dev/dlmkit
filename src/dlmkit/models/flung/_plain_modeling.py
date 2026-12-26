@@ -37,9 +37,16 @@ from dlmkit.models.flung._network_call import (
     rms_norm,
     time_embedding,
 )
-from dlmkit.models.flung._plain_configuration import FlungConfig
-from dlmkit.models.flung.published import FLUNG_IGNORED_KEYS
-from dlmkit.models.presets import _FLUNG_8B_ROW_NORM
+from dlmkit.models.flung._plain_configuration import _FLUNG_8B_ROW_NORM, FlungConfig
+
+FLUNG_IGNORED_KEYS = ("flow_velocity_head.weight", "flow_velocity_head.bias")
+"""The publisher's tensors that are not part of the model: the velocity head,
+a linear layer that the publisher's generation computes but whose output it
+uses only in an update reached when the next time of the grid is at most
+0.001; the grid of the published generation settings ends at 0.01, a fixed
+setting (``sampler_fixed``, checked at loading), so its output never enters
+the result. The network does not hold it, so a model saved with
+``save_pretrained`` has no velocity head."""
 
 
 class FlungTimeMLP(nn.Module):

@@ -17,7 +17,8 @@ from transformers.models.diffusion_gemma.configuration_diffusion_gemma import (
     DiffusionGemmaTextConfig,
 )
 
-from dlmkit.models._published import KnownCheckpoint, PublishedFormat, check_published
+from dlmkit.models._config import check_published
+from dlmkit.models._published import KnownCheckpoint, PublishedFormat
 from dlmkit.models.diffusion_gemma.configuration_diffusion_gemma import (
     DiffusionGemmaConfig,
 )

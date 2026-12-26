@@ -11,7 +11,8 @@ import torch
 from torch import Tensor
 
 from dlmkit._dtypes import shortest_decimal
-from dlmkit.models._published import KnownCheckpoint, PublishedFormat, check_published
+from dlmkit.models._config import check_published
+from dlmkit.models._published import KnownCheckpoint, PublishedFormat
 from dlmkit.models.ddit.configuration_ddit import DDiTConfig
 from dlmkit.models.presets import bd3lm_config
 

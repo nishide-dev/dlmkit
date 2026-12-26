@@ -6,8 +6,7 @@ from typing import Any, ClassVar
 from transformers import PreTrainedConfig
 
 from dlmkit._validation import positive_int
-from dlmkit.models._config import check_widths
-from dlmkit.models._published import check_published
+from dlmkit.models._config import check_published, check_widths
 from dlmkit.models.llada._plain_configuration import (
     _ATTACHED_WHILE_LOADING,
     _LOADING_ARGUMENTS,

@@ -53,6 +53,7 @@ from dlmkit.models.elf.configuration_elf import (
 from dlmkit.models.embedding.configuration_embedding import (
     EmbeddingRepresentationConfig,
 )
+from dlmkit.models.flung._plain_configuration import _FLUNG_8B_ROW_NORM
 from dlmkit.models.flung.configuration_flung import FLUNGConfig
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
@@ -838,9 +839,6 @@ def _flung_objective(
     return GaussianCrossEntropyObjective(0.5, LogitNormalMixtureTimeSampler(time_mean))
 
 
-_FLUNG_8B_ROW_NORM = 1.2
-"""The norm of the embedding rows of the published FLUNG 8B checkpoint (its
-``config.json``'s ``embed_scale``)."""
 _FLUNG_8B_END_OF_TURN = 151645
 """``<|im_end|>`` of the published tokenizer, the end token of the
 publisher's generation routine (its default)."""

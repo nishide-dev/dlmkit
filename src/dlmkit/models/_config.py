@@ -1,6 +1,7 @@
 """Checks shared by the network configurations (private)."""
 
 import math
+from collections.abc import Mapping
 from typing import Any, NamedTuple, SupportsFloat
 
 from dlmkit._validation import check_vocab_size, positive_int
@@ -40,6 +41,29 @@ def refuse_causal(name: str, is_causal: object) -> None:
             "structure (DiffusionState.attention_structure, or a causal "
             "attention_mask in a direct call; for Dream, with "
             "shift_logits=False)"
+        )
+
+
+def check_published(
+    config: Mapping[str, Any],
+    read: frozenset[str],
+    refused: Mapping[str, object],
+    ignored: frozenset[str],
+) -> None:
+    """Refuse a publisher's configuration with a field that is neither read,
+    nor at the value the port implements, nor known to be irrelevant."""
+    for key, expected in refused.items():
+        value = config.get(key, expected)
+        if value != expected:
+            raise ValueError(
+                f"the published configuration has {key} = {value!r}; the port "
+                f"implements only {expected!r}"
+            )
+    unknown = sorted(set(config) - read - set(refused) - ignored)
+    if unknown:
+        raise ValueError(
+            f"the published configuration has fields the port does not know: "
+            f"{unknown}; they may change the network"
         )
 
 

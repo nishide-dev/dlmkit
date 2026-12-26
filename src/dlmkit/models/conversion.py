@@ -19,41 +19,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import torch
-from safetensors.torch import load_file
 from torch import Tensor
 
+from dlmkit.models._loading import _read
 from dlmkit.models._published import (
     published_formats,
 )
+from dlmkit.models.ddit._network_call import _check_rotary
 from dlmkit.models.diffusion_language_model import (
     DiffusionLanguageModel,
     DiffusionLanguageModelConfig,
 )
+from dlmkit.models.elf._plain_conversion import _ELF_AVERAGE
 from dlmkit.models.elf.modeling_elf import ELFRepresentation
 
 # --- the published checkpoints -------------------------------------------------
-
-_ROTARY_BASE = 10_000.0
-_ROTARY_TOLERANCE = 2.0**-20
-"""Relative tolerance of the published rotary frequencies (computed by the
-publishers in float32) against ``1 / 10000^(2j / d)``."""
-
-
-def _check_rotary(name: str, values: Tensor, head_dim: int) -> None:
-    exponents = torch.arange(0, head_dim, 2, dtype=torch.float64) / head_dim
-    expected = 1.0 / _ROTARY_BASE**exponents
-    if values.shape != expected.shape:
-        raise ValueError(
-            f"{name} has shape {tuple(values.shape)}, expected {(head_dim // 2,)}"
-        )
-    relative = ((values.double() - expected).abs() / expected).max().item()
-    if not relative <= _ROTARY_TOLERANCE:
-        raise ValueError(
-            f"{name} deviates from 1 / 10000^(2j / {head_dim}) by {relative} "
-            f"(relative), more than {_ROTARY_TOLERANCE}; the network computes the "
-            "rotation from that formula"
-        )
 
 
 def _ddit_key(prefix: str) -> Callable[[str], str | None]:
@@ -98,9 +78,6 @@ _ELF_TRANSPOSED = {
     "representation.unembedding.weight": "unembed_kernel",
 }
 _ELF_BLOCK = re.compile(r"blocks\.(0|[1-9][0-9]*)\.(.+)")
-# The publishers' checkpoint holds the training state besides the moving
-# average of the weights, which their evaluation uses and which is read.
-_ELF_AVERAGE = "ema_params1"
 
 
 def _elf_key(key: str) -> tuple[str, bool]:
@@ -124,15 +101,6 @@ class _Published:
     filename: str
     config: Callable[[], DiffusionLanguageModelConfig]
     convert: Callable[[dict[str, Any], DiffusionLanguageModelConfig], dict[str, Tensor]]
-
-
-def _read(path: Path) -> dict[str, Any]:
-    if path.suffix == ".safetensors":
-        return dict(load_file(path))
-    loaded = torch.load(path, map_location="cpu", weights_only=True)
-    if not isinstance(loaded, Mapping):
-        raise ValueError(f"{path} does not hold a mapping of tensors")
-    return dict(loaded)
 
 
 def _convert_ddit(

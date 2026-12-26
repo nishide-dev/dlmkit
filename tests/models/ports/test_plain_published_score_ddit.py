@@ -76,8 +76,8 @@ from dlmkit.models import (
     convert_checkpoint,
     sedd_config,
 )
+from dlmkit.models._loading import _read
 from dlmkit.models._plain_registry import register_plain_models
-from dlmkit.models.conversion import _read
 from dlmkit.models.ddit._network_call import rotary_frequencies
 from dlmkit.models.ddit._plain_configuration import BD3LMConfig, SEDDConfig
 from dlmkit.models.ddit._plain_conversion import convert_sedd_checkpoint

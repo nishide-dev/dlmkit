@@ -37,8 +37,10 @@ from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.nemotron_sigma._network_call import NemotronSigmaNetworkCall
 from dlmkit.models.nemotron_sigma._plain_configuration import NemotronLabsSigmaConfig
-from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
-from dlmkit.models.nemotron_sigma.published import NEMOTRON_SIGMA_IGNORED_KEYS
+from dlmkit.models.nemotron_sigma._plain_modeling import (
+    NEMOTRON_SIGMA_IGNORED_KEYS,
+    NemotronLabsSigmaModel,
+)
 from tests.models.ports import sigma_cases as cases
 from tests.models.ports import test_nemotron_sigma as port
 from tests.models.ports import test_nemotron_sigma_published as published

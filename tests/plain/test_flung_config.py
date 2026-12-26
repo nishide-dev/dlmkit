@@ -19,14 +19,15 @@ from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
 from dlmkit.models import FLUNGConfig
 from dlmkit.models._plain_registry import register_plain_models
-from dlmkit.models.flung._plain_configuration import TRANSFORMERS_FIELDS, FlungConfig
-from dlmkit.models.flung._plain_modeling import FlungModel
-from dlmkit.models.flung.published import (
+from dlmkit.models.flung._plain_configuration import (
     _IGNORED,
     _READ,
     _REFUSED,
+    TRANSFORMERS_FIELDS,
+    FlungConfig,
     flung_config_from_published,
 )
+from dlmkit.models.flung._plain_modeling import FlungModel
 from tests.models.ports import flung_cases as cases
 from tests.models.ports.test_flung_published import (
     PUBLISHED,

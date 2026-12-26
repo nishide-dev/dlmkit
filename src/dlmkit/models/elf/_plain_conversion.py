@@ -19,8 +19,8 @@ import torch
 import yaml
 from torch import Tensor
 
-from dlmkit.models._published import check_published
-from dlmkit.models.conversion import _ELF_AVERAGE, _read
+from dlmkit.models._config import check_published
+from dlmkit.models._loading import _read
 from dlmkit.models.elf._plain_configuration import ELFConfig
 from dlmkit.models.elf._plain_modeling import ELF
 from dlmkit.models.elf.configuration_elf import (
@@ -31,6 +31,10 @@ from dlmkit.models.elf.configuration_elf import (
 
 CHECKPOINT = "checkpoint_95085"
 """The name of the published checkpoint's file."""
+
+# The publishers' checkpoint holds the training state besides the moving
+# average of the weights, which their evaluation uses and which is read.
+_ELF_AVERAGE = "ema_params1"
 
 TRANSPOSED = {
     "proj_kernel": "decode_proj.weight",
