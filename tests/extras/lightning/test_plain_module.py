@@ -683,12 +683,10 @@ def test_the_module_holds_the_model_and_the_method_and_evaluates_with_it() -> No
     assert dict(module.hparams) == {}
 
 
-def test_a_method_with_trainable_parameters_is_refused() -> None:
+def test_a_frozen_parameter_of_the_method_is_held_and_not_trained() -> None:
+    # The trainable ones are trained: test_plain_weighted_method.py.
     method = mdlm_method(mask_token_id=cases.MASK)
     method.objective.register_parameter("scale", nn.Parameter(torch.ones(())))
-    with pytest.raises(ValueError, match=r"trainable parameters.*objective\.scale"):
-        DiffusionModule(network(), method)
-    # A frozen one is held, not trained, by either optimizer.
     method.objective.get_parameter("scale").requires_grad_(False)
     frozen = id(method.objective.get_parameter("scale"))
     for optimizer_name in ("adamw", "muon"):
