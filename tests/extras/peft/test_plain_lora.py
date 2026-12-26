@@ -1,11 +1,12 @@
 """LoRA through the PEFT API on a plain model trained with a diffusion
 method: DLMKit's Transformer with ``mdlm_method`` and the publisher-named
 LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, SEDD (absorbing and
-uniform) and UDLM with their methods, with
+uniform), UDLM and ELF with their methods, with
 ``LoraConfig(r=4, lora_alpha=8, lora_dropout=0.0)`` on ``qkv`` and
 ``attn_out`` (Transformer), ``q_proj``, ``v_proj`` and ``attn_out`` (LLaDA),
 ``q_proj``, ``v_proj`` and ``o_proj`` (Dream, Nemotron-Labs-Diffusion),
-``attn_qkv`` and ``attn_out`` (MDLM, BD3-LM, SEDD, UDLM). BD3-LM trains on examples of
+``attn_qkv`` and ``attn_out`` (MDLM, BD3-LM, SEDD, UDLM) or
+``attn.qkv`` and ``attn.proj`` (ELF). BD3-LM trains on examples of
 whole blocks (``block_examples``).
 
 Training, three steps with each entrance (``DiffusionModule`` with
@@ -30,20 +31,20 @@ prediction bit for bit, each call given its own copy of the state;
 the adapters of the publisher-named models are saved under the publishers'
 names.
 
-Merging, for every model but those of the DDiT family (the merged networks of
-MDLM, SEDD and UDLM are compared in ``test_plain_ddit_adapters.py``) and both
-kinds of adapters: in eval mode, after ``merge_and_unload()`` the model is the
-plain model again (its class, no PEFT module) and the method binds it; every
-adapted weight is within the empirical ``WEIGHT_RTOL`` of ``W + scaling * (B @
-A)`` computed in the test, and every other tensor is unchanged; every field of
-the prediction and the loss under a seeded generator are within the empirical
-``MERGE_RTOL`` of the adapted model's (a global check per output), with the same
-non-finite entries, and the adapters move each field of the prediction and each
-loss by more than ten times that. The adapters' initial values are drawn from
-the seeded CPU default generator. The merged model saved with
-``save_pretrained`` reads back with ``AutoModel.from_pretrained`` with no
-missing, unexpected or mismatched key, and its weights and prediction are bit
-for bit the merged model's.
+Merging, for every model but ELF and those of the DDiT family (the merged
+networks of MDLM, SEDD and UDLM are compared in
+``test_plain_ddit_adapters.py``) and both kinds of adapters: in eval mode, after
+``merge_and_unload()`` the model is the plain model again (its class, no PEFT
+module) and the method binds it; every adapted weight is within the empirical
+``WEIGHT_RTOL`` of ``W + scaling * (B @ A)`` computed in the test, and every
+other tensor is unchanged; every field of the prediction and the loss under a
+seeded generator are within the empirical ``MERGE_RTOL`` of the adapted model's
+(a global check per output), with the same non-finite entries, and the adapters
+move each field of the prediction and each loss by more than ten times that. The
+adapters' initial values are drawn from the seeded CPU default generator. The
+merged model saved with ``save_pretrained`` reads back with
+``AutoModel.from_pretrained`` with no missing, unexpected or mismatched key, and
+its weights and prediction are bit for bit the merged model's.
 
 Warnings are errors in every test but those that run Lightning (see
 ``ERRORS``). The module needs Lightning and Accelerate, so all of it,
@@ -74,6 +75,7 @@ from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD
 from dlmkit.models.ddit._plain_udlm_duo import UDLM
 from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models.elf._plain_modeling import ELF
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.models.nemotron_diffusion._plain_modeling import (
     NemotronLabsDiffusionModel,
@@ -103,6 +105,7 @@ TARGETS = {
     "mdlm": ["attn_qkv", "attn_out"],
     "bd3lm": ["attn_qkv", "attn_out"],
     **{kind: ["attn_qkv", "attn_out"] for kind in ("sedd", "sedd_uniform", "udlm")},
+    "elf": ["attn.qkv", "attn.proj"],
 }
 """The adapted layers of each plain model."""
 
@@ -118,6 +121,7 @@ COMPOSED_TARGETS = {
     "mdlm": ["attn_qkv", "attn_out"],
     "bd3lm": ["attn_qkv", "attn_out"],
     **{kind: ["attn_qkv", "attn_out"] for kind in ("sedd", "sedd_uniform", "udlm")},
+    "elf": ["attn.qkv", "attn.proj"],
 }
 """The same layers in the composed models (the port names LLaDA's output
 projection ``o_proj``)."""
@@ -449,6 +453,7 @@ PUBLISHED: dict[str, tuple[type[PreTrainedModel], str]] = {
     "sedd": (SEDD, "blocks.{}"),
     "sedd_uniform": (SEDD, "blocks.{}"),
     "udlm": (UDLM, "backbone.blocks.{}"),
+    "elf": (ELF, "blocks.{}"),
 }
 """The publisher-named models: the class, and the publishers' name of the
 module that holds block ``{}``'s adapted layers."""
@@ -549,7 +554,7 @@ def test_saved_adapters_reload_to_the_same_predictions(
             mdlm.assert_same(
                 getattr(actual, field), getattr(wanted, field), f"{name}: {field}"
             )
-        field = "log_score" if wanted.log_probs is None else "log_probs"
+        field = next(f for f in mdlm.FIELDS if getattr(wanted, f) is not None)
         assert not torch.equal(getattr(wanted, field), getattr(without, field)), name
 
 

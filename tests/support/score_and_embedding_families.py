@@ -1,7 +1,8 @@
 """SEDD (absorbing and uniform, in the layout without a prefix, and absorbing
-in BD3-LM's layout), UDLM, Duo and the plain ``EmbeddingDiffusionModel`` (the
-two Gaussian methods and ``flung_config``'s flow) in the form that the tests
-of the entrances share (training, evaluation, adapters, placement, saving).
+in BD3-LM's layout), UDLM, Duo, the plain ``EmbeddingDiffusionModel`` (the
+two Gaussian methods and ``flung_config``'s flow) and ELF (its encoder's
+weights saved with the model) in the form that the tests of the entrances
+share (training, evaluation, adapters, placement, saving).
 
 Each :class:`Family` gives the composed model of the baseline's sizes and the
 plain model with the same weights (the pairs of
@@ -28,6 +29,7 @@ from dlmkit.models.ddit._plain_configuration import BD3LMConfig
 from dlmkit.models.ddit._plain_modeling import BD3LM
 from dlmkit.samplers import (
     AnalyticScoreSampler,
+    ELFSampler,
     FLUNGSampler,
     InterpolatingAncestralSampler,
     Sampler,
@@ -35,6 +37,7 @@ from dlmkit.samplers import (
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
 from tests.plain import test_d3pm_method as d3pm
+from tests.plain import test_elf_method as elf
 from tests.plain import test_embedding_diffusion_method as gaussian
 from tests.plain import test_embedding_flow_method as flow
 from tests.plain import test_sedd_method as sedd
@@ -168,6 +171,17 @@ def _flow(seed: int = 38, dropout: float = 0.0) -> Pair:
     return flow.pair("preset", seed, dropout=dropout)
 
 
+def _elf(seed: int = 40, dropout: float = 0.0) -> Pair:
+    """The preset and the baseline's small networks. ELF's network has no
+    dropout, and its encoder, in evaluation mode, applies none."""
+    del dropout
+    return elf.pair(seed=seed)
+
+
+def _elf_states() -> dict[str, DiffusionState]:
+    return dict(cases.elf_states(3, 10, elf.WIDTH, seed=70))
+
+
 def _analytic() -> Sampler:
     return AnalyticScoreSampler(LinearTimeGrid(8, t_end=1e-5), final_step="denoise")
 
@@ -246,6 +260,13 @@ FAMILIES: dict[str, Family] = {
         lambda: FLUNGSampler(LinearTimeGrid(8, t_end=0.01)),
         lambda: cases.embedding_flow_samplers()["preset"],
     ),
+    "elf": Family(
+        _elf,
+        elf.composed_name,
+        _elf_states,
+        lambda: ELFSampler(4, gamma=1.5, guidance_scale=3.0),
+        lambda: cases.elf_samplers()["guided"],
+    ),
 }
 
 
@@ -288,12 +309,13 @@ TRAINED = [
     "gaussian",
     "gaussian_velocity",
     "embedding_flow",
+    "elf",
 ]
 """The families whose training is compared. Duo's network and method are
 UDLM's under another ``model_type``; ``sedd_noeos`` is ``BD3LM``, whose
 training is compared with block diffusion."""
 
-DDP = ["sedd", "sedd_uniform", "udlm", "gaussian", "embedding_flow"]
+DDP = ["sedd", "sedd_uniform", "udlm", "gaussian", "embedding_flow", "elf"]
 """Those trained in two processes. ``gaussian_velocity`` is left out: its
 class is ``gaussian``'s, and its network ``embedding_flow``'s."""
 

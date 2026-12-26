@@ -2,9 +2,9 @@
 as the same checkpoint read without one: DLMKit's Transformer with
 ``mdlm_method``, and the publisher-named LLaDA, Dream,
 Nemotron-Labs-Diffusion, MDLM, BD3-LM, FLUNG 8B and Nemotron-Labs-Sigma with
-their methods; and SEDD (in both layouts), UDLM, Duo and the plain
-``EmbeddingDiffusionModel`` (Gaussian and ``flung_config``'s) with theirs,
-from ``tests/support/score_and_embedding_families.py``.
+their methods; and SEDD (in both layouts), UDLM, Duo, the plain
+``EmbeddingDiffusionModel`` (Gaussian and ``flung_config``'s) and ELF (its
+encoder in memory) with theirs, from ``tests/support/score_and_embedding_families.py``.
 
 Two references, both in the same process, on the CPU, in float32 and eval
 mode: the same saved model read without ``device_map``, and the composed
@@ -46,6 +46,7 @@ from transformers import PreTrainedModel
 from dlmkit._methods.method import DiffusionMethod
 from dlmkit._methods.presets import (
     dream_method,
+    elf_method,
     llada_method,
     mdlm_method,
     nemotron_diffusion_method,
@@ -54,6 +55,7 @@ from dlmkit.models import DiffusionLanguageModel, TransformerModel
 from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD
 from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM
 from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models.elf._plain_modeling import ELF
 from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
 from dlmkit.models.flung._plain_modeling import FlungModel
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
@@ -72,7 +74,9 @@ from dlmkit.samplers import (
 )
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
+from tests.plain import elf_layout as layout
 from tests.plain import test_dream_method as dream
+from tests.plain import test_elf_method as elf
 from tests.plain import test_flung_method as flung
 from tests.plain import test_llada_method as llada
 from tests.plain import test_mdlm_method as published_mdlm
@@ -173,6 +177,7 @@ CLASSES: dict[str, type[PreTrainedModel]] = {
     "gaussian": EmbeddingDiffusionModel,
     "gaussian_velocity": EmbeddingDiffusionModel,
     "embedding_flow": EmbeddingDiffusionModel,
+    "elf": ELF,
 }
 
 STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
@@ -292,6 +297,29 @@ DISK_MAPS: dict[str, dict[str, str]] = {
         "self_condition_proj",
         "head",
     ),
+    # The encoder stays in memory.
+    "elf": {
+        **dict.fromkeys(
+            [
+                "t_emb_tokens",
+                "self_cond_cfg_tokens",
+                "mode_tokens",
+                "proj_bias",
+                "unembed_bias",
+                "encoder",
+                "self_cond_proj",
+                "text_proj",
+                "t_embedder",
+                "self_cond_cfg_embedder",
+                "blocks.0",
+                "final_layer",
+                "decode_proj",
+                "unembedding",
+            ],
+            "cpu",
+        ),
+        "blocks.1": "disk",
+    },
 }
 
 BLOCKS = {
@@ -305,6 +333,7 @@ BLOCKS = {
     "sigma": "Ministral3DecoderLayer",
     **dict.fromkeys(scored.FAMILIES, "DDiTBlock"),
     "gaussian": "TransformerBlock",
+    "elf": "ELFBlock",
 }
 
 
@@ -316,18 +345,32 @@ def saved(kind: str, path: Path) -> tuple[DiffusionLanguageModel, DiffusionMetho
     return composed.eval(), method
 
 
+HELD_BY_THE_MODEL: dict[type[PreTrainedModel], list[str]] = {
+    BD3LM: list(SCALARS),
+    ELF: [
+        "t_emb_tokens",
+        "self_cond_cfg_tokens",
+        "mode_tokens",
+        "proj_bias",
+        "unembed_bias",
+    ],
+}
+"""The tensors that a model itself holds, not one of its modules."""
+
+
 def read_with_map(
     cls: type[PreTrainedModel], path: Path, placed: dict[str, str], offload: Path
 ) -> PreTrainedModel:
     """The saved model read with a map of several places. The one warning is
-    of BD3-LM's names in :data:`SCALARS`."""
+    of the names in :data:`HELD_BY_THE_MODEL`, which are no modules."""
     options: dict[str, Any] = {"device_map": placed, "offload_folder": str(offload)}
-    if cls is not BD3LM:
+    held = HELD_BY_THE_MODEL.get(cls)
+    if held is None:
         return cls.from_pretrained(path, **options)
     with pytest.warns(UserWarning, match="do not match any submodules") as caught:
         model = cls.from_pretrained(path, **options)
     (warning,) = caught
-    assert all(name in str(warning.message) for name in SCALARS)
+    assert all(name in str(warning.message) for name in held)
     return model
 
 
@@ -456,8 +499,11 @@ SAMPLERS: dict[str, Callable[[], Sampler]] = {
 def first_on_disk(model: PreTrainedModel, path: Path) -> PreTrainedModel:
     """``model`` saved and read with the module of its first parameter (the
     token embedding; in an ``EmbeddingDiffusionModel``, a layer of the time's
-    network) on the disk and every other module on the CPU."""
-    first = next(name for name, _ in model.named_parameters()).rpartition(".")[0]
+    network; in ELF, a tensor of its own) on the disk and every other module on
+    the CPU."""
+    names = [name for name, _ in model.named_parameters()]
+    # ELF's first parameters are its own, not a module's.
+    first = names[0].rpartition(".")[0] or names[0]
     placed: dict[str, str] = {}
 
     def place(module: nn.Module, prefix: str) -> None:
@@ -469,7 +515,8 @@ def first_on_disk(model: PreTrainedModel, path: Path) -> PreTrainedModel:
 
     place(model, "")
     # What the model itself holds (BD3-LM's range).
-    placed |= {name: "cpu" for name in model.state_dict() if "." not in name}
+    held = [name for name in model.state_dict() if "." not in name]
+    placed |= {name: "disk" if name == first else "cpu" for name in held}
     assert placed[first] == "disk"
     model.save_pretrained(path / "model")
     return read_with_map(type(model), path / "model", placed, path / "offload")
@@ -521,6 +568,13 @@ def test_a_sampler_without_a_device_runs_with_the_first_parameter_offloaded(
     place: Callable[[PreTrainedModel, Path], PreTrainedModel],
     tmp_path: Path,
 ) -> None:
+    if (kind, form, place) == ("elf", "bound", first_on_disk):
+        # The first parameter is the model's own, and a map cannot put a
+        # tensor that is in no module on the disk.
+        composed, plain, _ = MODELS[kind]()
+        with pytest.raises(ValueError, match="t_emb_tokens is on the meta device"):
+            place(plain.eval(), tmp_path)
+        return
     composed, plain, method = MODELS[kind]()
     whole = (plain if form == "bound" else composed).eval()
     offloaded = place(whole, tmp_path)
@@ -568,3 +622,33 @@ def test_a_table_on_the_disk_decodes_and_scores_as_the_model_read_whole(
     assert torch.equal(tokens, expected) and nfe == expected_nfe
     assert torch.equal(state, expected_state)
     mdlm.assert_same(losses[0].loss, losses[1].loss, "loss")
+
+
+@pytest.mark.parametrize("place", ["cpu", "block_on_disk"])
+def test_elf_with_a_referenced_encoder_kept_in_memory(
+    place: str, tmp_path: Path
+) -> None:
+    """The save holds none of the encoder's weights; reading with a map reads
+    them from their source. A map that puts such an encoder on the disk is a
+    known limitation, not run here."""
+    layout.save_encoder(tmp_path / "t5")
+    composed = layout.composed(layout.random_tensors(0), tmp_path / "t5")
+    elf.plain_of(composed).save_pretrained(tmp_path / "model")
+    if place == "cpu":
+        model = ELF.from_pretrained(tmp_path / "model", device_map="cpu")
+    else:
+        model = cast(
+            ELF,
+            read_with_map(
+                ELF, tmp_path / "model", DISK_MAPS["elf"], tmp_path / "offload"
+            ),
+        )
+        assert model.get_parameter("blocks.1.attn.qkv.weight").is_meta
+    assert model.encoder_loaded
+    layout.assert_same_predictions(model, composed)
+    batch = cases.whole_batches()[0]
+    losses = [
+        target(**batch, generator=torch.Generator().manual_seed(3)).loss
+        for target in (elf_method().bind(model), composed)
+    ]
+    mdlm.assert_same(losses[0], losses[1], "loss")

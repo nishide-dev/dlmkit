@@ -1,7 +1,7 @@
 """A plain model saved in shards reads back whole: DLMKit's Transformer and
 the publisher-named LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, FLUNG
 8B, Nemotron-Labs-Sigma, SEDD (in both layouts), UDLM and Duo, the
-``EmbeddingDiffusionModel``, and transformers' DiffusionGemma under DLMKit's
+``EmbeddingDiffusionModel``, ELF, and transformers' DiffusionGemma under DLMKit's
 wrapper (its own test, below).
 
 ``save_pretrained(d, max_shard_size=<less than the weights>)`` writes two or
@@ -123,7 +123,10 @@ def test_a_sharded_save_reads_back_whole(kind: str, tmp_path: Path) -> None:
     assert len(shards) >= 2
     assert sorted(p.name for p in (tmp_path / "saved").glob("*.safetensors")) == shards
     assert not (tmp_path / "saved" / "model.safetensors").exists()
-    assert sorted(index["weight_map"]) == sorted(model.state_dict())
+    # ELF's T5 encoder has its table under two names, and stores it under one.
+    tied = {"encoder.encoder.embed_tokens.weight"} if kind == "elf" else set()
+    assert set(model.all_tied_weights_keys) == tied
+    assert sorted(index["weight_map"]) == sorted(model.state_dict().keys() - tied)
     stored: dict[str, torch.Tensor] = {}
     for shard in shards:
         part = load_file(tmp_path / "saved" / shard)
@@ -140,10 +143,12 @@ def test_a_sharded_save_reads_back_whole(kind: str, tmp_path: Path) -> None:
     for what in LOADING_INFO:
         assert len(info[what]) == 0, (what, info[what])
     expected = model.state_dict()
-    assert sorted(again.state_dict()) == sorted(expected) == sorted(stored)
+    assert sorted(again.state_dict()) == sorted(expected)
+    assert sorted(stored) == sorted(expected.keys() - tied)
     for name, value in expected.items():
         mdlm.assert_same(again.state_dict()[name], value, name)
-        mdlm.assert_same(stored[name], value, name)
+        if name not in tied:
+            mdlm.assert_same(stored[name], value, name)
 
     bound, reference = method.bind(again), method.bind(model)
     # Each call is given its own copy of the state.

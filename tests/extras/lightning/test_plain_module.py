@@ -3,8 +3,8 @@
 (``DiffusionLanguageModule``) does, for the Transformer with MDLM and for
 LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM and BD3-LM with their methods
 (BD3-LM on examples of whole blocks, ``block_examples``), and for SEDD
-(absorbing and uniform), UDLM, Gaussian embedding diffusion (both methods) and
-``flung_config``'s flow, with the pairs, the examples, the tasks and the
+(absorbing and uniform), UDLM, Gaussian embedding diffusion (both methods),
+``flung_config``'s flow and ELF, with the pairs, the examples, the tasks and the
 samplers of ``tests/support/score_and_embedding_families.py`` (with AdamW, not
 with Muon).
 
@@ -778,9 +778,10 @@ SCRIPT = Path(__file__).with_name("plain_ddp_script.py")
 ROOT = Path(__file__).resolve().parents[3]
 DDP_SEED = 61
 DDP_STEPS = 3
-SELF_CONDITIONED = ("embedding_flow",)
-"""The kinds whose loss first calls the network for an estimate, which the
-drawn rows read as their self-conditioning input."""
+SELF_CONDITIONED = {"embedding_flow": 2, "elf": 3}
+"""The kinds whose loss calls the network for an estimate first when a row is
+drawn to read it as its self-conditioning input, and the calls such a loss
+makes in all (ELF makes two estimates, the second reading the first)."""
 
 
 DDP_SECONDS = 600.0
@@ -882,8 +883,8 @@ def test_ddp_synchronises_the_gradients_and_trains_as_the_composed_module(
             assert wrapped["wrapper"] == DDP_STEPS, wrapped
             assert wrapped["network"] == wrapped["network_inside"], wrapped
             if kind in SELF_CONDITIONED:
-                # A step with a self-conditioned row calls the network twice.
-                assert DDP_STEPS < wrapped["network"] <= 2 * DDP_STEPS, wrapped
+                most = SELF_CONDITIONED[kind] * DDP_STEPS
+                assert DDP_STEPS < wrapped["network"] <= most, wrapped
             else:
                 assert wrapped["network"] == DDP_STEPS, wrapped
         assert (

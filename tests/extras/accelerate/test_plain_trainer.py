@@ -2,8 +2,8 @@
 diffusion method, trains as ``Trainer`` trains the composed model with the
 same weights (the Transformer with MDLM, and the publisher-named LLaDA, Dream,
 Nemotron-Labs-Diffusion, MDLM and BD3-LM with their methods; and SEDD,
-absorbing and uniform, UDLM, Gaussian embedding diffusion and
-``flung_config``'s flow, from
+absorbing and uniform, UDLM, Gaussian embedding diffusion,
+``flung_config``'s flow and ELF, from
 ``tests/support/score_and_embedding_families.py``), against two references:
 
 - the composed model's ``Trainer`` run in the same process, as the baseline's
@@ -81,7 +81,7 @@ from tests.plain.baseline import cases, record
 from tests.support import published_families as families
 from tests.support import score_and_embedding_families as scored
 from tests.support.bits import same_values
-from tests.support.sessions import run_sessions
+from tests.support.sessions import Ended, run_sessions
 from tests.support.weighted_methods import WEIGHTS, weighted_method
 
 pytestmark = pytest.mark.filterwarnings("error")
@@ -1298,8 +1298,8 @@ def _script() -> ModuleType:
     return module
 
 
-def _launch(kind: str, output: Path, timeout: float) -> str:
-    """Run the script in two processes on the CPU; their stderr."""
+def _launch(kind: str, output: Path, timeout: float, *options: str) -> Ended:
+    """Run the script in two processes on the CPU."""
     environment = {
         **os.environ,
         "CUDA_VISIBLE_DEVICES": "",
@@ -1322,12 +1322,11 @@ def _launch(kind: str, output: Path, timeout: float) -> str:
         str(SCRIPT),
         kind,
         str(output),
+        *options,
     ]
-    result = run_sessions(
+    return run_sessions(
         {"launcher": command}, output=output, seconds=timeout, env=environment
     )["launcher"]
-    assert result.returncode == 0, result.stderr[-4000:]
-    return result.stderr
 
 
 def _local_gradients(
@@ -1345,9 +1344,22 @@ def _local_gradients(
     return {n: p.grad for n, p in model.named_parameters() if p.grad is not None}
 
 
-SELF_CONDITIONED = ("embedding_flow",)
-"""The kinds whose loss first calls the model for an estimate, which the drawn
-rows read as their self-conditioning input."""
+SELF_CONDITIONED = {"embedding_flow": 2, "elf": 3}
+"""The kinds whose loss calls the model for an estimate first when a row is
+drawn to read it as its self-conditioning input, and the calls such a loss
+makes in all (ELF makes two estimates, the second reading the first)."""
+
+
+@pytest.mark.ddp
+def test_ddp_with_the_default_arguments_stops_on_elf(tmp_path: Path) -> None:
+    """A known limitation: by default ``Trainer`` has DDP look for the
+    parameters that the output of ``forward`` does not depend on, and ELF's
+    unembedding, which the loss applies to that output, is taken for one. The
+    run stops at the first backward pass; it does not train wrongly."""
+    result = _launch("elf", tmp_path, 300)
+    assert result.returncode != 0
+    assert "unembed_bias has been marked as ready twice" in result.stderr
+    assert not list(tmp_path.glob("rank*.pt"))
 
 
 @pytest.mark.ddp
@@ -1357,7 +1369,9 @@ def test_ddp_synchronises_the_gradients_of_the_loss_through_the_wrapper(
 ) -> None:
     # Bounded: two processes import the libraries and train three steps of
     # a tiny model; five minutes leave room for a loaded machine.
-    _launch(kind, tmp_path, timeout=300)
+    options = ["--all-used"] if kind == "elf" else []
+    result = _launch(kind, tmp_path, 300, *options)
+    assert result.returncode == 0, result.stderr[-4000:]
     script = _script()
     runs = [torch.load(tmp_path / f"rank{rank}.pt") for rank in (0, 1)]
     for run in runs:
@@ -1366,8 +1380,8 @@ def test_ddp_synchronises_the_gradients_of_the_loss_through_the_wrapper(
         # Every loss was computed on the DDP wrapper and called it.
         assert {step["class"] for step in run["steps"]} == {"DistributedDataParallel"}
         if kind in SELF_CONDITIONED:
-            # A step with a self-conditioned row calls it twice.
-            assert script.STEPS < run["wrapper_calls"] <= 2 * script.STEPS
+            most = SELF_CONDITIONED[kind] * script.STEPS
+            assert script.STEPS < run["wrapper_calls"] <= most
         else:
             assert run["wrapper_calls"] == script.STEPS
     with record.one_thread():

@@ -7,7 +7,8 @@ MDLM (``transformer``), or the publisher-named LLaDA (``llada``), Dream
 ``tests/support/score_and_embedding_families.py``, with its method.
 
 Usage: python -m torch.distributed.run --standalone --nproc_per_node 2
-plain_trainer_ddp_script.py MODEL OUTPUT_DIRECTORY. Each process writes
+plain_trainer_ddp_script.py MODEL OUTPUT_DIRECTORY [--all-used], the last with
+``ddp_find_unused_parameters=False``, which ELF needs. Each process writes
 ``rank<r>.pt``: for every step, the model that ``compute_loss`` received
 (its class), the batch, torch's CPU generator state when the loss starts
 drawing, the weights before the step and the synchronised gradients before
@@ -218,7 +219,7 @@ class Gradients(TrainerCallback):
         }
 
 
-def main(kind: str, output: Path) -> None:
+def main(kind: str, output: Path, find_unused: bool | None) -> None:
     arguments = TrainingArguments(
         output_dir=str(output / "out"),
         max_steps=STEPS,
@@ -230,6 +231,7 @@ def main(kind: str, output: Path) -> None:
         seed=SEED,
         use_cpu=True,
         ddp_backend="gloo",
+        ddp_find_unused_parameters=find_unused,
         report_to=[],
         save_strategy="no",
         logging_strategy="no",
@@ -259,4 +261,8 @@ def main(kind: str, output: Path) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], Path(sys.argv[2]))
+    main(
+        sys.argv[1],
+        Path(sys.argv[2]),
+        find_unused=False if "--all-used" in sys.argv[3:] else None,
+    )

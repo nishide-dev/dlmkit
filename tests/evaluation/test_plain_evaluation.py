@@ -30,8 +30,8 @@ task, BD3-LM on the block-diffusion bound and on generation, the other two,
 which have no loss, on the prompted task.
 
 So are SEDD, UDLM, Duo, D3PM (absorbing and uniform), Gaussian embedding
-diffusion and ``flung_config``'s flow: each on the likelihood bounds that apply
-to it (none to the last two), the held-out loss, a user's loss task and
+diffusion, ``flung_config``'s flow and ELF: each on the likelihood bounds that
+apply to it (none to the last three), the held-out loss, a user's loss task and
 generation, with prompts under absorbing diffusion.
 
 The composed model and the bound object run the same evaluation code, so
@@ -662,7 +662,7 @@ def test_the_tasks_give_the_composed_record_of_each_family(family: str) -> None:
     others = scored_evaluations(family, other, given.sampler())
     assert list(mine) == list(theirs) and {"heldout", "uncond"} <= set(mine)
     assert ("bound" in mine or "discrete_bound" in mine) == (
-        family not in ("gaussian", "gaussian_velocity", "embedding_flow")
+        family not in ("gaussian", "gaussian_velocity", "embedding_flow", "elf")
     )
     # Every tensor is the composed model's, a table in the representation too.
     held = tensor_hashes(families.ddit_shared(bound.network.state_dict()))
