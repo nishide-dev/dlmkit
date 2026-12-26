@@ -417,9 +417,9 @@ class DiffusionModule(_SeededModule):
     model with the method as last trained.
 
     Building the module binds the model to the method, so a model that does
-    not fit is refused then, as is a wrapper whose declarations cannot be read through it (a
-    ``torch.compile`` model, see :meth:`DiffusionMethod.bind`); every step
-    binds again.
+    not fit is refused then, as is a wrapper whose declarations cannot be
+    read through it (a ``torch.compile`` model, see
+    :meth:`DiffusionMethod.bind`); every step binds again.
 
     **Checkpoints.** The module's state, so a checkpoint's ``state_dict``,
     holds the model's tensors under ``model.`` and the method's own tensors
