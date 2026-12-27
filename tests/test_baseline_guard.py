@@ -7,7 +7,8 @@ Each case copies the root conftest into a temporary tree with a manifest,
 record files and a stand-in ``tests/plain/test_baseline.py``, and runs
 pytest there in a new process. The stand-in takes its parts and cases from
 the record files, as a test that trusted them would: the guard must still
-require what the manifest lists.
+require what the manifest lists. The second record set is stood in for by its
+manifest and a ``tests/plain/test_weighted_baseline.py``.
 """
 
 import json
@@ -76,8 +77,37 @@ def test_the_procedure_of_a_case_is_the_recorded_one(case: str) -> None:
 def test_the_current_classes_match_the_baseline(case: str) -> None:
     _outcome(case)
 """
+WEIGHTED_STAND_IN = """\
+import os
+
+import pytest
+
+
+def test_the_weighted_records_match_their_manifest() -> None:
+    pass
+
+
+def test_every_case_has_a_weighted_record() -> None:
+    pass
+
+
+@pytest.mark.parametrize("case", ["one", "three"])
+def test_the_outputs_match_the_weighted_baseline(case: str) -> None:
+    if os.environ.get("BASELINE_GUARD_SKIP") == "weighted-" + case:
+        pytest.skip("not run: the environment differs")
+"""
+WEIGHTED = "tests/plain/test_weighted_baseline.py::"
 PASSING = "def test_passes() -> None:\n    pass\n"
 COMPARISON = "tests/plain/test_baseline.py::test_the_current_classes_match_the_baseline"
+
+
+def write_weighted(tree: Path, cases: tuple[str, ...] = ("one", "three")) -> None:
+    """The second record set of a tree: a manifest that lists ``cases``, and its
+    tests, whose cases are always "one" and "three"."""
+    manifest = {"parts": [{"name": "w-1", "cases": list(cases)}], "retired": []}
+    plain = tree / "tests" / "plain"
+    (plain / "baseline" / "weighted.json").write_text(json.dumps(manifest))
+    (plain / "test_weighted_baseline.py").write_text(WEIGHTED_STAND_IN)
 
 
 def _run(
@@ -90,6 +120,7 @@ def _run(
     fail: str = "",
     recorded: tuple[str, ...] = ("one", "two", "old"),
     part_file: bool = True,
+    weighted: tuple[str, ...] | str | None = ("one", "three"),
 ) -> subprocess.CompletedProcess[str]:
     tree = tmp_path / "tree"
     baseline = tree / "tests" / "plain" / "baseline"
@@ -112,6 +143,10 @@ def _run(
         content = {"cases": {key: {} for key in recorded}}
         (baseline / f"{PART}.json").write_text(json.dumps(content))
     (tree / "tests" / "plain" / "test_baseline.py").write_text(STAND_IN)
+    if isinstance(weighted, str):
+        (baseline / "weighted.json").write_text(weighted)
+    elif weighted is not None:
+        write_weighted(tree, weighted)
     (tree / "tests" / "test_other.py").write_text(PASSING)
     environment = {k: v for k, v in os.environ.items() if k != "DLMKIT_BASELINE_STRICT"}
     environment.update(BASELINE_GUARD_SKIP=skip, BASELINE_GUARD_FAIL=fail)
@@ -210,6 +245,50 @@ def test_a_case_removed_from_a_record_fails_a_strict_run(tmp_path: Path) -> None
     result = _run(tmp_path, strict="1", recorded=("one", "old"))
     assert result.returncode == 1, result.stdout
     assert f"{COMPARISON}[two] did not pass" in result.stdout
+
+
+def test_the_second_record_set_is_required_too(tmp_path: Path) -> None:
+    outputs = f"{WEIGHTED}test_the_outputs_match_the_weighted_baseline"
+    skipped = _run(tmp_path / "skipped", strict="1", skip="weighted-three")
+    assert skipped.returncode == 1, skipped.stdout
+    assert f"{outputs}[three] was skipped" in skipped.stdout
+    alone = _run(
+        tmp_path / "alone", strict="1", arguments=("tests/plain/test_baseline.py",)
+    )
+    assert alone.returncode == 1, alone.stdout
+    for test in (
+        f"{WEIGHTED}test_the_weighted_records_match_their_manifest",
+        f"{WEIGHTED}test_every_case_has_a_weighted_record",
+        f"{outputs}[one]",
+        f"{outputs}[three]",
+    ):
+        assert f"{test} did not pass" in alone.stdout
+
+
+def test_the_second_manifest_decides_which_cases_are_required(tmp_path: Path) -> None:
+    """The tests of the tree are the same; only the manifest's cases vary."""
+    outputs = f"{WEIGHTED}test_the_outputs_match_the_weighted_baseline"
+    fewer = _run(
+        tmp_path / "fewer", strict="1", skip="weighted-three", weighted=("one",)
+    )
+    assert fewer.returncode == 0, fewer.stdout
+    more = _run(tmp_path / "more", strict="1", weighted=("one", "three", "four"))
+    assert more.returncode == 1, more.stdout
+    assert f"{outputs}[four] did not pass" in more.stdout
+    assert f"{outputs}[three] did not pass" not in more.stdout
+
+
+@pytest.mark.parametrize(
+    "weighted",
+    [None, "{", '{"parts": [], "retired": [], "comparisons": {}}'],
+    ids=["missing", "unreadable", "comparisons"],
+)
+def test_a_strict_run_needs_a_valid_manifest_of_the_second_record_set(
+    tmp_path: Path, weighted: str | None
+) -> None:
+    result = _run(tmp_path, strict="1", weighted=weighted)
+    assert result.returncode == pytest.ExitCode.USAGE_ERROR, result.stderr
+    assert "weighted.json" in result.stderr
 
 
 def test_another_value_is_a_usage_error(tmp_path: Path) -> None:

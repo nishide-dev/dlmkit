@@ -28,7 +28,7 @@ from tests.models.ports import sigma_cases
 from tests.plain import test_bd3lm_method as bd3lm
 from tests.plain import test_flung_method as flung
 from tests.plain import test_sigma_method as sigma
-from tests.plain.baseline import cases
+from tests.plain.baseline import cases, inputs
 
 Pair = tuple[DiffusionLanguageModel, BoundMethod]
 
@@ -122,7 +122,8 @@ def give_bd3lm_whole_blocks(
     with :func:`block_examples`, for the composed and the plain model alike."""
     call = getattr(request.node, "callspec", None)
     if call is not None and any("bd3lm" in str(v) for v in call.params.values()):
-        monkeypatch.setattr(cases, "examples", block_examples)
+        for module in (cases, inputs):
+            monkeypatch.setattr(module, "examples", block_examples)
 
 
 # --- FLUNG 8B -----------------------------------------------------------------------

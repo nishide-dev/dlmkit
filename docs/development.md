@@ -55,8 +55,11 @@ import checks.
 
 The marker `recorded_environment` is carried by the plain models' comparisons
 with the baseline of `tests/plain/baseline`: those the baseline's manifest
-lists, and the comparison of the current classes with it. They are bit for
-bit, and they run only when every item of the record's environment (library
+lists, the comparison of the current classes with it, and the comparison of the
+plain models with the second record set there (`weighted.json`), whose initial
+weights are drawn from a recorded recipe and need no composed model (in any
+other environment, only the integrity of that record set is checked, and none of
+its computations). They are bit for bit, and they run only when every item of the record's environment (library
 versions, torch's build, the BLAS and parallel libraries, the CPU capability)
 is the one here, and skip otherwise; bitwise equality is not expected across
 torch versions. The lower-bound check deselects them. The comparisons
@@ -82,9 +85,10 @@ exactly). They pass at the declared lower bounds and at the locked versions;
 that is not a promise for the versions in between. Other comparisons with
 goldens in the repository carry no marker and are not among the tests of the
 plain models. `tests/plain/test_recorded_environment.py` checks explicit
-lists: the manifest's comparisons, the current-class comparison and the FLUNG
-and Nemotron-Labs-Sigma comparisons carry the marker, and the twenty-two functions of
-the goldens and the LLaDA samples do not. It does not discover a new comparison with records.
+lists: the manifest's comparisons, the current-class comparison, the one with
+the second record set and the FLUNG and Nemotron-Labs-Sigma comparisons carry
+the marker, and the twenty-two functions of the goldens and the LLaDA samples do
+not. It does not discover a new comparison with records.
 
 If raising a lower bound changes an exact LLaDA sample or moves a golden past
 its tolerance, the lower-bound check fails with an ordinary assertion failure.

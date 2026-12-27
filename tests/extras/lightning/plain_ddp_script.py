@@ -60,7 +60,7 @@ from tests.plain import test_llada_method as llada  # noqa: E402
 from tests.plain import test_mdlm_method as published_mdlm  # noqa: E402
 from tests.plain import test_nemotron_method as nemotron  # noqa: E402
 from tests.plain import test_transformer_mdlm as mdlm  # noqa: E402
-from tests.plain.baseline import cases, record  # noqa: E402
+from tests.plain.baseline import cases, inputs, record  # noqa: E402
 from tests.support import published_families as families  # noqa: E402
 from tests.support import (  # noqa: E402
     score_and_embedding_families as scored,
@@ -292,7 +292,8 @@ def averaged(rank: int) -> Tensor:
 
 def main(output: Path, kind: str, entry: str) -> None:
     if kind == "bd3lm":
-        mock.patch.object(cases, "examples", families.block_examples).start()
+        for holder in (cases, inputs):
+            mock.patch.object(holder, "examples", families.block_examples).start()
     if kind in scored.FAMILIES:
         scored.give_its_inputs(kind, setattr)
     composed, network, method = build(kind)
