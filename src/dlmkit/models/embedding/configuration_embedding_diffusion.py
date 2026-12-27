@@ -1,4 +1,4 @@
-"""The configuration of a plain model that holds an embedding table and a
+"""The configuration of a model that holds an embedding table and a
 network over continuous states (private)."""
 
 import inspect

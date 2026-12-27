@@ -95,9 +95,9 @@ class EvaluationResult:
               recorded), or ``None`` when the model has no such attribute.
               For a ``torch.nn.Module``, ``parameter_dtypes`` and
               ``buffer_dtypes``: the number of
-              elements of each dtype. For a plain model bound to a
+              elements of each dtype. For a model bound to a
               diffusion method, ``class``, the configuration and
-              ``weights_sha256`` are those of the plain model (without its
+              ``weights_sha256`` are those of the model (without its
               training wrappers), ``components`` the method's, the
               counts cover both, and ``method`` has the method's
               ``time_input`` and, with ``weights_sha256=True``, the

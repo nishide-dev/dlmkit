@@ -1,4 +1,4 @@
-"""A plain model that holds an embedding table and a network over continuous
+"""A model that holds an embedding table and a network over continuous
 states (private): Gaussian embedding diffusion (Li et al., 2022,
 "Diffusion-LM") and other methods whose clean states are the rows of a
 learned table."""

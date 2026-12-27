@@ -66,7 +66,7 @@ TRANSFORMERS_FIELDS = (
     | _ATTACHED_WHILE_LOADING
 ) - _PUBLISHER_FIELDS
 """The fields of transformers' base configuration plus the loading fields, as
-the plain LLaDA configuration lists them, but for the publishers' fields among
+LLaDA's configuration lists them, but for the publishers' fields among
 them (``torch_dtype`` is one here). They are handed to ``PreTrainedConfig``
 (and not checked further)."""
 

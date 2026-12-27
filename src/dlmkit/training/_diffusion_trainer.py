@@ -1,4 +1,4 @@
-"""transformers' ``Trainer`` for a plain model trained with a diffusion
+"""transformers' ``Trainer`` for a model trained with a diffusion
 method (private).
 
 This module imports transformers' ``Trainer``, which needs accelerate, when
@@ -41,7 +41,7 @@ def _owner(callback: EvaluationTrainerCallback) -> "DiffusionTrainer | None":
 
 
 class DiffusionTrainer(Trainer):
-    """``Trainer`` for a plain model (a network such as
+    """``Trainer`` for a model (a network such as
     :class:`~dlmkit.models.TransformerModel`) trained with a
     :class:`~dlmkit.methods.method.DiffusionMethod`, which the trainer
     holds.
@@ -65,14 +65,14 @@ class DiffusionTrainer(Trainer):
       autocast context (``accelerator.autocast()``) and, when Accelerate's mixed
       precision is on, its tensors are converted to float32 with Accelerate's
       ``convert_to_fp32``, in training, evaluation and prediction. Accelerate
-      also wraps the plain model's ``forward``, as ``Trainer`` does for any
+      also wraps the model's ``forward``, as ``Trainer`` does for any
       model, so the network's raw output (the logits) reaches the
       parameterization in float32, not in autocast's dtype. Accelerate's public
       ``unwrap_model(model, keep_fp32_wrapper=False)`` removes that wrapper
       (there is no configuration option for it); it is not used because it
       changes the model's wrapper for good: the evaluation callback then refuses
       the model, and ``evaluate()`` before ``train()`` wraps it again. The
-      parameterizations of the discrete methods that a plain model can be
+      parameterizations of the discrete methods that a model can be
       trained with (SUBS, Softmax, LogScore and PlugIn) cast the raw output to
       float32 before they compute, so the values are the same with and without
       the wrapper and, for a single use of the raw output, its gradient is
@@ -88,7 +88,7 @@ class DiffusionTrainer(Trainer):
       metrics come from :class:`~dlmkit.training.EvaluationTrainerCallback`.
     - **The columns kept** with ``remove_unused_columns`` (the default):
       ``Trainer`` keeps the dataset columns that the model's ``forward`` names,
-      and the plain model's does not name ``labels``. The trainer keeps the
+      and that of a network does not name ``labels``. The trainer keeps the
       columns that a training batch has (``input_ids``, ``attention_mask``,
       ``labels``), the extra inputs that the method's objective names, and the
       label columns ``Trainer`` always keeps (``label``, ``label_ids`` and
@@ -140,7 +140,7 @@ class DiffusionTrainer(Trainer):
     before it is given is refused later, when it is bound).
 
     Args:
-        model: The plain model to train.
+        model: The model to train.
         method: The diffusion method it is trained with.
         args: ``Trainer``'s arguments.
         **kwargs: ``Trainer``'s other arguments, except
@@ -209,7 +209,7 @@ class DiffusionTrainer(Trainer):
         self._check_arguments(self.args)
         self.model_accepts_loss_kwargs = False
         if self.args.label_names is None:
-            # The plain model's forward does not name labels, so Trainer found
+            # The network's forward does not name labels, so Trainer found
             # none.
             self.label_names = ["labels"]
         self._built = True

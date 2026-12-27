@@ -1,7 +1,7 @@
 """A diffusion method held outside the model, and the model bound to it.
 
 :class:`DiffusionMethod` holds the process, the parameterization and the
-objective of a method; the network is a plain model (a ``PreTrainedModel``
+objective of a method; the network is a model (a ``PreTrainedModel``
 such as :class:`~dlmkit.models.TransformerModel`) that the method does not
 own. ``method.bind(model)`` checks that the two fit and returns a
 :class:`BoundMethod`, the object that objectives, samplers and evaluation

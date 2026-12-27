@@ -385,7 +385,7 @@ class ScheduledEvaluation:
         ``eval/<label>/<metric>``. ``training`` goes to each record's
         ``conditions["training"]`` with what this evaluation adds.
 
-        With ``method`` (a plain model trained with a diffusion method), the
+        With ``method`` (for a model trained with a diffusion method), the
         tasks evaluate ``method.bind(model)``, checked once before any task
         runs; the restore and the tripwire then cover the method's modules
         too."""

@@ -11,7 +11,7 @@
 #                     (and, with --tests, of every requirement of the extras
 #                     installed)
 #   --tests           install the extras TEST_EXTRAS and the test tools too,
-#                     and run the tests of the plain models and of the
+#                     and run the tests of the models and methods and of the
 #                     training collator (TESTS) against the installed
 #                     wheel, instead of importing every module without
 #                     extras
@@ -19,7 +19,7 @@
 #
 # The test run deselects the tests marked `recorded_environment`, which
 # compare bit for bit with outputs recorded in one environment (they describe
-# that environment, not the declared range, and skip elsewhere): the plain
+# that environment, not the declared range, and skip elsewhere): the
 # models' comparisons with the baseline. It fails if a selected test is
 # skipped or none is selected.
 #
@@ -43,10 +43,10 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
-# The extras that the plain models' tests use, and those tests: the plain
+# The extras that the tests of the models and methods use, and those tests: the
 # models with a method outside them, their evaluation, their integrations
 # with the extras (the DDP tests included), the reading of a stored float32
-# scalar that the plain BD3LM uses, the helper that gives each side of a
+# scalar that BD3LM uses, the helper that gives each side of a
 # comparison its own inputs, the order in which ELF's configuration checks
 # its arguments, and the examples of their two
 # documents (their blocks of the extras too); the registration with the Auto
