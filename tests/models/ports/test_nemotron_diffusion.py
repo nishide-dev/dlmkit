@@ -32,6 +32,7 @@ from dlmkit.schedules import (
     LogLinearInterpolatingSchedule,
     UniformTimeSampler,
 )
+from tests.models.ports.complete_loading import read_complete
 
 # Not used here: tests outside this directory import these names from this module.
 from tests.models.ports.composed_ports import nemotron_config as _config  # noqa: F401
@@ -426,7 +427,12 @@ def _same_weights(model: PreTrainedModel, other: PreTrainedModel) -> None:
 
 def test_from_pretrained_reads_the_published_layout(tmp_path: Path) -> None:
     _, reference = write_published(tmp_path / "published", "nemotron")
-    model = AutoModel.from_pretrained(tmp_path / "published", dtype=torch.float32)
+    # Refused if a tensor of the layout is missing or unexpected.
+    model = read_complete(
+        "nemotron-labs-diffusion-8b-instruct",
+        tmp_path / "published",
+        dtype=torch.float32,
+    )
     assert not model.training
     assert type(model) is NemotronLabsDiffusionModel
     _same_weights(model, reference)

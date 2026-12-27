@@ -18,8 +18,9 @@ import pytest
 import torch
 
 from dlmkit.samplers import DreamSampler, LLaDASampler, Sampler, StepSampler
+from tests.models.ports.complete_loading import read_complete
 from tests.models.ports.test_published_ports import _weights
-from tests.support.published_checkpoints import method_of, read
+from tests.support.published_checkpoints import method_of
 
 pytestmark = pytest.mark.published_ports
 
@@ -118,7 +119,7 @@ def published(request: pytest.FixtureRequest) -> Any:
     weights = _weights(name)
     if not torch.cuda.is_available():
         pytest.skip("no CUDA device")
-    network = read(name, weights, dtype=torch.bfloat16)
+    network = read_complete(name, weights, dtype=torch.bfloat16)
     model = method_of(name, network).bind(network).to("cuda")
     yield name, model
     del model, network

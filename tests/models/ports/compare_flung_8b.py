@@ -76,6 +76,10 @@ from dlmkit.samplers import FLUNGBlockSampler, flung_block  # noqa: E402
 from dlmkit.samplers.base import Canvas  # noqa: E402
 from dlmkit.types import DiffusionState  # noqa: E402
 from tests.models.ports import flung_validation as v  # noqa: E402
+from tests.models.ports.complete_loading import (  # noqa: E402
+    IncompleteCheckpoint,
+    check_complete,
+)
 
 DTYPE = torch.bfloat16
 TINY_REFERENCE = Path(__file__).parent / "references" / "flung-8b-validation.tiny.json"
@@ -106,18 +110,25 @@ def read_network(
     remote code.
 
     Raises:
-        SystemExit: If the files give another class than ``expected``.
+        SystemExit: If the files give another class than ``expected``, or a
+            tensor is missing or unexpected.
     """
     (directory,) = {file.parent for file in files}
-    model = AutoModel.from_pretrained(
+    loaded: Any = AutoModel.from_pretrained(
         directory,
         local_files_only=True,
         trust_remote_code=False,
         use_safetensors=True,
+        output_loading_info=True,
         **options,
     )
+    model, info = loaded
     if type(model) is not expected:
         raise SystemExit(f"the files were read as {type(model).__name__}")
+    try:
+        check_complete(info)
+    except IncompleteCheckpoint as incomplete:
+        raise SystemExit(f"refused: {incomplete}") from None
     return model
 
 

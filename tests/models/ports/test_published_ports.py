@@ -33,7 +33,7 @@ import transformers
 from torch import Tensor
 from transformers import AutoConfig
 
-from tests.support.published_checkpoints import read
+from tests.models.ports.complete_loading import read_complete
 
 pytestmark = pytest.mark.published_ports
 
@@ -144,7 +144,7 @@ def test_bf16_logits_on_the_gpu_match_the_publishers(name: str) -> None:
     if not torch.cuda.is_available():
         pytest.skip("no CUDA device")
     reference = _reference(name, "gpu")
-    model = read(name, weights, dtype=torch.bfloat16).to("cuda")
+    model = read_complete(name, weights, dtype=torch.bfloat16).to("cuda")
     try:
         _compare(model, reference, "cuda")
     finally:
@@ -158,7 +158,7 @@ def test_float32_logits_on_the_cpu_match_the_publishers(
 ) -> None:
     weights = _weights(name)
     reference = _reference(name, "cpu")
-    model = read(name, weights, dtype=torch.float32)
+    model = read_complete(name, weights, dtype=torch.float32)
     _compare(model, reference, "cpu")
 
 

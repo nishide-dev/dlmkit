@@ -40,6 +40,12 @@ from dlmkit.registry import to_config
 from dlmkit.samplers import DreamSampler, LLaDASampler
 from dlmkit.schedules import LogLinearInterpolatingSchedule, UniformTimeSampler
 from dlmkit.types import DiffusionState
+from tests.models.ports.complete_loading import (
+    LISTS,
+    IncompleteCheckpoint,
+    check_complete,
+    read_complete,
+)
 
 # Not used here: tests outside this directory import these names from this module.
 from tests.models.ports.composed_ports import dream_config as _dream  # noqa: F401
@@ -70,6 +76,7 @@ VOCAB = 64
 MASK = 63
 
 PORT_NETWORKS = ("llada", "dream")
+CHECKPOINT_OF = {"llada": "llada-8b-instruct", "dream": "dream-v0-instruct-7b"}
 METHODS: dict[str, Callable[..., DiffusionMethod]] = {
     "llada": llada_method,
     "dream": dream_method,
@@ -484,7 +491,9 @@ def _same_weights(model: torch.nn.Module, other: torch.nn.Module) -> None:
 @pytest.mark.parametrize("name", PORT_NETWORKS)
 def test_from_pretrained_reads_the_published_layout(tmp_path: Path, name: str) -> None:
     _, reference = write_published(tmp_path / "published", name)
-    model = AutoModel.from_pretrained(tmp_path / "published", dtype=torch.float32)
+    model = read_complete(
+        CHECKPOINT_OF[name], tmp_path / "published", dtype=torch.float32
+    )
     assert not model.training
     assert type(model) is type(reference)
     _same_weights(model, reference)
@@ -493,6 +502,34 @@ def test_from_pretrained_reads_the_published_layout(tmp_path: Path, name: str) -
         assert torch.equal(
             model(input_ids=tokens).logits, reference(input_ids=tokens).logits
         )
+
+
+@pytest.mark.parametrize("change", ["missing", "unexpected", "mismatched"])
+@pytest.mark.parametrize("name", PORT_NETWORKS)
+def test_an_incomplete_checkpoint_is_refused_by_the_comparisons_reading(
+    tmp_path: Path, name: str, change: str
+) -> None:
+    # The tests on the published weights read with ``read_complete``.
+    state, _ = write_published(tmp_path, name)
+    changed = sorted(state)[0]
+    if change == "missing":
+        del state[changed]
+    elif change == "unexpected":
+        changed = "model.extra.weight"
+        state[changed] = torch.zeros(2)
+    else:
+        state[changed] = torch.zeros(2, 2)
+    save_file(state, tmp_path / "model.safetensors")
+    options = {"ignore_mismatched_sizes": True} if change == "mismatched" else {}
+    with pytest.raises(IncompleteCheckpoint, match=re.escape(changed)) as caught:
+        read_complete(CHECKPOINT_OF[name], tmp_path, **options)
+    assert f"{change}_keys" in str(caught.value)
+
+
+def test_absent_loading_information_is_not_complete() -> None:
+    with pytest.raises(IncompleteCheckpoint, match="error_msgs"):
+        check_complete({"missing_keys": (), "unexpected_keys": ()})
+    check_complete(dict.fromkeys(LISTS, ()))
 
 
 @pytest.mark.parametrize("name", PORT_NETWORKS)

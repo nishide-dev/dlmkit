@@ -3800,6 +3800,8 @@ def _reported_kernels(
 
 
 def main() -> None:
+    from complete_loading import IncompleteCheckpoint, check_complete
+
     from dlmkit.methods import nemotron_diffusion_method
     from dlmkit.models import NemotronLabsDiffusionModel
 
@@ -3889,7 +3891,14 @@ def main() -> None:
     dtype = {"float32": torch.float32, "bfloat16": torch.bfloat16}[case_set.dtype]
     if case_set.threads is not None:
         torch.set_num_threads(case_set.threads)
-    network = NemotronLabsDiffusionModel.from_pretrained(args.weights, dtype=dtype)
+    loaded: Any = NemotronLabsDiffusionModel.from_pretrained(
+        args.weights, dtype=dtype, output_loading_info=True
+    )
+    network, info = loaded
+    try:
+        check_complete(info)
+    except IncompleteCheckpoint as incomplete:
+        raise SystemExit(f"refused: {incomplete}") from None
     method = nemotron_diffusion_method(mask_token_id=network.config.mask_token_id)
     model = method.bind(network).to(case_set.device).eval()
     if model.process.mask_token_id != cases.MASK_TOKEN_ID:

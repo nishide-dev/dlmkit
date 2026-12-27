@@ -60,12 +60,13 @@ from dlmkit.functional.block import (
 )
 from dlmkit.methods import BoundMethod
 from dlmkit.objectives import BlockDiffusionObjective
+from tests.models.ports.complete_loading import read_complete
 from tests.models.ports.test_published_ports import (
     REFERENCES,
     _weights,
     one_thread,  # noqa: F401 (a fixture)
 )
-from tests.support.published_checkpoints import method_of, read
+from tests.support.published_checkpoints import method_of
 
 pytestmark = pytest.mark.published_ports
 
@@ -119,7 +120,7 @@ def _compare(name: str) -> dict[str, tuple[torch.Tensor, dict[str, Any]]]:
     weights = _weights(name)
     reference = json.loads((REFERENCES / f"{name}.cpu.json").read_text())
     assert list(reference["inputs"]) == list(CASES)
-    network = read(name, weights, dtype=torch.float32)
+    network = read_complete(name, weights, dtype=torch.float32)
     model = method_of(name, network).bind(network)
     out = {}
     with torch.no_grad():

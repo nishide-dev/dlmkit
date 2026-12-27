@@ -32,13 +32,13 @@ from torch import Tensor
 from dlmkit.methods import BoundMethod, nemotron_diffusion_method
 from dlmkit.objectives import BlockDiffusionObjective
 from dlmkit.types import DiffusionState, Prediction
+from tests.models.ports.complete_loading import read_complete
 from tests.models.ports.test_published_nemotron_diffusion import (
     CPU_STRUCTURED_TOLERANCE,
     NAME,
     _reference,
 )
 from tests.models.ports.test_published_ports import _weights
-from tests.support.published_checkpoints import read
 
 pytestmark = pytest.mark.published_ports
 
@@ -83,7 +83,7 @@ def _ids(device: torch.device) -> Tensor:
 
 
 def _model(dtype: torch.dtype, device: torch.device) -> BoundMethod:
-    network = read(NAME, _weights(NAME), dtype=dtype)
+    network = read_complete(NAME, _weights(NAME), dtype=dtype)
     method = nemotron_diffusion_method(
         objective=BlockDiffusionObjective(
             BLOCK, clean_stream="causal", ar_weight=1.0, diffusion_weight=1.0

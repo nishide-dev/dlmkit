@@ -118,6 +118,10 @@ from tests.models.ports import diffusion_gemma_validation as v  # noqa: E402
 from tests.models.ports import (  # noqa: E402
     generate_diffusion_gemma_references as ref,
 )
+from tests.models.ports.complete_loading import (  # noqa: E402
+    IncompleteCheckpoint,
+    check_complete,
+)
 
 TOKENIZER_CLASS = "GemmaTokenizer"
 
@@ -134,10 +138,15 @@ def load_port(
     """The port in bfloat16 over ``placed``,
     asking for the experts implementation ``experts`` (``None``: the default),
     and its placement by device label (checked tensor by tensor after
-    loading)."""
+    loading). A checkpoint that is not complete is refused."""
+    info: dict[str, Any] = {}
     upstream, placement = ref.load_publisher(
-        name, revision, placed, first_layers, experts
+        name, revision, placed, first_layers, experts, info
     )
+    try:
+        check_complete(info)
+    except IncompleteCheckpoint as incomplete:
+        raise SystemExit(f"refused: {incomplete}") from None
     return bind(upstream).eval(), placement
 
 

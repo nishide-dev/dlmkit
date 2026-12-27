@@ -37,13 +37,13 @@ import torch
 from torch import Tensor
 from transformers import AutoConfig, DynamicCache, PreTrainedTokenizerFast
 
+from tests.models.ports.complete_loading import read_complete
 from tests.models.ports.test_published_ports import (
     REFERENCES,
     _sha256,
     _weights,
     one_thread,  # noqa: F401 (a fixture)
 )
-from tests.support.published_checkpoints import read
 
 pytestmark = pytest.mark.published_ports
 
@@ -106,7 +106,7 @@ def _compare_cached_block(
 def _compare_port(
     reference: dict[str, Any], mode: str, device: str, dtype: Any
 ) -> None:
-    network = read(NAME, _weights(NAME), dtype=dtype).to(device)
+    network = read_complete(NAME, _weights(NAME), dtype=dtype).to(device)
     failures = []
     try:
         with torch.no_grad():
@@ -136,7 +136,7 @@ def _compare_port(
 def _compare_causal(reference: dict[str, Any], device: str, dtype: Any) -> None:
     """The autoregressive mode: the port's network under a causal attention
     structure, as the publisher switches the attention of its one model."""
-    network = read(NAME, _weights(NAME), dtype=dtype).to(device)
+    network = read_complete(NAME, _weights(NAME), dtype=dtype).to(device)
     failures = []
     try:
         with torch.no_grad():
@@ -193,7 +193,7 @@ def test_float32_structured_mask_blocks_on_the_cpu_are_close_to_the_publishers(
 ) -> None:
     weights = _weights(NAME)
     reference = _reference("cpu")
-    network = read(NAME, weights, dtype=torch.float32)
+    network = read_complete(NAME, weights, dtype=torch.float32)
     failures = []
     with torch.no_grad():
         for case, inputs in reference["inputs"].items():

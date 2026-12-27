@@ -40,6 +40,7 @@ from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import GaussianDiffusion
 from dlmkit.registry import to_config
 from dlmkit.schedules import LinearGaussianSchedule
+from tests.models.ports import compare_flung_8b
 from tests.models.ports import flung_cases as cases
 
 # Not used here: tests of another directory import this name from this module.
@@ -269,6 +270,23 @@ def test_an_unexpected_tensor_is_reported_and_named(tmp_path: Path, stray: str) 
     _, info = _load(tmp_path)
     assert set(info["unexpected_keys"]) == {stray}
     assert not info["missing_keys"]
+
+
+@pytest.mark.parametrize("change", ["missing", "unexpected"])
+def test_the_comparison_tools_refuse_an_incomplete_checkpoint(
+    tmp_path: Path, change: str
+) -> None:
+    # ``compare_sigma_8b.py`` reads with the same function.
+    state = write_published(tmp_path)
+    files = [tmp_path / "model.safetensors"]
+    assert type(compare_flung_8b.read_network(files, FlungModel)) is FlungModel
+    if change == "missing":
+        del state["output_head.proj.bias"]
+    else:
+        state["extra"] = torch.zeros(2)
+    save_file(state, files[0], metadata={"format": "pt"})
+    with pytest.raises(SystemExit, match=f"{change}_keys"):
+        compare_flung_8b.read_network(files, FlungModel)
 
 
 def test_a_saved_model_reads_back_bitwise(tmp_path: Path) -> None:
