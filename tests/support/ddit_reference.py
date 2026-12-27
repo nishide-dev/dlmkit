@@ -13,14 +13,14 @@ from transformers import DynamicCache
 from dlmkit.methods.method import BoundMethod
 from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.types import DiffusionState
-from tests.plain.baseline.procedures import seeded
-from tests.plain.ddit_layouts.files import published_name
+from tests.baseline.procedures import seeded
 from tests.support.comparisons import (
     assert_same,
     assert_same_caches,
     assert_same_prediction,
 )
 from tests.support.copies import on_copies
+from tests.support.ddit_layouts.files import published_name
 
 
 def _prefix(network: Any) -> str:

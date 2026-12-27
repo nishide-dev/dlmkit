@@ -10,7 +10,7 @@ from dlmkit.models import TransformerModel
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.types import DiffusionState, Prediction
-from tests.plain.baseline import inputs
+from tests.baseline import inputs
 
 ADAPTER = "parameterization.adapter"
 """The name in the method of its one module with weights."""

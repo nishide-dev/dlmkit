@@ -17,7 +17,7 @@ from transformers import PreTrainedModel
 
 from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.models.ddit.modeling_udlm_duo import DUO, UDLM
-from tests.plain.ddit_layouts import files
+from tests.support.ddit_layouts import files
 
 FREQUENCIES = "backbone.rotary_emb.inv_freq"
 HEAD_DIM = files.WIDTH // files.HEADS

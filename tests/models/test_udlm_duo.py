@@ -6,7 +6,7 @@ not take, and run on the CPU at a tiny size: a sampling run with the preset's
 sampler and the two likelihood bounds. The names and shapes of the tensors of
 full-size networks are those of the published files, as their safetensors
 headers list them at the pinned revisions. Reading and saving a checkpoint in
-the published layout is tested in ``tests/plain/test_udlm_duo_loading.py``.
+the published layout is tested in ``tests/models/test_udlm_duo_loading.py``.
 
 The test marked ``published_files`` reads the published files, which are
 not distributed: ``DLMKIT_PUBLISHED_FILES`` names the directory that holds

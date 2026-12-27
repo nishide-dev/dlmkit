@@ -44,7 +44,7 @@ that tests start are not judged by it.
 Strict baseline comparisons
 ---------------------------
 
-``tests/plain/test_weighted_baseline.py`` compares the current classes with the
+``tests/baseline/test_weighted_baseline.py`` compares the current classes with the
 records made at a pinned commit, and skips a case when the environment
 differs from the recorded one. Where the comparisons are required, the
 environment variable ``DLMKIT_BASELINE_STRICT=1`` makes the controlling
@@ -52,7 +52,7 @@ process fail the run unless every required baseline test ran and passed
 (none skipped, deselected, not collected or failed): the checks of the
 records' integrity (the parts against the manifest, the set of cases) and the
 comparison of each required case. The cases come from the manifest
-``tests/plain/baseline/weighted.json`` alone (every listed case that is not
+``tests/baseline/weighted.json`` alone (every listed case that is not
 retired), never from the record files it protects. That manifest describes the
 records only: the other tests that compare another code path, or further
 records, with a case are named in ``WEIGHTED_COMPARISONS`` below, and those of
@@ -138,22 +138,22 @@ def _start_guard(config: pytest.Config) -> None:
 
 BASELINE_VARIABLE = "DLMKIT_BASELINE_STRICT"
 """Set to ``1`` to require every baseline test to run and pass."""
-BASELINE_DIRECTORY = Path(__file__).resolve().parent / "tests" / "plain" / "baseline"
-WEIGHTED_TESTS = "tests/plain/test_weighted_baseline.py::"
+BASELINE_DIRECTORY = Path(__file__).resolve().parent / "tests" / "baseline"
+WEIGHTED_TESTS = "tests/baseline/test_weighted_baseline.py::"
 
 WEIGHTED_COMPARISONS = {
     "collator": [
-        "tests/extras/accelerate/test_plain_trainer.py"
+        "tests/extras/accelerate/test_trainer.py"
         f"::test_the_batches_reach_the_method_as_recorded[{model}-{form}]"
         for model in ("llada", "transformer")
         for form in ("dataset", "list")
     ],
     "evaluation": [
-        "tests/evaluation/test_plain_evaluation.py"
+        "tests/evaluation/test_evaluation.py"
         "::test_the_bound_evaluation_matches_the_baseline"
     ],
     "llada_evaluation": [
-        "tests/evaluation/test_plain_evaluation.py"
+        "tests/evaluation/test_evaluation.py"
         "::test_the_bound_llada_evaluation_matches_the_baseline"
     ],
     **{

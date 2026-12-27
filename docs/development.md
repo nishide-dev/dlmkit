@@ -37,8 +37,10 @@ for the lower bounds of the required dependencies).
 its lowest declared bound (the transitive dependencies are the resolver's
 choice; pytest and pytest-xdist at their locked versions), checks that each
 pinned version is the installed one, and runs the tests of the models and
-methods against it from the repository's root: `tests/plain`, their evaluation and
-extras tests (`test_plain_*.py`, the DDP tests and the blocks of the extras
+methods against it from the repository's root: `tests/baseline`, `tests/methods`,
+the files of `tests/models` that the script lists, the samplers' contracts
+(`tests/samplers/test_sampler_contracts.py`), their evaluation and
+extras tests (the DDP tests and the blocks of the extras
 on the pages `concepts/methods.md` and `guides/train-and-sample.md` included), the
 examples of these two pages and of the model pages that show a small model,
 `tests/test_shortest_decimal.py` (the reading of a stored float32 scalar that
@@ -57,7 +59,7 @@ ran fails the check (read from pytest's JUnit report). CI runs it after the
 import checks.
 
 The marker `recorded_environment` is carried by the models' comparisons
-with the baseline of `tests/plain/baseline`: the comparison of the models with
+with the baseline of `tests/baseline`: the comparison of the models with
 its records (`weighted.json`), whose initial weights are drawn from a recorded
 recipe, and the comparisons of the whole evaluation records, conditions
 included, with two older records there. In any other environment, only the
@@ -74,13 +76,13 @@ is the one here, and skip otherwise; bitwise equality is not expected across
 torch versions. The lower-bound check deselects them. The comparisons
 of the publisher-named FLUNG 8B and Nemotron-Labs-Sigma networks with the
 outputs recorded from their publishers' code
-(`tests/plain/test_flung_network.py`, `tests/plain/test_sigma_network.py`) carry
+(`tests/models/test_flung_network.py`, `tests/models/test_sigma_network.py`) carry
 the marker for the same reason: the hashes were not reproduced under the lowest
 declared torch. Each skips unless every item its references record (the library
 versions and the number of threads among them; the CPU capability for FLUNG
 only) is the one here. So do the tiny runs of the tool that compares the two
 models with their publishers' code on the published weights
-(`tests/models/ports/test_plain_8b_validation.py`; the library versions, the
+(`tests/models/ports/test_8b_validation.py`; the library versions, the
 CPU capability and the default dtype), which were not tried under other
 versions.
 
@@ -91,7 +93,7 @@ another, see `tests/golden/README.md`) and with the recorded LLaDA samples
 (integer tokens, numbers of model calls and generator draws, compared
 exactly). They pass at the declared lower bounds and at the locked versions;
 that is not a promise for the versions in between. Other comparisons with
-goldens in the repository carry no marker and are not among these tests. `tests/plain/test_recorded_environment.py` checks explicit
+goldens in the repository carry no marker and are not among these tests. `tests/baseline/test_recorded_environment.py` checks explicit
 lists: the comparisons with the baseline and the FLUNG and Nemotron-Labs-Sigma comparisons carry
 the marker, and the twenty-two functions of the goldens and the LLaDA samples do
 not. It does not discover a new comparison with records.
@@ -113,15 +115,19 @@ datasets 5.1.0, lightning 2.5.0, lm-eval 0.4.13 and peft 0.22.0. Not run at the 
   as skipped.
 - The test files that `NOT_AT_THE_LOWER_BOUNDS` in
   `tests/test_packaging.py` names, with the reasons: the torchao tests, the
-  tests of the `plain_gate*.py` harnesses, and
-  `tests/models/ports/test_plain_published_ddit.py`,
-  `test_plain_published_score_ddit.py` and `test_plain_published_elf.py`, which
+  tests of the `published_gate*.py` harnesses, and
+  `tests/models/ports/test_published_ddit.py`,
+  `test_published_score_ddit.py` and `test_published_elf.py`, which
   need the published weights.
 - The two tests named `test_the_kept_reference_gives_the_ignored_tensors_digests`,
   in `tests/models/ports/test_flung_8b_validation.py` and
   `tests/models/ports/test_sigma_8b_validation.py`. They check the digests that
-  `compare_plain_8b.py` pins against records that are not in the repository,
+  `compare_8b.py` pins against records that are not in the repository,
   and are skipped without them; the check does not list these two files.
+- The other test files of `tests/evaluation`, `tests/extras`, `tests/models` and
+  `tests/samplers`, which `NOT_CHOSEN_FOR_THE_LOWER_BOUNDS` in
+  `tests/test_packaging.py` lists. A new test file of these directories fails
+  that test until the script or one of the two lists names it.
 - `tests/test_packaging.py`: checks of the repository and of the built
   distributions, among them the guard of the lower-bound check's list of tests.
   The check does not list it.

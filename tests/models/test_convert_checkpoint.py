@@ -2,7 +2,7 @@
 the others.
 
 What it converts, saves and gives back is tested with the families
-(``tests/plain/test_sedd_loading.py``, ``tests/plain/test_elf_loading.py``).
+(``tests/models/test_sedd_loading.py``, ``tests/models/test_elf_loading.py``).
 """
 
 import re

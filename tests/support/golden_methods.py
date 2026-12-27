@@ -44,8 +44,8 @@ from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import UniformDiffusion
 from dlmkit.schedules import LogLinearInterpolatingSchedule
 from tests.golden.golden import GoldenCase
-from tests.plain.ddit_layouts import sedd
 from tests.support import elf_checkpoint, published_checkpoints
+from tests.support.ddit_layouts import sedd
 
 VOCAB = 64
 SIZES: dict[str, Any] = {"hidden_size": 32, "num_layers": 2, "num_heads": 2}

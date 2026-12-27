@@ -15,7 +15,7 @@ import huggingface_hub
 import pytest
 import torch
 
-from tests.plain.ddit_layouts import sedd
+from tests.support.ddit_layouts import sedd
 
 SCRIPT = (
     Path(__file__).resolve().parents[1] / "experiments" / "sedd_zero_shot" / "run.py"

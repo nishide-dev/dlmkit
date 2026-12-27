@@ -5,7 +5,7 @@ comparison of every required case, and the tests elsewhere that the root
 conftest names for one.
 
 Each case copies the root conftest into a temporary tree with a manifest and
-a stand-in ``tests/plain/test_weighted_baseline.py``, and runs pytest there in
+a stand-in ``tests/baseline/test_weighted_baseline.py``, and runs pytest there in
 a new process. The stand-in's cases do not follow the manifest: the guard must
 still require what the manifest lists.
 """
@@ -58,11 +58,11 @@ def test_the_batches_reach_the_method_as_recorded(model: str, form: str) -> None
     if os.environ.get("BASELINE_GUARD_SKIP") == f"{model}-{form}":
         pytest.skip("not run: the environment differs")
 """
-TESTS = "tests/plain/test_weighted_baseline.py::"
+TESTS = "tests/baseline/test_weighted_baseline.py::"
 PASSING = "def test_passes() -> None:\n    pass\n"
 COMPARISON = f"{TESTS}test_the_outputs_match_the_weighted_baseline"
 BATCHES = (
-    "tests/extras/accelerate/test_plain_trainer.py"
+    "tests/extras/accelerate/test_trainer.py"
     "::test_the_batches_reach_the_method_as_recorded"
 )
 BATCHES_CASE = "collator"
@@ -84,7 +84,7 @@ def _run(
     lists ``listed`` (or has that text; ``None`` for no manifest), of which
     "old" is retired."""
     tree = tmp_path / "tree"
-    baseline = tree / "tests" / "plain" / "baseline"
+    baseline = tree / "tests" / "baseline"
     baseline.mkdir(parents=True)
     shutil.copy(ROOT / "conftest.py", tree / "conftest.py")
     if isinstance(listed, tuple):
@@ -95,10 +95,10 @@ def _run(
         listed = json.dumps(manifest)
     if listed is not None:
         (baseline / "weighted.json").write_text(listed)
-    (tree / "tests" / "plain" / "test_weighted_baseline.py").write_text(
+    (baseline / "test_weighted_baseline.py").write_text(
         STAND_IN.replace("CASES", repr(list(tested)))
     )
-    batches = tree / "tests" / "extras" / "accelerate" / "test_plain_trainer.py"
+    batches = tree / "tests" / "extras" / "accelerate" / "test_trainer.py"
     batches.parent.mkdir(parents=True)
     batches.write_text(BATCHES_STAND_IN)
     (tree / "tests" / "test_other.py").write_text(PASSING)
@@ -232,7 +232,7 @@ def test_the_tests_named_for_the_cases_are_required_here() -> None:
     module: Any = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     required = module.required_weighted_tests(module.BASELINE_DIRECTORY)
-    evaluation = "tests/evaluation/test_plain_evaluation.py::"
+    evaluation = "tests/evaluation/test_evaluation.py::"
     assert {
         *(
             f"{BATCHES}[{model}-{form}]"

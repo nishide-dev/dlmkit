@@ -13,7 +13,7 @@ for equality.
 Precision: what is asserted holds for this fixed tiny configuration and
 these seeds. In float64 the network's logits are the routine's bit for bit
 for every call shape compared here
-(``tests/plain/test_diffusion_gemma_upstream.py``), so the tokens are the
+(``tests/models/test_diffusion_gemma_upstream.py``), so the tokens are the
 routine's. In bfloat16 the cached calls are also the routine's bit for bit
 (the same file), so the tokens of one canvas and of three canvases, with
 the prompt inside and beyond the window, are compared too. Without the

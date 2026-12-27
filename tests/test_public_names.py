@@ -657,10 +657,10 @@ OCCURRENCES = {
         "docs/releases/unreleased.md": 1,
         # The name in a function whose text enters the hashes of recorded
         # procedures, and its import from the current and the pinned library.
-        "tests/plain/baseline/inputs.py": 4,
+        "tests/baseline/inputs.py": 4,
     },
     # The import from the library of the pinned commit, for recording.
-    OLD_METHODS: {"tests/plain/baseline/weighted.py": 3},
+    OLD_METHODS: {"tests/baseline/weighted.py": 3},
 }
 """How often the tracked files hold each old name."""
 
