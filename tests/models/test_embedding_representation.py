@@ -153,6 +153,7 @@ def test_a_model_saves_and_reads_back_the_row_norm(tmp_path) -> None:
     loss = model(input_ids=batch, generator=torch.Generator().manual_seed(1)).loss
     network.save_pretrained(tmp_path)
     loaded = EmbeddingDiffusionModel.from_pretrained(tmp_path)
+    assert loaded.config.representation is not None
     assert loaded.config.representation.row_norm == 1.2
     again = method.bind(loaded)(
         input_ids=batch, generator=torch.Generator().manual_seed(1)
