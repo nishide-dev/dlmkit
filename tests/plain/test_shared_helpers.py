@@ -3,6 +3,11 @@ against those that build the composed model: with the same weights, the two
 give the same values, bit for bit. Both compute with the same operations in
 the same order, so no pair needs a tolerance.
 
+What is compared are the models. The states, the example data, the published
+settings, the comparison functions, and the Nemotron routine and its recorder
+of calls are one piece of code that both sides use: that they agree on it is no
+evidence about it, and no test here claims so.
+
 The golden outputs are the exception in form: the bound models of the tiny
 cases are compared with the recorded values themselves, under the goldens' own
 rule (bit for bit with the torch release that recorded them)."""
@@ -250,16 +255,12 @@ def _settings(task: Any) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("name", list(score_and_embedding_families.EVALUATED))
-def test_the_families_have_the_same_samplers_states_and_tasks(name: str) -> None:
+def test_the_families_have_the_same_samplers_and_tasks(name: str) -> None:
     mine = bound_families.FAMILIES[name]
     theirs = score_and_embedding_families.EVALUATED[name]
-    assert same_values(to_config(mine.sampler()), to_config(theirs.composed_sampler()))
+    for old in (theirs.sampler, theirs.composed_sampler):
+        assert same_values(to_config(mine.sampler()), to_config(old()))
     assert mine.takes_a_prompt == theirs.takes_a_prompt
-    states_of, composed_states = mine.states(), theirs.states()
-    assert list(states_of) == list(composed_states)
-    for key, state in states_of.items():
-        assert type(state) is type(composed_states[key])
-        assert same_values(vars(state), vars(composed_states[key])), key
     tasks, composed_tasks = mine.tasks(), theirs.tasks()
     assert set(tasks) == set(composed_tasks)
     for key, task in tasks.items():
@@ -273,13 +274,7 @@ def test_the_families_sample_as_the_composed_ones(name: str) -> None:
     composed, theirs = OLD[name](seed=3)
     mine = bound_families.bound(name, 3)
     _copy_weights(theirs, mine)
-    # These families take their samplers from ``inputs``.
-    sampler: Any = {
-        "bd3lm": lambda: next(iter(inputs.block_samplers().values())),
-        "flung": lambda: next(iter(inputs.flung_samplers().values()))[0],
-        "sigma": lambda: inputs.sigma_samplers()["ddpm"],
-        "diffusion_gemma": lambda: inputs.diffusion_gemma_samplers()["plain"],
-    }.get(name, family.sampler)()
+    sampler: Any = family.sampler()
     # Whole blocks and canvases for the samplers that generate them; two of the
     # samplers have a length of their own and take one row.
     new = getattr(sampler, "max_new_tokens", None) or 3 * inputs.BLOCK
@@ -290,7 +285,7 @@ def test_the_families_sample_as_the_composed_ones(name: str) -> None:
         torch.manual_seed(12)
         options: dict[str, Any] = (
             {"prompt_ids": prompt.clone()}
-            if family.takes_a_prompt or name in ("flung", "sigma", "diffusion_gemma")
+            if family.takes_a_prompt
             else {"batch_size": 2}
         )
         output = sampler.sample(
@@ -307,6 +302,9 @@ def test_the_families_sample_as_the_composed_ones(name: str) -> None:
         ("bd3lm_trainer", "bd3lm"),
         ("udlm", "udlm"),
         ("sedd_uniform_ddp", "sedd_uniform"),
+        ("diffusion_gemma", "diffusion_gemma"),
+        ("flung", "flung"),
+        ("sigma", "sigma"),
     ],
 )
 def test_a_test_gets_its_familys_inputs(
@@ -465,7 +463,10 @@ def test_the_class_conditional_model() -> None:
         assert accuracy(mine, labels, given) == accuracy(composed, labels, given)
 
 
-def test_the_nemotron_model_and_its_reference() -> None:
+def test_the_nemotron_model_and_the_routine_on_either_network() -> None:
+    """The model is compared with the composed one. The routine is one function
+    behind both helpers: its runs show that each helper hands it the backbone
+    and the output layer of its own network, not that the routine is right."""
     mine, composed = nemotron_reference.bound(seed=2), nemotron_routine.model(seed=2)
     held = test_nemotron_method.bound_of(composed)
     _copy_weights(held, mine)
@@ -489,7 +490,8 @@ def test_the_nemotron_model_and_its_reference() -> None:
 
 def test_the_recorded_calls_of_the_nemotron_model() -> None:
     """Under the sampler of its own generation, which writes the cache with a
-    causal attention and denoises a block with another."""
+    causal attention and denoises a block with another. One recorder is behind
+    both helpers: this checks that each hooks its own network."""
     bound, composed = nemotron_reference.bound(), nemotron_routine.model()
     network = nemotron_reference.network_of(bound)
     kinds, handle = nemotron_reference.record_calls(network)

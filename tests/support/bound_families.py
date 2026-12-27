@@ -176,34 +176,76 @@ class Family:
     build: Callable[[int], BoundMethod]
     """The model of a seed, in training mode and float32."""
     states: Callable[[], dict[str, DiffusionState]]
-    sampler: Callable[[], Sampler] = field(default=inputs.ancestral_sampler)
-    """A short sampler for the callbacks and the evaluation. The default is
-    masked diffusion's, which does not fit BD3-LM, DiffusionGemma, FLUNG and
-    Sigma: their samplers are in ``inputs``."""
+    sampler: Callable[[], Sampler]
+    """A short sampler that fits the family; every family names its own."""
     tasks: Callable[[], dict[str, Any]] = field(default=inputs.training_tasks)
-    """What the callbacks evaluate; the default is masked diffusion's."""
+    """What the callbacks evaluate; the default is masked diffusion's. The
+    likelihood bound and the loss among them refuse BD3-LM (unless the
+    sequences are whole blocks, for the loss), DiffusionGemma, FLUNG and
+    Sigma."""
     examples: Callable[[], Examples] = field(default=inputs.examples)
     takes_a_prompt: bool = False
-    """Whether ``sampler`` keeps a prompt (only under absorbing diffusion)."""
+    """Whether ``sampler`` takes a prompt here: the absorbing processes', which
+    keep it, and those that generate after one. FLUNG's and Sigma's take a
+    single row."""
 
 
 FAMILIES: dict[str, Family] = {
     "transformer": Family(
-        weighted.transformer_mdlm, states.transformer_states, takes_a_prompt=True
+        weighted.transformer_mdlm,
+        states.transformer_states,
+        inputs.ancestral_sampler,
+        takes_a_prompt=True,
     ),
-    "mdlm": Family(weighted.ddit_mdlm, states.llada_states, takes_a_prompt=True),
+    "mdlm": Family(
+        weighted.ddit_mdlm,
+        states.llada_states,
+        inputs.ancestral_sampler,
+        takes_a_prompt=True,
+    ),
     "bd3lm": Family(
         lambda seed: weighted.block_model("bd3lm", seed, clipped=True),
         states.llada_states,
+        lambda: inputs.block_samplers()["first_hitting"],
         examples=block_examples,
         takes_a_prompt=True,
     ),
-    "llada": Family(weighted.llada, states.llada_states, takes_a_prompt=True),
-    "dream": Family(weighted.dream, states.shifted_states, takes_a_prompt=True),
-    "nemotron": Family(weighted.nemotron, states.nemotron_states, takes_a_prompt=True),
-    "diffusion_gemma": Family(weighted.diffusion_gemma, states.canvas_states),
-    "flung": Family(_flung, states.flung_states),
-    "sigma": Family(weighted.sigma, states.sigma_states),
+    "llada": Family(
+        weighted.llada,
+        states.llada_states,
+        inputs.ancestral_sampler,
+        takes_a_prompt=True,
+    ),
+    "dream": Family(
+        weighted.dream,
+        states.shifted_states,
+        inputs.ancestral_sampler,
+        takes_a_prompt=True,
+    ),
+    "nemotron": Family(
+        weighted.nemotron,
+        states.nemotron_states,
+        inputs.ancestral_sampler,
+        takes_a_prompt=True,
+    ),
+    "diffusion_gemma": Family(
+        weighted.diffusion_gemma,
+        states.canvas_states,
+        lambda: inputs.diffusion_gemma_samplers()["plain"],
+        takes_a_prompt=True,
+    ),
+    "flung": Family(
+        _flung,
+        states.flung_states,
+        lambda: inputs.flung_samplers()["stop"][0],
+        takes_a_prompt=True,
+    ),
+    "sigma": Family(
+        weighted.sigma,
+        states.sigma_states,
+        lambda: inputs.sigma_samplers()["ddpm"],
+        takes_a_prompt=True,
+    ),
     "sedd": Family(
         lambda seed: weighted.sedd(seed, "absorbing"),
         lambda: states.sedd_states("absorbing"),
