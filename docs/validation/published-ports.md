@@ -473,7 +473,7 @@ The GPU kernels were not made deterministic, so a rerun on other hardware, or wi
 
 ## The plain models on the published weights
 
-The plain models ([Plain models and methods](../concepts/plain-models.md)) read the published Dream, DiffuCoder, Nemotron-Labs-Diffusion and DiffusionGemma files without the composed model. This section registers the runs that compared them on the published weights. The API is private. Status: **pass for every checkpoint and device below**, under criteria that were registered before, with no tolerance beyond theirs.
+The plain models ([Plain models and methods](../concepts/plain-models.md)) read the published Dream, DiffuCoder, Nemotron-Labs-Diffusion and DiffusionGemma files without the composed model. This section registers the runs that compared them on the published weights. The API was private at that time. Status: **pass for every checkpoint and device below**, under criteria that were registered before, with no tolerance beyond theirs.
 
 The scripts are `tests/models/ports/plain_gate_families.py` (Dream, DiffuCoder, Nemotron-Labs-Diffusion) and `tests/models/ports/plain_gate_diffusion_gemma.py`, run by a maintainer, offline, from a clean tree at the commit `dc2215a` for the CPU and `ce5f714` for the GPU. Before loading, the weight files were hashed and equal to the pinned revision's SHA-256.
 

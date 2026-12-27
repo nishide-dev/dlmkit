@@ -7,6 +7,7 @@ this list too, so that a change of the public API is a visible decision.
 import importlib
 import importlib.util
 import inspect
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -567,23 +568,94 @@ def test_the_names_of_the_methods_package_are_its_modules_objects() -> None:
     assert functions == {name for name in methods.__all__ if name[0].islower()}
 
 
+REGISTERED = {
+    "dlmkit_ddit": (
+        "ddit.configuration_ddit.DDiTConfig",
+        "ddit.modeling_ddit.DDiTModel",
+    ),
+    "dlmkit_transformer": (
+        "transformer.configuration_transformer.TransformerConfig",
+        "transformer.modeling_transformer.TransformerModel",
+    ),
+    "dlmkit_elf": (
+        "elf.configuration_elf.ELFConfig",
+        "elf.modeling_elf.ELFModel",
+    ),
+    "dlmkit_embedding_representation": (
+        "embedding.configuration_embedding.EmbeddingRepresentationConfig",
+        "embedding.modeling_embedding.EmbeddingRepresentation",
+    ),
+    "dlmkit_elf_representation": (
+        "elf.configuration_elf.ELFRepresentationConfig",
+        "elf.modeling_elf.ELFRepresentation",
+    ),
+    "dlmkit_llada": (
+        "llada.configuration_llada.LLaDAConfig",
+        "llada.modeling_llada.LLaDAModel",
+    ),
+    "dlmkit_dream": (
+        "dream.configuration_dream.DreamConfig",
+        "dream.modeling_dream.DreamModel",
+    ),
+    "dlmkit_nemotron_diffusion": (
+        "nemotron_diffusion.configuration_nemotron_diffusion.NemotronDiffusionConfig",
+        "nemotron_diffusion.modeling_nemotron_diffusion.NemotronDiffusionModel",
+    ),
+    "dlmkit_diffusion_gemma": (
+        "diffusion_gemma.configuration_diffusion_gemma.DiffusionGemmaConfig",
+        "diffusion_gemma.modeling_diffusion_gemma.DiffusionGemmaModel",
+    ),
+    "dlmkit_flung": (
+        "flung.configuration_flung.FLUNGConfig",
+        "flung.modeling_flung.FLUNGModel",
+    ),
+    "dlmkit_nemotron_sigma": (
+        "nemotron_sigma.configuration_nemotron_sigma.NemotronSigmaConfig",
+        "nemotron_sigma.modeling_nemotron_sigma.NemotronSigmaModel",
+    ),
+    "dlmkit_diffusion_language_model": (
+        "diffusion_language_model.configuration_diffusion_language_model.DiffusionLanguageModelConfig",
+        "diffusion_language_model.modeling_diffusion_language_model.DiffusionLanguageModel",
+    ),
+}
+"""What importing DLMKit registers: the ``model_type``, with its configuration
+and model classes. They are the networks and representations of the composed
+model and the composed model itself; none is a publisher-named class."""
+
+
 @pytest.mark.parametrize(
     "first", ["dlmkit.methods", "dlmkit.models", "dlmkit.samplers"]
 )
-def test_the_public_names_import_in_any_order_and_register_nothing(
+def test_importing_the_public_names_registers_only_the_composed_models(
     first: str,
 ) -> None:
-    code = (
-        f"import {first}\n"
-        "from transformers.models.auto.configuration_auto import CONFIG_MAPPING\n"
-        "import dlmkit\n"
-        "before = None\n"
-        "for package in (dlmkit.models, dlmkit.methods):\n"
-        "    before = before or set(CONFIG_MAPPING.keys())\n"
-        "    for name in package.__all__:\n"
-        "        getattr(package, name)\n"
-        "print(set(CONFIG_MAPPING.keys()) == before)\n"
-    )
+    """In a fresh interpreter, in any order of the first import."""
+    code = f"""
+import importlib, json
+from transformers import AutoModel
+from transformers.models.auto.configuration_auto import CONFIG_MAPPING
+
+def registered():
+    types = {{name: CONFIG_MAPPING[name] for name in CONFIG_MAPPING._extra_content}}
+    return set(CONFIG_MAPPING), types, dict(AutoModel._model_mapping._extra_content)
+
+def named(cls):
+    return cls.__module__ + "." + cls.__qualname__
+
+names, types, models = registered()
+assert not types and not models
+importlib.import_module({first!r})
+import dlmkit
+for package in dlmkit.SUBPACKAGES:
+    module = getattr(dlmkit, package)
+    if package in ("models", "methods"):
+        for name in module.__all__:
+            getattr(module, name)
+after, types, models = registered()
+assert after - names == set(types) and names <= after
+assert set(types.values()) == set(models)
+print(json.dumps({{k: [named(c), named(models[c])] for k, c in types.items()}}))
+"""
     result = subprocess.run(
         [sys.executable, "-W", "error", "-c", code],
         capture_output=True,
@@ -591,19 +663,46 @@ def test_the_public_names_import_in_any_order_and_register_nothing(
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.split() == ["True"]
+    assert json.loads(result.stdout) == {
+        model_type: [f"dlmkit.models.{name}" for name in pair]
+        for model_type, pair in REGISTERED.items()
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "module", "library"),
+    [
+        ("DiffusionModule", "dlmkit.training._lightning", "lightning"),
+        ("DiffusionTrainer", "dlmkit.training._plain_trainer", "accelerate"),
+    ],
+)
+def test_the_training_entry_points_are_their_modules_classes(
+    name: str, module: str, library: str
+) -> None:
+    pytest.importorskip(library)
+    from dlmkit import training
+
+    public = getattr(training, name)
+    assert public is getattr(importlib.import_module(module), name)
+    assert (public.__module__, public.__name__) == (module, name)
 
 
 # The names a rename took away, written in two parts so that this file does not
 # hold them.
 OLD_COLLATOR = "DiffusionLanguageModel" + "Collator"
 OLD_METHODS = "dlmkit." + "_methods"
-MAY_NAME_THE_OLD_COLLATOR = {
-    # Tells users of the rename.
-    "docs/releases/unreleased.md",
-    # A function whose text enters the hashes of recorded procedures.
-    "tests/plain/baseline/inputs.py",
+OCCURRENCES = {
+    OLD_COLLATOR: {
+        # Tells users of the rename.
+        "docs/releases/unreleased.md": 1,
+        # The name in a function whose text enters the hashes of recorded
+        # procedures, and its import from the current and the pinned library.
+        "tests/plain/baseline/inputs.py": 4,
+    },
+    # The import from the library of the pinned commit, for recording.
+    OLD_METHODS: {"tests/plain/baseline/weighted.py": 3},
 }
+"""How often the tracked files hold each old name."""
 
 
 def test_the_renamed_names_are_gone_from_the_tree() -> None:
@@ -611,18 +710,16 @@ def test_the_renamed_names_are_gone_from_the_tree() -> None:
     listed = subprocess.run(
         ["git", "ls-files", "-z"], cwd=root, capture_output=True, text=True, check=True
     ).stdout.split("\0")
-    collator, methods = set(), set()
+    found: dict[str, dict[str, int]] = {old: {} for old in OCCURRENCES}
     for name in filter(None, listed):
         # Notes of released versions record what those versions had.
         if name.startswith("docs/releases/v") or not (root / name).is_file():
             continue
         text = (root / name).read_bytes()
-        if OLD_COLLATOR.encode() in text:
-            collator.add(name)
-        if OLD_METHODS.encode() in text:
-            methods.add(name)
-    assert collator == MAY_NAME_THE_OLD_COLLATOR
-    assert methods == set()
+        for old, files in found.items():
+            if count := text.count(old.encode()):
+                files[name] = count
+    assert found == OCCURRENCES
 
 
 def test_the_renamed_names_have_no_alias() -> None:
