@@ -558,8 +558,8 @@ def test_a_published_ignored_tensor_other_than_the_pinned_one_fails(key: str) ->
 PINS_FILE = Path(__file__).parent / "references" / "plain-8b.ignored-tensors.json"
 VALIDATION_PAGE = plain.ROOT / "docs" / "validation" / "published-ports.md"
 RUN_HEADING = (
-    "\n### The plain FLUNG 8B and Nemotron-Labs-Sigma 8B models against the "
-    "publishers' code\n"
+    "\n### The publisher-named FLUNG 8B and Nemotron-Labs-Sigma 8B models "
+    "against the publishers' code\n"
 )
 MANIFESTS = {
     "flung": "flung-8b.records-manifest.json",
