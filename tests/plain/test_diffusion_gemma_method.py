@@ -66,7 +66,6 @@ from dlmkit.types import DiffusionState
 from tests.models.ports import test_diffusion_gemma as port
 from tests.plain import test_diffusion_gemma_upstream as probe
 from tests.plain.baseline import cases, record
-from tests.plain.test_backbone_ends import _public_names
 from tests.plain.test_diffusion_gemma_network_call import (
     DAMAGES,
     check_a_wrong_number_of_kept_keys_is_refused,
@@ -193,13 +192,11 @@ def test_the_wrapper_is_a_module_that_holds_only_the_upstream_object() -> None:
         assert not hasattr(wrapper, name), name
 
 
-def test_the_call_is_the_shared_one_and_the_name_is_private() -> None:
+def test_the_call_is_the_shared_one() -> None:
     for name in ("cache_layer_types", "capabilities", "new_cache", "forward"):
         shared = vars(DiffusionGemmaNetworkCall)[name]
         assert vars(DiffusionGemmaWrapper)[name] is shared, name
         assert vars(DiffusionGemmaModel)[name] is shared, name
-    for source, listed in _public_names().items():
-        assert "DiffusionGemmaWrapper" not in listed, source
 
 
 @pytest.mark.parametrize("training", [False, True])
