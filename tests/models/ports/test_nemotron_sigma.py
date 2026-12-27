@@ -1,4 +1,4 @@
-"""The Nemotron-Labs-Sigma network (``NemotronSigmaModel``) at small sizes with
+"""The Nemotron-Labs-Sigma network (``NemotronLabsSigmaModel``) at small sizes with
 seeded random weights, on the CPU.
 
 Agreement with the publisher. The references in
@@ -12,7 +12,7 @@ the published head dimension with four query heads per key-value head): the
 calls its generation makes on one row (the prompt written, two guided steps
 on a block, without and with a self-conditioning estimate, the block
 written, an unguided step on the next block), each continuing the cache.
-The tests make the same calls through the composed model's ``predict``: a
+The tests make the same calls through the bound model's ``predict``: a
 write with a cache on the state of the written tokens under a causal
 structure, committed; a step with a cache on the state of the written
 tokens (time 0) followed by the block (a positive time, ``log_snr`` the
@@ -50,21 +50,35 @@ import pytest
 import torch
 import torch.nn.functional as F
 from torch import Tensor
+from torch.nn.attention import SDPBackend
 from transformers import DynamicCache
 from transformers.cache_utils import DynamicLayer
 
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    NemotronSigmaConfig,
-    NemotronSigmaModel,
-    nemotron_sigma_config,
-)
-from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import (
+from dlmkit.methods import BoundMethod, nemotron_sigma_method
+from dlmkit.models.nemotron_sigma._network_call import (
     ATTENTION_IMPLEMENTATION,
+    _kernels_for_masked_cuda_call,
 )
+from dlmkit.models.nemotron_sigma._network_configuration import (
+    NemotronSigmaNetworkConfig,
+    published_rope,
+)
+from dlmkit.models.nemotron_sigma._plain_configuration import (
+    NemotronLabsSigmaConfig,
+    network_fields,
+)
+from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
 from dlmkit.objectives import InferenceOnlyObjective
 from dlmkit.types import DiffusionState
 from tests.models.ports import sigma_cases as cases
+
+# Not used here: tests of another directory import these names from this module.
+from tests.models.ports.composed_ports import (
+    sigma_network_config as network_config,  # noqa: F401
+)
+from tests.models.ports.composed_ports import (
+    sigma_rope_factor as rope_factor,  # noqa: F401
+)
 from tests.support.state_fields import check_clean_tokens_rule, check_log_snr_rule
 
 REFERENCES = Path(__file__).parent / "references"
@@ -102,66 +116,42 @@ def _described(tensor: Tensor) -> dict[str, Any]:
     }
 
 
-def network_config(
-    setting: cases.Setting = cases.BASE, *, layers: int | None = None, **options: Any
-) -> NemotronSigmaConfig:
-    """The network configuration of ``setting`` (``layers`` replacing its
-    number of layers)."""
-    return NemotronSigmaConfig(
-        vocab_size=setting.vocab,
-        hidden_size=setting.hidden,
-        intermediate_size=setting.intermediate,
-        num_hidden_layers=setting.layers if layers is None else layers,
-        num_attention_heads=setting.heads,
-        num_key_value_heads=setting.kv_heads,
-        head_dim=setting.head_dim,
-        max_position_embeddings=setting.max_positions,
-        **options,
-    )
-
-
-def rope_factor(config: NemotronSigmaConfig) -> float:
-    """The YaRN factor of ``config``."""
-    rope = config.rope_parameters
-    assert isinstance(rope, dict)
-    factor = rope["factor"]
-    assert isinstance(factor, float)
-    return factor
-
-
 def _model(
     dtype: torch.dtype = torch.float32, setting: cases.Setting = cases.BASE
-) -> DiffusionLanguageModel:
-    """The composed model with the network of ``setting`` and its weights of
+) -> BoundMethod:
+    """The bound model with the network of ``setting`` and its weights of
     ``sigma_cases.py``, converted with ``.to(dtype)`` as the references read
     the publisher's network (the rotary frequencies too)."""
-    torch.manual_seed(0)
-    config = nemotron_sigma_config(network=network_config(setting))
-    model = DiffusionLanguageModel(config)
-    model.network.load_state_dict(cases.weights(torch.float32, setting), strict=True)
-    model = model.to(dtype).eval()
+    config = NemotronLabsSigmaConfig.from_dict(cases.published_config(setting))
+    network = NemotronLabsSigmaModel(config)
+    weights = {
+        cases.published_name(name): tensor
+        for name, tensor in cases.weights(torch.float32, setting).items()
+    }
+    network.load_state_dict(weights, strict=True)
+    model = nemotron_sigma_method().bind(network).to(dtype).eval()
     for name, tensor in cases.weights(dtype, setting).items():
-        held = model.network.get_parameter(name)
+        held = network.get_parameter(cases.published_name(name))
         assert held.dtype == dtype and torch.equal(held, tensor), name
     return model
 
 
-def _network(model: DiffusionLanguageModel) -> NemotronSigmaModel:
-    return cast(NemotronSigmaModel, model.network)
+def _network(model: BoundMethod) -> NemotronLabsSigmaModel:
+    return cast(NemotronLabsSigmaModel, model.network)
 
 
 class _Observer:
-    """The values at the publisher's observation points, from the port's own
+    """The values at the publisher's observation points, from the network's own
     modules: the backbone's input and output and the output layer's output,
     in the order of the calls; and the network's logits."""
 
-    def __init__(self, network: NemotronSigmaModel) -> None:
+    def __init__(self, network: NemotronLabsSigmaModel) -> None:
         self.points: list[tuple[str, Tensor]] = []
         self.logits: list[Tensor] = []
         self._handles = [
-            network.model.register_forward_pre_hook(self._input, with_kwargs=True),
-            network.model.register_forward_hook(self._output),
-            network.lm_head.register_forward_hook(self._head),
+            network.encoder.register_forward_pre_hook(self._input, with_kwargs=True),
+            network.encoder.register_forward_hook(self._output),
+            network.diffusion_head.register_forward_hook(self._head),
             network.register_forward_hook(self._logits),
         ]
 
@@ -251,7 +241,7 @@ def _layout(tensor: Tensor | None) -> dict[str, Any] | None:
     }
 
 
-def _routine(model: DiffusionLanguageModel, setting: cases.Setting) -> dict[str, Any]:
+def _routine(model: BoundMethod, setting: cases.Setting) -> dict[str, Any]:
     """The calls of ``sigma_cases.calls`` through ``predict``, observed as the
     references were."""
     network = _network(model)
@@ -447,7 +437,7 @@ B, PREFIX, BLOCK = 2, 6, 4
 L = PREFIX + BLOCK
 
 
-def _small(dtype: torch.dtype = torch.float32) -> DiffusionLanguageModel:
+def _small(dtype: torch.dtype = torch.float32) -> BoundMethod:
     return _model(dtype, cases.BASE)
 
 
@@ -495,7 +485,7 @@ def test_the_network_follows_the_clean_tokens_rule() -> None:
     )
 
 
-def _logits(model: DiffusionLanguageModel, state: DiffusionState, **options: Any):
+def _logits(model: BoundMethod, state: DiffusionState, **options: Any):
     captured: list[Tensor] = []
     handle = model.network.register_forward_hook(
         lambda module, inputs, output: captured.append(output.logits)
@@ -590,22 +580,35 @@ def test_a_log_snr_that_is_not_finite_at_a_noisy_position_is_refused() -> None:
         _logits(_small(), dataclasses.replace(state, log_snr=value))
 
 
-def _short_context_network(max_positions: int, original: int) -> NemotronSigmaModel:
-    """A one-layer network of ``BASE``'s sizes whose YaRN has the original
-    context ``original``."""
-    from dlmkit.models.nemotron_sigma._network_configuration import (
-        published_rope,
-    )
+class _ShortContext(NemotronLabsSigmaConfig):
+    """``BASE``'s sizes with one layer and a YaRN whose original context is
+    16, which the published configuration cannot state."""
 
-    rope = {
-        **published_rope(max_positions),
-        "original_max_position_embeddings": original,
-        "factor": max_positions / original,
-    }
-    setting = dataclasses.replace(cases.BASE, max_positions=max_positions)
+    # Stated: transformers would generate one with the base fields only.
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+
+    def network_config(self) -> NemotronSigmaNetworkConfig:
+        positions = self.max_position_embeddings
+        rope = {
+            **published_rope(positions),
+            "original_max_position_embeddings": 16,
+            "factor": positions / 16,
+        }
+        fields = network_fields(cases.published_config(cases.BASE))
+        fields.update(
+            num_hidden_layers=1,
+            max_position_embeddings=positions,
+            rope_parameters=rope,
+        )
+        return NemotronSigmaNetworkConfig(**fields)
+
+
+def _short_context_network() -> NemotronLabsSigmaModel:
     torch.manual_seed(0)
-    config = network_config(setting, layers=1, rope_parameters=rope)
-    return NemotronSigmaModel(config).eval()
+    return NemotronLabsSigmaModel(
+        _ShortContext(num_hidden_layers=1, max_position_embeddings=8)
+    ).eval()
 
 
 def _clean_call(positions: Tensor) -> dict[str, Tensor]:
@@ -623,7 +626,7 @@ def test_positions_past_the_context_are_taken_up_to_the_original_one() -> None:
     """The publisher's last block can run past max_position_embeddings; below
     YaRN's original context the port computes what it computes (the
     references' setting ``tiny-one-copy-past-context``)."""
-    network = _short_context_network(8, 16)
+    network = _short_context_network()
     with torch.no_grad():
         network(**_clean_call(torch.arange(6, 16)[None]))
         with pytest.raises(ValueError, match=r"encodes positions 0 \.\. 15"):
@@ -636,8 +639,8 @@ def test_a_cache_and_call_beyond_the_original_context_are_refused() -> None:
     """Position ids inside the context do not make room for more cached
     positions: the published network scales a query by its slot in the
     cache."""
-    network = _short_context_network(8, 16)
-    cache = DynamicCache(config=network.config)
+    network = _short_context_network()
+    cache = DynamicCache(config=network.encoder.config)
     with torch.no_grad():
         network(**_clean_call(torch.arange(10)[None]), cache=cache)
         with pytest.raises(ValueError, match="at most 16 positions"):
@@ -646,15 +649,18 @@ def test_a_cache_and_call_beyond_the_original_context_are_refused() -> None:
         assert cache.get_seq_length() == 16
 
 
+def _factor(config: NemotronSigmaNetworkConfig) -> Any:
+    rope = config.rope_parameters
+    assert isinstance(rope, dict)
+    return rope["factor"]
+
+
 @pytest.mark.parametrize("original", [16384, 2048])
 def test_the_configuration_keeps_the_context_within_the_original_one(
     original: int,
 ) -> None:
     """Beyond YaRN's original context the published network scales a query
     by its slot in the cache and Ministral 3 by its position id."""
-    from dlmkit.models.nemotron_sigma._network_configuration import (
-        published_rope,
-    )
 
     def rope(positions: int) -> dict[str, Any]:
         return {
@@ -663,17 +669,17 @@ def test_the_configuration_keeps_the_context_within_the_original_one(
             "factor": positions / original,
         }
 
-    config = NemotronSigmaConfig(
+    config = NemotronSigmaNetworkConfig(
         max_position_embeddings=original, rope_parameters=rope(original)
     )
-    assert rope_factor(config) == 1.0
+    assert _factor(config) == 1.0
     with pytest.raises(ValueError, match="original_max_position_embeddings"):
-        NemotronSigmaConfig(
+        NemotronSigmaNetworkConfig(
             max_position_embeddings=2 * original, rope_parameters=rope(2 * original)
         )
     if original == 16384:
         with pytest.raises(ValueError, match="original_max_position_embeddings"):
-            NemotronSigmaConfig(max_position_embeddings=32768)
+            NemotronSigmaNetworkConfig(max_position_embeddings=32768)
 
 
 def test_the_cached_and_the_uncached_prediction_agree() -> None:
@@ -725,7 +731,9 @@ def test_the_call_does_not_depend_on_return_dict() -> None:
     )
     outputs = []
     for return_dict in (True, False):
-        _network(model).config.return_dict = return_dict
+        network = _network(model)
+        network.config.return_dict = return_dict
+        network.encoder.config.return_dict = return_dict
         cache = DynamicCache()
         outputs.append(
             (
@@ -764,12 +772,6 @@ def test_a_masked_cuda_call_keeps_away_from_the_cudnn_kernel(
 ) -> None:
     """The kernels permitted to a masked CUDA call, for every setting of
     torch's three flags (read, not run: no GPU is used)."""
-    from torch.nn.attention import SDPBackend
-
-    from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import (
-        _kernels_for_masked_cuda_call,
-    )
-
     flags = torch.backends.cuda
     saved = (
         flags.cudnn_sdp_enabled(),
@@ -795,11 +797,12 @@ def test_a_masked_cuda_call_keeps_away_from_the_cudnn_kernel(
 
 
 def test_the_attention_is_the_registered_function_only() -> None:
-    config = network_config()
-    network = NemotronSigmaModel(config)
-    assert network.config._attn_implementation == ATTENTION_IMPLEMENTATION
+    published = cases.published_config(cases.BASE)
+    network = NemotronLabsSigmaModel(NemotronLabsSigmaConfig.from_dict(published))
+    assert network.encoder.config._attn_implementation == ATTENTION_IMPLEMENTATION
+    config = NemotronLabsSigmaConfig(**published, attn_implementation="sdpa")
     with pytest.raises(ValueError, match="attn_implementation"):
-        NemotronSigmaModel(network_config(attn_implementation="sdpa"))
+        NemotronLabsSigmaModel(config)
     with pytest.raises(ValueError, match="attn_implementation"):
         network.set_attn_implementation("eager")
 
@@ -817,33 +820,23 @@ def test_the_configuration_refuses_what_the_network_does_not_compute(
     options: dict[str, Any], message: str
 ) -> None:
     with pytest.raises(ValueError, match=message):
-        NemotronSigmaConfig(**options)
+        NemotronSigmaNetworkConfig(**options)
 
 
 def test_the_configuration_refuses_another_yarn_factor() -> None:
-    from dlmkit.models.nemotron_sigma._network_configuration import (
-        published_rope,
-    )
-
     rope = {**published_rope(4096), "factor": 16.0}
     with pytest.raises(ValueError, match="factor"):
-        NemotronSigmaConfig(rope_parameters=rope)
+        NemotronSigmaNetworkConfig(rope_parameters=rope)
     rope = {**published_rope(4096), "mscale": 0.5}
     with pytest.raises(ValueError, match="mscale"):
-        NemotronSigmaConfig(rope_parameters=rope)
-    assert rope_factor(NemotronSigmaConfig(max_position_embeddings=8192)) == 0.5
+        NemotronSigmaNetworkConfig(rope_parameters=rope)
+    assert _factor(NemotronSigmaNetworkConfig(max_position_embeddings=8192)) == 0.5
 
 
-def test_the_inference_only_objective_builds_saves_and_refuses_the_loss(
-    tmp_path: Path,
-) -> None:
+def test_the_inference_only_objective_refuses_the_loss() -> None:
     model = _small()
     assert isinstance(model.objective, InferenceOnlyObjective)
     assert model.representation is None
-    model.save_pretrained(tmp_path)
-    loaded = DiffusionLanguageModel.from_pretrained(tmp_path)
-    assert isinstance(loaded.objective, InferenceOnlyObjective)
-    assert loaded.config.to_dict()["objective"] == {"type": "inference_only"}
     ids = torch.randint(0, cases.BASE.vocab, (1, 8))
     with pytest.raises(ValueError, match="inference only"):
-        loaded(ids)
+        model(ids)

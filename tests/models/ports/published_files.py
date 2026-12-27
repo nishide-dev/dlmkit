@@ -174,15 +174,15 @@ def listing_entry(answer: bytes, repository: str, revision: str) -> dict[str, An
 
 
 def main(paths: Sequence[str]) -> None:
-    from tests.support.published import checkpoints
+    from tests.support.published_checkpoints import CHECKPOINTS
 
-    names = {known.repository: name for name, known in checkpoints().items()}
+    rows = {row["repository"]: row for row in CHECKPOINTS}
     listing = {}
     for path in paths:
         answer = Path(path).read_bytes()
-        name = names[json.loads(answer)["id"]]
-        known = checkpoints()[name]
-        listing[name] = listing_entry(answer, known.repository, known.revision)
+        row = rows[json.loads(answer)["id"]]
+        entry = listing_entry(answer, row["repository"], row["revision"])
+        listing[row["name"]] = entry
     print(json.dumps(dict(sorted(listing.items())), indent=1))
 
 

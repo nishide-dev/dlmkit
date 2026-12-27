@@ -1,10 +1,10 @@
-"""The experts implementation of the DiffusionGemma port.
+"""The experts implementation of DiffusionGemma as DLMKit runs it.
 
-The port's network holds transformers' own experts modules, so it runs the
-implementation transformers selects for transformers' own DiffusionGemma
-classes, and takes the choice in transformers' ways: ``set_experts_implementation``
-and the ``experts_implementation`` keyword of ``from_pretrained`` (through
-the composed model, ``{"network": ...}``).
+``DiffusionGemmaWrapper`` runs transformers' own experts modules, so it runs the
+implementation transformers selects for its own classes, and takes the choice in
+transformers' ways: ``set_experts_implementation`` and the
+``experts_implementation`` keyword of ``from_pretrained``, both on the model
+inside.
 
 transformers decides whether a class may choose its experts implementation by
 reading its module's source, and caches the answer on the class, so a
@@ -12,8 +12,7 @@ subclass can inherit the answer cached on a parent by an earlier model in the
 process. Each test here starts without any cached answer (the fixture below
 removes them and restores them afterwards). Writing a checkpoint builds
 transformers' model, so the tests that write one remove the answers again
-afterwards; every test then builds or loads the port before any transformers
-DiffusionGemma model, so that the result does not depend on what ran before.
+afterwards, so that the result does not depend on what ran before.
 """
 
 from collections.abc import Iterator
@@ -24,9 +23,7 @@ import torch
 from torch import nn
 from transformers import PreTrainedModel
 from transformers.models.diffusion_gemma import (
-    DiffusionGemmaConfig as TransformersDiffusionGemmaConfig,
-)
-from transformers.models.diffusion_gemma import (
+    DiffusionGemmaConfig,
     DiffusionGemmaForBlockDiffusion,
     modeling_diffusion_gemma,
 )
@@ -34,23 +31,19 @@ from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
     DiffusionGemmaTextExperts,
 )
 
-from dlmkit.models import DiffusionGemmaModel, DiffusionLanguageModel
-from dlmkit.models.diffusion_gemma import modeling_diffusion_gemma as port_module
-from tests.models.ports.test_diffusion_gemma import TEXT, VISION, C, _config
+from dlmkit.models import DiffusionGemmaWrapper
+from tests.models.ports.test_diffusion_gemma import TEXT, VISION, C
 from tests.models.ports.test_diffusion_gemma_published import write_published
 
 CACHED = "_can_set_experts_implementation_cached_value"
 
 
 def _classes() -> list[type]:
-    found: list[type] = [DiffusionLanguageModel]
-    for module in (modeling_diffusion_gemma, port_module):
-        found += [
-            value
-            for value in vars(module).values()
-            if isinstance(value, type) and issubclass(value, PreTrainedModel)
-        ]
-    return found
+    return [
+        value
+        for value in vars(modeling_diffusion_gemma).values()
+        if isinstance(value, type) and issubclass(value, PreTrainedModel)
+    ]
 
 
 def _forget() -> None:
@@ -91,83 +84,58 @@ def _in_effect(model: nn.Module) -> set[str]:
     return found
 
 
-def _transformers_default() -> set[str]:
-    config = TransformersDiffusionGemmaConfig(
+def _wrapper() -> DiffusionGemmaWrapper:
+    config = DiffusionGemmaConfig(
         text_config=dict(TEXT), vision_config=dict(VISION), canvas_length=C
     )
-    return _in_effect(DiffusionGemmaForBlockDiffusion(config))
+    return DiffusionGemmaWrapper(DiffusionGemmaForBlockDiffusion(config))
 
 
-def test_a_built_network_runs_transformers_default() -> None:
-    network = DiffusionGemmaModel(_config())
-    assert _in_effect(network) == _transformers_default()
-
-
-def test_a_loaded_network_runs_transformers_default(tmp_path: Path) -> None:
-    model = DiffusionLanguageModel.from_pretrained(str(_checkpoint(tmp_path)))
-    found = _in_effect(model)
-    publisher = DiffusionGemmaForBlockDiffusion.from_pretrained(tmp_path)
-    assert found == _in_effect(publisher)
-    saved = tmp_path / "saved"
-    model.network.save_pretrained(saved)
+def test_a_built_and_a_loaded_network_run_transformers_default(tmp_path: Path) -> None:
+    checkpoint = _checkpoint(tmp_path)
+    assert _in_effect(_wrapper()) == {"grouped_mm"}
     _forget()
-    assert _in_effect(DiffusionGemmaModel.from_pretrained(saved)) == found
+    upstream = DiffusionGemmaForBlockDiffusion.from_pretrained(checkpoint)
+    assert _in_effect(DiffusionGemmaWrapper(upstream)) == {"grouped_mm"}
 
 
 @pytest.mark.parametrize("experts", ["eager", "grouped_mm"])
 def test_the_network_sets_the_implementation(experts: str) -> None:
-    network = DiffusionGemmaModel(_config())
+    network = _wrapper()
     other = "grouped_mm" if experts == "eager" else "eager"
-    network.set_experts_implementation(other)
-    network.set_experts_implementation(experts)
+    network.upstream.set_experts_implementation(other)
+    network.upstream.set_experts_implementation(experts)
     assert _in_effect(network) == {experts}
-    assert network.get_experts_implementation()["text_config"] == experts
+    chosen = network.upstream.get_experts_implementation()
+    assert chosen["text_config"] == experts
 
 
 @pytest.mark.parametrize("experts", ["eager", "grouped_mm"])
 def test_loading_takes_the_implementation(tmp_path: Path, experts: str) -> None:
-    model = DiffusionLanguageModel.from_pretrained(
-        str(_checkpoint(tmp_path)), experts_implementation={"network": experts}
+    upstream = DiffusionGemmaForBlockDiffusion.from_pretrained(
+        _checkpoint(tmp_path), experts_implementation=experts
     )
-    assert _in_effect(model) == {experts}
-    saved = tmp_path / "saved"
-    model.network.save_pretrained(saved)
-    network = DiffusionGemmaModel.from_pretrained(saved, experts_implementation=experts)
-    assert _in_effect(network) == {experts}
+    assert _in_effect(DiffusionGemmaWrapper(upstream)) == {experts}
 
 
 def test_the_choice_is_not_saved(tmp_path: Path) -> None:
     """transformers does not write the experts implementation to the saved
     configuration, so a model saved with ``"eager"`` and read back without a
-    choice runs the default again: the port, directly and through the
-    composed model, as transformers' own class does."""
-    checkpoint = _checkpoint(tmp_path / "checkpoint")
-    network = DiffusionGemmaModel(_config())
-    network.set_experts_implementation("eager")
-    network.save_pretrained(tmp_path / "network")
-    model = DiffusionLanguageModel.from_pretrained(
-        str(checkpoint), experts_implementation={"network": "eager"}
+    choice runs the default again."""
+    upstream = DiffusionGemmaForBlockDiffusion.from_pretrained(
+        _checkpoint(tmp_path / "checkpoint"), experts_implementation="eager"
     )
-    assert _in_effect(model) == {"eager"}
-    model.save_pretrained(tmp_path / "model")
-    for directory in ("network", "model"):
-        text = (tmp_path / directory / "config.json").read_text()
-        assert "experts_implementation" not in text
-    reread = DiffusionGemmaModel.from_pretrained(tmp_path / "network")
-    assert _in_effect(reread) == {"grouped_mm"}
-    composed = DiffusionLanguageModel.from_pretrained(str(tmp_path / "model"))
-    assert _in_effect(composed) == {"grouped_mm"}
-    publisher = DiffusionGemmaForBlockDiffusion.from_pretrained(
-        checkpoint, experts_implementation="eager"
-    )
-    publisher.save_pretrained(tmp_path / "publisher")
-    reread = DiffusionGemmaForBlockDiffusion.from_pretrained(tmp_path / "publisher")
-    assert _in_effect(reread) == {"grouped_mm"}
+    assert _in_effect(DiffusionGemmaWrapper(upstream)) == {"eager"}
+    upstream.save_pretrained(tmp_path / "saved")
+    text = (tmp_path / "saved" / "config.json").read_text()
+    assert "experts_implementation" not in text
+    reread = DiffusionGemmaForBlockDiffusion.from_pretrained(tmp_path / "saved")
+    assert _in_effect(DiffusionGemmaWrapper(reread)) == {"grouped_mm"}
 
 
 def test_both_implementations_give_the_same_float32_logits() -> None:
     torch.manual_seed(0)
-    network = DiffusionGemmaModel(_config()).eval()
+    network = _wrapper().eval()
     clean, length = 5, 11
     tokens = torch.randint(
         0, TEXT["vocab_size"], (2, length), generator=torch.Generator().manual_seed(1)
@@ -178,7 +146,7 @@ def test_both_implementations_give_the_same_float32_logits() -> None:
     structure = ((torch.arange(length)[None, :] <= rows) | (rows >= clean))[None, None]
 
     def logits(experts: str) -> torch.Tensor:
-        network.set_experts_implementation(experts)
+        network.upstream.set_experts_implementation(experts)
         with torch.no_grad():
             return network(
                 input_ids=tokens,
@@ -206,7 +174,7 @@ def test_in_bfloat16_the_implementations_differ_by_rounding_only() -> None:
     up to about 0.034 on logits no larger than 0.44 in magnitude were
     observed), so the network's logits are not compared in bfloat16."""
     torch.manual_seed(0)
-    network = DiffusionGemmaModel(_config()).to(torch.bfloat16).eval()
+    network = _wrapper().to(torch.bfloat16).eval()
     experts = next(
         module
         for module in network.modules()
@@ -223,7 +191,7 @@ def test_in_bfloat16_the_implementations_differ_by_rounding_only() -> None:
     weights = torch.softmax(torch.randn(tokens, k, generator=generator), dim=-1)
 
     def output(experts_implementation: str, columns: slice) -> torch.Tensor:
-        network.set_experts_implementation(experts_implementation)
+        network.upstream.set_experts_implementation(experts_implementation)
         with torch.no_grad():
             return experts(hidden, index[:, columns], weights[:, columns]).float()
 

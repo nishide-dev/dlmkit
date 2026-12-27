@@ -34,9 +34,10 @@ from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
 from dlmkit.types import DiffusionState
 from tests.models.ports import sigma_cases as cases
 from tests.models.ports import test_nemotron_sigma as port
+from tests.models.ports.composed_ports import sigma_view
 from tests.models.ports.test_nemotron_sigma_published import write_published
 from tests.support.bits import assert_same_bits
-from tests.support.plain_sigma import as_composed
+from tests.support.plain_sigma import bound
 from tests.support.state_fields import check_clean_tokens_rule, check_log_snr_rule
 
 DTYPES = port.DTYPES
@@ -70,8 +71,8 @@ def test_the_calls_give_the_composed_models_values_and_layouts(
     dtype, sizes = DTYPES[name], SETTINGS[setting]
     write_published(tmp_path, dtype, sizes)
     composed = DiffusionLanguageModel.from_pretrained(tmp_path).to(dtype)
-    assert port._routine(as_composed(_plain(tmp_path, dtype)), sizes) == (
-        port._routine(composed, sizes)
+    assert port._routine(bound(_plain(tmp_path, dtype)), sizes) == (
+        port._routine(sigma_view(composed), sizes)
     )
 
 
@@ -139,7 +140,7 @@ def test_the_calls_give_the_publishers_values_and_layouts(
     _skip_in_another_environment(reference["environment"])
     write_published(tmp_path, dtype, sizes)
     recorded = reference["runs"][name]
-    actual = port._routine(as_composed(_plain(tmp_path, dtype)), sizes)
+    actual = port._routine(bound(_plain(tmp_path, dtype)), sizes)
     assert list(actual["calls"]) == list(recorded["calls"])
     for call, entry in recorded["calls"].items():
         assert actual["calls"][call] == entry, call
@@ -177,7 +178,7 @@ def test_mixed_states_give_the_composed_models_bits(
     composed = DiffusionLanguageModel.from_pretrained(tmp_path).to(dtype)
     state = port._noisy_prefix_state() if noisy_prefix else port._fields_state()
     runs = []
-    for side in (as_composed(_plain(tmp_path, dtype)), composed):
+    for side in (bound(_plain(tmp_path, dtype)), sigma_view(composed)):
         cache = DynamicCache()
         whole = port._logits(side, state)
         written = port._logits(
@@ -193,7 +194,7 @@ def test_mixed_states_give_the_composed_models_bits(
 
 def test_the_network_follows_the_rules_of_its_two_fields(tmp_path: Path) -> None:
     write_published(tmp_path)
-    model = as_composed(_plain(tmp_path))
+    model = bound(_plain(tmp_path))
     check_log_snr_rule(model, port._fields_state(), prefix=port.PREFIX, seed=11)
     check_clean_tokens_rule(
         model,

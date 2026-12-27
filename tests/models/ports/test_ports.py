@@ -1,8 +1,8 @@
 """The ports of published networks (LLaDA, Dream) at tiny sizes with random
 weights: the network call, bidirectional attention, padding, the numerical
 settings that the exactness against the publishers depends on, reading a
-checkpoint in the published layout, saving and reading back, and the composed
-models of the presets."""
+checkpoint in the published layout, saving and reading back, and the models
+bound to their methods."""
 
 import json
 import math
@@ -16,73 +16,72 @@ import torch
 import torch.nn.functional as F
 from safetensors.torch import load_file, save_file
 from torch import Tensor
-from transformers import PreTrainedConfig
+from transformers import AutoModel
 
 from dlmkit.functional.masked import mdlm_weight
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    DreamConfig,
-    DreamModel,
-    LLaDAConfig,
-    LLaDAModel,
-    NemotronDiffusionConfig,
-    diffucoder_config,
-    dream_config,
-    llada_config,
+from dlmkit.methods import (
+    BoundMethod,
+    DiffusionMethod,
+    diffucoder_sampler,
+    dream_method,
+    dream_sampler,
+    llada_method,
+    llada_sampler,
 )
-from dlmkit.models.dream.published import dream_config_from_published
-from dlmkit.models.llada.published import (
-    LLADA_KEY_MAPPING,
-    llada_config_from_published,
-)
+from dlmkit.models import LLaDAModelLM, NemotronLabsDiffusionConfig
+from dlmkit.models.dream._plain_configuration import DreamConfig
+from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models.llada import _plain_modeling as modeling_llada
+from dlmkit.models.llada._plain_configuration import LLaDAConfig
 from dlmkit.objectives import MDLMObjective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import MaskedDiffusion
 from dlmkit.registry import to_config
 from dlmkit.samplers import DreamSampler, LLaDASampler
 from dlmkit.schedules import LogLinearInterpolatingSchedule, UniformTimeSampler
-from tests.support.published import checkpoints, from_directory
+from dlmkit.types import DiffusionState
+
+# Not used here: tests outside this directory import these names from this module.
+from tests.models.ports.composed_ports import dream_config as _dream  # noqa: F401
+from tests.models.ports.composed_ports import llada_config as _llada  # noqa: F401
+from tests.models.ports.composed_ports import rename as _rename  # noqa: F401
+from tests.models.ports.composed_ports import (
+    write_published as _write_published,  # noqa: F401
+)
+from tests.support.published_checkpoints import CHECKPOINTS, made
 from tests.support.published_layouts import (
     DREAM_7B_PUBLISHED,
     LLADA_8B_PUBLISHED,
-)
-from tests.support.published_layouts import (
-    tiny_dream_published as _tiny_dream_published,
-)
-from tests.support.published_layouts import (
-    tiny_llada_published as _tiny_llada_published,
+    tiny_model,
+    write_published,
 )
 
-PORTS = checkpoints()
+# Not used here: tests of other directories import these names from this module.
+from tests.support.published_layouts import (
+    tiny_dream_published as _tiny_dream_published,  # noqa: F401
+)
+from tests.support.published_layouts import (
+    tiny_llada_published as _tiny_llada_published,  # noqa: F401
+)
+
+PORTS = {row["name"]: row for row in CHECKPOINTS}
 
 VOCAB = 64
 MASK = 63
 
-
-def _llada(**options: Any) -> LLaDAConfig:
-    config = llada_config_from_published(_tiny_llada_published())
-    for key, value in options.items():
-        setattr(config, key, value)
-    return config
-
-
-def _dream(**options: Any) -> DreamConfig:
-    config = dream_config_from_published(_tiny_dream_published())
-    for key, value in options.items():
-        setattr(config, key, value)
-    return config
-
-
-PORT_NETWORKS: dict[str, Callable[[], tuple[type, PreTrainedConfig]]] = {
-    "llada": lambda: (LLaDAModel, _llada()),
-    "dream": lambda: (DreamModel, _dream()),
+PORT_NETWORKS = ("llada", "dream")
+METHODS: dict[str, Callable[..., DiffusionMethod]] = {
+    "llada": llada_method,
+    "dream": dream_method,
 }
 
 
-def _network(name: str, seed: int = 0) -> Any:
-    model_class, config = PORT_NETWORKS[name]()
-    torch.manual_seed(seed)
-    return model_class(config).eval()
+def _network(name: str, seed: int = 0, **options: Any) -> Any:
+    return tiny_model(name, seed, **options)
+
+
+def _bound(name: str) -> BoundMethod:
+    return METHODS[name](mask_token_id=MASK).bind(_network(name))
 
 
 def _tokens(batch: int = 2, length: int = 12, seed: int = 0) -> Tensor:
@@ -94,7 +93,7 @@ def _tokens(batch: int = 2, length: int = 12, seed: int = 0) -> Tensor:
 # --- the network call -------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", list(PORT_NETWORKS))
+@pytest.mark.parametrize("name", PORT_NETWORKS)
 def test_the_network_call_returns_logits_over_the_vocabulary(name: str) -> None:
     network = _network(name)
     tokens = _tokens()
@@ -109,7 +108,7 @@ def test_the_network_call_returns_logits_over_the_vocabulary(name: str) -> None:
         network()
 
 
-@pytest.mark.parametrize("name", list(PORT_NETWORKS))
+@pytest.mark.parametrize("name", PORT_NETWORKS)
 def test_attention_is_bidirectional(name: str) -> None:
     network = _network(name)
     tokens = _tokens()
@@ -132,9 +131,9 @@ def test_a_causal_dream_configuration_is_refused() -> None:
     assert DreamConfig(is_causal=False).is_causal is False
 
 
-@pytest.mark.parametrize("config_class", [DreamConfig, NemotronDiffusionConfig])
+@pytest.mark.parametrize("config_class", [DreamConfig, NemotronLabsDiffusionConfig])
 def test_a_saved_configuration_loads_and_a_causal_one_is_refused(
-    config_class: type[DreamConfig] | type[NemotronDiffusionConfig], tmp_path: Path
+    config_class: type[DreamConfig] | type[NemotronLabsDiffusionConfig], tmp_path: Path
 ) -> None:
     config_class().save_pretrained(tmp_path)
     contents = json.loads((tmp_path / "config.json").read_text())
@@ -149,8 +148,9 @@ def test_the_dream_check_detects_causal_attention() -> None:
     # The same check with transformers' causal masks: the earlier positions do
     # not change, so the check above would catch a silent return to causal
     # attention.
-    torch.manual_seed(0)
-    network = DreamModel(_dream(is_causal=True, shift_logits=False)).eval()
+    network = _network("dream", shift_logits=False)
+    # The configuration refuses it, so it is set on the built network.
+    network.config.is_causal = True
     tokens = _tokens()
     changed = tokens.clone()
     changed[:, -1] = (changed[:, -1] + 1) % MASK
@@ -162,7 +162,7 @@ def test_the_dream_check_detects_causal_attention() -> None:
     assert torch.equal(before[:, :-1], after[:, :-1])
 
 
-@pytest.mark.parametrize("name", list(PORT_NETWORKS))
+@pytest.mark.parametrize("name", PORT_NETWORKS)
 def test_padded_positions_do_not_reach_the_valid_ones(name: str) -> None:
     network = _network(name)
     tokens = _tokens()
@@ -197,7 +197,7 @@ def test_dream_counts_positions_from_the_first_valid_token() -> None:
     torch.testing.assert_close(left_padded[:, 3:], alone, rtol=1e-5, atol=1e-5)
 
 
-@pytest.mark.parametrize("name", list(PORT_NETWORKS))
+@pytest.mark.parametrize("name", PORT_NETWORKS)
 def test_a_left_padded_row_gives_the_logits_of_the_sequence_alone(name: str) -> None:
     network = _network(name)
     tokens = _tokens(batch=2, length=10)
@@ -215,8 +215,7 @@ def test_a_left_padded_row_gives_the_logits_of_the_sequence_alone(name: str) -> 
 
 
 def test_dream_keeps_each_rows_first_valid_output() -> None:
-    torch.manual_seed(0)
-    network = DreamModel(_dream()).eval()
+    network = _network("dream")
     tokens = _tokens()
     valid = torch.ones(2, 12, dtype=torch.bool)
     valid[1, :4] = False
@@ -233,12 +232,9 @@ def test_dream_keeps_each_rows_first_valid_output() -> None:
     assert torch.equal(shifted[1, 5:], raw[1, 4:-1])
 
 
-@pytest.mark.parametrize("preset", [llada_config, dream_config])
-def test_a_left_padded_prompt_completion_batch_trains(
-    preset: Callable[..., Any],
-) -> None:
-    network = _llada() if preset is llada_config else _dream()
-    model = DiffusionLanguageModel(preset(network=network))
+@pytest.mark.parametrize("name", PORT_NETWORKS)
+def test_a_left_padded_prompt_completion_batch_trains(name: str) -> None:
+    model = _bound(name)
     tokens = _tokens(batch=2, length=12)
     valid = torch.ones(2, 12, dtype=torch.bool)
     valid[1, :4] = False
@@ -268,8 +264,8 @@ def test_a_left_padded_prompt_completion_batch_trains(
     noisy = tokens.clone()
     noisy[1, 4] = MASK
     with torch.no_grad():
-        batch = model(input_ids=noisy, attention_mask=valid, timestep=state_t)
-        alone = model(input_ids=noisy[1:, 4:], timestep=state_t[:1])
+        batch = model.predict(DiffusionState(x=noisy, t=state_t, attention_mask=valid))
+        alone = model.predict(DiffusionState(x=noisy[1:, 4:], t=state_t[:1]))
     assert batch.log_probs is not None and alone.log_probs is not None
     torch.testing.assert_close(
         batch.log_probs[1, 4:], alone.log_probs[0], rtol=1e-5, atol=1e-5
@@ -277,8 +273,7 @@ def test_a_left_padded_prompt_completion_batch_trains(
 
 
 def test_dream_shifts_its_outputs_to_their_positions() -> None:
-    torch.manual_seed(0)
-    network = DreamModel(_dream()).eval()
+    network = _network("dream")
     tokens = _tokens()
     with torch.no_grad():
         shifted = network(input_ids=tokens).logits
@@ -288,7 +283,7 @@ def test_dream_shifts_its_outputs_to_their_positions() -> None:
     assert torch.equal(shifted[:, 1:], raw[:, :-1])
 
 
-@pytest.mark.parametrize("name", list(PORT_NETWORKS))
+@pytest.mark.parametrize("name", PORT_NETWORKS)
 def test_bf16_parameters_run(name: str) -> None:
     network = _network(name).to(torch.bfloat16)
     valid = torch.ones(2, 12, dtype=torch.bool)
@@ -306,7 +301,7 @@ def test_llada_builds_its_rotary_table_on_the_cpu_in_float32() -> None:
     network = _network("llada")
     config = network.config
     sin, cos = network.rotary_table(10, torch.device("cpu"))
-    dim = config.hidden_size // config.num_attention_heads
+    dim = config.d_model // config.n_heads
     assert sin.shape == cos.shape == (1, 1, 10, dim)
     assert sin.dtype == cos.dtype == torch.float32
     exponents = torch.arange(0, dim, 2, dtype=torch.float64) / dim
@@ -325,7 +320,7 @@ def test_llada_builds_its_rotary_table_on_the_cpu_in_float32() -> None:
 
 def test_llada_rotates_in_float32_with_bf16_parameters() -> None:
     network = _network("llada").to(torch.bfloat16)
-    attention = network.model.layers[0].self_attn
+    attention = network.model.transformer.blocks[0]
     sin, cos = network.rotary_table(6, torch.device("cpu"))
     x = torch.randn(1, 4, 6, 8, generator=torch.Generator().manual_seed(0))
     x = x.to(torch.bfloat16)
@@ -352,7 +347,7 @@ def test_the_exact_kernel_excludes_the_memory_efficient_backend_and_restores_the
 ) -> None:
     # Sequential calls only: the flags are process-wide while an attention
     # call runs (other threads would see them), and restored after it.
-    network = LLaDAModel(_llada()).eval()
+    network = _network("llada")
     assert network.config.exact_attention_kernel
     seen: list[tuple[bool, ...]] = []
     attention = F.scaled_dot_product_attention
@@ -373,9 +368,7 @@ def test_the_exact_kernel_excludes_the_memory_efficient_backend_and_restores_the
 def test_without_the_exact_kernel_the_flags_are_never_touched(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from dlmkit.models.llada import modeling_llada
-
-    network = LLaDAModel(_llada(exact_attention_kernel=False)).eval()
+    network = _network("llada", exact_attention_kernel=False)
 
     def refuse(*args: Any, **kwargs: Any) -> Any:
         raise AssertionError("sdpa_kernel was called")
@@ -425,8 +418,8 @@ def test_llada_turns_key_padding_into_an_additive_bias(
 @pytest.mark.parametrize(
     ("options", "message"),
     [
-        ({"hidden_size": 30}, "even per-head dimension"),
-        ({"num_key_value_heads": 3}, "must divide"),
+        ({"d_model": 30}, "even per-head dimension"),
+        ({"n_kv_heads": 3}, "must divide"),
         ({"mask_token_id": VOCAB}, "mask_token_id"),
         ({"exact_attention_kernel": 1}, "exact_attention_kernel"),
         ({"rope_theta": 0.0}, "rope_theta"),
@@ -437,10 +430,11 @@ def test_llada_configuration_rejects_bad_values(
 ) -> None:
     sizes: dict[str, Any] = {
         "vocab_size": VOCAB,
-        "hidden_size": 32,
-        "intermediate_size": 48,
-        "num_hidden_layers": 2,
-        "num_attention_heads": 4,
+        "embedding_size": VOCAB,
+        "d_model": 32,
+        "mlp_hidden_size": 48,
+        "n_layers": 2,
+        "n_heads": 4,
         "mask_token_id": MASK,
     }
     with pytest.raises((TypeError, ValueError), match=message):
@@ -475,194 +469,130 @@ def _llada_published_names(layers: int) -> list[str]:
     return names
 
 
-def _rename(name: str, mapping: dict[str, str]) -> str:
-    for pattern, target in mapping.items():
-        name = re.sub(pattern, target, name)
-    return name
-
-
-def test_the_llada_key_mapping_covers_the_published_names_exactly() -> None:
+def test_the_llada_network_has_the_published_names_exactly() -> None:
     network = _network("llada")
-    published = _llada_published_names(network.config.num_hidden_layers)
-    renamed = [_rename(name, LLADA_KEY_MAPPING) for name in published]
-    assert sorted(renamed) == sorted(network.state_dict())
-    assert len(set(renamed)) == len(renamed)
+    published = _llada_published_names(network.config.n_layers)
+    assert sorted(published) == sorted(network.state_dict())
+    assert len(set(published)) == len(published)
 
 
-def _write_published(
-    directory: Path, name: str, seed: int = 1
-) -> tuple[dict[str, Tensor], Any]:
-    """A checkpoint in the published layout (config.json and safetensors) with
-    random tensors, and the port that holds the same weights."""
-    reference: LLaDAModel | DreamModel
-    if name == "llada":
-        config = _tiny_llada_published()
-        published = _llada_published_names(config["n_layers"])
-        torch.manual_seed(seed)
-        reference = LLaDAModel(llada_config_from_published(config)).eval()
-    else:
-        config = _tiny_dream_published()
-        published = None
-        torch.manual_seed(seed)
-        reference = DreamModel(dream_config_from_published(config)).eval()
-    state = {key: value.clone() for key, value in reference.state_dict().items()}
-    if published is not None:
-        by_port_name = {_rename(key, LLADA_KEY_MAPPING): key for key in published}
-        state = {by_port_name[key]: value for key, value in state.items()}
-    directory.mkdir(parents=True, exist_ok=True)
-    (directory / "config.json").write_text(json.dumps(config))
-    save_file(state, directory / "model.safetensors")
-    return state, reference
+def _same_weights(model: torch.nn.Module, other: torch.nn.Module) -> None:
+    for key, value in other.state_dict().items():
+        assert torch.equal(model.state_dict()[key], value), key
 
 
-PORT_NAMES = {"llada": "llada-8b-instruct", "dream": "dream-v0-instruct-7b"}
-
-
-@pytest.mark.parametrize("name", list(PORT_NAMES))
-def test_load_published_reads_the_published_layout(tmp_path: Path, name: str) -> None:
-    _, reference = _write_published(tmp_path / "published", name)
-    model = from_directory(PORT_NAMES[name], tmp_path / "published")
+@pytest.mark.parametrize("name", PORT_NETWORKS)
+def test_from_pretrained_reads_the_published_layout(tmp_path: Path, name: str) -> None:
+    _, reference = write_published(tmp_path / "published", name)
+    model = AutoModel.from_pretrained(tmp_path / "published", dtype=torch.float32)
     assert not model.training
-    assert type(model.network) is type(reference)
-    for key, value in reference.state_dict().items():
-        assert torch.equal(model.network.state_dict()[key], value), key
+    assert type(model) is type(reference)
+    _same_weights(model, reference)
     tokens = _tokens()
     with torch.no_grad():
         assert torch.equal(
-            model.network(input_ids=tokens).logits, reference(input_ids=tokens).logits
+            model(input_ids=tokens).logits, reference(input_ids=tokens).logits
         )
 
 
-@pytest.mark.parametrize("name", list(PORT_NAMES))
+@pytest.mark.parametrize("name", PORT_NETWORKS)
 def test_a_port_returns_the_loading_info_when_asked(tmp_path: Path, name: str) -> None:
     # transformers' contract for output_loading_info=True: (model, info).
-    _write_published(tmp_path / "published", name)
-    model, info = DiffusionLanguageModel.from_pretrained(
-        tmp_path / "published", preset=name, output_loading_info=True
+    _, reference = write_published(tmp_path / "published", name)
+    model, info = AutoModel.from_pretrained(
+        tmp_path / "published", output_loading_info=True
     )
-    assert isinstance(model, DiffusionLanguageModel)
+    assert type(model) is type(reference)
     assert not info["missing_keys"] and not info["unexpected_keys"]
-    alone = DiffusionLanguageModel.from_pretrained(
-        tmp_path / "published", preset=name, output_loading_info=False
-    )
-    assert isinstance(alone, DiffusionLanguageModel)
+    alone = AutoModel.from_pretrained(tmp_path / "published", output_loading_info=False)
+    assert type(alone) is type(reference)
 
 
-@pytest.mark.parametrize("name", list(PORT_NAMES))
-def test_a_saved_port_holds_dlmkit_names_and_reads_back_bitwise(
+@pytest.mark.parametrize("name", PORT_NETWORKS)
+def test_a_saved_port_holds_the_published_names_and_reads_back_bitwise(
     tmp_path: Path, name: str
 ) -> None:
-    _write_published(tmp_path / "published", name)
-    model = from_directory(PORT_NAMES[name], tmp_path / "published")
+    published, _ = write_published(tmp_path / "published", name)
+    model = AutoModel.from_pretrained(tmp_path / "published", dtype=torch.float32)
     model.save_pretrained(tmp_path / "saved")
     saved = load_file(tmp_path / "saved" / "model.safetensors")
-    assert sorted(saved) == sorted(model.state_dict())
-    assert not any("transformer" in key for key in saved)
-    reloaded, info = DiffusionLanguageModel.from_pretrained(
+    assert sorted(saved) == sorted(model.state_dict()) == sorted(published)
+    reloaded, info = AutoModel.from_pretrained(
         tmp_path / "saved", output_loading_info=True
     )
     assert not info["missing_keys"] and not info["unexpected_keys"]
-    for key, value in model.state_dict().items():
-        assert torch.equal(reloaded.state_dict()[key], value), key
+    _same_weights(reloaded, model)
     batch = _tokens(batch=4)
+    method = METHODS[name](mask_token_id=MASK)
     losses = [
-        m(input_ids=batch, generator=torch.Generator().manual_seed(3)).loss
+        method.loss(m, {"input_ids": batch}, torch.Generator().manual_seed(3)).loss
         for m in (model, reloaded)
     ]
     assert torch.equal(losses[0], losses[1])
 
 
-def test_a_network_loaded_with_the_mapping_saves_its_own_names(tmp_path: Path) -> None:
-    # transformers would save a model loaded with key_mapping under the
-    # checkpoint's names, which a plain from_pretrained reads as missing.
-    state, _ = _write_published(tmp_path / "published", "llada")
-    config = llada_config_from_published(_tiny_llada_published())
-    network = LLaDAModel.from_pretrained(
-        tmp_path / "published", config=config, key_mapping=LLADA_KEY_MAPPING
-    )
-    network.save_pretrained(tmp_path / "saved")
-    assert sorted(load_file(tmp_path / "saved" / "model.safetensors")) == sorted(
-        network.state_dict()
-    )
-    reloaded = LLaDAModel.from_pretrained(tmp_path / "saved")
-    for key, value in network.state_dict().items():
-        assert torch.equal(reloaded.state_dict()[key], value), key
-    # Asked for explicitly, transformers' format is still available.
-    network.save_pretrained(tmp_path / "original", save_original_format=True)
-    assert sorted(load_file(tmp_path / "original" / "model.safetensors")) == sorted(
-        state
-    )
-
-
-@pytest.mark.parametrize("name", list(PORT_NAMES))
-def test_a_checkpoint_missing_a_tensor_is_refused(tmp_path: Path, name: str) -> None:
-    state, _ = _write_published(tmp_path, name)
-    dropped = sorted(state)[0]
-    del state[dropped]
-    save_file(state, tmp_path / "model.safetensors")
-    with pytest.raises(ValueError, match="missing_keys"):
-        from_directory(PORT_NAMES[name], tmp_path)
-
-
-@pytest.mark.parametrize("name", list(PORT_NAMES))
-def test_a_checkpoint_with_an_unknown_tensor_is_refused(
+@pytest.mark.parametrize("name", PORT_NETWORKS)
+def test_a_missing_and_an_unknown_tensor_are_reported(
     tmp_path: Path, name: str
 ) -> None:
-    state, _ = _write_published(tmp_path, name)
+    # As for any model of transformers: loaded, with both named in the info.
+    state, _ = write_published(tmp_path, name)
+    dropped = sorted(state)[0]
+    del state[dropped]
     state["model.extra.weight"] = torch.zeros(2)
     save_file(state, tmp_path / "model.safetensors")
-    with pytest.raises(ValueError, match="unexpected_keys"):
-        from_directory(PORT_NAMES[name], tmp_path)
+    _, info = AutoModel.from_pretrained(tmp_path, output_loading_info=True)
+    assert set(info["missing_keys"]) == {dropped}
+    assert set(info["unexpected_keys"]) == {"model.extra.weight"}
 
 
 @pytest.mark.parametrize(
-    ("convert", "published", "key", "value"),
+    ("config_class", "published", "key", "value"),
     [
-        (llada_config_from_published, LLADA_8B_PUBLISHED, "alibi", True),
-        (llada_config_from_published, LLADA_8B_PUBLISHED, "include_bias", True),
-        (llada_config_from_published, LLADA_8B_PUBLISHED, "weight_tying", True),
-        (llada_config_from_published, LLADA_8B_PUBLISHED, "block_type", "sequential"),
-        (dream_config_from_published, DREAM_7B_PUBLISHED, "use_sliding_window", True),
-        (dream_config_from_published, DREAM_7B_PUBLISHED, "rope_scaling", {"x": 1}),
-        (llada_config_from_published, LLADA_8B_PUBLISHED, "attention_dropout", 0.1),
-        (llada_config_from_published, LLADA_8B_PUBLISHED, "residual_dropout", 0.1),
-        (llada_config_from_published, LLADA_8B_PUBLISHED, "embedding_dropout", 0.1),
-        (llada_config_from_published, LLADA_8B_PUBLISHED, "clip_qkv", 8.0),
-        (llada_config_from_published, LLADA_8B_PUBLISHED, "new_option", 1),
-        (dream_config_from_published, DREAM_7B_PUBLISHED, "new_option", 1),
+        (LLaDAConfig, LLADA_8B_PUBLISHED, "alibi", True),
+        (LLaDAConfig, LLADA_8B_PUBLISHED, "include_bias", True),
+        (LLaDAConfig, LLADA_8B_PUBLISHED, "weight_tying", True),
+        (LLaDAConfig, LLADA_8B_PUBLISHED, "block_type", "sequential"),
+        (DreamConfig, DREAM_7B_PUBLISHED, "use_sliding_window", True),
+        (DreamConfig, DREAM_7B_PUBLISHED, "rope_scaling", {"x": 1}),
+        (LLaDAConfig, LLADA_8B_PUBLISHED, "attention_dropout", 0.1),
+        (LLaDAConfig, LLADA_8B_PUBLISHED, "residual_dropout", 0.1),
+        (LLaDAConfig, LLADA_8B_PUBLISHED, "embedding_dropout", 0.1),
+        (LLaDAConfig, LLADA_8B_PUBLISHED, "clip_qkv", 8.0),
+        (LLaDAConfig, LLADA_8B_PUBLISHED, "new_option", 1),
+        (DreamConfig, DREAM_7B_PUBLISHED, "new_option", 1),
     ],
 )
 def test_unsupported_published_options_are_refused(
-    convert: Callable[[dict[str, Any]], PreTrainedConfig],
+    config_class: Any,
     published: dict[str, Any],
     key: str,
     value: object,
 ) -> None:
     with pytest.raises(ValueError, match=key):
-        convert({**published, key: value})
+        config_class(**{**published, key: value})
 
 
-def test_the_converters_read_what_the_ports_implement() -> None:
-    llada = llada_config_from_published(LLADA_8B_PUBLISHED)
+def test_the_configurations_read_what_the_ports_implement() -> None:
+    llada = LLaDAConfig(**LLADA_8B_PUBLISHED)
     assert (llada.hidden_size, llada.num_hidden_layers, llada.vocab_size) == (
         4096,
         32,
         126464,
     )
     # Dream's attention dropout is implemented by transformers' Qwen2.
-    dream = dream_config_from_published(
-        {**DREAM_7B_PUBLISHED, "attention_dropout": 0.1}
-    )
+    dream = DreamConfig(**{**DREAM_7B_PUBLISHED, "attention_dropout": 0.1})
     assert dream.attention_dropout == 0.1
     # Fields that do not change the network are accepted and ignored.
-    for convert, published, key, value in (
-        (llada_config_from_published, LLADA_8B_PUBLISHED, "precision", "fp32"),
-        (llada_config_from_published, LLADA_8B_PUBLISHED, "init_fn", "normal"),
-        (llada_config_from_published, LLADA_8B_PUBLISHED, "flash_attention", True),
-        (dream_config_from_published, DREAM_7B_PUBLISHED, "torch_dtype", "float32"),
-        (dream_config_from_published, DREAM_7B_PUBLISHED, "use_cache", True),
+    config_class: Any
+    for config_class, published, key, value in (
+        (LLaDAConfig, LLADA_8B_PUBLISHED, "precision", "fp32"),
+        (LLaDAConfig, LLADA_8B_PUBLISHED, "init_fn", "normal"),
+        (LLaDAConfig, LLADA_8B_PUBLISHED, "flash_attention", True),
+        (DreamConfig, DREAM_7B_PUBLISHED, "torch_dtype", "float32"),
+        (DreamConfig, DREAM_7B_PUBLISHED, "use_cache", True),
     ):
-        convert({**published, key: value})
+        config_class(**{**published, key: value})
 
 
 def test_the_real_weight_tests_fail_for_a_missing_model_once_configured(
@@ -685,7 +615,7 @@ def test_the_real_weight_tests_fail_for_a_missing_model_once_configured(
 
 # What each published repository's config.json differs in from the sibling
 # whose port it uses (LLaDA-8B-Instruct, Dream-v0-Instruct-7B), at the pinned
-# revisions; every difference is a field the converter ignores.
+# revisions; every difference is a field that does not change the network.
 SIBLING_CONFIG_DIFFERENCES: dict[str, dict[str, Any]] = {
     "llada-8b-base": {},
     "llada-1.5": {},
@@ -710,107 +640,81 @@ LLADA_AND_DREAM_PORTS = {
 
 def test_the_ports_name_the_published_repositories_at_full_revisions() -> None:
     assert set(PORTS) >= LLADA_AND_DREAM_PORTS
-    for name, spec in PORTS.items():
-        assert re.fullmatch(r"[0-9a-f]{40}", spec.revision), name
+    for name, row in PORTS.items():
+        assert re.fullmatch(r"[0-9a-f]{40}", row["revision"]), name
     for name in LLADA_AND_DREAM_PORTS:
         # The name is the repository's, in lower case.
-        assert PORTS[name].repository.split("/")[1].lower() == name
-    assert PORTS["llada-1.5"].repository == "GSAI-ML/LLaDA-1.5"
-    assert PORTS["diffucoder-7b-cpgrpo"].repository == "apple/DiffuCoder-7B-cpGRPO"
+        assert PORTS[name]["repository"].split("/")[1].lower() == name
+    assert PORTS["llada-1.5"]["repository"] == "GSAI-ML/LLaDA-1.5"
+    assert PORTS["diffucoder-7b-cpgrpo"]["repository"] == "apple/DiffuCoder-7B-cpGRPO"
 
 
 @pytest.mark.parametrize("name", sorted(SIBLING_CONFIG_DIFFERENCES))
-def test_models_sharing_a_network_convert_to_the_siblings_configuration(
-    name: str,
-) -> None:
-    spec = PORTS[name]
+def test_models_sharing_a_network_have_the_siblings_configuration(name: str) -> None:
     llada = name.startswith("llada")
+    config_class: Any = LLaDAConfig if llada else DreamConfig
     sibling = LLADA_8B_PUBLISHED if llada else DREAM_7B_PUBLISHED
-    published = {**sibling, **SIBLING_CONFIG_DIFFERENCES[name]}
-    network = spec.network_config(published)
-    assert type(network) is (LLaDAConfig if llada else DreamConfig)
-    assert network.to_dict() == spec.network_config(sibling).to_dict()
-    assert spec.key_mapping == (LLADA_KEY_MAPPING if llada else {})
-    assert spec.tokenizer_class == (
-        "PreTrainedTokenizerFast" if llada else "Qwen2Tokenizer"
-    )
+    differences = SIBLING_CONFIG_DIFFERENCES[name]
+    own = config_class(**{**sibling, **differences}).to_dict()
+    shared = config_class(**sibling).to_dict()
+    # Read as they are, and saved; none of them is a setting of the network.
+    ignored = {"dtype" if key == "torch_dtype" else key for key in differences}
+    assert {key: value for key, value in own.items() if key not in ignored} == {
+        key: value for key, value in shared.items() if key not in ignored
+    }
+    assert PORTS[name]["model"] == ("LLaDAModelLM" if llada else "DreamModel")
 
 
 @pytest.mark.parametrize("name", sorted(LLADA_AND_DREAM_PORTS))
-def test_every_port_name_reads_the_published_layout_into_its_preset(
-    tmp_path: Path, name: str
-) -> None:
+def test_every_port_name_has_its_method_and_sampler(name: str) -> None:
     family = "llada" if name.startswith("llada") else "dream"
-    _, reference = _write_published(tmp_path / "published", family)
-    model = from_directory(name, tmp_path / "published")
-    assert type(model.network) is type(reference)
-    for key, value in reference.state_dict().items():
-        assert torch.equal(model.network.state_dict()[key], value), key
+    network = _network(family)
+    row = PORTS[name]
+    assert type(network).__name__ == row["model"]
+    objective = made(row["method"], network).objective
+    assert to_config(objective) == to_config(METHODS[family]().objective)
     expected = {
         "llada": LLaDASampler(),
         "dream": DreamSampler(),
         "diffucoder": DreamSampler(eps=1e-12),
     }[name.split("-")[0]]
-    assert model.config.sampler == to_config(expected)
+    assert to_config(made(row["sampler"], network)) == to_config(expected)
 
 
-def test_the_diffucoder_preset_is_dream_s_with_the_diffucoder_routine() -> None:
-    diffucoder, dream = diffucoder_config(), dream_config()
-    for field in ("process", "parameterization", "objective", "time_input"):
-        assert getattr(diffucoder, field) == getattr(dream, field), field
-    assert isinstance(diffucoder.network, DreamConfig)
-    assert isinstance(dream.network, DreamConfig)
-    assert diffucoder.network.to_dict() == dream.network.to_dict()
+def test_the_diffucoder_sampler_is_the_diffucoder_routine() -> None:
     # DiffuCoder's copy of Dream's routine always ends its time grid at 1e-12,
     # whatever eps it is given; the rest of its defaults are Dream's.
-    assert diffucoder.sampler == to_config(DreamSampler(eps=1e-12))
-    other = DreamSampler(16, eps=1e-12, temperature=0.4, top_p=0.95)
-    assert diffucoder_config(sampler=other).sampler == to_config(other)
-    tiny = diffucoder_config(network=_dream())
-    assert isinstance(tiny.network, DreamConfig)
-    assert tiny.network.hidden_size == 32
+    assert to_config(diffucoder_sampler()) == to_config(DreamSampler(eps=1e-12))
 
 
-# --- presets and the composed models ----------------------------------------
+# --- the methods, and the models bound to them ------------------------------
 
 
-def test_the_presets_have_the_published_structure() -> None:
-    llada = llada_config()
-    assert isinstance(llada.network, LLaDAConfig)
-    assert (
-        llada.network.to_dict()
-        == llada_config_from_published(LLADA_8B_PUBLISHED).to_dict()
-    )
-    assert llada.network.max_position_embeddings == 4096
-    dream = dream_config()
-    assert isinstance(dream.network, DreamConfig)
-    assert (
-        dream.network.to_dict()
-        == dream_config_from_published(DREAM_7B_PUBLISHED).to_dict()
-    )
-    assert dream.network.rope_parameters == {
+def test_the_defaults_have_the_published_structure() -> None:
+    llada = LLaDAConfig()
+    assert llada.max_position_embeddings == 4096
+    dream = DreamConfig()
+    published = DreamConfig(**DREAM_7B_PUBLISHED)
+    assert dream.rope_parameters == published.rope_parameters
+    assert dream.rope_parameters == {
         "rope_type": "default",
         "rope_theta": 1_000_000.0,
     }
-    assert dream.network.max_position_embeddings == 131072
-    for config, mask in ((llada, 126336), (dream, 151666)):
-        assert (
-            config.process
-            == MaskedDiffusion(
-                LogLinearInterpolatingSchedule(eps=0.0), mask
-            ).to_config()
+    assert dream.max_position_embeddings == 131072
+    for method, mask in ((llada_method(), 126336), (dream_method(), 151666)):
+        assert to_config(method.process) == to_config(
+            MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), mask)
         )
-        assert config.parameterization == SoftmaxParameterization().to_config()
-        assert (
-            config.objective
-            == MDLMObjective(
-                UniformTimeSampler(eps=1e-3, low_discrepancy=False)
-            ).to_config()
+        assert to_config(method.parameterization) == to_config(
+            SoftmaxParameterization()
         )
-        assert config.time_input == "t"
+        assert to_config(method.objective) == to_config(
+            MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False))
+        )
+        assert method.time_input == "t"
     # The default samplers are the publishers' routines' defaults.
-    assert llada.sampler == to_config(LLaDASampler())
-    assert dream.sampler == to_config(DreamSampler())
+    assert to_config(llada_sampler()) == to_config(LLaDASampler())
+    assert to_config(dream_sampler()) == to_config(DreamSampler())
 
 
 def test_the_fine_tuning_loss_is_llada_s() -> None:
@@ -827,7 +731,7 @@ def test_the_fine_tuning_loss_is_llada_s() -> None:
         rtol=1e-4,
         atol=0,
     )
-    model = DiffusionLanguageModel(llada_config(network=_llada()))
+    model = _bound("llada")
     seen: dict[str, Tensor] = {}
 
     def keep(module: Any, args: tuple, kwargs: dict, output: Any) -> None:
@@ -849,16 +753,12 @@ def test_the_fine_tuning_loss_is_llada_s() -> None:
     torch.testing.assert_close(loss, expected, rtol=1e-4, atol=0)
 
 
-@pytest.mark.parametrize("preset", [llada_config, dream_config, diffucoder_config])
-def test_the_composed_ports_train_save_and_take_context(
-    tmp_path: Path, preset: Callable[..., Any]
-) -> None:
-    network = _llada() if preset is llada_config else _dream()
-    model = DiffusionLanguageModel(preset(network=network))
-    assert model.get_input_embeddings() is model.network.get_input_embeddings()
-    assert set(model._no_split_modules or ()) >= set(
-        model.network._no_split_modules or ()
-    )
+@pytest.mark.parametrize("name", PORT_NETWORKS)
+def test_the_bound_ports_train_save_and_take_context(tmp_path: Path, name: str) -> None:
+    model = _bound(name)
+    network = model.network
+    assert isinstance(network, LLaDAModelLM | DreamModel)
+    assert model.get_input_embeddings() is network.get_input_embeddings()
     clean = _tokens(batch=2, length=10)
     labels = clean.clone()
     labels[:, :4] = -100
@@ -867,15 +767,14 @@ def test_the_composed_ports_train_save_and_take_context(
     )
     out.loss.backward()
     assert math.isfinite(out.loss.item())
-    model.save_pretrained(tmp_path)
+    network.save_pretrained(tmp_path)
     config = json.loads((tmp_path / "config.json").read_text())
-    assert config["network"]["model_type"] == network.model_type
+    assert config["model_type"] == type(network.config).model_type
 
 
-@pytest.mark.parametrize("preset", [llada_config, dream_config])
-def test_the_composed_ports_train_in_bf16(preset: Callable[..., Any]) -> None:
-    network = _llada() if preset is llada_config else _dream()
-    model = DiffusionLanguageModel(preset(network=network)).to(torch.bfloat16)
+@pytest.mark.parametrize("name", PORT_NETWORKS)
+def test_the_bound_ports_train_in_bf16(name: str) -> None:
+    model = _bound(name).to(torch.bfloat16)
     loss = model(
         input_ids=_tokens(batch=2, length=10),
         generator=torch.Generator().manual_seed(0),
@@ -890,8 +789,9 @@ def test_the_composed_ports_train_in_bf16(preset: Callable[..., Any]) -> None:
 
 
 def test_llada_supports_gradient_checkpointing() -> None:
-    torch.manual_seed(0)
-    model = DiffusionLanguageModel(llada_config(network=_llada()))
+    model = _bound("llada")
+    network = model.network
+    assert isinstance(network, LLaDAModelLM)
     model.train()
     batch = _tokens(batch=2, length=10)
     plain = model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss
@@ -900,7 +800,7 @@ def test_llada_supports_gradient_checkpointing() -> None:
         n: p.grad.clone() for n, p in model.named_parameters() if p.grad is not None
     }
     model.zero_grad()
-    model.network.activation_checkpointing_enable()
+    network.activation_checkpointing_enable({"use_reentrant": False})
     checkpointed = model(
         input_ids=batch, generator=torch.Generator().manual_seed(0)
     ).loss
@@ -910,7 +810,7 @@ def test_llada_supports_gradient_checkpointing() -> None:
         torch.testing.assert_close(model.get_parameter(name).grad, grad)
 
 
-@pytest.mark.parametrize("name", list(PORT_NETWORKS))
+@pytest.mark.parametrize("name", PORT_NETWORKS)
 def test_every_layer_is_called_as_a_module(name: str) -> None:
     # Adapters (PEFT) and offloading hooks wrap modules; a layer whose weight
     # were read directly would bypass them.
@@ -932,8 +832,6 @@ def test_every_layer_is_called_as_a_module(name: str) -> None:
 
 
 def test_the_ports_are_registered_with_the_auto_classes(tmp_path: Path) -> None:
-    from transformers import AutoModel
-
     for name in PORT_NETWORKS:
         network = _network(name)
         network.save_pretrained(tmp_path / name)
@@ -942,29 +840,21 @@ def test_the_ports_are_registered_with_the_auto_classes(tmp_path: Path) -> None:
         assert loaded.config.to_diff_dict() == network.config.to_diff_dict()
 
 
-def test_the_formats_name_the_published_tokenizer_classes() -> None:
-    assert {spec.tokenizer_class for spec in PORTS.values()} == {
-        "GemmaTokenizer",
-        "GPT2TokenizerFast",
-        "PreTrainedTokenizerFast",
-        "Qwen2Tokenizer",
-    }
-
-
 def test_llada_padding_bias_is_float32_whatever_the_default_dtype(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     network = _network("llada").double()
     biases: list[Tensor | None] = []
-    attention = network.model.layers[0].self_attn.forward
+    block = network.model.transformer.blocks[0]
+    forward = block.forward
 
     def recording(
         hidden: Tensor, sin: Tensor, cos: Tensor, bias: Tensor | None
     ) -> Tensor:
         biases.append(bias)
-        return attention(hidden, sin, cos, bias)
+        return forward(hidden, sin, cos, bias)
 
-    monkeypatch.setattr(network.model.layers[0].self_attn, "forward", recording)
+    monkeypatch.setattr(block, "forward", recording)
     valid = torch.ones(2, 12, dtype=torch.bool)
     valid[1, :4] = False
     default = torch.get_default_dtype()

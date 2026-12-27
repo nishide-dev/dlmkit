@@ -23,7 +23,6 @@ skipped as not run). The method computes no loss: the refusal is tested.
 import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
@@ -49,7 +48,7 @@ from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
 from dlmkit.models.nemotron_sigma.published import nemotron_sigma_method_options
 from dlmkit.registry import to_config
 from dlmkit.samplers import NemotronSigmaSampler, nemotron_sigma
-from tests.models.ports import sigma_cases
+from tests.models.ports import composed_ports, sigma_cases
 from tests.models.ports import test_nemotron_sigma_generation as generation
 from tests.models.ports.test_nemotron_sigma_published import DISTILLED, write_published
 from tests.plain.baseline import cases, inputs, record
@@ -319,63 +318,18 @@ EVERY_RUN = pytest.mark.parametrize("name", sorted(generation.CASES))
 EVERY_DTYPE = pytest.mark.parametrize("dtype", sorted(generation.DTYPES))
 
 
-def _plain_model(dtype: torch.dtype, case: sigma_cases.GenerationCase) -> BoundMethod:
-    """What ``generation._model`` builds, with the plain class: from the
-    case's ``config.json``."""
-    config = NemotronLabsSigmaConfig.from_dict(sigma_cases.generation_config(case))
-    network = NemotronLabsSigmaModel(config)
-    weights = sigma_cases.weights(torch.float32, case.setting)
-    network.load_state_dict(
-        {sigma_cases.published_name(name): value for name, value in weights.items()},
-        strict=True,
-    )
-    cast(nn.Module, network).to(dtype).eval()
-    return nemotron_sigma_method().bind(network)
-
-
-def _plain_network(model: BoundMethod) -> Any:
-    """What the port's probes read of a network, by the port's names."""
-    network = model.network
-    assert isinstance(network, NemotronLabsSigmaModel)
-    return SimpleNamespace(
-        model=network.encoder,
-        lm_head=network.diffusion_head,
-        normalized_embedding_matrix=network.normalized_embedding_matrix,
-        gamma_endpoints=network.gamma_endpoints,
-    )
-
-
-@pytest.fixture
-def on_the_plain_class(monkeypatch: pytest.MonkeyPatch) -> Callable[[], None]:
-    """Makes the port's own comparison (``generation``) build, probe and
-    sample the plain class."""
-    composed_sampler = generation._sampler
-
-    def sampler(case: sigma_cases.GenerationCase, model: Any) -> NemotronSigmaSampler:
-        if not case.distilled:
-            return composed_sampler(case, model)
-        stored = to_config(nemotron_sigma_distilled_sampler(case.steps))
-        return NemotronSigmaSampler.from_config(
-            {**stored, "max_new_tokens": case.max_new_tokens}
-        )
-
-    def switch() -> None:
-        monkeypatch.setattr(generation, "_model", _plain_model)
-        monkeypatch.setattr(generation, "_network", _plain_network)
-        monkeypatch.setattr(generation, "_sampler", sampler)
-
-    return switch
-
-
 @EVERY_DTYPE
 @EVERY_RUN
 def test_the_generation_gives_the_composed_models_bits(
-    name: str, dtype: str, on_the_plain_class: Callable[[], None]
+    name: str, dtype: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     case = generation.CASES[name]
-    theirs, expected, composed = generation._run(case, generation.DTYPES[dtype])
-    on_the_plain_class()
     mine, probes, plain = generation._run(case, generation.DTYPES[dtype])
+    monkeypatch.setattr(generation, "_model", composed_ports.sigma_generation_model)
+    monkeypatch.setattr(
+        generation, "_network", lambda model: composed_ports.sigma_view(model).network
+    )
+    theirs, expected, composed = generation._run(case, generation.DTYPES[dtype])
     assert isinstance(composed.network, NemotronSigmaModel)
     assert isinstance(plain.network, NemotronLabsSigmaModel)
     assert torch.equal(mine.tokens, theirs.tokens)
@@ -389,15 +343,12 @@ def test_the_generation_gives_the_composed_models_bits(
 @pytest.mark.recorded_environment
 @EVERY_DTYPE
 @EVERY_RUN
-def test_the_generation_gives_the_publishers_bits(
-    name: str, dtype: str, on_the_plain_class: Callable[[], None]
-) -> None:
+def test_the_generation_gives_the_publishers_bits(name: str, dtype: str) -> None:
     """The port's comparison itself, with the plain class: the tokens, the
     number of calls, every step, the backbone's inputs and outputs, the cache
     after each write, the table and the ends."""
     recorded = generation._reference(generation.CASES[name])
     _skip_in_another_environment(recorded["environment"])
-    on_the_plain_class()
     generation.test_the_run_gives_the_publishers_bits(name, dtype, None)
 
 

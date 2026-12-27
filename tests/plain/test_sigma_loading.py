@@ -41,10 +41,11 @@ from dlmkit.models.nemotron_sigma._plain_modeling import (
 from tests.models.ports import sigma_cases as cases
 from tests.models.ports import test_nemotron_sigma as port
 from tests.models.ports import test_nemotron_sigma_published as published
+from tests.models.ports.composed_ports import sigma_view
 from tests.models.ports.test_nemotron_sigma_published import write_published
 from tests.support.bits import assert_same_bits
 from tests.support.ignored_tensors import check_ignored_tensors
-from tests.support.plain_sigma import as_composed
+from tests.support.plain_sigma import bound
 
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
 DTYPES = port.DTYPES
@@ -138,8 +139,8 @@ def _routine(
 ) -> dict[str, Any]:
     """The values of the publisher's calls (``port._routine``)."""
     if isinstance(model, NemotronLabsSigmaModel):
-        model = as_composed(model)
-    return port._routine(model, setting)
+        return port._routine(bound(model), setting)
+    return port._routine(sigma_view(model), setting)
 
 
 def _bf16(model: Any) -> Any:
