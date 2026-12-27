@@ -53,7 +53,7 @@ class DiffusionState:
             ``[B, 1, L, L]`` or ``[1, 1, L, L]`` (the same for every row)
             ``torch.bool`` tensor: entry ``[b, 0, i, j]`` is True when query
             ``i`` may attend to key ``j``. ``None`` lets every position attend
-            to every valid one. The model's ``predict`` combines it with
+            to every valid one. The bound method's ``predict`` combines it with
             ``attention_mask`` and gives the network the result as a
             ``[B, 1, L, L]`` boolean ``attention_mask``: a valid query never
             attends to a padded key, and every query keeps its own key (so a
@@ -117,7 +117,7 @@ class DiffusionState:
             dtype unchanged (a float64 value stays float64).
 
     What is checked, when the state is built (also by
-    ``dataclasses.replace``) and again by the model's ``predict``: ``t`` is a
+    ``dataclasses.replace``) and again by the bound method's ``predict``: ``t`` is a
     tensor (``TypeError`` otherwise) that follows the rule above for the batch
     and length of ``x``, so any other shape (such as ``[2, 1]`` for ``B = 3``)
     raises ``ValueError``; its dtype is not checked. The structure must be
@@ -162,7 +162,7 @@ def _check_layout(state: DiffusionState) -> None:
     rule), the structure, the position ids, the self-conditioning input and
     the clean tokens against the batch and length of ``state.x`` (shapes and
     dtypes only; no value is read). The state calls it when it is built, and
-    the model's ``predict`` calls it again (a subclass whose
+    the bound method's ``predict`` calls it again (a subclass whose
     ``__post_init__`` does not call the base's skips the first check).
 
     Raises:

@@ -496,8 +496,9 @@ class NemotronSigmaNetworkCall(PreTrainedModel):
                 values of ``p`` earlier positions in every layer (one per
                 layer when ``p > 0``; an empty one to start). Each layer
                 appends those of the ``L`` positions given and attends to
-                all ``p + L``. The cache keeps what was appended (the
-                model's ``predict`` cuts it back).
+                all ``p + L``. The cache keeps what was appended
+                (:meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` cuts it back).
             self_condition: The previous estimate of the clean embedding,
                 the shape of ``latents``; all ``-inf`` at a position for no
                 estimate there; ``None`` for none anywhere. Read at the noisy

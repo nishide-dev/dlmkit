@@ -58,7 +58,9 @@ part of the computation is per position, and the rotary frequencies depend
 on ``rope_theta`` alone, so this gives the rows of the call on all ``p + q``
 positions in every configuration. The published weights were trained with
 bidirectional attention, under which the cached positions would see later
-ones: the model's ``predict`` refuses such a call on a non-empty cache.
+ones: :meth:`BoundMethod.predict <dlmkit.methods.BoundMethod.predict>`, the
+``predict`` of a method bound to the network, refuses such a call on a
+non-empty cache. A direct call of the network does not check this.
 Declaring the capability is a statement about the exactness of the cached
 call under a structure whose prefix does not look forward, not about what
 the published weights produce under such a structure.
@@ -328,9 +330,10 @@ class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionNetwork):
                 valid positions, whose padded keys are not attended to; or a
                 structured mask ``[B, 1, L, L]``, true (or 1) where the query
                 may attend to the key, applied as given. Every query must
-                allow at least one key: the model's ``predict`` builds the
-                mask from the state's structure and validity mask and adds
-                each query's own key; in a direct call, the output of a row
+                allow at least one key: :meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` builds the mask from
+                the state's structure and validity mask and adds each
+                query's own key; in a direct call, the output of a row
                 that allows none is unspecified (it is not refused). A
                 ``[B, L]`` mask is converted to booleans without a check of
                 its shape or values; a mask of another number of dimensions
@@ -349,8 +352,9 @@ class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionNetwork):
                 layer when ``p > 0``; an empty one to start). Each layer
                 appends those of the ``L`` positions given and attends to all
                 ``p + L``; the mask is then ``[B, p + L]`` or ``[B, 1, L, p +
-                L]``, checked. The cache keeps what was appended (the
-                model's ``predict`` cuts it back).
+                L]``, checked. The cache keeps what was appended
+                (:meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` cuts it back).
 
         Raises:
             ValueError: If ``latents`` is given, ``input_ids`` is missing, or

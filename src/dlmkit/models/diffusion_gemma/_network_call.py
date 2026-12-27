@@ -49,8 +49,9 @@ ones; another order or number of layers; another window; a layer that
 records its past) would make transformers' classes compute along another
 path than its generation, so it is refused with ``ValueError`` before
 anything is computed. The class declares both layer classes in
-``cache_layer_types``, which the model's ``predict`` checks each layer
-against; the order is checked here.
+``cache_layer_types``, which ``predict`` of a method bound to the network
+(:meth:`BoundMethod.predict <dlmkit.methods.BoundMethod.predict>`) checks
+each layer against; the order is checked here.
 
 The call. The new clean positions go through the encoder, which appends
 their keys and values to the cache; the canvas goes through the decoder,
@@ -59,7 +60,7 @@ transformers' own builders over an all-true padding mask, and int32
 positions, as in transformers' generation; for a cache without padding the
 decoder gets no mask. So, unlike the other networks that take the cache of
 a clean prefix, this one appends only the clean positions it is given, not
-every new position: the model's ``predict`` checks that the positions it
+every new position: the bound method's ``predict`` checks that the positions it
 commits were written, so committing the canvas raises ``ValueError``.
 After writing, the network checks that the cache has one layer per
 attention layer, that each reports the length of the clean prefix, and that

@@ -358,8 +358,9 @@ class FLUNGNetworkCall(PreTrainedModel):
                 values of ``p`` earlier positions in every layer (one per
                 layer when ``p > 0``; an empty one to start). Each layer
                 appends those of the ``L`` positions given and attends to
-                all ``p + L``. The cache keeps what was appended (the
-                model's ``predict`` cuts it back).
+                all ``p + L``. The cache keeps what was appended
+                (:meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` cuts it back).
             self_condition: A previous estimate of the clean state, the
                 shape of ``latents``; ``None`` reads zeros.
             target_time: The target time, in the forms of ``timestep``; read

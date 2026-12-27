@@ -153,9 +153,9 @@ class DiffusionNetwork(PreTrainedModel):
     ``docs/concepts/model.md``, "Calling a network".
 
     ``save_pretrained`` is transformers'. After ``from_pretrained(...,
-    key_mapping=...)`` it writes the checkpoint's names, not the network's,
-    and a later ``from_pretrained`` needs the same ``key_mapping``; pass
-    ``save_original_format=False`` to save the network's own names.
+    key_mapping=...)`` it writes the tensors that the mapping renamed under
+    their source names, and reading them back needs the same ``key_mapping``;
+    pass ``save_original_format=False`` to save the network's own names.
 
     This class holds only what every network shares. The input and output
     layers, ``get_output_embeddings`` and the refusal of resizing are each
