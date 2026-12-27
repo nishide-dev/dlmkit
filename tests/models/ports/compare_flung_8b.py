@@ -13,14 +13,14 @@ once)::
 
 ``compare`` hashes the whole ``model.safetensors`` of the pinned revision in
 the local Hub cache, and the configuration and tokenizer files it reads, and
-refuses any that is not the pinned file; then it loads the port with
-``DiffusionLanguageModel.from_pretrained`` in bfloat16 on the one visible GPU
+refuses any that is not the pinned file; then it loads the port
+(``FlungModel``, read with ``AutoModel.from_pretrained`` from that snapshot,
+bound to ``flung_8b_method()``) in bfloat16 on the one visible GPU
 (``device_map``), the tokenizer the way DLMKit documents it
-(``Qwen2Tokenizer``, the format's ``tokenizer_class``, and
-``apply_chat_template``), and makes the registered cases with the port's
-sampler (``FLUNGBlockSampler``; the network cases through its run's own
-write and call, under its autocast), recording each ``model.predict`` call
-with the autocast in effect inside it. It refuses to run without
+(``Qwen2Tokenizer`` and ``apply_chat_template``), and makes the registered
+cases with the port's sampler (``FLUNGBlockSampler``; the network cases
+through its run's own write and call, under its autocast), recording each
+``model.predict`` call with the autocast in effect inside it. It refuses to run without
 ``HF_HUB_OFFLINE=1``, with ``HF_TOKEN`` or ``HUGGING_FACE_HUB_TOKEN`` set
 (the commands read the local Hub cache only; this is not an isolation from
 the network), with torch's default dtype other than float32, with more than
@@ -51,7 +51,6 @@ import argparse
 import contextlib
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -62,22 +61,25 @@ from unittest import mock
 
 import torch
 from safetensors import safe_open
-from torch import Tensor
-from transformers import DynamicCache
+from torch import Tensor, nn
+from transformers import AutoModel, DynamicCache
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dlmkit.models import DiffusionLanguageModel  # noqa: E402
-from dlmkit.models.flung.published import (  # noqa: E402
-    FLUNG_IGNORED_KEYS,
-    FLUNG_KEY_MAPPING,
-)
-from dlmkit.samplers import FLUNGBlockSampler, default_sampler, flung_block  # noqa: E402
+from dlmkit.methods import flung_8b_method, flung_8b_sampler  # noqa: E402
+from dlmkit.methods.method import BoundMethod  # noqa: E402
+from dlmkit.models import FlungModel  # noqa: E402
+from dlmkit.models.flung._plain_modeling import FLUNG_IGNORED_KEYS  # noqa: E402
+from dlmkit.samplers import FLUNGBlockSampler, flung_block  # noqa: E402
 from dlmkit.samplers.base import Canvas  # noqa: E402
 from dlmkit.types import DiffusionState  # noqa: E402
 from tests.models.ports import flung_validation as v  # noqa: E402
+from tests.models.ports.complete_loading import (  # noqa: E402
+    IncompleteCheckpoint,
+    check_complete,
+)
 
 DTYPE = torch.bfloat16
 TINY_REFERENCE = Path(__file__).parent / "references" / "flung-8b-validation.tiny.json"
@@ -100,12 +102,44 @@ def cached(name: str) -> Path:
     return Path(found)
 
 
+def read_network(
+    files: Sequence[Path], expected: type[nn.Module], **options: Any
+) -> Any:
+    """The publisher-named model of the directory of ``files`` (its
+    safetensors files), read with ``AutoModel`` from local files, without
+    remote code.
+
+    Raises:
+        SystemExit: If the files give another class than ``expected``, or a
+            tensor is missing or unexpected.
+    """
+    (directory,) = {file.parent for file in files}
+    loaded: Any = AutoModel.from_pretrained(
+        directory,
+        local_files_only=True,
+        trust_remote_code=False,
+        use_safetensors=True,
+        output_loading_info=True,
+        **options,
+    )
+    model, info = loaded
+    if type(model) is not expected:
+        raise SystemExit(f"the files were read as {type(model).__name__}")
+    try:
+        check_complete(info)
+    except IncompleteCheckpoint as incomplete:
+        raise SystemExit(f"refused: {incomplete}") from None
+    return model
+
+
 def load_port(
     tiny: bool, device: torch.device, directory: Path
-) -> tuple[DiffusionLanguageModel, Path, dict[str, Any], dict[str, str] | None]:
+) -> tuple[BoundMethod, Path, dict[str, Any], dict[str, str] | None]:
     """The port, the weights file it read, what that file is (hashed before
     loading) and, on the published weights, the configuration and tokenizer
     files it reads (hashed and checked against the pins)."""
+    options: dict[str, Any] = {"dtype": DTYPE}
+    files: dict[str, str] | None = None
     if tiny:
         v.write_tiny_checkpoint(directory)
         path = directory / v.WEIGHT_FILE
@@ -116,40 +150,24 @@ def load_port(
             "hashed": True,
             "tiny": True,
         }
-        model = DiffusionLanguageModel.from_pretrained(directory, dtype=DTYPE)
-        model = model.to(device)
-        files = None
     else:
         path = cached(v.WEIGHT_FILE)
         weights = v.check_weight_file(path)
         files = v.check_files({name: cached(name) for name in v.PORT_FILES})
-        model = DiffusionLanguageModel.from_pretrained(
-            v.REPOSITORY, revision=v.REVISION, dtype=DTYPE, device_map={"": str(device)}
-        )
-        origin = model.checkpoint_origin
-        # Not ``verified``: that also requires the checkpoint to be
-        # output-validated, which this comparison decides.
-        if origin is None or origin.checkpoint != v.NAME or origin.commit != v.REVISION:
-            raise SystemExit(
-                f"the loaded files are not those of the known checkpoint {v.NAME}"
-            )
-    model.eval()
+        options["device_map"] = {"": str(device)}
+    network = read_network([path], FlungModel, **options)
+    model = flung_8b_method().bind(network).to(device).eval()
     v.check_placed(v.placement(model, device))
     return model, path, weights, files
 
 
 def port_name(published: str) -> str | None:
-    """The name of a published tensor in the composed model (the format's
-    ``key_mapping``; ``None`` for an ignored tensor)."""
-    if published in FLUNG_IGNORED_KEYS:
-        return None
-    for pattern, replacement in FLUNG_KEY_MAPPING.items():
-        if re.search(pattern, published):
-            return re.sub(pattern, replacement, published)
-    raise SystemExit(f"the published tensor {published} has no name in the port")
+    """The name of a published tensor in the bound model (``None`` for an
+    ignored one): its own, under the bound object's child ``model``."""
+    return None if published in FLUNG_IGNORED_KEYS else f"model.{published}"
 
 
-def tensor_hashes(model: DiffusionLanguageModel, path: Path) -> dict[str, str]:
+def tensor_hashes(model: BoundMethod, path: Path) -> dict[str, str]:
     """The SHA-256 of every tensor the port loaded, by its published name
     (the names of ``path``'s header, the ignored ones left out)."""
     with safe_open(str(path), framework="pt") as handle:
@@ -163,8 +181,8 @@ def tensor_hashes(model: DiffusionLanguageModel, path: Path) -> dict[str, str]:
 
 
 class Words:
-    """The port's tokenizer behind ``Tokenizer``: transformers' class the
-    format names, with ``apply_chat_template``."""
+    """The port's tokenizer behind ``Tokenizer``: transformers' class that
+    DLMKit documents, with ``apply_chat_template``."""
 
     def __init__(self) -> None:
         from transformers.models.qwen2 import Qwen2Tokenizer
@@ -189,7 +207,7 @@ class Words:
 
 @contextlib.contextmanager
 def probes(
-    model: DiffusionLanguageModel, attention: list[dict[str, Any]], with_cache: bool
+    model: BoundMethod, attention: list[dict[str, Any]], with_cache: bool
 ) -> Generator[dict[str, list[dict[str, Any]]]]:
     """Record every ``model.predict`` call in the reference's form (the
     positions it computes, its inputs there as the port presents them, its
@@ -280,15 +298,14 @@ def probes(
         yield record
 
 
-def projections(model: DiffusionLanguageModel) -> list[Any]:
+def projections(model: BoundMethod) -> list[Any]:
     """The attention's output projection of every layer."""
-    network = model.network
-    count = len(list(network.get_submodule("blocks").children()))
-    return [network.get_submodule(f"blocks.{i}.attention_out") for i in range(count)]
+    count = len(list(model.network.get_submodule("blocks").children()))
+    return [model.network.get_submodule(f"blocks.{i}.attn.proj") for i in range(count)]
 
 
 def network_case(
-    model: DiffusionLanguageModel,
+    model: BoundMethod,
     case: v.NetworkCase,
     ids: list[int],
     answer: list[int],
@@ -343,14 +360,10 @@ def network_case(
     return {"prompt": case.prompt, "calls": calls, "census": census}
 
 
-def sampler_for(
-    model: DiffusionLanguageModel, overrides: Mapping[str, int], end_id: int
-) -> FLUNGBlockSampler:
-    """The port's default sampler with the run's settings (and the run's end
-    token, which the tiny run gives)."""
-    default = default_sampler(model)
-    if not isinstance(default, FLUNGBlockSampler):
-        raise SystemExit(f"the port's default sampler is {type(default).__name__}")
+def sampler_for(overrides: Mapping[str, int], end_id: int) -> FLUNGBlockSampler:
+    """The preset sampler with the run's settings (and the run's end token,
+    which the tiny run gives)."""
+    default = flung_8b_sampler()
     return FLUNGBlockSampler(
         overrides.get("steps", default.steps),
         stable_stop=overrides.get("stable_stop", default.stable_stop),
@@ -362,9 +375,9 @@ def sampler_for(
     )
 
 
-def sampler_defaults(model: DiffusionLanguageModel) -> dict[str, Any]:
-    """The settings of the port's default sampler."""
-    default = default_sampler(model)
+def sampler_defaults() -> dict[str, Any]:
+    """The settings of the preset sampler."""
+    default = flung_8b_sampler()
     fields = (
         "steps",
         "stable_stop",
@@ -378,7 +391,7 @@ def sampler_defaults(model: DiffusionLanguageModel) -> dict[str, Any]:
 
 
 def generation_run(
-    model: DiffusionLanguageModel,
+    model: BoundMethod,
     case: v.GenerationCase,
     ids: list[int],
     end_id: int,
@@ -389,7 +402,7 @@ def generation_run(
     seed from the registry) on the port's prompt ids."""
     settings = v.expected_settings(case, tiny)
     overrides = {k: settings[k] for k in ("steps", "stable_stop", "max_new_tokens")}
-    sampler = sampler_for(model, overrides, end_id)
+    sampler = sampler_for(overrides, end_id)
     generator = torch.Generator(device=device).manual_seed(settings["seed"])
     prompt = torch.tensor(ids, dtype=torch.long, device=device)[None]
     width = len(ids) + v.budget(len(ids), sampler.max_new_tokens)
@@ -472,7 +485,7 @@ def run_port(tiny: bool, code: dict[str, Any], device: torch.device) -> dict[str
             "placement": v.placement(model, device),
             "tensors": tensor_hashes(model, weights_path),
             "end_id": end_id,
-            "sampler_defaults": sampler_defaults(model),
+            "sampler_defaults": sampler_defaults(),
             "prompts": prompts,
             "answers": answers,
             "generator": v.generator_draw(device, v.SEED, representation.embedding_dim),

@@ -1,4 +1,4 @@
-"""The FLUNG 8B network (``FLUNGModel``) at small sizes with seeded random
+"""The FLUNG 8B network (``FlungModel``) at small sizes with seeded random
 weights, on the CPU.
 
 Agreement with the publisher. The references in
@@ -12,7 +12,7 @@ block thousands apart; the published vocabulary): the calls its generation
 routine makes on one row (the prompt written chunk by chunk on the shifted
 block grid, denoising steps with a target time, the denoised block written,
 a step on a shorter block), each continuing the cache. The tests make the
-same calls through the composed model's ``predict`` with a cache, one per
+same calls through the bound model's ``predict`` with a cache, one per
 routine call, on a state of the written prefix and the call's positions
 under a block-causal structure (so that every row of the call may attend to
 every key, and the network passes no mask, as the routine does). The logits
@@ -56,14 +56,10 @@ from torch import Tensor
 from transformers import DynamicCache
 from transformers.cache_utils import DynamicLayer
 
-from dlmkit.models import (
-    BackboneNetwork,
-    DiffusionLanguageModel,
-    DiffusionNetwork,
-    FLUNGConfig,
-    FLUNGModel,
-    flung_config,
-)
+from dlmkit.methods import BoundMethod, flung_8b_method
+from dlmkit.models import BackboneNetwork, DiffusionNetwork
+from dlmkit.models.flung._plain_configuration import FlungConfig
+from dlmkit.models.flung._plain_modeling import FlungModel
 from dlmkit.protocols import NETWORK_CAPABILITIES
 from dlmkit.types import DiffusionState
 from tests.models.ports import flung_cases as cases
@@ -104,33 +100,40 @@ def _described(tensor: Tensor) -> dict[str, Any]:
     }
 
 
-def _config(**options: Any) -> FLUNGConfig:
-    sizes: dict[str, Any] = {
-        "vocab_size": cases.VOCAB,
-        "hidden_size": cases.HIDDEN,
-        "num_layers": cases.LAYERS,
-        "num_heads": cases.HEADS,
-        "intermediate_size": cases.INTERMEDIATE,
-    }
-    return FLUNGConfig(**{**sizes, **options})
+def _network(setting: cases.Setting = cases.TINY) -> FlungModel:
+    torch.manual_seed(0)
+    config = FlungConfig(
+        vocab_size=setting.vocab,
+        d_model=setting.hidden,
+        embed_rep_dim=setting.hidden,
+        depth=setting.layers,
+        n_heads=setting.heads,
+    )
+    assert config.intermediate_size == setting.sizes()["intermediate_size"]
+    return FlungModel(config)
 
 
 def _model(
     dtype: torch.dtype = torch.float32, setting: cases.Setting = cases.TINY
-) -> DiffusionLanguageModel:
-    """The composed model with the network of ``setting`` and its weights of
+) -> BoundMethod:
+    """The bound model with the network of ``setting`` and its weights of
     ``flung_cases.py``, rounded to ``dtype``."""
-    torch.manual_seed(0)
-    model = DiffusionLanguageModel(flung_config(network=FLUNGConfig(**setting.sizes())))
-    model.network.load_state_dict(cases.weights(torch.float32, setting), strict=True)
-    model = model.to(dtype).eval()
+    network = _network(setting)
+    table = "embed_table.weight"
+    weights = {
+        cases.published_name(name): tensor
+        for name, tensor in cases.weights(torch.float32, setting).items()
+    }
+    weights[table] = cases.published_only(torch.float32, setting)[table]
+    network.load_state_dict(weights, strict=True)
+    network = network.to(dtype).eval()
     for name, tensor in cases.weights(dtype, setting).items():
-        held = model.network.get_parameter(name)
+        held = network.get_parameter(cases.published_name(name))
         assert held.dtype == dtype and torch.equal(held, tensor), name
-    return model
+    return flung_8b_method().bind(network)
 
 
-def _raw(model: DiffusionLanguageModel, state: DiffusionState, **options: Any):
+def _raw(model: BoundMethod, state: DiffusionState, **options: Any):
     """The network's logits in ``model.predict(state, **options)``."""
     captured: list[Tensor] = []
     handle = model.network.register_forward_hook(
@@ -223,11 +226,13 @@ def _attention_layouts(
     def projection_input(module: torch.nn.Module, inputs: tuple[Tensor, ...]) -> None:
         record[-1]["projection_input"] = _layout(inputs[0])
 
+    blocks = [network.get_submodule(f"blocks.{index}") for index in range(layers)]
     handles = [
-        network.get_submodule(
-            f"blocks.{index}.attention_out"
+        # Tests of another directory pass a module with "attention_out".
+        block.get_submodule(
+            "attention_out" if hasattr(block, "attention_out") else "attn.proj"
         ).register_forward_pre_hook(projection_input)
-        for index in range(layers)
+        for block in blocks
     ]
     try:
         with mock.patch.object(F, "scaled_dot_product_attention", wrapped):
@@ -245,7 +250,7 @@ def _autocast(dtype: torch.dtype) -> torch.autocast:
 
 
 def _routine(
-    model: DiffusionLanguageModel, dtype: torch.dtype, setting: cases.Setting
+    model: BoundMethod, dtype: torch.dtype, setting: cases.Setting
 ) -> dict[str, dict[str, Any]]:
     """The calls of ``flung_cases.calls``, in order, through ``predict`` with
     one cache: the logits of each, the keys and values it computes and the
@@ -432,7 +437,7 @@ def test_the_cached_prediction_agrees_with_the_uncached_one_in_float32() -> None
 
 
 def test_the_network_declares_its_capabilities() -> None:
-    network = FLUNGModel(_config())
+    network = _network()
     assert network.capabilities == (
         "attention_structure",
         "position_ids",
@@ -449,49 +454,16 @@ def test_the_network_declares_its_capabilities() -> None:
 
 
 def test_the_network_is_a_diffusion_network_without_the_backbone_ends() -> None:
-    network = FLUNGModel(_config())
+    network = _network()
     assert isinstance(network, DiffusionNetwork)
     assert not isinstance(network, BackboneNetwork)
-    assert network.get_input_embeddings() is network.self_condition_proj
-    assert network.get_output_embeddings() is network.head
+    assert network.get_input_embeddings() is network.embed_table
+    assert network.get_output_embeddings() is network.output_head.proj
     with pytest.raises(NotImplementedError, match="vocabulary"):
         network.resize_token_embeddings(cases.VOCAB + 8)
     with pytest.raises(NotImplementedError, match="output layer"):
         network.set_output_embeddings(torch.nn.Linear(cases.HIDDEN, cases.VOCAB))
-    assert network.get_output_embeddings() is network.head
-
-
-def test_the_configuration_names_and_defaults_are_the_published_network() -> None:
-    config = FLUNGConfig()
-    assert config.model_type == "dlmkit_flung"
-    assert (
-        config.vocab_size,
-        config.hidden_size,
-        config.num_layers,
-        config.num_heads,
-        config.intermediate_size,
-    ) == (151936, 3584, 34, 56, 9600)
-    assert config.embedding_dim == config.hidden_size
-    assert config.num_hidden_layers == 34 and config.num_attention_heads == 56
-    assert config.tie_word_embeddings is False
-
-
-@pytest.mark.parametrize(
-    ("options", "error", "match"),
-    [
-        ({"hidden_size": 60, "num_heads": 8}, ValueError, "divisible"),
-        ({"hidden_size": 60, "num_heads": 4}, ValueError, "even"),
-        ({"num_layers": 0}, ValueError, "num_layers"),
-        ({"intermediate_size": 1.5}, TypeError, "intermediate_size"),
-        ({"vocab_size": 1}, ValueError, "vocab_size"),
-        ({"tie_word_embeddings": True}, ValueError, "tie_word_embeddings"),
-    ],
-)
-def test_the_configuration_refuses_invalid_sizes(
-    options: dict[str, Any], error: type[Exception], match: str
-) -> None:
-    with pytest.raises(error, match=match):
-        _config(**options)
+    assert network.get_output_embeddings() is network.output_head.proj
 
 
 def test_a_positive_time_without_a_target_time_is_refused() -> None:
@@ -555,13 +527,3 @@ def test_a_state_whose_times_are_all_0_takes_a_target_time_in_any_form(
         expected = network(latents=x, timestep=time).logits
         actual = network(latents=x, timestep=time, target_time=target).logits
     assert _described(actual) == _described(expected)
-
-
-def test_saving_and_reading_back_keeps_the_network(tmp_path: Path) -> None:
-    network = _model().network
-    network.save_pretrained(tmp_path)
-    loaded = FLUNGModel.from_pretrained(tmp_path)
-    assert isinstance(loaded.config, FLUNGConfig)
-    state = network.state_dict()
-    for name, tensor in loaded.state_dict().items():
-        assert torch.equal(tensor, state[name]), name

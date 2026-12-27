@@ -21,7 +21,7 @@ repository root, in a provisioned environment, offline::
 
 ``--checkpoint`` names a known checkpoint of ``CHECKPOINTS``, the only one
 the run judges (``--check-results FILE...`` checks that a set of result files
-holds one authoritative pass of every validated checkpoint of the two
+holds one authoritative pass of every checkpoint of the two
 families and nothing else, all of one clean commit; for results of
 ``--device cuda``, of the two families and DiffusionGemma; results of both
 devices are not one set); ``--model`` is
@@ -55,27 +55,29 @@ in which every comparison passes without that has the verdict
 succeed. The command takes no other references; ``run_gate`` does, for the
 tests with tiny checkpoints.
 
-The comparisons, each made for the composed model (today's port) first and
-then for the plain one, with the criteria the existing tests register
+The comparisons, with the criteria the existing tests register
 (``CRITERIA``, written into the result):
 
+- both families: the loading.
 - Dream, for each checkpoint: the raw logits of the three recorded inputs
   and the shift to the tokens' positions (``test_published_ports.py``); the
   chat ids and the mask token (against the chat of the CPU reference, where
-  that test reads the GPU reference's). The tokenizer class is named in both
-  entrances (``Qwen2Tokenizer``): the published files name a class of the
+  that test reads the GPU reference's). The tokenizer class is named
+  (``Qwen2Tokenizer``): the published files name a class of the
   publisher's code, which ``AutoTokenizer`` does not read without it.
 - Nemotron-Labs-Diffusion: the four recorded network inputs
   (``test_published_nemotron_diffusion.py``); the chat ids and those of the
-  fixed generation prompts, read with ``PreTrainedTokenizerFast`` in the
-  composed entrance and ``AutoTokenizer`` in the plain one; for each run of
+  fixed generation prompts, read with ``AutoTokenizer``; for each run of
   the second CPU generation set, the sampler in both forms, the calls made
   again on the routine's states, and a hash-based equivalent of the set's
-  strict criterion (below);
-  and, for the plain model only, its ``generate`` against the routine's
-  returned ids and count.
-- both families, plain only: the loading, and the method's prediction and
-  loss bitwise equal to the composed model's in the same process.
+  strict criterion (below); and the model's own ``generate`` against the
+  routine's returned ids and count.
+
+The references hold no loss and no prediction of the method, so neither is
+compared. There is no control by a second implementation and no call is
+repeated to see whether it gives the same bits again: as in
+``plain_gate.py``, a ``pass`` means that the model matches the publisher's
+references under these criteria, and nothing more.
 
 The strict check of the generation set is not a rerun of the registered
 comparison. That tool reads the routine's whole logits tensors, which are
@@ -88,13 +90,8 @@ is that of the strict check over every run, each required case is reported
 with the runs it arose in or as not run (it does not decide the result), and
 the recorded result of the first CPU set, a fail, is given beside it.
 
-Verdicts: a plain comparison with the references whose composed counterpart
-did not pass is ``inconclusive``, whatever its own outcome (kept in its
-details). ``generate``, which the composed model does not have, takes the
-composed cached sampler's run as its counterpart.
-
 ``observations`` are not judged: how ``AutoTokenizer`` reads the files
-beside the class the composed path names.
+beside a class of transformers named explicitly.
 
 ``--device cuda`` makes the comparisons registered for the GPU, in one
 process on the one visible device, with the same checks, authority and
@@ -113,10 +110,9 @@ and the attention backends among them):
   form, the runs at a positive temperature and the teacher-forced calls are
   ``observations``, as that criterion has them. ``generate`` is compared on
   the same primary runs. No logits of the network were recorded on a GPU
-  for given inputs, so none are compared; the CPU reference gives the inputs
-  of the prediction and the loss, and the chat, only.
-- both, plain only: the loading, and the prediction and the loss bitwise
-  equal to the composed model's.
+  for given inputs, so none are compared; the CPU reference gives the chat and
+  the input of the check of the attention backends only.
+- both: the loading.
 
 DiffusionGemma has its own entrance, ``plain_gate_diffusion_gemma.py``.
 """
@@ -131,7 +127,6 @@ import hashlib
 import json
 import multiprocessing
 import sys
-import traceback
 from collections.abc import Callable, Generator, Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from contextlib import contextmanager
@@ -184,12 +179,11 @@ from tests.models.ports.test_published_nemotron_diffusion import (  # noqa: E402
     CPU_STRUCTURED_TOLERANCE,
     _structured_mask,
 )
-from tests.support.published import checkpoints, from_directory  # noqa: E402
 
 cases = compare.cases
 guard = compare.guard
 
-SCHEMA = 1
+SCHEMA = 2
 SET = "cpu-2"
 GPU_SET = "gpu-confirmation-2"
 FORMS = ("cached", "uncached")
@@ -273,7 +267,7 @@ NEMOTRON = Family(
         "comparison": f"generation-comparison.{GPU_SET}",
     },
 )
-# Every known checkpoint of the two families that is marked as validated.
+# The checkpoints of the two families that have references.
 CHECKPOINTS = {
     "dream-v0-instruct-7b": DREAM,
     "dream-v0-base-7b": DREAM,
@@ -281,21 +275,6 @@ CHECKPOINTS = {
     "nemotron-labs-diffusion-8b-instruct": NEMOTRON,
 }
 
-# The kinds compared with the references: a plain result is inconclusive
-# when the composed entrance's did not pass.
-REFERENCE_KINDS = (
-    "logits",
-    "shift",
-    "block_cached",
-    "block_one_pass",
-    "tokenizer",
-    "generation",
-    "teacher_forced",
-    "strict",
-    "generate",
-    "confirmation",
-    "confirmation_set",
-)
 STRICT_CHECK = (
     "a hash-based equivalent of the registered bitwise rule, applied to the "
     "present library: the calls are paired by the registered comparison's own "
@@ -308,7 +287,7 @@ STRICT_CHECK = (
 # authoritative.
 NOT_AUTHORITATIVE = "pass_not_authoritative"
 UNNAMED_MODULE = "<unnamed module>"
-DIFFUSION_GEMMA = "diffusion_gemma"
+DIFFUSION_GEMMA = "diffusiongemma-26b-a4b-it"
 CRITERIA = {
     "loading": base.CRITERIA["loading"].replace(
         "LLaDAModelLM", "the family's publisher-named class"
@@ -359,8 +338,6 @@ CRITERIA = {
         "eos_token_id), after torch.manual_seed with the run's seed, returns the "
         "routine's recorded output_ids and nfe exactly"
     ),
-    "prediction": base.CRITERIA["prediction"],
-    "loss": base.CRITERIA["loss"].replace("llada_method()", "the family's method"),
 }
 
 CONFIRMATION_CHECK = (
@@ -395,8 +372,6 @@ GPU_CRITERIA = {
         "included; a run that raised leaves it not run"
     ),
     "generate": CRITERIA["generate"] + " (the primary runs)",
-    "prediction": CRITERIA["prediction"],
-    "loss": CRITERIA["loss"],
 }
 
 Key = base.Key
@@ -432,44 +407,26 @@ def _logits_cases(family: Family, mode: Mode = CPU) -> list[str]:
     return [name for name, kind in NETWORK_INPUTS.items() if kind != "block"]
 
 
-def _prediction_cases(family: Family, mode: Mode = CPU) -> list[str]:
-    if family is DREAM:
-        return list(base.cases_of(mode.name))
-    return [name for name, kind in NETWORK_INPUTS.items() if kind == "bidirectional"]
-
-
 def _block_cases() -> list[str]:
     return [name for name, kind in NETWORK_INPUTS.items() if kind == "block"]
 
 
 def _planned_on_the_gpu(name: str, family: Family) -> list[Key]:
-    planned: list[Key] = []
-    for entrance in base.ENTRANCES:
-        if entrance == "plain":
-            planned.append((entrance, "loading", "checkpoint", None))
-        if family is DREAM:
-            for kind in ("logits", "shift"):
-                planned += [(entrance, kind, c, None) for c in base.GPU_CASES]
-            planned.append((entrance, "tokenizer", "chat", None))
-            planned += [
-                (entrance, "generation", run, form)
-                for run in RECORDED_RUNS[name]
-                for form in base.FORMS
-            ]
-            continue
-        planned += [(entrance, "tokenizer", c, None) for c in ("chat", "prompts")]
+    planned: list[Key] = [("plain", "loading", "checkpoint", None)]
+    if family is DREAM:
+        for kind in ("logits", "shift"):
+            planned += [("plain", kind, c, None) for c in base.GPU_CASES]
+        planned.append(("plain", "tokenizer", "chat", None))
         planned += [
-            (entrance, "confirmation", run.name, "cached") for run in primary_runs()
+            ("plain", "generation", run, form)
+            for run in RECORDED_RUNS[name]
+            for form in base.FORMS
         ]
-        planned.append((entrance, "confirmation_set", GPU_SET, "cached"))
-        if entrance == "plain":
-            planned += [
-                (entrance, "generate", run.name, None) for run in primary_runs()
-            ]
-    planned += [
-        ("plain", "prediction", c, None) for c in _prediction_cases(family, GPU)
-    ]
-    planned += [("plain", "loss", c, None) for c in base.LOSS_CASES]
+        return planned
+    planned += [("plain", "tokenizer", c, None) for c in ("chat", "prompts")]
+    planned += [("plain", "confirmation", run.name, "cached") for run in primary_runs()]
+    planned.append(("plain", "confirmation_set", GPU_SET, "cached"))
+    planned += [("plain", "generate", run.name, None) for run in primary_runs()]
     return planned
 
 
@@ -481,26 +438,20 @@ def planned_comparisons(
     generation runs on the GPU depend."""
     if mode.name == "gpu":
         return _planned_on_the_gpu(name, family)
-    planned: list[Key] = []
-    for entrance in base.ENTRANCES:
-        if entrance == "plain":
-            planned.append((entrance, "loading", "checkpoint", None))
-        planned += [(entrance, "logits", c, None) for c in _logits_cases(family)]
-        if family is DREAM:
-            planned += [(entrance, "shift", c, None) for c in CPU_CASES]
-            planned.append((entrance, "tokenizer", "chat", None))
-            continue
-        for kind in ("block_cached", "block_one_pass"):
-            planned += [(entrance, kind, c, None) for c in _block_cases()]
-        planned += [(entrance, "tokenizer", c, None) for c in ("chat", "prompts")]
-        for run in runs_of_the_set():
-            planned += [(entrance, "generation", run.name, form) for form in FORMS]
-            planned.append((entrance, "teacher_forced", run.name, "cached"))
-            planned.append((entrance, "strict", run.name, "cached"))
-            if entrance == "plain":
-                planned.append((entrance, "generate", run.name, None))
-    planned += [("plain", "prediction", c, None) for c in _prediction_cases(family)]
-    planned += [("plain", "loss", c, None) for c in base.LOSS_CASES]
+    planned: list[Key] = [("plain", "loading", "checkpoint", None)]
+    planned += [("plain", "logits", c, None) for c in _logits_cases(family)]
+    if family is DREAM:
+        planned += [("plain", "shift", c, None) for c in CPU_CASES]
+        planned.append(("plain", "tokenizer", "chat", None))
+        return planned
+    for kind in ("block_cached", "block_one_pass"):
+        planned += [("plain", kind, c, None) for c in _block_cases()]
+    planned += [("plain", "tokenizer", c, None) for c in ("chat", "prompts")]
+    for run in runs_of_the_set():
+        planned += [("plain", "generation", run.name, form) for form in FORMS]
+        planned.append(("plain", "teacher_forced", run.name, "cached"))
+        planned.append(("plain", "strict", run.name, "cached"))
+        planned.append(("plain", "generate", run.name, None))
     return planned
 
 
@@ -835,9 +786,10 @@ def _auto_tokenizer(weights: Path) -> Any:
 def observe_auto_tokenizer(
     name: str, weights: Path, chat: dict[str, Any]
 ) -> dict[str, Any]:
-    """How ``AutoTokenizer`` reads the files, without remote code, beside the
-    class the composed path names. Not judged."""
-    named = _named_tokenizer(checkpoints()[name].tokenizer_class, weights)
+    """How ``AutoTokenizer`` reads the files, without remote code, beside a
+    named class of transformers. Not judged."""
+    class_name = CHECKPOINTS[name].tokenizer_class or "PreTrainedTokenizerFast"
+    named = _named_tokenizer(class_name, weights)
     found: dict[str, Any] = {"named_class": type(named).__name__}
     try:
         auto = _auto_tokenizer(weights)
@@ -862,10 +814,8 @@ def observe_auto_tokenizer(
 _SHARED: dict[str, Any] = {}
 
 
-def _generation_tasks(entrance: str) -> list[tuple[int, str]]:
-    kinds = ("cached", "uncached", "forced")
-    if entrance == "plain":
-        kinds = (*kinds, "generate")
+def _generation_tasks() -> list[tuple[int, str]]:
+    kinds = ("cached", "uncached", "forced", "generate")
     return [(index, kind) for index in range(len(runs_of_the_set())) for kind in kinds]
 
 
@@ -1092,7 +1042,7 @@ def compare_generation_set(
 ) -> None:
     _SHARED.update(entrance=entrance, model=model, references=references)
     try:
-        tasks = _generation_tasks(entrance)
+        tasks = _generation_tasks()
         for (index, kind), found in _results(entrance, tasks, workers):
             items += found
             print(
@@ -1282,13 +1232,10 @@ def _confirm_run(
         entrance, lambda: _forced(entrance, model, run, recorded, compared)["details"]
     )
     seen["teacher_forced"] = failure or forced
-    if entrance == "plain":
-        item, failure = _attempt(
-            entrance, lambda: _generated(model.network, run, recorded)
-        )
-        if failure is not None:
-            item = _item((entrance, "generate", run.name, None), "not_run", **failure)
-        place("generate", item)
+    item, failure = _attempt(entrance, lambda: _generated(model.network, run, recorded))
+    if failure is not None:
+        item = _item((entrance, "generate", run.name, None), "not_run", **failure)
+    place("generate", item)
     return items, seen, built, raised
 
 
@@ -1330,13 +1277,13 @@ def compare_confirmation_set(
     items.append(_item(key, judged["verdict"], **{f: judged.get(f) for f in fields}))
 
 
-# --- the entrances ------------------------------------------------------------------
+# --- the model ------------------------------------------------------------------
 
 
 def _load_plain(
     family: Family, weights: Path, mode: Mode = CPU
 ) -> tuple[Any, dict[str, Any]]:
-    """The plain network and its loading check, as ``plain_gate.py`` makes
+    """The network and its loading check, as ``plain_gate.py`` makes
     it."""
     names = base._checkpoint_names(weights)
     network, info = AutoModel.from_pretrained(
@@ -1370,8 +1317,7 @@ def _load_plain(
     return network, _judged(("plain", "loading", "checkpoint", None), passed, **loading)
 
 
-def _entrance(
-    entrance: str,
+def _compare(
     name: str,
     weights: Path,
     references: dict[str, dict[str, Any]],
@@ -1381,37 +1327,21 @@ def _entrance(
     record: dict[str, Any],
     mode: Mode = CPU,
 ) -> None:
-    """Load one entrance and compare, adding to ``record`` as it goes, so
+    """Load the model and compare, adding to ``record`` as it goes, so
     that what completed before an exception is kept."""
     family = CHECKPOINTS[name]
     reference = inputs_reference(references)
     config = json.loads((weights / "config.json").read_text())
     items: Items = record["items"]
-    model: Any
-    if entrance == "composed":
-        model = from_directory(
-            name, weights, **base.from_pretrained_options(dtype=mode.dtype)
-        )
-        model = model.to(mode.device).eval()
-        network = model.network
-        tokenizer = _named_tokenizer(checkpoints()[name].tokenizer_class, weights)
-
-        def loss(batch: dict[str, Tensor], generator: torch.Generator) -> Any:
-            return model(**batch, generator=generator)
-
-    else:
-        network, loading = _load_plain(family, weights, mode)
-        items.append(loading)
-        method = family.method(mask_token_id=network.config.mask_token_id)
-        model = method.bind(network).to(mode.device)
-        tokenizer = (
-            _auto_tokenizer(weights)
-            if family.tokenizer_class is None
-            else _named_tokenizer(family.tokenizer_class, weights)
-        )
-
-        def loss(batch: dict[str, Tensor], generator: torch.Generator) -> Any:
-            return model.method.loss(network, batch, generator=generator)
+    network, loading = _load_plain(family, weights, mode)
+    items.append(loading)
+    method = family.method(mask_token_id=network.config.mask_token_id)
+    model = method.bind(network).to(mode.device)
+    tokenizer = (
+        _auto_tokenizer(weights)
+        if family.tokenizer_class is None
+        else _named_tokenizer(family.tokenizer_class, weights)
+    )
 
     # Nemotron-Labs-Diffusion's inputs have no padding and record none.
     inputs = {
@@ -1425,99 +1355,33 @@ def _entrance(
         mode.device,
         conditions,
     )
-    result["conditions"]["attention_in_call"][entrance] = attention
+    result["conditions"]["attention_in_call"]["plain"] = attention
     if attention:
         for field, difference in attention.items():
             result["conditions"]["differences"][field] = {
                 **difference,
-                "entrance": entrance,
+                "entrance": "plain",
             }
         record["skipped"] = "attention_conditions"
         return
     if family is DREAM:
-        compare_dream_network(entrance, network, reference, items, mode)
+        compare_dream_network("plain", network, reference, items, mode)
     elif mode.name == "cpu":
-        compare_nemotron_network(entrance, network, reference, items)
+        compare_nemotron_network("plain", network, reference, items)
     compare_tokenizer(
-        entrance, family, tokenizer, config["mask_token_id"], reference["chat"], items
-    )
-    base.prediction_summaries(
-        model.predict,
-        {"inputs": inputs},
-        _prediction_cases(family, mode),
-        mode.device,
-        record["prediction"],
-    )
-    pad = config.get("pad_token_id")
-    base.loss_summaries(
-        loss,
-        base.loss_batches(
-            reference, config["eos_token_id"] if pad is None else pad, mode.device
-        ),
-        mode.device,
-        record["loss"],
+        "plain", family, tokenizer, config["mask_token_id"], reference["chat"], items
     )
     if family is NEMOTRON and mode.name == "cpu":
-        compare_generation_set(entrance, model, references, workers, items)
+        compare_generation_set("plain", model, references, workers, items)
     elif family is NEMOTRON:
-        compare_confirmation_set(entrance, model, references, record)
+        compare_confirmation_set("plain", model, references, record)
     elif mode.name == "gpu":
         compare_dream_generation(
-            entrance, name, model, references["generation"], mode.device, items
+            "plain", name, model, references["generation"], mode.device, items
         )
 
 
 # --- the verdicts -------------------------------------------------------------------
-
-
-def relations(
-    family: Family, records: dict[str, dict[str, Any]], mode: Mode = CPU
-) -> list[dict[str, Any]]:
-    """The plain entrance's predictions and losses against the composed
-    entrance's, by the rule of ``plain_gate.relations``."""
-    found = []
-    for kind, names in (
-        ("prediction", _prediction_cases(family, mode)),
-        ("loss", base.LOSS_CASES),
-    ):
-        for case in names:
-            key: Key = ("plain", kind, case, None)
-            sides = {
-                entrance: records[entrance][kind].get(case) for entrance in records
-            }
-            absent = next(
-                (entrance for entrance in ("plain", "composed") if not sides[entrance]),
-                None,
-            )
-            if absent is not None:
-                found.append(_item(key, "not_run", **base._missing(records[absent])))
-                continue
-            summaries = [
-                {k: v for k, v in side["summary"].items() if k != "value"}
-                for side in sides.values()
-            ]
-            details = {
-                "same_process": True,
-                "deterministic_algorithms": (
-                    torch.are_deterministic_algorithms_enabled()
-                ),
-                **sides,
-            }
-            if not all(side["repeat_equal"] for side in sides.values()):
-                details["reason"] = "an entrance's repeat of the call differs"
-                found.append(_item(key, "inconclusive", **details))
-            else:
-                equal = summaries[0] == summaries[1]
-                found.append(_judged(key, equal, **details))
-    return found
-
-
-def _counterpart(key: Key, mode: Mode = CPU) -> Key:
-    _, kind, case, form = key
-    if kind == "generate":
-        run = "generation" if mode.name == "cpu" else "confirmation"
-        return ("composed", run, case, "cached")
-    return ("composed", kind, case, form)
 
 
 def judge(
@@ -1527,36 +1391,18 @@ def judge(
     mode: Mode = CPU,
     name: str = "dream-v0-instruct-7b",
 ) -> list[dict[str, Any]]:
-    """The planned comparisons in order, each as found or not run, with the
-    rule of the composed counterpart (``name``: as in
-    :func:`planned_comparisons`)."""
+    """The planned comparisons in order, each as found or not run (``name``:
+    as in :func:`planned_comparisons`)."""
     planned = planned_comparisons(family, mode, name)
     if records is None:
         return [_item(key, "not_run", **(skipped or {})) for key in planned]
-    every = [item for record in records.values() for item in record["items"]]
     found = {
-        base._key(item): item for item in [*every, *relations(family, records, mode)]
+        base._key(item): item for record in records.values() for item in record["items"]
     }
-    comparisons = []
-    for key in planned:
-        entrance, kind = key[:2]
-        item = found.get(key)
-        if item is None:
-            item = _item(key, "not_run", **base._missing(records[entrance]))
-        counterpart = found.get(_counterpart(key, mode))
-        if (
-            entrance == "plain"
-            and kind in REFERENCE_KINDS
-            and item["verdict"] in ("pass", "fail")
-            and (counterpart is None or counterpart["verdict"] != "pass")
-        ):
-            item["details"]["outcome"] = item["verdict"]
-            item["details"]["reason"] = (
-                "the composed entrance did not reproduce the reference"
-            )
-            item["verdict"] = "inconclusive"
-        comparisons.append(item)
-    return comparisons
+    return [
+        found.get(key) or _item(key, "not_run", **base._missing(records[key[0]]))
+        for key in planned
+    ]
 
 
 def qualified(items: Sequence[dict[str, Any]], reasons: Sequence[str]) -> str:
@@ -1729,29 +1575,21 @@ def not_authoritative_because(
 
 def result_set_problems(results: Sequence[dict[str, Any]]) -> list[str]:
     """What keeps ``results`` from being one authoritative pass of every
-    checkpoint that the registry marks as validated in the families of the
-    results' device, and nothing else, all of one clean commit.
+    checkpoint of the families of the results' device, and nothing else, all of
+    one clean commit.
 
-    The families are the two of this entrance on the CPU, and DiffusionGemma
-    with them on the GPU (``plain_gate_diffusion_gemma.py``, whose results
-    have no composed entrance). The results of the two devices are two sets:
+    The families are the two of this entrance on the CPU
+    (:data:`CHECKPOINTS`), and DiffusionGemma with them on the GPU
+    (``plain_gate_diffusion_gemma.py``). The results of the two devices are two sets:
     a mixture is refused. A result without a device is the CPU's."""
     devices = {str(result.get("device", "cpu")) for result in results} or {"cpu"}
     if len(devices) > 1 or not devices <= set(MODES):
         return ["the results are not all of the CPU or all of the GPU"]
-    formats = {family.name for family in CHECKPOINTS.values()}
+    required = list(CHECKPOINTS)
     count = "two"
     if devices == {"cuda"}:
-        formats.add(DIFFUSION_GEMMA)
+        required.append(DIFFUSION_GEMMA)
         count = "three"
-    required = [
-        name
-        for name, known in checkpoints().items()
-        if known.validated and known.format in formats
-    ]
-    without_composed = {
-        name for name in required if checkpoints()[name].format == DIFFUSION_GEMMA
-    }
     problems = []
     for name in sorted(required):
         found = [result for result in results if result.get("model") == name]
@@ -1759,12 +1597,8 @@ def result_set_problems(results: Sequence[dict[str, Any]]) -> list[str]:
             problems.append(f"{name}: {len(found)} results")
             continue
         result = found[0]
-        problems += [
-            f"{name}: {field} is {result.get(field)}"
-            for field in ("composed_verdict", "verdict")
-            if result.get(field) != "pass"
-            and not (field == "composed_verdict" and name in without_composed)
-        ]
+        if result.get("verdict") != "pass":
+            problems.append(f"{name}: verdict is {result.get('verdict')}")
         if result.get("authoritative") is not True:
             problems.append(f"{name}: not authoritative")
         code = result.get("code") or {}
@@ -1773,9 +1607,7 @@ def result_set_problems(results: Sequence[dict[str, Any]]) -> list[str]:
             problems.append(f"{name}: no clean commit")
     unknown = sum(result.get("model") not in required for result in results)
     if unknown:
-        problems.append(
-            f"{unknown} results of no validated checkpoint of the {count} families"
-        )
+        problems.append(f"{unknown} results of no checkpoint of the {count} families")
     commits = {
         commit
         for result in results
@@ -1840,13 +1672,13 @@ def _checks(
 ) -> dict[str, Any] | None:
     """The checks before loading, in order; why the run is skipped, or
     ``None``."""
-    known = checkpoints()[name]
-    asked = (known.repository, revision)
-    pairs = [(known.repository, known.revision)]
+    known = base.KNOWN[name]
+    asked = (known["repository"], revision)
+    pairs = [(known["repository"], known["revision"])]
     pairs.append((listed["repository"], listed["revision"]))
     pairs += [
         # The comparison's record has no repository field.
-        (reference.get("repository", known.repository), reference.get("revision"))
+        (reference.get("repository", known["repository"]), reference.get("revision"))
         for reference in references.values()
     ]
     if any(pair != asked for pair in pairs):
@@ -1895,24 +1727,12 @@ def _run(
     result: dict[str, Any],
     mode: Mode = CPU,
 ) -> dict[str, dict[str, Any]]:
-    records = {entrance: base._new_record() for entrance in base.ENTRANCES}
-    for entrance in base.ENTRANCES:
-        try:
-            _entrance(
-                entrance,
-                name,
-                weights,
-                references,
-                conditions,
-                workers,
-                result,
-                records[entrance],
-                mode,
-            )
-        except Exception as error:
-            records[entrance]["error"] = base.execution_error(entrance, error)
-            traceback.clear_frames(error.__traceback__)
-        base._free()
+    record = base._new_record()
+    try:
+        _compare(name, weights, references, conditions, workers, result, record, mode)
+    except Exception as error:
+        record["error"] = base.execution_error("plain", error)
+    records = {"plain": record}
     result["observations"] = {
         "auto_tokenizer": observe_auto_tokenizer(
             name, weights, inputs_reference(references)["chat"]
@@ -1984,7 +1804,7 @@ def run_gate(
         "schema": SCHEMA,
         "model": name,
         "model_argument": model_argument,
-        "repository": checkpoints()[name].repository,
+        "repository": base.KNOWN[name]["repository"],
         "revision": revision,
         "device": mode.device,
         "dtype": mode.dtype_name,
@@ -2042,10 +1862,7 @@ def run_gate(
             "required_cases": required_case_reports(comparisons),
             "first_set": first_set_history(),
         }
-    for entrance, field in (("composed", "composed_verdict"), ("plain", "verdict")):
-        result[field] = qualified(
-            [item for item in comparisons if item["entrance"] == entrance], reasons
-        )
+    result["verdict"] = qualified(comparisons, reasons)
     return result
 
 

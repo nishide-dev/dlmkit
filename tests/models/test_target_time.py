@@ -26,13 +26,11 @@ from transformers import DynamicCache
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.block import block_causal_structure
-from dlmkit.models import DDiTModel, DiffusionLanguageModel
-from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model import (
-    check_assembly,
-)
-from dlmkit.models.presets import bd3lm_config, sedd_config
+from dlmkit.methods import BoundMethod, bd3lm_method, sedd_method
+from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.protocols import NETWORK_CAPABILITIES
 from dlmkit.types import DiffusionState
+from tests.models.small_models import check_assembly
 from tests.models.test_prefix_cache import FLOAT64_ATOL
 from tests.support.target_time import check_target_time_rule
 
@@ -144,15 +142,17 @@ class _TargetTimeDDiT(DDiTModel):
             handle.remove()
 
 
-def _model(mode: str | None = "select") -> DiffusionLanguageModel:
+def _model(mode: str | None = "select") -> BoundMethod:
     """The DDiT network without time conditioning (blocks of 4), in float64
     with nonzero random weights; ``mode=None`` keeps the class that does not
     declare the capability."""
-    config = bd3lm_config(block_size=BLOCK, vocab_size=V, **SIZES)
     # The initialisation draws from the global generator before the weights
     # are replaced.
     torch.manual_seed(0)
-    model = DiffusionLanguageModel(config)
+    network = DDiTModel(DDiTConfig(vocab_size=V, time_conditioning=False, **SIZES))
+    model = bd3lm_method(mask_token_id=MASK, block_size=BLOCK, time_range=None).bind(
+        network
+    )
     generator = torch.Generator().manual_seed(0)
     scale = 0.2 * math.sqrt(32 / SIZES["hidden_size"])
     with torch.no_grad():
@@ -172,7 +172,7 @@ def _model(mode: str | None = "select") -> DiffusionLanguageModel:
     return model
 
 
-def _network(model: DiffusionLanguageModel) -> _TargetTimeDDiT:
+def _network(model: BoundMethod) -> _TargetTimeDDiT:
     return cast(_TargetTimeDDiT, model.network)
 
 
@@ -210,9 +210,7 @@ def _target(seed: int = 1) -> Tensor:
     return target
 
 
-def _log_probs(
-    model: DiffusionLanguageModel, state: DiffusionState, **options: Any
-) -> Tensor:
+def _log_probs(model: BoundMethod, state: DiffusionState, **options: Any) -> Tensor:
     with torch.no_grad():
         log_probs = model.predict(state, **options).log_probs
     assert log_probs is not None
@@ -339,21 +337,6 @@ def test_predict_refuses_the_field_for_a_network_that_does_not_declare_it() -> N
     assert calls == []
 
 
-def test_forward_with_timestep_takes_the_field() -> None:
-    model = _model()
-    state = _state(_target())
-    with torch.no_grad():
-        out = model(
-            input_ids=state.x,
-            timestep=state.t,
-            attention_structure=state.attention_structure,
-            position_ids=state.position_ids,
-            target_time=state.target_time,
-        )
-    assert out.log_probs is not None
-    assert torch.equal(out.log_probs, _log_probs(model, state))
-
-
 def test_state_inputs_may_not_fill_the_field() -> None:
     model = _model(None)
     model.network.state_inputs = {"target_time": "total_noise"}  # ty: ignore[invalid-assignment] - the mapping the test refuses
@@ -390,10 +373,12 @@ class _TotalNoiseTargetTimeDDiT(DDiTModel):
         return super().forward(*args, **kwargs)
 
 
-def _total_noise_model() -> DiffusionLanguageModel:
+def _total_noise_model() -> BoundMethod:
     torch.manual_seed(0)
-    model = DiffusionLanguageModel(sedd_config(vocab_size=V, **SIZES)).eval()
-    assert model.config.time_input == "total_noise"
+    network = DDiTModel(DDiTConfig(vocab_size=V, time_conditioning=True, **SIZES))
+    method = sedd_method(mask_token_id=MASK, time_range=None)
+    model = method.bind(network).eval()
+    assert model.time_input == "total_noise"
     model.network.__class__ = _TotalNoiseTargetTimeDDiT
     cast(_TotalNoiseTargetTimeDDiT, model.network).calls = 0
     return model

@@ -1,15 +1,14 @@
 """Compare the publisher-named FLUNG 8B and Nemotron-Labs-Sigma models, each
 bound to its method, with the publishers' code on the published weights: the
-registered comparisons of the composed ports (``compare_flung_8b.py``,
-``compare_sigma_8b.py``), made on ``FlungModel`` and
-``NemotronLabsSigmaModel``.
+registered comparisons (``compare_flung_8b.py``, ``compare_sigma_8b.py``) and
+items about how the models were loaded.
 
 Not run by the test suite (``test_plain_8b_validation.py`` runs it in the tiny
 mode). It runs like the registered tools: in this repository's environment,
 from the repository root, on one GPU, after the publisher's side has written
 its record (``generate_flung_8b_references.py``,
 ``generate_sigma_8b_references.py``; the two sides never hold the device at
-once). The same record serves the composed and the plain comparison::
+once)::
 
     CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \\
         tests/models/ports/compare_plain_8b.py flung \\
@@ -21,10 +20,9 @@ once). The same record serves the composed and the plain comparison::
 
 The items, the rules and the refusals are the registered ones because the
 code is: this file calls the ``compare`` function of the registered tool, with
-only what names the composed model's parts replaced while it runs
-(``FLUNG_REPLACED``, ``SIGMA_REPLACED``): how the model is loaded, the names
-of its tensors and modules, and the preset function that gives its default
-sampler, which a composed model reads from its configuration. The registered
+only the function that reads the network from its files replaced while it runs
+(``REPLACED``), by one that reads it the same way and keeps what the loading
+gave. The registered
 files are not changed. One refusal is stricter: both families need the whole
 working tree clean and at the reference's commit (the registered FLUNG tool
 looks at its own code paths, which do not include this file, and has an option
@@ -67,7 +65,6 @@ prints is not the verdict; the last line is. No model is saved.
 import argparse
 import contextlib
 import dataclasses
-import functools
 import json
 import sys
 from collections.abc import Callable, Generator, Mapping, Sequence
@@ -84,24 +81,13 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dlmkit.methods.method import BoundMethod  # noqa: E402
-from dlmkit.methods.presets import (  # noqa: E402
-    flung_8b_method,
-    flung_8b_sampler,
-    nemotron_sigma_distilled_sampler,
-    nemotron_sigma_method,
-    nemotron_sigma_sampler,
-)
 from dlmkit.models.flung._plain_modeling import (  # noqa: E402
     FLUNG_IGNORED_KEYS,
     FlungModel,
 )
 from dlmkit.models.nemotron_sigma._plain_modeling import (  # noqa: E402
     NEMOTRON_SIGMA_IGNORED_KEYS,
-    NemotronLabsSigmaModel,
 )
-from dlmkit.registry import to_config  # noqa: E402
-from dlmkit.samplers import NemotronSigmaSampler  # noqa: E402
 from tests.models.ports import compare_flung_8b as flung  # noqa: E402
 from tests.models.ports import compare_sigma_8b as sigma  # noqa: E402
 from tests.models.ports import plain_gate  # noqa: E402
@@ -122,7 +108,7 @@ class Ignored:
 
 
 # The digests are those of the publishers' loaded models (bfloat16) in the
-# reference records of the registered comparisons of the composed ports;
+# reference records of the registered comparisons;
 # ``references/plain-8b.ignored-tensors.json`` holds them with their source.
 _INCREMENTS = Ignored(
     "float32",
@@ -273,171 +259,28 @@ def entrance_items(
     ]
 
 
-def bound_name(ignored: Sequence[str], published: str) -> str | None:
-    """The name of a published tensor in the bound model (None for an
-    ignored one): its own, under the bound object's child ``model``."""
-    return None if published in ignored else f"model.{published}"
+def reading(evidence: dict[str, Loaded]) -> Callable[..., nn.Module]:
+    """In the place of ``read_network``: the same reading, with what the
+    loading gave kept in ``evidence`` under the checkpoint's key (that of the
+    files, in the order the tool reads them)."""
+
+    def read(
+        files: Sequence[Path], expected: type[nn.Module], **options: Any
+    ) -> nn.Module:
+        model, loaded = load_plain(files, expected, **options)
+        if expected is FlungModel:
+            key = FLUNG_KEY
+        else:
+            instruct = model.config.native_nfe is None
+            key = (sigma.v.INSTRUCT if instruct else sigma.v.DISTILLED).key
+        evidence[key] = loaded
+        return model
+
+    return read
 
 
-# --- FLUNG ------------------------------------------------------------------------
-
-
-def load_flung(
-    evidence: dict[str, Loaded], tiny: bool, device: torch.device, directory: Path
-) -> tuple[BoundMethod, Path, dict[str, Any], dict[str, str] | None]:
-    """In the place of ``compare_flung_8b.load_port``: the same files, hashed
-    by the same checks before loading, read into ``FlungModel``, bound to its
-    method on ``device``."""
-    v = flung.v
-    options: dict[str, Any] = {"dtype": flung.DTYPE}
-    files: dict[str, str] | None = None
-    if tiny:
-        v.write_tiny_checkpoint(directory)
-        path = directory / v.WEIGHT_FILE
-        weights: dict[str, Any] = {
-            "file": v.WEIGHT_FILE,
-            "sha256": v.file_sha256(path),
-            "size": path.stat().st_size,
-            "hashed": True,
-            "tiny": True,
-        }
-    else:
-        path = flung.cached(v.WEIGHT_FILE)
-        weights = v.check_weight_file(path)
-        files = v.check_files({name: flung.cached(name) for name in v.PORT_FILES})
-        options["device_map"] = {"": str(device)}
-    network, evidence[FLUNG_KEY] = load_plain([path], FlungModel, **options)
-    model = flung_8b_method().bind(network).to(device).eval()
-    v.check_placed(v.placement(model, device))
-    return model, path, weights, files
-
-
-def flung_projections(model: BoundMethod) -> list[nn.Module]:
-    """The attention's output projection of every layer."""
-    count = len(list(model.network.get_submodule("blocks").children()))
-    return [model.network.get_submodule(f"blocks.{i}.attn.proj") for i in range(count)]
-
-
-def _flung_default_sampler(_model: BoundMethod) -> Any:
-    return flung_8b_sampler()
-
-
-def flung_replaced(evidence: dict[str, Loaded]) -> dict[str, Any]:
-    return {
-        "load_port": functools.partial(load_flung, evidence),
-        "port_name": functools.partial(bound_name, FLUNG_IGNORED_KEYS),
-        "projections": flung_projections,
-        "default_sampler": _flung_default_sampler,
-    }
-
-
-FLUNG_REPLACED = ("load_port", "port_name", "projections", "default_sampler")
-"""The names of ``compare_flung_8b.py`` replaced while its ``compare`` runs."""
-
-
-# --- Nemotron-Labs-Sigma ------------------------------------------------------------
-
-
-@dataclasses.dataclass(frozen=True)
-class SigmaNetwork:
-    """The publisher-named network by the names with which
-    ``compare_sigma_8b.py`` reads the composed one."""
-
-    model: nn.Module
-    lm_head: nn.Module
-    gamma_endpoints: Callable[[], Any]
-    normalized_embedding_matrix: Callable[[], Any]
-
-
-def sigma_network(model: BoundMethod) -> SigmaNetwork:
-    network = model.network
-    assert isinstance(network, NemotronLabsSigmaModel)
-    return SigmaNetwork(
-        network.encoder,
-        network.diffusion_head,
-        network.gamma_endpoints,
-        network.normalized_embedding_matrix,
-    )
-
-
-def load_sigma(
-    evidence: dict[str, Loaded],
-    checkpoint: sigma.v.Checkpoint,
-    source: str | Path,
-    device: torch.device,
-) -> BoundMethod:
-    """In the place of ``compare_sigma_8b.load_port``, whose caller has hashed
-    the files: the model read into ``NemotronLabsSigmaModel``, bound to its
-    method, then ``.to(device).to(torch.bfloat16)`` as the composed one."""
-    v = sigma.v
-    if isinstance(source, Path):
-        files = [source / v.TINY_WEIGHT_FILE]
-    else:
-        files = [sigma.cached(checkpoint, name) for name in checkpoint.shards]
-    network, evidence[checkpoint.key] = load_plain(files, NemotronLabsSigmaModel)
-    model = nemotron_sigma_method().bind(network)
-    model = model.to(device).to(torch.bfloat16).eval()
-    v.check_placed(v.placement(model, device))
-    return model
-
-
-def sigma_default_sampler(model: BoundMethod) -> NemotronSigmaSampler:
-    """The preset sampler of the checkpoint: a distilled one's for the steps
-    its configuration names."""
-    steps = model.config.native_nfe
-    if steps is None:
-        return nemotron_sigma_sampler()
-    return nemotron_sigma_distilled_sampler(steps)
-
-
-def sigma_sampler_for(
-    registered: Callable[..., NemotronSigmaSampler],
-    model: BoundMethod,
-    run: sigma.v.Run,
-    new_tokens: int,
-) -> NemotronSigmaSampler:
-    """The run's sampler: the registered tool's own where the set gives the
-    settings, else the preset's with the run's number of new tokens."""
-    if run.set.arguments:
-        return registered(model, run, new_tokens)
-    config = to_config(sigma_default_sampler(model))
-    return NemotronSigmaSampler.from_config({**config, "max_new_tokens": new_tokens})
-
-
-def sigma_generation_run(
-    registered: Callable[..., dict[str, Any]], model: BoundMethod, *args: Any
-) -> dict[str, Any]:
-    """The registered tool's run. It samples with ``model.generate``, which a
-    bound model does not have; that method only calls the sampler, and so does
-    the one given here for the run."""
-
-    def generate(*, sampler: NemotronSigmaSampler, **options: Any) -> Any:
-        return sampler.sample(model, **options)
-
-    with mock.patch.object(model, "generate", generate, create=True):
-        return registered(model, *args)
-
-
-def sigma_replaced(evidence: dict[str, Loaded]) -> dict[str, Any]:
-    return {
-        "load_port": functools.partial(load_sigma, evidence),
-        "port_name": functools.partial(bound_name, NEMOTRON_SIGMA_IGNORED_KEYS),
-        "_network": sigma_network,
-        "default_sampler": sigma_default_sampler,
-        "sampler_for": functools.partial(sigma_sampler_for, sigma.sampler_for),
-        "generation_run": functools.partial(sigma_generation_run, sigma.generation_run),
-    }
-
-
-SIGMA_REPLACED = (
-    "load_port",
-    "port_name",
-    "_network",
-    "default_sampler",
-    "sampler_for",
-    "generation_run",
-)
-"""The names of ``compare_sigma_8b.py`` replaced while its ``compare`` runs."""
+REPLACED = "read_network"
+"""The name of both registered tools replaced while their ``compare`` runs."""
 
 
 # --- the command --------------------------------------------------------------------
@@ -445,11 +288,9 @@ SIGMA_REPLACED = (
 
 @dataclasses.dataclass(frozen=True)
 class Family:
-    """A registered comparison and what this file puts in its tool."""
+    """A registered comparison and what it does not hold."""
 
     tool: Any
-    replaced: tuple[str, ...]
-    replacements: Callable[[dict[str, Loaded]], dict[str, Any]]
     ignored: tuple[str, ...]
     checkpoints: tuple[str, ...]
 
@@ -464,15 +305,11 @@ class Family:
 FAMILIES = {
     "flung": Family(
         flung,
-        FLUNG_REPLACED,
-        flung_replaced,
         FLUNG_IGNORED_KEYS,
         (FLUNG_KEY,),
     ),
     "sigma": Family(
         sigma,
-        SIGMA_REPLACED,
-        sigma_replaced,
         NEMOTRON_SIGMA_IGNORED_KEYS,
         tuple(checkpoint.key for checkpoint in sigma.v.CHECKPOINTS),
     ),
@@ -481,11 +318,9 @@ FAMILIES = {
 
 @contextlib.contextmanager
 def replaced(family: Family, evidence: dict[str, Loaded]) -> Generator[None]:
-    """The registered tool with this file's functions in the places of
-    ``family.replaced``, and nothing else changed."""
-    replacements = family.replacements(evidence)
-    assert tuple(replacements) == family.replaced
-    with mock.patch.multiple(family.tool, **replacements):
+    """The registered tool with :func:`reading` in the place of
+    :data:`REPLACED`, and nothing else changed."""
+    with mock.patch.object(family.tool, REPLACED, reading(evidence)):
         yield
 
 
@@ -494,8 +329,8 @@ KINDS = {"port": "plain-port", "comparison": "plain-registered-items"}
 
 
 def marked(record: Mapping[str, Any], evidence: Mapping[str, Loaded]) -> dict[str, Any]:
-    """A record of the registered tool, made not to read as one of the
-    composed port, nor as the verdict of the whole."""
+    """A record of the registered tool, made not to read as one that
+    the tool wrote alone, nor as the verdict of the whole."""
     kind = record["kind"]
     plain: dict[str, Any] = {
         "models": {key: loaded.model_class for key, loaded in evidence.items()}

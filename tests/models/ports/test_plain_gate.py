@@ -6,18 +6,18 @@ The checkpoint is written into a Hub cache laid out as transformers' cache is
 (blobs named by their content's digest, a snapshot directory of symbolic
 links named by the revision), split into two safetensors files with an
 index, with a tokenizer and a chat template. Its references are recorded in
-the test with the composed model (today's port, as the registered references
-were reproduced by it), in the format of the registered references:
+the test with the publisher-named model itself, loaded for it, in the format
+of the registered references:
 the logits summaries of ``generate_references.summarise``, the chat ids, the
 generation runs and the environment of ``generate_references.environment``.
 
 What this establishes: the harness loads, checks and compares as the gate
-requires, passes when the publisher-named model reproduces the references,
-and does not pass (exit status non-zero) when a weight, a key, a file, the
-revision, a reference, the environment or the plain model's computation is
-wrong, when the composed entrance does not reproduce the references
-(inconclusive), or when an entrance raises (not run, with a redacted
-diagnostic). What it does not establish: anything about the real
+requires, passes when the model computes what the references record, and does
+not pass (exit status non-zero) when a weight, a key, a file, the revision, a
+reference, the environment or the model's computation is wrong, or when the
+model raises (not run, with a redacted diagnostic). What it does not
+establish: that the model computes what the publisher's code does
+(``test_ports.py``), or anything about the real
 checkpoint's numbers, the GPU environment and its determinism, the six-shard
 loading of the real files, the real tokenizer files, or memory.
 """
@@ -28,7 +28,6 @@ import os
 import shutil
 import subprocess
 import sys
-import weakref
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -42,8 +41,8 @@ from tokenizers import Tokenizer, models, pre_tokenizers
 from torch import Tensor
 from transformers import PreTrainedTokenizerFast
 
-from dlmkit.methods.method import BoundMethod, DiffusionMethod
-from dlmkit.models import LLaDAModel
+from dlmkit.methods.method import BoundMethod
+from dlmkit.methods.presets import llada_method
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.samplers import StepSampler
 from tests.models.ports import plain_gate, weights_identity
@@ -51,11 +50,10 @@ from tests.models.ports.generate_references import environment, summarise
 from tests.models.ports.test_ports import MASK, VOCAB, _write_published
 from tests.models.ports.test_published_generation import LLADA_RUNS
 from tests.models.ports.test_published_ports import CPU_CASES, GPU_CASES
-from tests.support.published import checkpoints, from_directory
 
 NAME = "llada-8b-instruct"
-REPOSITORY = checkpoints()[NAME].repository
-REVISION = checkpoints()[NAME].revision
+REPOSITORY = plain_gate.KNOWN[NAME]["repository"]
+REVISION = plain_gate.KNOWN[NAME]["revision"]
 PAD = 0
 WORDS = [f"w{i}" for i in range(VOCAB - 6)]
 SPECIAL = ["[UNK]", "<|user|>", "<|assistant|>", "<|eot|>", "<|pad|>"]
@@ -170,7 +168,7 @@ def _staging(directory: Path) -> Path:
     return directory
 
 
-# --- references recorded with the composed model ---------------------------------
+# --- references recorded with the loaded model ---------------------------------
 
 
 def _inputs(case: str, generator: torch.Generator) -> dict[str, Any]:
@@ -209,10 +207,15 @@ def _environment() -> dict[str, Any]:
         torch.set_num_threads(threads)
 
 
+def _bound(snapshot: Path) -> BoundMethod:
+    model = LLaDAModelLM.from_pretrained(snapshot, dtype=torch.float32).eval()
+    return llada_method(mask_token_id=model.config.mask_token_id).bind(model)
+
+
 def _logits_reference(
     snapshot: Path, mode: str, cases: tuple[str, ...]
 ) -> dict[str, Any]:
-    model = from_directory(NAME, snapshot, dtype=torch.float32)
+    model = _bound(snapshot)
     generator = torch.Generator().manual_seed(5)
     inputs = {case: _inputs(case, generator) for case in cases}
     logits = {}
@@ -239,7 +242,7 @@ def _logits_reference(
 
 
 def _generation_reference(snapshot: Path, chat: dict[str, Any]) -> dict[str, Any]:
-    model = from_directory(NAME, snapshot, dtype=torch.float32)
+    model = _bound(snapshot)
     runs = []
     for name in LLADA_RUNS:
         options = RUN_OPTIONS[name]
@@ -278,7 +281,7 @@ def _generation_reference(snapshot: Path, chat: dict[str, Any]) -> dict[str, Any
         "model": NAME,
         "repository": REPOSITORY,
         "revision": REVISION,
-        "routine": "the composed model of this test",
+        "routine": "the publisher-named model of this test",
         "dtype": "float32",
         "environment": _environment(),
         "prompts": [messages[0]["content"] for messages in MESSAGES],
@@ -473,37 +476,27 @@ def test_a_directory_outside_a_cache_is_not_the_layout(checkpoint: Path) -> None
 
 
 def test_the_gate_selection_is_complete() -> None:
-    """Both entrances have every recorded case of the mode: the seven GPU
-    cases, the tokenizer and the eight generation runs in both forms on the
-    GPU, the three CPU cases and the tokenizer on the CPU; the plain entrance
-    adds its loading check, every case's prediction and the loss of the chat
-    prompts, compared with the composed entrance's."""
+    """Every recorded case of the mode: the seven GPU cases, the tokenizer and
+    the eight generation runs in both forms on the GPU, the three CPU cases and
+    the tokenizer on the CPU; and the loading check."""
     gpu = plain_gate.planned_comparisons("gpu")
     cpu = plain_gate.planned_comparisons("cpu")
-    for entrance in ("composed", "plain"):
-        assert [k[2] for k in gpu if k[:2] == (entrance, "logits")] == list(GPU_CASES)
-        assert [k[2] for k in cpu if k[:2] == (entrance, "logits")] == list(CPU_CASES)
-        for planned in (gpu, cpu):
-            assert [k for k in planned if k[:2] == (entrance, "tokenizer")] == [
-                (entrance, "tokenizer", "chat", None)
-            ]
-        assert [k[2:] for k in gpu if k[:2] == (entrance, "generation")] == [
-            (run, form) for run in LLADA_RUNS for form in ("loop", "step")
+    assert [k[2] for k in gpu if k[1] == "logits"] == list(GPU_CASES)
+    assert [k[2] for k in cpu if k[1] == "logits"] == list(CPU_CASES)
+    for planned in (gpu, cpu):
+        assert {k[0] for k in planned} == {"plain"}
+        assert [k for k in planned if k[1] == "tokenizer"] == [
+            ("plain", "tokenizer", "chat", None)
         ]
-        assert not [k for k in cpu if k[1] == "generation"]
-    for planned, cases in ((gpu, GPU_CASES), (cpu, CPU_CASES)):
         assert [k for k in planned if k[1] == "loading"] == [
             ("plain", "loading", "checkpoint", None)
         ]
-        assert [k for k in planned if k[1] == "prediction"] == [
-            ("plain", "prediction", case, None) for case in cases
-        ]
-        assert [k for k in planned if k[1] == "loss"] == [
-            ("plain", "loss", case, None)
-            for case in ("chat_0", "chat_1", "chat_padded")
-        ]
-    assert len(gpu) == len(set(gpu)) == 2 * (7 + 1 + 16) + 1 + 7 + 3
-    assert len(cpu) == len(set(cpu)) == 2 * (3 + 1) + 1 + 3 + 3
+    assert [k[2:] for k in gpu if k[1] == "generation"] == [
+        (run, form) for run in LLADA_RUNS for form in ("loop", "step")
+    ]
+    assert not [k for k in cpu if k[1] == "generation"]
+    assert len(gpu) == len(set(gpu)) == 7 + 1 + 16 + 1
+    assert len(cpu) == len(set(cpu)) == 3 + 1 + 1
 
 
 # --- the gate on the tiny checkpoint ------------------------------------------------
@@ -528,7 +521,7 @@ def test_the_gate_passes_when_the_plain_model_reproduces_the_references(
     assert result["reproduction"]["references_reproduced"] is True
     assert "evidence" in result["reproduction"]["meaning"]
     assert result["reference_errors"] == []
-    assert result["execution_errors"] == {"composed": None, "plain": None}
+    assert result["execution_errors"] == {"plain": None}
     assert result["loading"]["class"] == LLaDAModelLM.__name__
     for kind in ("missing_keys", "unexpected_keys", "mismatched_keys"):
         assert result["loading"][kind] == []
@@ -548,89 +541,6 @@ def test_the_gate_passes_when_the_plain_model_reproduces_the_references(
     for file in staging.iterdir():
         digest = hashlib.sha256(file.read_bytes()).hexdigest()
         assert result["cache_integrity"]["files"][file.name]["sha256"] == digest
-
-
-def test_the_relations_state_their_criterion_and_repeat_each_call(
-    checkpoint: Path,
-) -> None:
-    result = _gate(checkpoint)
-    for kind in ("prediction", "loss"):
-        for item in result["comparisons"]:
-            if item["kind"] != kind:
-                continue
-            assert "bitwise" in item["criterion"]
-            assert "same process" in item["criterion"]
-            assert item["details"]["deterministic_algorithms"] is False
-            for entrance in ("plain", "composed"):
-                assert item["details"][entrance]["repeat_equal"] is True
-
-
-def test_a_mismatch_whose_repeat_is_unstable_is_inconclusive(
-    checkpoint: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    predict = BoundMethod.predict
-
-    def unstable(self: BoundMethod, *args: Any, **kwargs: Any) -> Any:
-        out = predict(self, *args, **kwargs)
-        assert out.logits is not None
-        out.logits = out.logits + torch.rand_like(out.logits)
-        return out
-
-    monkeypatch.setattr(BoundMethod, "predict", unstable)
-    result = _gate(checkpoint)
-    items = [item for item in result["comparisons"] if item["kind"] == "prediction"]
-    assert {item["verdict"] for item in items} == {"inconclusive"}
-    for item in items:
-        assert item["details"]["plain"]["repeat_equal"] is False
-    assert result["verdict"] == "inconclusive"
-
-
-def _relation_records(
-    agree: bool, plain_stable: bool, composed_stable: bool
-) -> dict[str, dict[str, Any]]:
-    """Prediction summaries of every CPU case for both entrances, with the
-    first results agreeing or not and each entrance's repeat stable or
-    not."""
-    records = {entrance: plain_gate._new_record() for entrance in ("composed", "plain")}
-    for case in CPU_CASES:
-        for entrance, stable in (
-            ("plain", plain_stable),
-            ("composed", composed_stable),
-        ):
-            digest = "a" if agree or entrance == "composed" else "b"
-            records[entrance]["prediction"][case] = {
-                "summary": {"logits": {"shape": [1], "dtype": "x", "sha256": digest}},
-                "repeat_equal": stable,
-            }
-    return records
-
-
-@pytest.mark.parametrize(
-    ("agree", "plain_stable", "composed_stable", "expected"),
-    [
-        (True, True, True, "pass"),
-        (False, True, True, "fail"),
-        (True, False, True, "inconclusive"),
-        (True, True, False, "inconclusive"),
-        (True, False, False, "inconclusive"),
-        (False, False, True, "inconclusive"),
-        (False, True, False, "inconclusive"),
-    ],
-)
-def test_a_relation_passes_only_when_both_repeats_are_stable_and_the_entrances_agree(
-    agree: bool, plain_stable: bool, composed_stable: bool, expected: str
-) -> None:
-    records = _relation_records(agree, plain_stable, composed_stable)
-    items = [
-        item
-        for item in plain_gate.relations(records, "cpu")
-        if item["kind"] == "prediction"
-    ]
-    assert [item["verdict"] for item in items] == [expected] * len(CPU_CASES)
-    for item in items:
-        assert "unstable" in item["criterion"]
-        if expected == "inconclusive":
-            assert "repeat" in item["details"]["reason"]
 
 
 def _command(
@@ -947,8 +857,8 @@ def test_a_substituted_consistent_snapshot_keeps_its_integrity_but_does_not_pass
     checkpoint: Path, tmp_path: Path
 ) -> None:
     """Other weights stored as a consistent cache under the pinned revision:
-    the cache is intact, and only the composed entrance's references reveal
-    the substitution, so the plain entrance is inconclusive."""
+    the cache is intact, and only the comparisons with the references reveal
+    the substitution."""
     root = _copy(checkpoint, tmp_path)
 
     def change(state: dict[str, Tensor]) -> None:
@@ -959,9 +869,8 @@ def test_a_substituted_consistent_snapshot_keeps_its_integrity_but_does_not_pass
     result = _gate(root)
     assert result["cache_integrity"]["intact"]
     assert result["reproduction"]["references_reproduced"] is False
-    assert set(_verdicts(result, entrance="composed", kind="logits")) == {"fail"}
-    assert set(_verdicts(result, entrance="plain", kind="logits")) == {"inconclusive"}
-    assert result["verdict"] == "inconclusive"
+    assert set(_verdicts(result, kind="logits")) == {"fail"}
+    assert result["verdict"] == "fail"
 
 
 def test_an_extra_published_key_fails_the_loading(
@@ -1035,7 +944,7 @@ def test_the_loading_records_key_names_and_only_a_count_of_error_messages(
         assert part not in text
 
 
-def test_a_difference_of_the_plain_model_alone_fails(
+def test_a_difference_of_the_model_fails(
     checkpoint: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     forward = LLaDAModelLM.forward
@@ -1043,20 +952,17 @@ def test_a_difference_of_the_plain_model_alone_fails(
     def scaled(self: LLaDAModelLM, *args: Any, **kwargs: Any) -> Any:
         out = forward(self, *args, **kwargs)
         assert out.logits is not None
-        # Not a constant shift, which the log-softmax of the loss removes.
         out.logits = out.logits * (1 + 1e-3)
         return out
 
     monkeypatch.setattr(LLaDAModelLM, "forward", scaled)
     result = _gate(checkpoint, "gpu")
-    assert set(_verdicts(result, entrance="composed")) == {"pass"}
-    for kind in ("logits", "prediction", "loss"):
-        assert set(_verdicts(result, entrance="plain", kind=kind)) == {"fail"}, kind
+    assert set(_verdicts(result, kind="logits")) == {"fail"}
     assert _verdicts(result, kind="loading") == ["pass"]
     assert result["verdict"] == "fail"
 
 
-def test_a_generation_of_the_plain_model_alone_that_differs_fails(
+def test_a_generation_of_one_form_that_differs_fails(
     checkpoint: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     original = StepSampler.sample
@@ -1064,9 +970,9 @@ def test_a_generation_of_the_plain_model_alone_that_differs_fails(
 
     def sample(self: StepSampler, model: Any, **kwargs: Any) -> Any:
         out = original(self, model, **kwargs)
-        if isinstance(model, BoundMethod):
-            calls["plain"] += 1
-            out.tokens[0, -1] = (out.tokens[0, -1] + 1) % VOCAB
+        assert isinstance(model, BoundMethod)
+        calls["plain"] += 1
+        out.tokens[0, -1] = (out.tokens[0, -1] + 1) % VOCAB
         return out
 
     monkeypatch.setattr(StepSampler, "sample", sample)
@@ -1078,7 +984,7 @@ def test_a_generation_of_the_plain_model_alone_that_differs_fails(
     assert set(_verdicts(result, entrance="plain", kind="generation", form="loop")) == {
         "pass"
     }
-    assert set(_verdicts(result, entrance="composed")) == {"pass"}
+    assert set(_verdicts(result, kind="logits")) == {"pass"}
     assert result["verdict"] == "fail"
 
 
@@ -1102,17 +1008,16 @@ def _assert_execution_error(item: dict[str, Any], kind: str) -> None:
     assert item["details"]["error"]["type"].endswith(kind)
 
 
-def test_running_out_of_memory_in_the_plain_entrance_is_not_a_failure(
+def test_running_out_of_memory_is_not_a_failure(
     checkpoint: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
         LLaDAModelLM, "forward", _raising(torch.OutOfMemoryError(SECRET))
     )
     result = _gate(checkpoint)
-    assert set(_verdicts(result, entrance="composed")) == {"pass"}
     assert _verdicts(result, kind="loading") == ["pass"]
     for item in result["comparisons"]:
-        if item["entrance"] == "plain" and item["kind"] != "loading":
+        if item["kind"] != "loading":
             _assert_execution_error(item, "OutOfMemoryError")
     assert (
         result["execution_errors"]["plain"]["description"]
@@ -1122,24 +1027,6 @@ def test_running_out_of_memory_in_the_plain_entrance_is_not_a_failure(
     text = json.dumps(result)
     for part in ("GPU 0", "4242", "/home/someone"):
         assert part not in text
-
-
-def test_running_out_of_memory_in_the_composed_entrance_leaves_the_plain_inconclusive(
-    checkpoint: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(LLaDAModel, "forward", _raising(torch.OutOfMemoryError(SECRET)))
-    result = _gate(checkpoint)
-    for item in result["comparisons"]:
-        if item["entrance"] == "composed":
-            _assert_execution_error(item, "OutOfMemoryError")
-    assert set(_verdicts(result, entrance="plain", kind="logits")) == {"inconclusive"}
-    for kind in ("prediction", "loss"):
-        for item in result["comparisons"]:
-            if item["kind"] == kind:
-                _assert_execution_error(item, "OutOfMemoryError")
-                assert item["details"]["error"]["entrance"] == "composed"
-    assert result["verdict"] == "inconclusive"
-    assert SECRET not in json.dumps(result)
 
 
 def test_an_error_message_with_a_path_is_not_recorded(
@@ -1163,54 +1050,30 @@ def test_an_error_message_with_a_path_is_not_recorded(
 def test_completed_cases_are_judged_when_a_later_call_raises(
     checkpoint: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The plain loss raises from its third call (the first of the second
-    case, each case being computed twice): every prediction and the first
-    loss are judged, the other losses are execution errors."""
-    loss = DiffusionMethod.loss
+    """The model raises from its third call (the first is the probe of the
+    attention backends, the second the first case): the loading and the first
+    case are judged, the other cases are execution errors."""
+    forward = LLaDAModelLM.forward
     calls = {"count": 0}
 
-    def failing(self: DiffusionMethod, *args: Any, **kwargs: Any) -> Any:
+    def failing(self: LLaDAModelLM, *args: Any, **kwargs: Any) -> Any:
         calls["count"] += 1
         if calls["count"] >= 3:
             raise torch.OutOfMemoryError(SECRET)
-        return loss(self, *args, **kwargs)
+        return forward(self, *args, **kwargs)
 
-    monkeypatch.setattr(DiffusionMethod, "loss", failing)
+    monkeypatch.setattr(LLaDAModelLM, "forward", failing)
     result = _gate(checkpoint)
-    assert set(_verdicts(result, kind="prediction")) == {"pass"}
-    assert _verdicts(result, kind="loss", case="chat_0") == ["pass"]
-    for case in ("chat_1", "chat_padded"):
+    assert _verdicts(result, kind="loading") == ["pass"]
+    assert _verdicts(result, kind="logits", case=CPU_CASES[0]) == ["pass"]
+    for case in CPU_CASES[1:]:
         (item,) = [
             item
             for item in result["comparisons"]
-            if item["kind"] == "loss" and item["case"] == case
+            if item["kind"] == "logits" and item["case"] == case
         ]
         _assert_execution_error(item, "OutOfMemoryError")
     assert result["verdict"] == "not_run"
-
-
-def test_a_failed_first_entrance_releases_its_model_before_the_second_loads(
-    checkpoint: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    composed: list[weakref.ref[Any]] = []
-    released: list[bool] = []
-    load = plain_gate.from_directory
-    load_plain = plain_gate._load_plain
-
-    def loading(*args: Any, **kwargs: Any) -> Any:
-        model = load(*args, **kwargs)
-        composed.append(weakref.ref(model))
-        return model
-
-    def loading_plain(*args: Any, **kwargs: Any) -> Any:
-        released.append(composed[0]() is None)
-        return load_plain(*args, **kwargs)
-
-    monkeypatch.setattr(plain_gate, "from_directory", loading)
-    monkeypatch.setattr(plain_gate, "_load_plain", loading_plain)
-    monkeypatch.setattr(LLaDAModel, "forward", _raising(torch.OutOfMemoryError(SECRET)))
-    _gate(checkpoint)
-    assert released == [True]
 
 
 def test_the_attention_probe_restores_the_attention_function_when_the_call_raises(
@@ -1356,9 +1219,7 @@ def test_a_reference_unlike_the_recorded_lists_is_refused_before_any_comparison(
     kind, change = REFERENCE_EDITS[edit]
     mode = "cpu" if kind == "cpu" else "gpu"
     _edit_reference(root, kind, change)
-    monkeypatch.setattr(
-        plain_gate, "from_directory", _raising(AssertionError("loaded"))
-    )
+    monkeypatch.setattr(plain_gate, "_load_plain", _raising(AssertionError("loaded")))
     result = _gate(root, mode)
     assert result["reference_errors"]
     assert set(_verdicts(result)) == {"not_run"}
@@ -1570,8 +1431,7 @@ def test_the_command_refuses_to_run_online(checkpoint: Path, tmp_path: Path) -> 
 def test_every_loading_is_local_and_never_trusts_remote_code(
     checkpoint: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every ``from_pretrained`` of the harness, the composed entrance's
-    included, is given ``trust_remote_code=False`` and
+    """Every ``from_pretrained`` of the harness is given ``trust_remote_code=False`` and
     ``local_files_only=True``."""
     seen: list[dict[str, Any]] = []
     real = plain_gate.from_pretrained_options
@@ -1583,8 +1443,8 @@ def test_every_loading_is_local_and_never_trusts_remote_code(
 
     monkeypatch.setattr(plain_gate, "from_pretrained_options", recording)
     assert _gate(checkpoint)["verdict"] == "pass"
-    # The composed model and tokenizer, the plain model and tokenizer.
-    assert len(seen) == 4
+    # The model and the tokenizer.
+    assert len(seen) == 2
     for options in seen:
         assert options["trust_remote_code"] is False
         assert options["local_files_only"] is True

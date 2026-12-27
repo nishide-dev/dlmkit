@@ -45,6 +45,7 @@ from dlmkit.registry import to_config
 from dlmkit.samplers import DreamSampler
 from dlmkit.schedules import UniformTimeSampler
 from tests.models import test_bd3lm_published as bd3lm_case
+from tests.models.ports import composed_ports
 from tests.models.ports import test_diffusion_gemma_published as gemma_case
 from tests.models.ports import test_flung_published as flung_case
 from tests.models.ports import test_nemotron_diffusion as nemotron_case
@@ -64,7 +65,7 @@ def _write(directory: Path, family: str) -> tuple[dict[str, Tensor], Any]:
         return bd3lm_case.write_published(directory)
     if family == "diffusion_gemma":
         state, publisher = gemma_case.write_published(directory)
-        return state, gemma_case.reference_network(publisher)
+        return state, composed_ports.gemma_reference_network(publisher)
     if family == "flung":
         return flung_case.write_published(directory), flung_case.reference_network()
     if family == "nemotron_sigma":

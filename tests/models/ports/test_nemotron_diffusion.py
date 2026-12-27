@@ -1,7 +1,7 @@
-"""The port of Nemotron-Labs-Diffusion at tiny sizes with random weights: the
+"""``NemotronLabsDiffusionModel`` at tiny sizes with random weights: the
 network call in both attention modes, structured and padding masks, the
 published configuration and names, saving and reading back, the causal model
-from the same files, and the composed model of the preset."""
+from the same files, and the network bound to its method."""
 
 import json
 import math
@@ -13,50 +13,80 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 from torch import Tensor
-from transformers import Ministral3Config
+from transformers import (
+    AutoModel,
+    Ministral3Config,
+    Ministral3ForCausalLM,
+    PreTrainedModel,
+)
 
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    NemotronDiffusionConfig,
-    NemotronDiffusionModel,
-    nemotron_diffusion_config,
-)
-from dlmkit.models.nemotron_diffusion.published import (
-    NEMOTRON_DIFFUSION_KEY_MAPPING,
-    nemotron_diffusion_config_from_published,
-)
+from dlmkit.methods import BoundMethod, nemotron_diffusion_method
+from dlmkit.models import NemotronLabsDiffusionConfig, NemotronLabsDiffusionModel
 from dlmkit.objectives import MDLMObjective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import MaskedDiffusion
-from dlmkit.samplers import LLaDASampler, MaskedAncestralSampler, default_sampler
+from dlmkit.registry import to_config
+from dlmkit.samplers import LLaDASampler, MaskedAncestralSampler
 from dlmkit.schedules import (
     LinearTimeGrid,
     LogLinearInterpolatingSchedule,
     UniformTimeSampler,
 )
-from tests.support.causal_lm import ministral3_causal_lm
-from tests.support.published import checkpoints, from_directory
+from tests.models.ports.complete_loading import read_complete
+
+# Not used here: tests outside this directory import these names from this module.
+from tests.models.ports.composed_ports import nemotron_config as _config  # noqa: F401
+from tests.models.ports.composed_ports import (
+    nemotron_network as _network,  # noqa: F401
+)
+from tests.models.ports.composed_ports import rename as _rename  # noqa: F401
+from tests.models.ports.composed_ports import (
+    write_nemotron_published as _write_published,  # noqa: F401
+)
+from tests.support.published_checkpoints import CHECKPOINTS
 from tests.support.published_layouts import (
     NEMOTRON_8B_PUBLISHED,
+    tiny_model,
+    write_published,
 )
-from tests.support.published_layouts import tiny_nemotron_published as _tiny_published
 
-PORTS = checkpoints()
+# Not used here: tests of other directories import this name from this module.
+from tests.support.published_layouts import (
+    tiny_nemotron_published as _tiny_published,  # noqa: F401
+)
+
+PORTS = {row["name"]: row for row in CHECKPOINTS}
 
 VOCAB = 64
 MASK = 60
+# What a configuration read from a file and one built in code may differ in.
+LOADING = ("dtype", "architectures", "auto_map", "transformers_version")
 
 
-def _config(**options: Any) -> NemotronDiffusionConfig:
-    config = nemotron_diffusion_config_from_published(_tiny_published())
-    for key, value in options.items():
-        setattr(config, key, value)
-    return config
+def _model(seed: int = 0, **options: Any) -> NemotronLabsDiffusionModel:
+    network = tiny_model("nemotron", seed, **options)
+    assert isinstance(network, NemotronLabsDiffusionModel)
+    return network
 
 
-def _network(seed: int = 0, **options: Any) -> NemotronDiffusionModel:
-    torch.manual_seed(seed)
-    return NemotronDiffusionModel(_config(**options)).eval()
+def _bound() -> BoundMethod:
+    return nemotron_diffusion_method(mask_token_id=MASK).bind(_model())
+
+
+def _causal_lm(network: PreTrainedModel) -> Ministral3ForCausalLM:
+    """transformers' causal class with the network's configuration and weights,
+    whose names there start with ``model`` and ``lm_head``."""
+    own = ("model_type", "architectures", "is_causal", "use_cache")
+    known = Ministral3Config().to_dict().keys() - set(own)
+    fields = network.config.to_dict()
+    config = Ministral3Config(**{key: fields[key] for key in known if key in fields})
+    causal = Ministral3ForCausalLM(config)
+    weights = {
+        name.replace("encoder.", "model.", 1).replace("diffusion_head.", "lm_head."): w
+        for name, w in network.state_dict().items()
+    }
+    causal.load_state_dict(weights, strict=True)
+    return causal.eval()
 
 
 def _tokens(batch: int = 2, length: int = 12, seed: int = 0) -> Tensor:
@@ -90,58 +120,25 @@ def _published_names(layers: int) -> list[str]:
     return names
 
 
-def _rename(name: str, mapping: dict[str, str]) -> str:
-    for pattern, target in mapping.items():
-        name = re.sub(pattern, target, name)
-    return name
-
-
-def _write_published(
-    directory: Path, seed: int = 1, **fields: Any
-) -> tuple[dict[str, Tensor], NemotronDiffusionModel]:
-    """A checkpoint in the published layout (config.json and safetensors) with
-    random tensors, and the port that holds the same weights."""
-    config = _tiny_published(**fields)
-    torch.manual_seed(seed)
-    reference = NemotronDiffusionModel(
-        nemotron_diffusion_config_from_published(config)
-    ).eval()
-    by_port_name = {
-        _rename(key, NEMOTRON_DIFFUSION_KEY_MAPPING): key
-        for key in _published_names(config["num_hidden_layers"])
-    }
-    state = {
-        by_port_name[key]: value.clone()
-        for key, value in reference.state_dict().items()
-    }
-    directory.mkdir(parents=True, exist_ok=True)
-    (directory / "config.json").write_text(json.dumps(config))
-    save_file(state, directory / "model.safetensors")
-    return state, reference
-
-
-NAME = "nemotron-labs-diffusion-8b-instruct"
-
-
 # --- the network call -------------------------------------------------------
 
 
 def test_the_network_call_returns_logits_at_their_own_positions() -> None:
-    network = _network()
+    network = _model()
     tokens = _tokens()
     with torch.no_grad():
         logits = network(input_ids=tokens, timestep=torch.rand(2)).logits
-        hidden = network.model(input_ids=tokens).last_hidden_state
+        hidden = network.encoder(input_ids=tokens).last_hidden_state
     assert logits.shape == (2, 12, VOCAB)
     # No shift: position i holds the prediction for position i.
-    assert torch.equal(logits, network.lm_head(hidden))
+    assert torch.equal(logits, network.diffusion_head(hidden))
     assert network.reads_time is False
     with pytest.raises(ValueError, match="latents"):
         network(input_ids=tokens, latents=torch.zeros(2, 12, 4))
 
 
 def test_attention_is_bidirectional() -> None:
-    network = _network()
+    network = _model()
     tokens = _tokens()
     changed = tokens.clone()
     changed[:, -1] = (changed[:, -1] + 1) % MASK
@@ -152,8 +149,8 @@ def test_attention_is_bidirectional() -> None:
 
 
 def test_the_same_weights_run_causally_with_transformers_causal_class() -> None:
-    network = _network()
-    causal = ministral3_causal_lm(network)
+    network = _model()
+    causal = _causal_lm(network)
     tokens = _tokens()
     changed = tokens.clone()
     changed[:, -1] = (changed[:, -1] + 1) % MASK
@@ -162,8 +159,8 @@ def test_the_same_weights_run_causally_with_transformers_causal_class() -> None:
         later = causal(input_ids=changed).logits
         bidirectional = network(input_ids=tokens).logits
         # transformers' own switch of the attention direction, on the port.
-        switched = network.lm_head(
-            network.model(input_ids=tokens, is_causal=True).last_hidden_state
+        switched = network.diffusion_head(
+            network.encoder(input_ids=tokens, is_causal=True).last_hidden_state
         )
     assert torch.equal(logits[:, :-1], later[:, :-1])
     assert not torch.equal(logits[:, :-1], bidirectional[:, :-1])
@@ -180,7 +177,7 @@ def _prefix_block_mask(length: int, prefix: int) -> Tensor:
 
 @pytest.mark.parametrize("implementation", ["sdpa", "eager"])
 def test_a_structured_mask_is_applied_as_given(implementation: str) -> None:
-    network = _network()
+    network = _model()
     network.set_attn_implementation(implementation)
     tokens = _tokens(batch=1, length=12)
     prefix = 8
@@ -189,8 +186,8 @@ def test_a_structured_mask_is_applied_as_given(implementation: str) -> None:
         structured = network(input_ids=tokens, attention_mask=mask).logits
         as_integers = network(input_ids=tokens, attention_mask=mask.long()).logits
         as_floats = network(input_ids=tokens, attention_mask=mask.float()).logits
-        causal_prefix = network.lm_head(
-            network.model(
+        causal_prefix = network.diffusion_head(
+            network.encoder(
                 input_ids=tokens[:, :prefix], is_causal=True
             ).last_hidden_state
         )
@@ -203,7 +200,7 @@ def test_a_structured_mask_is_applied_as_given(implementation: str) -> None:
 
 @pytest.mark.parametrize("implementation", ["sdpa", "eager"])
 def test_a_forbidden_key_does_not_reach_its_query(implementation: str) -> None:
-    network = _network()
+    network = _model()
     network.set_attn_implementation(implementation)
     tokens = _tokens(batch=1, length=12)
     changed = tokens.clone()
@@ -218,7 +215,7 @@ def test_a_forbidden_key_does_not_reach_its_query(implementation: str) -> None:
 
 
 def test_the_attention_backends_agree_on_a_structured_mask() -> None:
-    network = _network()
+    network = _model()
     tokens = _tokens(batch=2, length=12)
     mask = _prefix_block_mask(12, 8).expand(2, 1, 12, 12)
     with torch.no_grad():
@@ -229,7 +226,7 @@ def test_the_attention_backends_agree_on_a_structured_mask() -> None:
 
 
 def test_a_structured_mask_is_refused_by_other_attention_backends() -> None:
-    network = _network()
+    network = _model()
     network.set_attn_implementation("flex_attention")
     with pytest.raises(ValueError, match="sdpa"):
         network(input_ids=_tokens(batch=1), attention_mask=_prefix_block_mask(12, 8))
@@ -260,13 +257,13 @@ def test_a_structured_mask_is_refused_by_other_attention_backends() -> None:
 def test_masks_of_other_shapes_or_values_are_refused(
     mask: Tensor, message: str
 ) -> None:
-    network = _network()
+    network = _model()
     with pytest.raises(ValueError, match=message):
         network(input_ids=_tokens(), attention_mask=mask)
 
 
 def test_padded_positions_do_not_reach_the_valid_ones() -> None:
-    network = _network()
+    network = _model()
     tokens = _tokens()
     valid = torch.ones(2, 12, dtype=torch.bool)
     valid[1, :4] = False
@@ -280,7 +277,7 @@ def test_padded_positions_do_not_reach_the_valid_ones() -> None:
 
 
 def test_a_left_padded_row_gives_the_logits_of_the_sequence_alone() -> None:
-    network = _network()
+    network = _model()
     tokens = _tokens()
     valid = torch.ones(2, 12, dtype=torch.bool)
     valid[1, :4] = False
@@ -291,7 +288,7 @@ def test_a_left_padded_row_gives_the_logits_of_the_sequence_alone() -> None:
 
 
 def test_bf16_parameters_run() -> None:
-    network = _network().to(torch.bfloat16)
+    network = _model().to(torch.bfloat16)
     with torch.no_grad():
         logits = network(input_ids=_tokens()).logits
     assert logits.dtype == torch.bfloat16
@@ -299,7 +296,7 @@ def test_bf16_parameters_run() -> None:
 
 
 def test_every_layer_is_called_as_a_module() -> None:
-    network = _network()
+    network = _model()
     called: set[str] = set()
     for name, module in network.named_modules():
         if isinstance(module, torch.nn.Linear | torch.nn.Embedding):
@@ -314,12 +311,10 @@ def test_every_layer_is_called_as_a_module() -> None:
 
 
 def test_the_port_is_registered_with_the_auto_classes(tmp_path: Path) -> None:
-    from transformers import AutoModel
-
-    network = _network()
+    network = _model()
     network.save_pretrained(tmp_path)
     loaded = AutoModel.from_pretrained(tmp_path)
-    assert type(loaded) is NemotronDiffusionModel
+    assert type(loaded) is NemotronLabsDiffusionModel
     assert loaded.config.to_diff_dict() == network.config.to_diff_dict()
     for key, value in network.state_dict().items():
         assert torch.equal(loaded.state_dict()[key], value), key
@@ -328,25 +323,29 @@ def test_the_port_is_registered_with_the_auto_classes(tmp_path: Path) -> None:
 # --- the published configuration and names ----------------------------------
 
 
-def test_the_key_mapping_covers_the_published_names_exactly() -> None:
-    network = _network()
+def test_the_network_has_the_published_names_exactly() -> None:
+    network = _model()
     published = _published_names(network.config.num_hidden_layers)
-    renamed = [_rename(name, NEMOTRON_DIFFUSION_KEY_MAPPING) for name in published]
-    assert sorted(renamed) == sorted(network.state_dict())
-    assert len(set(renamed)) == len(renamed)
+    assert sorted(published) == sorted(network.state_dict())
+    assert len(set(published)) == len(published)
 
 
 def test_a_causal_nemotron_configuration_is_refused() -> None:
-    # The diffusion port is bidirectional; causal attention is asked for per
+    # The network is bidirectional; causal attention is asked for per
     # call, through the attention structure, or with the causal-LM class.
     with pytest.raises(ValueError, match=r"is_causal=True is not supported"):
-        NemotronDiffusionConfig(is_causal=True)
-    assert NemotronDiffusionConfig(is_causal=False).is_causal is False
+        NemotronLabsDiffusionConfig(is_causal=True)
+    assert NemotronLabsDiffusionConfig(is_causal=False).is_causal is False
 
 
-def test_the_converter_reads_the_published_configuration() -> None:
-    config = nemotron_diffusion_config_from_published(NEMOTRON_8B_PUBLISHED)
-    assert config.to_dict() == NemotronDiffusionConfig().to_dict()
+def test_the_configuration_reads_the_published_configuration() -> None:
+    config = NemotronLabsDiffusionConfig(**NEMOTRON_8B_PUBLISHED)
+    # Building it changes none of the published values it is given.
+    default = NemotronLabsDiffusionConfig().to_dict()
+    kept = config.to_dict()
+    assert {k: kept[k] for k in default if k not in LOADING} == {
+        k: v for k, v in default.items() if k not in LOADING
+    }
     assert (config.hidden_size, config.num_hidden_layers, config.vocab_size) == (
         4096,
         34,
@@ -366,7 +365,7 @@ def test_the_converter_reads_the_published_configuration() -> None:
         ("dp_varying_mask_ratio", True),
         ("attn_implementation", "eager"),
     ):
-        nemotron_diffusion_config_from_published({**NEMOTRON_8B_PUBLISHED, key: value})
+        NemotronLabsDiffusionConfig(**{**NEMOTRON_8B_PUBLISHED, key: value})
 
 
 @pytest.mark.parametrize(
@@ -374,7 +373,6 @@ def test_the_converter_reads_the_published_configuration() -> None:
     [
         ("dlm_paradigm", "block_diff"),
         ("dlm_paradigm", "autoregressive"),
-        ("tie_word_embeddings", True),
         ("attention_bias", True),
         ("mlp_bias", True),
         ("sliding_window", 4096),
@@ -383,14 +381,14 @@ def test_the_converter_reads_the_published_configuration() -> None:
 )
 def test_unsupported_published_options_are_refused(key: str, value: object) -> None:
     with pytest.raises(ValueError, match=key):
-        nemotron_diffusion_config_from_published({**NEMOTRON_8B_PUBLISHED, key: value})
+        NemotronLabsDiffusionConfig(**{**NEMOTRON_8B_PUBLISHED, key: value})
 
 
 def test_the_base_models_rotary_settings_are_read() -> None:
     # The Base models' configuration: 4096 positions and a YaRN factor of 0.25.
     rope = {**NEMOTRON_8B_PUBLISHED["rope_parameters"], "factor": 0.25}
-    config = nemotron_diffusion_config_from_published(
-        {
+    config = NemotronLabsDiffusionConfig(
+        **{
             **NEMOTRON_8B_PUBLISHED,
             "max_position_embeddings": 4096,
             "rope_parameters": rope,
@@ -402,8 +400,8 @@ def test_the_base_models_rotary_settings_are_read() -> None:
 
 
 def test_the_causal_configuration_is_transformers_ministral3() -> None:
-    network = _network()
-    causal = ministral3_causal_lm(network).config
+    network = _model()
+    causal = _causal_lm(network).config
     assert type(causal) is Ministral3Config
     assert getattr(causal, "is_causal", True) is True
     assert causal.use_cache
@@ -422,76 +420,74 @@ def test_the_causal_configuration_is_transformers_ministral3() -> None:
 # --- reading, saving, and the causal model from the published files ---------
 
 
+def _same_weights(model: PreTrainedModel, other: PreTrainedModel) -> None:
+    for key, value in other.state_dict().items():
+        assert torch.equal(model.state_dict()[key], value), key
+
+
 def test_from_pretrained_reads_the_published_layout(tmp_path: Path) -> None:
-    _, reference = _write_published(tmp_path / "published")
-    model = from_directory(NAME, tmp_path / "published")
+    _, reference = write_published(tmp_path / "published", "nemotron")
+    # Refused if a tensor of the layout is missing or unexpected.
+    model = read_complete(
+        "nemotron-labs-diffusion-8b-instruct",
+        tmp_path / "published",
+        dtype=torch.float32,
+    )
     assert not model.training
-    assert type(model.network) is NemotronDiffusionModel
-    for key, value in reference.state_dict().items():
-        assert torch.equal(model.network.state_dict()[key], value), key
+    assert type(model) is NemotronLabsDiffusionModel
+    _same_weights(model, reference)
     tokens = _tokens()
     with torch.no_grad():
         assert torch.equal(
-            model.network(input_ids=tokens).logits, reference(input_ids=tokens).logits
+            model(input_ids=tokens).logits, reference(input_ids=tokens).logits
         )
 
 
-def test_a_saved_port_holds_dlmkit_names_and_reads_back_bitwise(tmp_path: Path) -> None:
-    _write_published(tmp_path / "published")
-    model = from_directory(NAME, tmp_path / "published")
+def test_a_saved_port_holds_the_published_names_and_reads_back_bitwise(
+    tmp_path: Path,
+) -> None:
+    published, _ = write_published(tmp_path / "published", "nemotron")
+    model = AutoModel.from_pretrained(tmp_path / "published", dtype=torch.float32)
     model.save_pretrained(tmp_path / "saved")
     saved = load_file(tmp_path / "saved" / "model.safetensors")
-    assert sorted(saved) == sorted(model.state_dict())
-    assert not any("encoder" in key or "diffusion_head" in key for key in saved)
-    reloaded, info = DiffusionLanguageModel.from_pretrained(
+    assert sorted(saved) == sorted(model.state_dict()) == sorted(published)
+    reloaded, info = AutoModel.from_pretrained(
         tmp_path / "saved", output_loading_info=True
     )
     assert not info["missing_keys"] and not info["unexpected_keys"]
-    for key, value in model.state_dict().items():
-        assert torch.equal(reloaded.state_dict()[key], value), key
+    _same_weights(reloaded, model)
     batch = _tokens(batch=4)
+    method = nemotron_diffusion_method(mask_token_id=MASK)
     losses = [
-        m(input_ids=batch, generator=torch.Generator().manual_seed(3)).loss
+        method.loss(m, {"input_ids": batch}, torch.Generator().manual_seed(3)).loss
         for m in (model, reloaded)
     ]
     assert torch.equal(losses[0], losses[1])
 
 
-def test_a_checkpoint_missing_or_adding_a_tensor_is_refused(tmp_path: Path) -> None:
-    state, _ = _write_published(tmp_path)
-    full = dict(state)
+def test_a_missing_and_an_added_tensor_are_reported(tmp_path: Path) -> None:
+    # As for any model of transformers: loaded, with both named in the info.
+    state, _ = write_published(tmp_path, "nemotron")
     del state["diffusion_head.weight"]
+    state["encoder.extra.weight"] = torch.zeros(2)
     save_file(state, tmp_path / "model.safetensors")
-    with pytest.raises(ValueError, match="missing_keys"):
-        from_directory(NAME, tmp_path)
-    save_file(
-        {**full, "encoder.extra.weight": torch.zeros(2)}, tmp_path / "model.safetensors"
-    )
-    with pytest.raises(ValueError, match="unexpected_keys"):
-        from_directory(NAME, tmp_path)
-
-
-def test_no_function_reads_the_causal_mode_into_another_class() -> None:
-    # The autoregressive mode is the port under a causal attention structure,
-    # as the publisher switches the attention of its one model.
-    import dlmkit.models
-    from dlmkit.models import conversion
-
-    assert not hasattr(dlmkit.models, "load_published_causal_lm")
-    assert not hasattr(conversion, "load_published_causal_lm")
+    _, info = AutoModel.from_pretrained(tmp_path, output_loading_info=True)
+    assert set(info["missing_keys"]) == {"diffusion_head.weight"}
+    assert set(info["unexpected_keys"]) == {"encoder.extra.weight"}
 
 
 def test_the_autoregressive_mode_is_the_network_under_a_causal_structure(
     tmp_path: Path,
 ) -> None:
-    _, reference = _write_published(tmp_path / "published")
-    network = from_directory(NAME, tmp_path / "published").network
+    _, reference = write_published(tmp_path / "published", "nemotron")
+    assert isinstance(reference, NemotronLabsDiffusionModel)
+    network = AutoModel.from_pretrained(tmp_path / "published", dtype=torch.float32)
     tokens = _tokens()
     length = tokens.shape[1]
     causal = torch.ones(length, length, dtype=torch.bool).tril()
     with torch.no_grad():
-        expected = reference.lm_head(
-            reference.model(input_ids=tokens, is_causal=True).last_hidden_state
+        expected = reference.diffusion_head(
+            reference.encoder(input_ids=tokens, is_causal=True).last_hidden_state
         )
         logits = network(
             input_ids=tokens,
@@ -508,46 +504,32 @@ def test_every_size_is_a_port_name() -> None:
         for kind in ("base", "instruct")
     }
     for name in names:
-        spec = PORTS[name]
-        assert spec.repository.startswith("nvidia/Nemotron-Labs-Diffusion-")
-        assert re.fullmatch(r"[0-9a-f]{40}", spec.revision)
-        assert spec.tokenizer_class == "PreTrainedTokenizerFast"
-        assert spec.key_mapping is NEMOTRON_DIFFUSION_KEY_MAPPING
+        row = PORTS[name]
+        assert row["repository"].startswith("nvidia/Nemotron-Labs-Diffusion-")
+        assert re.fullmatch(r"[0-9a-f]{40}", row["revision"])
+        assert row["model"] == "NemotronLabsDiffusionModel"
 
 
-# --- the preset and the composed model --------------------------------------
+# --- the method, and the network bound to it --------------------------------
 
 
-def test_the_preset_has_the_published_structure_and_no_default_sampler() -> None:
-    config = nemotron_diffusion_config()
-    assert isinstance(config.network, NemotronDiffusionConfig)
-    assert (
-        config.network.to_dict()
-        == nemotron_diffusion_config_from_published(NEMOTRON_8B_PUBLISHED).to_dict()
+def test_the_method_has_the_published_structure() -> None:
+    method = nemotron_diffusion_method()
+    assert to_config(method.process) == to_config(
+        MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), 100)
     )
-    assert (
-        config.process
-        == MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), 100).to_config()
+    assert to_config(method.parameterization) == to_config(SoftmaxParameterization())
+    assert to_config(method.objective) == to_config(
+        MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False))
     )
-    assert config.parameterization == SoftmaxParameterization().to_config()
-    assert (
-        config.objective
-        == MDLMObjective(
-            UniformTimeSampler(eps=1e-3, low_discrepancy=False)
-        ).to_config()
-    )
-    # The publishers' block decoding is not reproduced: no default sampler.
-    assert config.sampler is None
-    model = DiffusionLanguageModel(nemotron_diffusion_config(network=_config()))
-    with pytest.raises(ValueError, match="no sampler"):
-        default_sampler(model)
 
 
-def test_the_composed_port_trains_saves_and_takes_context(tmp_path: Path) -> None:
-    network = _config()
-    model = DiffusionLanguageModel(nemotron_diffusion_config(network=network))
-    assert model.get_input_embeddings() is model.network.get_input_embeddings()
-    assert set(model._no_split_modules or ()) >= {"Ministral3DecoderLayer"}
+def test_the_bound_port_trains_saves_and_takes_context(tmp_path: Path) -> None:
+    model = _bound()
+    network = model.network
+    assert isinstance(network, NemotronLabsDiffusionModel)
+    assert model.get_input_embeddings() is network.get_input_embeddings()
+    assert set(network._no_split_modules or ()) >= {"Ministral3DecoderLayer"}
     clean = _tokens(batch=2, length=10)
     labels = clean.clone()
     labels[:, :4] = -100
@@ -556,16 +538,13 @@ def test_the_composed_port_trains_saves_and_takes_context(tmp_path: Path) -> Non
     )
     out.loss.backward()
     assert math.isfinite(out.loss.item())
-    model.save_pretrained(tmp_path)
+    network.save_pretrained(tmp_path)
     saved = json.loads((tmp_path / "config.json").read_text())
-    assert saved["network"]["model_type"] == "dlmkit_nemotron_diffusion"
-    assert saved["sampler"] is None
+    assert saved["model_type"] == "nemotron_labs_diffusion"
 
 
-def test_the_composed_port_trains_in_bf16() -> None:
-    model = DiffusionLanguageModel(nemotron_diffusion_config(network=_config())).to(
-        torch.bfloat16
-    )
+def test_the_bound_port_trains_in_bf16() -> None:
+    model = _bound().to(torch.bfloat16)
     loss = model(
         input_ids=_tokens(batch=2, length=10),
         generator=torch.Generator().manual_seed(0),
@@ -587,7 +566,7 @@ def test_the_composed_port_trains_in_bf16() -> None:
 def test_masked_samplers_run_over_the_whole_canvas(sampler: Any) -> None:
     # Runs, but is not the publishers' block decoding (no causal prefix cache,
     # no autoregressive first token per block): nothing more is claimed.
-    model = DiffusionLanguageModel(nemotron_diffusion_config(network=_config()))
+    model = _bound()
     prompt = _tokens(batch=2, length=4)
     out = sampler.sample(
         model,

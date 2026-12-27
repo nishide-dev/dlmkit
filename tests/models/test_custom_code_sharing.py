@@ -1,12 +1,14 @@
-"""Sharing a model that holds a user's components with transformers' own
-custom-code mechanism, used as it is.
+"""Sharing a user's network and method with transformers' own custom-code
+mechanism, used as it is.
 
-The user's module subclasses the composed model and its configuration (with
-its own ``model_type`` and an explicit ``__init__``), registers both for the
-Auto classes and holds the user's objective and network. ``save_pretrained``
-then copies the module next to the weights and writes ``auto_map``, and
-another process loads the model with
-``AutoModel.from_pretrained(directory, trust_remote_code=True)``.
+The user's module defines a network and its configuration (with its own
+``model_type`` and an explicit ``__init__``), registers both for the Auto
+classes, and defines the method: an objective and the function that builds it.
+``save_pretrained`` then copies the module next to the weights and writes
+``auto_map``, and another process loads the network with
+``AutoModel.from_pretrained(directory, trust_remote_code=True)``. The method is
+not in the checkpoint: the loading process builds it with the function in the
+copied module.
 
 Every model here is saved and loaded in separate Python processes, so that
 the loading process has not imported the user's module and the test process
@@ -29,19 +31,15 @@ from typing import Any
 import pytest
 
 USER_MODULE = '''\
-"""A user's method: a network, an objective and the composed model's
-subclass, registered for transformers' Auto classes."""
+"""A user's network, registered for transformers' Auto classes, and the
+method that trains it."""
 
 import torch
 from torch import nn
-from transformers import AutoConfig, AutoModel, PreTrainedConfig
+from transformers import PreTrainedConfig
 
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    DiffusionLanguageModelConfig,
-    DiffusionNetwork,
-    NetworkOutput,
-)
+from dlmkit.methods import mdlm_method
+from dlmkit.models import DiffusionNetwork, NetworkOutput
 from dlmkit.objectives import MDLMObjective
 from dlmkit.registry import register
 
@@ -74,10 +72,6 @@ class TinyMixer(DiffusionNetwork):
         return NetworkOutput(logits=self.head(torch.relu(h + self.mix(pooled))))
 
 
-AutoConfig.register("sharing_test_mixer", TinyMixerConfig, exist_ok=True)
-AutoModel.register(TinyMixerConfig, TinyMixer, exist_ok=True)
-
-
 @register("sharing_test_scaled_mdlm")
 class ScaledMDLMObjective(MDLMObjective):
     """MDLM's loss multiplied by a constant."""
@@ -92,28 +86,34 @@ class ScaledMDLMObjective(MDLMObjective):
         return out
 
 
-class SharedDLMConfig(DiffusionLanguageModelConfig):
-    model_type = "sharing_test_dlm"
+def shared_method(scale: float = 0.5):
+    """MDLM with the scaled loss, for the vocabulary of the network."""
+    return mdlm_method(mask_token_id=8, objective=ScaledMDLMObjective(scale=scale))
 
+
+TinyMixerConfig.register_for_auto_class()
+TinyMixer.register_for_auto_class("AutoModel")
+'''
+
+SAME_TYPE_MODULE = '''\
+"""A user's subclass of a network of DLMKit's, whose configuration keeps the
+parent's ``model_type``."""
+
+from dlmkit.models import MDLM, MDLMConfig
+
+
+class SameTypeConfig(MDLMConfig):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
 
-class SharedDLM(DiffusionLanguageModel):
-    config_class = SharedDLMConfig
+class SameType(MDLM):
+    config_class = SameTypeConfig
 
 
-SharedDLMConfig.register_for_auto_class()
-SharedDLM.register_for_auto_class("AutoModel")
+SameTypeConfig.register_for_auto_class()
+SameType.register_for_auto_class("AutoModel")
 '''
-
-SAME_TYPE_MODULE = (
-    USER_MODULE.replace("sharing_test_", "sharing_same_type_")
-    .replace('    model_type = "sharing_same_type_dlm"\n\n', "")
-    .replace("SharedDLM", "SameTypeDLM")
-)
-"""The same module, whose configuration subclass keeps DLMKit's own
-``model_type``."""
 
 COMMON = """\
 import json
@@ -135,19 +135,20 @@ def state():
     return DiffusionState(x=x, t=torch.tensor([0.3, 0.7]))
 
 
-def outputs(model):
+def outputs(network, method):
     from dlmkit.samplers import ConfidenceUnmaskingSampler
 
-    model.eval()
+    network.eval()
+    model = method.bind(network)
     with torch.no_grad():
         prediction = model.predict(state())
-        tokens = model.generate(
-            sampler=ConfidenceUnmaskingSampler(num_steps=3),
+        tokens = ConfidenceUnmaskingSampler(num_steps=3).sample(
+            model,
             batch_size=2,
             seq_len=6,
             generator=torch.Generator().manual_seed(0),
         ).tokens
-    tensors = {f"weight.{k}": v.contiguous() for k, v in model.state_dict().items()}
+    tensors = {f"weight.{k}": v.contiguous() for k, v in network.state_dict().items()}
     tensors["log_probs"] = prediction.log_probs.contiguous()
     tensors["tokens"] = tokens.contiguous()
     return tensors
@@ -166,58 +167,36 @@ sys.path.insert(0, str(code))
 
 import same_type_method
 import shared_method
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    DiffusionLanguageModelConfig,
-    mdlm_config,
-)
 
+torch.manual_seed(0)
+network = shared_method.TinyMixer(shared_method.TinyMixerConfig(vocab_size=VOCAB))
+network.save_pretrained(out / "shared")
+method = shared_method.shared_method()
+save_file(outputs(network, method), out / "shared-reference.safetensors")
 
-def build(module, model_class, config_class):
-    torch.manual_seed(0)
-    config = mdlm_config(
-        network=module.TinyMixerConfig(vocab_size=VOCAB),
-        objective=module.ScaledMDLMObjective(scale=0.5),
+network = same_type_method.SameType(
+    same_type_method.SameTypeConfig(
+        vocab_size=VOCAB, hidden_dim=16, n_blocks=1, n_heads=2, cond_dim=8
     )
-    return model_class(config_class(**config.to_dict()))
-
-
-model = build(shared_method, shared_method.SharedDLM, shared_method.SharedDLMConfig)
-model.save_pretrained(out / "shared")
-save_file(outputs(model), out / "shared-reference.safetensors")
-
-model = build(
-    same_type_method,
-    same_type_method.SameTypeDLM,
-    same_type_method.SameTypeDLMConfig,
 )
-model.save_pretrained(out / "same_type")
+network.save_pretrained(out / "same_type")
 
 
-# The network alone registered for the Auto classes, in a model of DLMKit's
-# own class.
-shared_method.TinyMixerConfig.register_for_auto_class()
-shared_method.TinyMixer.register_for_auto_class("AutoModel")
-model = build(shared_method, DiffusionLanguageModel, DiffusionLanguageModelConfig)
-model.save_pretrained(out / "network_only")
-
-
-# The subclasses defined in __main__ (this script), as in a notebook.
-class MainDLMConfig(DiffusionLanguageModelConfig):
-    model_type = "sharing_test_main_dlm"
+# The classes defined in __main__ (this script), as in a notebook.
+class MainMixerConfig(shared_method.TinyMixerConfig):
+    model_type = "sharing_test_main_mixer"
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
 
-class MainDLM(DiffusionLanguageModel):
-    config_class = MainDLMConfig
+class MainMixer(shared_method.TinyMixer):
+    config_class = MainMixerConfig
 
 
-MainDLMConfig.register_for_auto_class()
-MainDLM.register_for_auto_class("AutoModel")
-model = build(shared_method, MainDLM, MainDLMConfig)
-model.save_pretrained(out / "main")
+MainMixerConfig.register_for_auto_class()
+MainMixer.register_for_auto_class("AutoModel")
+MainMixer(MainMixerConfig(vocab_size=VOCAB)).save_pretrained(out / "main")
 report(ok=True)
 """
 )
@@ -245,21 +224,11 @@ try:
         from transformers import AutoModel
 
         model = AutoModel.from_pretrained(directory, trust_remote_code=False)
-    elif how == "dlmkit":
-        from dlmkit.models import DiffusionLanguageModel
-
-        model = DiffusionLanguageModel.from_pretrained(directory)
-    elif how == "dlmkit_trusted":
-        from dlmkit.models import DiffusionLanguageModel
-
-        model = DiffusionLanguageModel.from_pretrained(
-            directory, trust_remote_code=True
-        )
     elif how == "subclass":
         sys.path.insert(0, extra[0])
         import shared_method
 
-        model = shared_method.SharedDLM.from_pretrained(directory)
+        model = shared_method.TinyMixer.from_pretrained(directory)
     else:
         raise AssertionError(how)
 except Exception as error:
@@ -270,13 +239,15 @@ fields = {
     "model": type(model).__name__,
     "model_module": type(model).__module__,
     "config": type(model.config).__name__,
-    "network": type(model.network).__name__,
-    "network_module": type(model.network).__module__,
-    "objective": type(model.objective).__name__,
-    "objective_module": type(model.objective).__module__,
-    "scale": model.objective.scale,
 }
-tensors = outputs(model)
+if type(model).__name__ != "TinyMixer":
+    report(ok=True, **fields)
+    raise SystemExit(0)
+method = sys.modules[type(model).__module__].shared_method()
+fields["objective"] = type(method.objective).__name__
+fields["objective_module"] = type(method.objective).__module__
+fields["scale"] = method.objective.scale
+tensors = outputs(model, method)
 if "--compare" in extra:
     reference = load_file(extra[extra.index("--compare") + 1])
     fields["same_keys"] = sorted(reference) == sorted(tensors)
@@ -348,7 +319,7 @@ def _run(
 
 @pytest.fixture(scope="module")
 def saved(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The four checkpoints, saved by one process that imported the user's
+    """The three checkpoints, saved by one process that imported the user's
     module from a temporary directory."""
     root = tmp_path_factory.mktemp("sharing")
     for name in ("code", "scripts", "cwd", "hf", "out"):
@@ -376,15 +347,13 @@ def test_save_pretrained_copies_the_module_and_writes_auto_map(saved: Path) -> N
     assert _files(directory) == ["config.json", "model.safetensors", "shared_method.py"]
     assert (directory / "shared_method.py").read_text() == USER_MODULE
     config = _config(directory)
-    assert config["model_type"] == "sharing_test_dlm"
+    assert config["model_type"] == "sharing_test_mixer"
     assert config["auto_map"] == {
-        "AutoConfig": "shared_method.SharedDLMConfig",
-        "AutoModel": "shared_method.SharedDLM",
+        "AutoConfig": "shared_method.TinyMixerConfig",
+        "AutoModel": "shared_method.TinyMixer",
     }
-    # The components and the network are written as for any DLMKit model.
-    assert config["objective"]["type"] == "sharing_test_scaled_mdlm"
-    assert config["objective"]["scale"] == 0.5
-    assert config["network"]["model_type"] == "sharing_test_mixer"
+    # The method is in the module alone.
+    assert "objective" not in config
 
 
 def test_another_process_loads_it_with_trust_remote_code(saved: Path) -> None:
@@ -400,13 +369,12 @@ def test_another_process_loads_it_with_trust_remote_code(saved: Path) -> None:
         out / "resaved",
     )
     assert loaded["ok"] is True
-    assert loaded["model"] == "SharedDLM"
-    assert loaded["config"] == "SharedDLMConfig"
-    assert loaded["network"] == "TinyMixer"
+    assert loaded["model"] == "TinyMixer"
+    assert loaded["config"] == "TinyMixerConfig"
     assert loaded["objective"] == "ScaledMDLMObjective"
     assert loaded["scale"] == 0.5
     # The classes come from the copied file, imported as a dynamic module.
-    for key in ("model_module", "network_module", "objective_module"):
+    for key in ("model_module", "objective_module"):
         assert loaded[key].startswith("transformers_modules."), loaded[key]
         assert loaded[key].endswith(".shared_method"), loaded[key]
     # Weights, prediction and generation with a fixed generator: bit for bit.
@@ -419,15 +387,9 @@ def test_another_process_loads_it_with_trust_remote_code(saved: Path) -> None:
     assert copies
     assert all(copy.read_text() == USER_MODULE for copy in copies)
 
-    # Saved again by the loading process, read again by a third. transformers
-    # also writes a generation_config.json this time.
+    # Saved again by the loading process, read again by a third.
     resaved = out / "resaved"
-    assert _files(resaved) == [
-        "config.json",
-        "generation_config.json",
-        "model.safetensors",
-        "shared_method.py",
-    ]
+    assert _files(resaved) == ["config.json", "model.safetensors", "shared_method.py"]
     assert _config(resaved)["auto_map"] == _config(out / "shared")["auto_map"]
     again = _run(
         saved,
@@ -438,7 +400,7 @@ def test_another_process_loads_it_with_trust_remote_code(saved: Path) -> None:
         out / "shared-reference.safetensors",
     )
     assert again["ok"] is True
-    assert again["model"] == "SharedDLM"
+    assert again["model"] == "TinyMixer"
     assert again["equal"] is True
 
 
@@ -452,7 +414,7 @@ def test_importing_dlmkit_first_does_not_change_the_loading(saved: Path) -> None
         saved / "out" / "shared-reference.safetensors",
     )
     assert loaded["ok"] is True
-    assert loaded["model"] == "SharedDLM"
+    assert loaded["model"] == "TinyMixer"
     assert loaded["equal"] is True
 
 
@@ -487,7 +449,7 @@ def test_an_omitted_trust_remote_code_runs_the_code_once_the_prompt_is_approved(
     # once for the model class), and both must be approved.
     assert loaded["stdout"].count(PROMPT) == 2
     assert loaded["ok"] is True
-    assert loaded["model"] == "SharedDLM"
+    assert loaded["model"] == "TinyMixer"
     assert loaded["model_module"].startswith("transformers_modules.")
     assert loaded["equal"] is True
 
@@ -520,18 +482,7 @@ def test_an_explicit_false_refuses_without_asking(saved: Path) -> None:
     assert "trust_remote_code=True" in loaded["message"]
 
 
-def test_diffusion_language_model_from_pretrained_refuses_the_subclass_type(
-    saved: Path,
-) -> None:
-    for how in ("dlmkit", "dlmkit_trusted"):
-        loaded = _run(saved, "load.py", saved / "out" / "shared", how)
-        assert loaded["ok"] is False, how
-        assert loaded["type"] == "ValueError", how
-        assert "config.json has model_type 'sharing_test_dlm'" in loaded["message"]
-        assert "which DLMKit does not read" in loaded["message"]
-
-
-def test_the_subclass_loads_its_own_checkpoint_after_importing_the_module(
+def test_the_class_loads_its_own_checkpoint_after_importing_the_module(
     saved: Path,
 ) -> None:
     loaded = _run(
@@ -544,7 +495,7 @@ def test_the_subclass_loads_its_own_checkpoint_after_importing_the_module(
         saved / "out" / "shared-reference.safetensors",
     )
     assert loaded["ok"] is True
-    assert loaded["model"] == "SharedDLM"
+    assert loaded["model"] == "TinyMixer"
     assert loaded["model_module"] == "shared_method"
     assert loaded["equal"] is True
 
@@ -572,42 +523,21 @@ def test_keeping_dlmkit_model_type_loses_auto_map_once_dlmkit_is_imported(
 ) -> None:
     directory = saved / "out" / "same_type"
     config = _config(directory)
-    assert config["model_type"] == "dlmkit_diffusion_language_model"
+    assert config["model_type"] == "mdlm"
     assert config["auto_map"] == {
-        "AutoConfig": "same_type_method.SameTypeDLMConfig",
-        "AutoModel": "same_type_method.SameTypeDLM",
+        "AutoConfig": "same_type_method.SameTypeConfig",
+        "AutoModel": "same_type_method.SameType",
     }
     # transformers prefers a class registered locally for the model_type over
     # auto_map: once dlmkit.models is imported, the copied module is never
-    # imported, so the user's network is unknown.
+    # imported, and DLMKit's own class reads the checkpoint.
     loaded = _run(saved, "load.py", directory, "auto_after_dlmkit")
-    assert loaded["ok"] is False
-    assert loaded["type"] == "ValueError"
-    assert loaded["message"].startswith(
-        "the network configuration has model_type 'sharing_same_type_mixer', for "
-        "which no configuration class is registered"
-    )
+    assert loaded["ok"] is True
+    assert loaded["model"] == "MDLM"
     # Without importing DLMKit first, auto_map is followed.
     loaded = _run(saved, "load.py", directory, "auto")
     assert loaded["ok"] is True
-    assert loaded["model"] == "SameTypeDLM"
-
-
-def test_a_network_registered_alone_is_not_copied(saved: Path) -> None:
-    directory = saved / "out" / "network_only"
-    assert _files(directory) == ["config.json", "model.safetensors"]
-    config = _config(directory)
-    assert "auto_map" not in config
-    assert "auto_map" not in config["network"]
-    loaded = _run(saved, "load.py", directory, "dlmkit_trusted")
-    assert loaded["ok"] is False
-    assert loaded["type"] == "ValueError"
-    assert loaded["message"].startswith(
-        "the network configuration has model_type 'sharing_test_mixer', for which "
-        "no configuration class is registered with transformers' AutoConfig; "
-        "import the module that registers it first, or share the model together "
-        "with that module"
-    )
+    assert loaded["model"] == "SameType"
 
 
 def test_a_class_defined_in_main_is_not_copied(saved: Path) -> None:
@@ -617,14 +547,14 @@ def test_a_class_defined_in_main_is_not_copied(saved: Path) -> None:
     # transformers logs that it cannot save code defined in __main__ (through
     # its logger, not the warnings module).
     log = (saved / "save.log").read_text()
-    assert "We can't save the code defining MainDLM(" in log
-    assert "We can't save the code defining MainDLMConfig {" in log
+    assert "We can't save the code defining MainMixer(" in log
+    assert "We can't save the code defining MainMixerConfig {" in log
     assert "as it's been defined in __main__" in log
     loaded = _run(saved, "load.py", directory, "auto")
     assert loaded["ok"] is False
     assert loaded["type"] == "ValueError"
     assert loaded["message"].startswith(
         "The checkpoint you are trying to load has model type "
-        "`sharing_test_main_dlm` but Transformers does not recognize this "
+        "`sharing_test_main_mixer` but Transformers does not recognize this "
         "architecture."
     )

@@ -13,7 +13,7 @@ provisioned environment, offline::
         --revision f7f5b7f5fa82ffc52addd066915886d497f5517b \\
         --output outputs/plain-gate/diffusiongemma-26b-a4b-it.cuda.json
 
-The comparisons are those registered for the composed port
+The comparisons are those registered for DLMKit's port
 (``docs/validation/published-ports.md``), with the same inputs, calls,
 sampler settings and judgement, by the same code:
 ``generate_diffusion_gemma_references.py`` makes transformers' own calls and
@@ -22,14 +22,14 @@ its ``generate``, ``compare_diffusion_gemma.py`` makes DLMKit's through
 differs from the registered comparison: both sides are one loaded object, so
 the weights and their placement are the same by construction and are not
 compared; nothing is kept from one side to the other but each case's
-tensors, in a temporary file removed after the case; and the composed port is
-not run. The outputs that the registered rule does not judge (the uncached
-second canvas) are ``observations``. The verdicts are the words of
-``plain_gate_families.py``; nothing here gives ``inconclusive``, since the
-reference is computed in the run.
+tensors, in a temporary file removed after the case. The outputs that the
+registered rule does not judge (the uncached second canvas) are
+``observations``. The verdicts are the words of ``plain_gate_families.py``;
+nothing here gives ``inconclusive``, since the reference is computed in the
+run.
 
 Two more comparisons are exact: the token ids of ``GemmaTokenizer`` (the class
-the composed path names) and ``AutoTokenizer`` on the chat prompts, the
+of the published tokenizer files) and ``AutoTokenizer`` on the chat prompts, the
 rendered chat texts and the plain texts of the fixed texts, and the settings
 of ``diffusion_gemma_sampler()`` with the checkpoint's generation
 configuration.
@@ -38,7 +38,7 @@ Placement: the registered rule (the embeddings, the output layer, the vision
 tower and the first layers of both text stacks on one device, the other
 layers and the final norms on the other), with another number of layers than
 the registered comparison's 15. The loaded object holds the vision tower,
-which the composed port does not, and with 15 layers the largest call (two
+which the registered comparison's port did not, and with 15 layers the largest call (two
 rows with estimates after 2048 clean positions) ended in a CUDA error under
 the default launches. ``choose_split`` takes the number from measured memory
 (``SPLIT_RULE``). The run goes on only when every parameter and buffer is on

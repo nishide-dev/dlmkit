@@ -22,13 +22,11 @@ from dlmkit.models import (
     TransformerConfig,
     TransformerModel,
 )
-from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model import (
-    check_assembly,
-)
 from dlmkit.objectives import Objective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import GaussianDiffusion
 from dlmkit.schedules import LinearGaussianSchedule
+from tests.models.small_models import check_assembly
 
 VOCAB, DIM = 40, 8
 SIZES = {"hidden_size": 16, "num_layers": 1, "num_heads": 2}

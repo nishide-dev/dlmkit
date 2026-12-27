@@ -18,15 +18,16 @@ the repository root, after the reference, on the same visible GPUs::
         tests/models/ports/compare_diffusion_gemma.py smoke \\
         --output outputs/diffusion-gemma/smoke
 
-``compare`` loads the port through ``DiffusionLanguageModel.from_pretrained``
-(the published format, the pinned revision, the local Hub cache) in
-bfloat16, placed by transformers' ``device_map`` exactly as the reference
-placed the publisher's model (the same rule, the same layers per device; the
-translated maps must agree). The experts implementation is asked for as the
+``compare`` loads the port: transformers' own class through
+``from_pretrained`` (the pinned revision, the local Hub cache) in bfloat16,
+placed by transformers' ``device_map`` exactly as the reference placed the
+publisher's model (the same rule, the same layers per device; the maps must
+agree), inside ``DiffusionGemmaWrapper``, bound to
+``diffusion_gemma_method()``. The experts implementation is asked for as the
 reference asked for it: nothing when the reference ran transformers' default
-(what a user gets), and otherwise the same value through ``{"network":
-...}``; the implementations the port's text layers then run, read from their
-modules, must be the reference's. Before loading it refuses to go on unless:
+(what a user gets), and otherwise the same value; the implementations the
+port's text layers then run, read from their modules, must be the
+reference's. Before loading it refuses to go on unless:
 ``HF_HUB_OFFLINE=1``; the working tree is clean under the code paths and that
 code is the reference's (``--allow-dirty`` skips both and records it); the
 pinned safetensors files; the reference's library versions, GPU models and
@@ -74,8 +75,8 @@ writes its prompt in one call) and an observation for runs of several
 canvases. Before them, a check that a generator seeded as the global one
 gives the same ``randint`` and ``multinomial`` draws on the first device.
 
-``tokenizer`` (CPU, no weights) compares the port's documented tokenizer path
-(the format's ``tokenizer_class`` from the pinned revision) with transformers'
+``tokenizer`` (CPU, no weights) compares the documented tokenizer class
+(``GemmaTokenizer``, from the pinned revision) with transformers'
 ``AutoTokenizer`` on the chat prompts of every fixed text, and records whether
 the publisher's processor (the model card's path) can be loaded here.
 
@@ -101,18 +102,11 @@ import torch
 from safetensors import safe_open
 from torch import Tensor
 from transformers import DynamicCache
+from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
 
+from dlmkit.methods import diffusion_gemma_method
 from dlmkit.methods.method import BoundMethod
-from dlmkit.models import (
-    DiffusionGemmaModel,
-    DiffusionLanguageModel,
-    diffusion_gemma_config,
-)
 from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
-from dlmkit.models.diffusion_gemma.published import (
-    FORMAT,
-    diffusion_gemma_config_from_published,
-)
 from dlmkit.samplers import DiffusionGemmaSampler
 from dlmkit.types import DiffusionState
 
@@ -124,11 +118,12 @@ from tests.models.ports import diffusion_gemma_validation as v  # noqa: E402
 from tests.models.ports import (  # noqa: E402
     generate_diffusion_gemma_references as ref,
 )
+from tests.models.ports.complete_loading import (  # noqa: E402
+    IncompleteCheckpoint,
+    check_complete,
+)
 
-# The composed port, or transformers' model in DLMKit's wrapper, bound to the
-# method (``plain_gate_diffusion_gemma.py``).
-Model = DiffusionLanguageModel | BoundMethod
-Network = DiffusionGemmaModel | DiffusionGemmaWrapper
+TOKENIZER_CLASS = "GemmaTokenizer"
 
 # --- loading ------------------------------------------------------------------
 
@@ -139,48 +134,44 @@ def load_port(
     placed: Sequence[Any],
     first_layers: int,
     experts: str | None,
-) -> tuple[DiffusionLanguageModel, dict[str, str]]:
-    """The port through the published format in bfloat16 over ``placed``,
+) -> tuple[BoundMethod, dict[str, str]]:
+    """The port in bfloat16 over ``placed``,
     asking for the experts implementation ``experts`` (``None``: the default),
     and its placement by device label (checked tensor by tensor after
-    loading)."""
-    raw = json.loads(ref.checkpoint_file(name, revision, "config.json").read_text())
-    with torch.device("meta"):
-        skeleton = DiffusionLanguageModel(
-            diffusion_gemma_config(network=diffusion_gemma_config_from_published(raw))
-        )
-        skeleton.tie_weights()
-    labels = v.device_labels(len(placed))
-    placement = v.device_map(skeleton, labels, first_layers)
-    missing = v.uncovered(v.tensor_names(skeleton), placement)
-    if missing:
-        raise SystemExit(f"the device map leaves out {missing[:5]}")
-    planned = v.on_devices(placement, labels, placed)
-    # None: transformers' default. The composed model passes a choice to the
-    # network only as a mapping.
-    model = DiffusionLanguageModel.from_pretrained(
-        name,
-        revision=revision,
-        dtype=ref.DTYPE,
-        device_map=planned,
-        experts_implementation=None if experts is None else {"network": experts},
+    loading). A checkpoint that is not complete is refused."""
+    info: dict[str, Any] = {}
+    upstream, placement = ref.load_publisher(
+        name, revision, placed, first_layers, experts, info
     )
-    v.check_placed(model, planned)
-    return model.eval(), placement
+    try:
+        check_complete(info)
+    except IncompleteCheckpoint as incomplete:
+        raise SystemExit(f"refused: {incomplete}") from None
+    return bind(upstream).eval(), placement
 
 
-def network(model: Model) -> Network:
+def bind(upstream: DiffusionGemmaForBlockDiffusion) -> BoundMethod:
+    """The method bound to ``upstream`` in DLMKit's wrapper, its own state on
+    the device of the embeddings."""
+    wrapper = DiffusionGemmaWrapper(upstream)
+    vocab = int(upstream.config.get_text_config(decoder=True).vocab_size)
+    model = diffusion_gemma_method(vocab_size=vocab).bind(wrapper)
+    model.method.to(input_device(model))
+    return model
+
+
+def network(model: BoundMethod) -> DiffusionGemmaWrapper:
     found = model.network
-    if not isinstance(found, Network):
+    if not isinstance(found, DiffusionGemmaWrapper):
         raise SystemExit(f"the checkpoint was read as {type(found).__name__}")
     return found
 
 
-def input_device(model: Model) -> torch.device:
+def input_device(model: BoundMethod) -> torch.device:
     return network(model).decoder.embed_tokens.weight.device
 
 
-def output_device(model: Model) -> torch.device:
+def output_device(model: BoundMethod) -> torch.device:
     return network(model).lm_head.weight.device
 
 
@@ -228,7 +219,7 @@ def state(
 
 
 def predict_to_cpu(
-    model: Model,
+    model: BoundMethod,
     value: DiffusionState,
     cache: DynamicCache | None,
     commit: int,
@@ -252,7 +243,7 @@ def predict_to_cpu(
 
 
 def port_calls(
-    model: Model, case: Mapping[str, Any], form: str, vocab: int
+    model: BoundMethod, case: Mapping[str, Any], form: str, vocab: int
 ) -> Iterator[dict[str, Tensor]]:
     """The port's outputs of one logits case, one call at a time (named as
     the reference's outputs, on the CPU), in the reference's order."""
@@ -353,7 +344,7 @@ def reference_tensor(
 
 
 def compare_case(
-    model: Model,
+    model: BoundMethod,
     case: Mapping[str, Any],
     record: Mapping[str, Any],
     tensors: Path,
@@ -459,7 +450,7 @@ def defaults_match(record: Mapping[str, Any]) -> bool:
 
 
 def compare_generation(
-    model: Model,
+    model: BoundMethod,
     run: Mapping[str, Any],
     record: Mapping[str, Any],
     memory: v.PeakMemory,
@@ -510,7 +501,9 @@ def compare_generation(
     return items
 
 
-def port_determinism(model: Model, record: Mapping[str, Any]) -> list[dict[str, Any]]:
+def port_determinism(
+    model: BoundMethod, record: Mapping[str, Any]
+) -> list[dict[str, Any]]:
     """The cached ``noise-1.0`` call of the first case made twice."""
     case = record["logits"][0]
     vocab = int(record["vocab_size"])
@@ -581,7 +574,7 @@ def _prepare(
 @contextlib.contextmanager
 def loaded_port(
     output: Path, record: Mapping[str, Any], tiny: bool
-) -> Generator[tuple[DiffusionLanguageModel, dict[str, Any], v.PeakMemory], None, None]:
+) -> Generator[tuple[BoundMethod, dict[str, Any], v.PeakMemory], None, None]:
     """The port, loaded and placed as the reference's model, a record of its
     placement, and the memory peaks measured from before the loading (the
     loading as its first segment, in the placement record).
@@ -623,9 +616,8 @@ def loaded_port(
                 f"the placement differs from the reference's: {differences}"
             )
         labels = v.device_labels(len(placed))
-        if placement["network.lm_head"] != labels[0]:
+        if placement["lm_head"] != labels[0]:
             raise SystemExit("the output layer is not on the first device")
-        origin = model.checkpoint_origin
         yield (
             model,
             {
@@ -635,13 +627,6 @@ def loaded_port(
                 "experts_requested": record["experts_requested"],
                 "implementation": found_implementation,
                 "loading_peak_allocated_bytes": memory.segment(),
-                "checkpoint_origin": None
-                if origin is None
-                else {
-                    "format": origin.format,
-                    "preset": origin.preset,
-                    "verified": origin.verified,
-                },
             },
             memory,
         )
@@ -772,7 +757,7 @@ def all_equal(results: Sequence[Mapping[str, Any]]) -> bool:
 
 
 def tokenizer_check(args: argparse.Namespace) -> Path:
-    """The ``tokenizer`` command: the port's documented tokenizer class
+    """The ``tokenizer`` command: the documented tokenizer class
     against ``AutoTokenizer`` (and the processor, when it loads) on the chat
     prompts of the fixed texts."""
     import transformers
@@ -781,7 +766,7 @@ def tokenizer_check(args: argparse.Namespace) -> Path:
     output = v.check_output(args.output)
     v.check_offline()
     code = v.check_clean(args.allow_dirty)
-    port_class = getattr(transformers, FORMAT.tokenizer_class)
+    port_class = getattr(transformers, TOKENIZER_CLASS)
     port = port_class.from_pretrained(v.REPOSITORY, revision=v.REVISION)
     publisher = AutoTokenizer.from_pretrained(v.REPOSITORY, revision=v.REVISION)
     processor: Any = None

@@ -1,6 +1,6 @@
 """A structured attention mask, external position ids and a time per position
 through the model's ``predict`` and the networks that declare them (DDiT,
-Transformer, the LLaDA, Dream and Nemotron-Labs-Diffusion ports)."""
+Transformer, LLaDA, Dream and Nemotron-Labs-Diffusion)."""
 
 import dataclasses
 from collections.abc import Callable
@@ -10,27 +10,28 @@ import numpy as np
 import pytest
 import torch
 from torch import Tensor
+from transformers import PreTrainedModel
 
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods import (
+    BoundMethod,
+    DiffusionMethod,
+    dream_method,
+    llada_method,
+    mdlm_method,
+    nemotron_diffusion_method,
+    sedd_method,
+)
 from dlmkit.models import (
     DDiTConfig,
     DDiTModel,
-    DiffusionLanguageModel,
-    DreamModel,
-    ELFModel,
-    LLaDAModel,
-    NemotronDiffusionModel,
+    LLaDAModelLM,
+    NemotronLabsDiffusionModel,
     TransformerConfig,
     TransformerModel,
-    dream_config,
-    llada_config,
-    mdlm_config,
-    nemotron_diffusion_config,
-    sedd_config,
 )
-from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model import (
-    check_assembly,
-)
+from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models.elf._plain_modeling import ELF
 from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
 from dlmkit.protocols import (
     _effective_capabilities,
@@ -38,8 +39,8 @@ from dlmkit.protocols import (
 )
 from dlmkit.schedules import CosineGaussianSchedule, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState
-from tests.models.ports.test_nemotron_diffusion import _config as _nemotron_config
-from tests.models.ports.test_ports import _dream, _llada
+from tests.models.small_models import check_assembly
+from tests.support.published_layouts import NEMOTRON_MASK, tiny_model
 
 V, MASK, B, L, BLOCK = 64, 63, 2, 12, 4
 
@@ -80,21 +81,24 @@ def _transformer() -> TransformerModel:
     return network
 
 
-def _nemotron() -> NemotronDiffusionModel:
-    torch.manual_seed(0)
-    return NemotronDiffusionModel(_nemotron_config()).eval()
+def _nemotron() -> NemotronLabsDiffusionModel:
+    network = tiny_model("nemotron", 0)
+    assert isinstance(network, NemotronLabsDiffusionModel)
+    return network
 
 
-def _llada_network() -> LLaDAModel:
-    torch.manual_seed(0)
-    return LLaDAModel(_llada()).eval()
+def _llada_network() -> LLaDAModelLM:
+    network = tiny_model("llada", 0)
+    assert isinstance(network, LLaDAModelLM)
+    return network
 
 
 def _dream_network(shift_logits: bool = False) -> DreamModel:
     # A structure or position ids need the unshifted output (see the
     # refusals below for the shifted one).
-    torch.manual_seed(0)
-    return DreamModel(_dream(shift_logits=shift_logits)).eval()
+    network = tiny_model("dream", 0, shift_logits=shift_logits)
+    assert isinstance(network, DreamModel)
+    return network
 
 
 NETWORKS: dict[str, Callable[[], Any]] = {
@@ -106,19 +110,21 @@ NETWORKS: dict[str, Callable[[], Any]] = {
     "dream": _dream_network,
 }
 
-PRESETS: dict[str, Callable[..., Any]] = {
-    "nemotron": nemotron_diffusion_config,
-    "llada": llada_config,
-    "dream": dream_config,
+METHODS: dict[str, DiffusionMethod] = {
+    "nemotron": nemotron_diffusion_method(mask_token_id=NEMOTRON_MASK),
+    "llada": llada_method(mask_token_id=MASK),
+    "dream": dream_method(mask_token_id=MASK),
 }
 
 
-def _model(name: str) -> DiffusionLanguageModel:
-    network = NETWORKS[name]()
-    preset = PRESETS.get(name, mdlm_config)
-    model = DiffusionLanguageModel(preset(network=network.config))
-    model.network.load_state_dict(network.state_dict())
-    return model.eval()
+def _model(name: str) -> BoundMethod:
+    method = METHODS.get(name, mdlm_method(mask_token_id=MASK))
+    return method.bind(NETWORKS[name]()).eval()
+
+
+def _ported(model: BoundMethod) -> PreTrainedModel:
+    assert isinstance(model.network, PreTrainedModel)
+    return model.network
 
 
 def _tokens(seed: int = 0) -> Tensor:
@@ -134,7 +140,7 @@ def _block_causal(length: int, block: int) -> Tensor:
     return (index[None, :] <= index[:, None])[None, None]
 
 
-def _logits(model: DiffusionLanguageModel, state: DiffusionState) -> Tensor:
+def _logits(model: BoundMethod, state: DiffusionState) -> Tensor:
     with torch.no_grad():
         prediction = model.predict(state)
     out = prediction.log_probs
@@ -327,8 +333,8 @@ def test_predict_refuses_what_a_shifting_dream_does_not_declare() -> None:
     # position i - 1 in the sequence, which attends as row i - 1 of a
     # structure allows and encodes the position of i - 1: neither is what a
     # caller's structure or positions say of position i.
-    model = DiffusionLanguageModel(dream_config(network=_dream())).eval()
-    assert model.network.config.shift_logits
+    model = METHODS["dream"].bind(_dream_network(shift_logits=True))
+    assert model.config.shift_logits
     tokens = _tokens()
     states = {
         "attention_structure": DiffusionState(
@@ -478,13 +484,13 @@ def test_dream_under_eager_attention_agrees_with_sdpa_through_predict() -> None:
         position_ids=torch.arange(L)[None],
     )
     sdpa = _logits(model, state)
-    model.network.set_attn_implementation("eager")
+    _ported(model).set_attn_implementation("eager")
     torch.testing.assert_close(_logits(model, state), sdpa)
 
 
 def test_dream_refuses_a_structure_under_other_backends_through_predict() -> None:
     model = _model("dream")
-    model.network.set_attn_implementation("flex_attention")
+    _ported(model).set_attn_implementation("flex_attention")
     state = DiffusionState(
         x=_tokens(), t=_times(), attention_structure=_block_causal(L, BLOCK)
     )
@@ -493,12 +499,14 @@ def test_dream_refuses_a_structure_under_other_backends_through_predict() -> Non
 
 
 @pytest.mark.parametrize(
-    "config",
-    [lambda: llada_config(network=_llada()), lambda: dream_config(network=_dream())],
+    ("name", "options"),
+    [("llada", {}), ("dream", {"shift_logits": True})],
     ids=["llada", "dream"],
 )
-def test_llada_and_dream_take_a_time_per_position_and_ignore_it(config: Any) -> None:
-    model = DiffusionLanguageModel(config()).eval()
+def test_llada_and_dream_take_a_time_per_position_and_ignore_it(
+    name: str, options: dict[str, Any]
+) -> None:
+    model = METHODS[name].bind(tiny_model(name, **options))
     tokens = _tokens()
     per_row = _logits(model, DiffusionState(x=tokens, t=_times()))
     per_position = _logits(
@@ -587,9 +595,9 @@ def test_no_built_in_network_maps_a_field_to_a_reserved_argument() -> None:
     for network in (
         DDiTModel,
         TransformerModel,
-        NemotronDiffusionModel,
-        ELFModel,
-        LLaDAModel,
+        NemotronLabsDiffusionModel,
+        ELF,
+        LLaDAModelLM,
         DreamModel,
     ):
         assert not reserved & set(network.state_inputs), network.__name__
@@ -694,13 +702,13 @@ def test_nemotron_under_eager_attention_agrees_with_sdpa_through_predict() -> No
         x=_tokens(), t=_times(), attention_structure=_block_causal(L, BLOCK)
     )
     sdpa = _logits(model, state)
-    model.network.set_attn_implementation("eager")
+    _ported(model).set_attn_implementation("eager")
     torch.testing.assert_close(_logits(model, state), sdpa)
 
 
 def test_nemotron_refuses_a_structure_under_other_backends_through_predict() -> None:
     model = _model("nemotron")
-    model.network.set_attn_implementation("flex_attention")
+    _ported(model).set_attn_implementation("flex_attention")
     state = DiffusionState(
         x=_tokens(), t=_times(), attention_structure=_block_causal(L, BLOCK)
     )
@@ -712,14 +720,14 @@ def test_nemotron_applies_a_caller_mask_as_an_independently_built_bias() -> None
     network = _nemotron()
     tokens = _tokens()
     allowed = _block_causal(L, BLOCK).expand(B, 1, L, L)
-    dtype = network.model.embed_tokens.weight.dtype
+    dtype = network.encoder.embed_tokens.weight.dtype
     bias = torch.zeros(B, 1, L, L, dtype=dtype).masked_fill(
         ~allowed, torch.finfo(dtype).min
     )
     with torch.no_grad():
         through_port = network(input_ids=tokens, attention_mask=allowed).logits
-        by_hand = network.lm_head(
-            network.model(input_ids=tokens, attention_mask=bias).last_hidden_state
+        by_hand = network.diffusion_head(
+            network.encoder(input_ids=tokens, attention_mask=bias).last_hidden_state
         )
     assert torch.equal(through_port, by_hand)
 
@@ -768,7 +776,7 @@ def test_complex_position_ids_are_refused(name: str) -> None:
 def test_a_time_per_row_with_singleton_dimensions_is_not_positionwise() -> None:
     # A [B, 1] time is one time per row: it needs no capability, as it did
     # not before the capabilities existed, and reaches the network as [B].
-    model = DiffusionLanguageModel(llada_config(network=_llada())).eval()
+    model = _model("llada")
     # A network that ignores the time and declares nothing (on its class).
     model.network.__class__ = type(
         "LLaDAWithoutCapabilities", (type(model.network),), {"capabilities": ()}
@@ -794,10 +802,8 @@ def test_a_time_per_row_with_singleton_dimensions_is_not_positionwise() -> None:
     "name", ["ddit", "ddit_time", "transformer", "nemotron", "llada", "dream"]
 )
 def test_single_times_reach_the_network_as_before(name: str) -> None:
-    if name == "llada":
-        model = DiffusionLanguageModel(llada_config(network=_llada())).eval()
-    elif name == "dream":
-        model = DiffusionLanguageModel(dream_config(network=_dream())).eval()
+    if name == "dream":
+        model = METHODS["dream"].bind(_dream_network(shift_logits=True))
     else:
         model = _model(name)
     seen: list[Tensor] = []
@@ -1113,18 +1119,18 @@ def test_every_built_in_declares_its_intended_set() -> None:
     assert _capabilities_of(_ddit(True), "forward") == structure_and_positions
     assert _capabilities_of(_transformer(), "forward") == structure_and_positions
     assert _capabilities_of(_nemotron(), "forward") == LAYOUT_AND_CACHE
-    assert "forward" in vars(NemotronDiffusionModel)
-    assert isinstance(vars(NemotronDiffusionModel)["capabilities"], property)
-    assert "forward" in vars(LLaDAModel)
-    assert vars(LLaDAModel)["capabilities"] == LAYOUT_AND_CACHE
+    assert "forward" in vars(NemotronLabsDiffusionModel)
+    assert isinstance(vars(NemotronLabsDiffusionModel)["capabilities"], property)
+    assert "forward" in vars(LLaDAModelLM)
+    assert vars(LLaDAModelLM)["capabilities"] == LAYOUT_AND_CACHE
     assert "forward" in vars(DreamModel)
     assert isinstance(vars(DreamModel)["capabilities"], property)
     assert _capabilities_of(_dream_network(), "forward") == LAYOUT_AND_CACHE
     assert _capabilities_of(_dream_network(shift_logits=True), "forward") == (
         "positionwise_time",
     )
-    assert "forward" in vars(ELFModel)
-    assert vars(ELFModel)["capabilities"] == ("self_condition",)
+    assert "forward" in vars(ELF)
+    assert vars(ELF)["capabilities"] == ("self_condition",)
 
 
 # --- a time that is not a tensor is refused on the prediction path ---------------
@@ -1150,7 +1156,7 @@ class _UncheckedState(DiffusionState):
         pass
 
 
-def _refused_before_the_network(model: DiffusionLanguageModel, call: Any) -> None:
+def _refused_before_the_network(model: BoundMethod, call: Any) -> None:
     calls: list[object] = []
     model.network.register_forward_pre_hook(lambda *args: calls.append(args))
     with pytest.raises(TypeError) as caught, torch.no_grad():
@@ -1172,25 +1178,8 @@ def test_predict_refuses_a_time_that_is_not_a_tensor(name: str, time: object) ->
     _refused_before_the_network(model, lambda: model.predict(unchecked))
 
 
-# Without ``timestep`` (``None``), ``forward`` trains instead of predicting.
-NUMBER_LIKE_TIMES = {k: v for k, v in NON_TENSOR_TIMES.items() if v is not None}
-
-
-@pytest.mark.parametrize("time", NUMBER_LIKE_TIMES.values(), ids=NUMBER_LIKE_TIMES)
-@pytest.mark.parametrize("name", REFUSING_NETWORKS)
-def test_forward_refuses_a_timestep_that_is_not_a_tensor(
-    name: str, time: object
-) -> None:
-    model = _model(name)
-
-    _refused_before_the_network(
-        model,
-        lambda: model(input_ids=_tokens(), timestep=time),
-    )
-
-
 def test_the_total_noise_time_input_refuses_a_time_that_is_not_a_tensor() -> None:
-    model = DiffusionLanguageModel(sedd_config(network=_ddit(True).config)).eval()
+    model = sedd_method(mask_token_id=MASK, time_range=None).bind(_ddit(True))
     state = DiffusionState(x=_tokens(), t=_times())
     state.t = 0.5  # ty: ignore[invalid-assignment] - the value the test refuses
 
@@ -1300,14 +1289,14 @@ def test_dream_padding_reaches_sdpa_as_booleans_and_eager_as_a_bias() -> None:
     """Under SDPA the padding mask stays the boolean mask of pairs of valid
     positions that the publishers' routine passes (the exactness against
     their outputs rests on it); without padding no mask is passed."""
-    from tests.models.test_prefix_cache_ports import _network
+    from tests.models.test_prefix_cache_ports import _backbone, _network
 
     valid = torch.ones(B, L, dtype=torch.bool)
     valid[0, :3] = False
     pairs = (valid.unsqueeze(-1) & valid.unsqueeze(-2)).unsqueeze(1)
     for attention in ("sdpa", "eager"):
         network = _network("dream", shift=True, attention=attention)
-        seen = _MaskSeen(network.model)
+        seen = _MaskSeen(_backbone(network))
         with torch.no_grad():
             network(input_ids=_tokens(), attention_mask=valid)
             network(input_ids=_tokens(), attention_mask=torch.ones_like(valid))

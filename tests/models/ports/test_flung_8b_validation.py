@@ -19,6 +19,7 @@ import torch
 
 from tests.models.ports import compare_flung_8b as compare
 from tests.models.ports import flung_validation as v
+from tests.support.published_checkpoints import CHECKPOINTS
 
 FIXTURE = compare.TINY_REFERENCE
 
@@ -458,8 +459,8 @@ def test_the_ports_names_cover_the_published_tensors() -> None:
 
     names = {compare.port_name(name) for name in PUBLISHED_SHAPES}
     assert None in names
-    assert "representation.embedding.weight" in names
-    assert "network.blocks.33.attention_out.weight" in names
+    assert "model.embed_table.weight" in names
+    assert "model.blocks.33.attn.proj.weight" in names
 
 
 # --- the tiny comparison ------------------------------------------------------------
@@ -741,12 +742,10 @@ def test_the_records_manifest_lists_the_kept_records() -> None:
 
 
 def test_the_checkpoint_is_validated_by_the_kept_comparison() -> None:
-    from dlmkit.models.flung.published import FORMAT
-
-    (checkpoint,) = FORMAT.checkpoints
-    assert checkpoint.name == v.NAME
+    """The kept comparison was made with the composed port."""
+    (row,) = [row for row in CHECKPOINTS if row["name"] == v.NAME]
     verdict = _manifest()["summary"]["overall"]["verdict"]
-    assert checkpoint.validated is (verdict == "pass")
+    assert row["composed_output_validated"] is (verdict == "pass")
 
 
 @pytest.mark.experiment_records

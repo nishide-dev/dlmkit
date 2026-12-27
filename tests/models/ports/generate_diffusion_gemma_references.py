@@ -84,7 +84,7 @@ requested); the probe shows only repeatability within the process.
 the publisher's layout (written by transformers' own class into a temporary
 directory under the output, with a generation configuration of 4 steps, and
 removed at the end), with the prompt lengths scaled to its window of 8; it
-does not check the tree. ``plan`` prints the device maps of both models and,
+does not check the tree. ``plan`` prints the device map of both sides and,
 per device, the bytes counted for the weights and for the largest logits
 call (``COUNTED``; ``NOT_COUNTED`` lists what is not), from the
 configuration on the meta device; nothing is loaded.
@@ -847,15 +847,11 @@ def counted_call_bytes(
 
 
 def plan(args: argparse.Namespace) -> None:
-    """The ``plan`` command: the device maps of both models and, per device,
+    """The ``plan`` command: the device map (the port holds transformers' own
+    model, so it is the same) and, per device and side,
     the bytes counted for the weights and for the largest logits call of the
     published run (:data:`COUNTED`; :data:`NOT_COUNTED` is not), from the
     configuration on the meta device."""
-    from dlmkit.models import DiffusionLanguageModel, diffusion_gemma_config
-    from dlmkit.models.diffusion_gemma.published import (
-        diffusion_gemma_config_from_published,
-    )
-
     v.check_offline()
     raw = json.loads(
         checkpoint_file(v.REPOSITORY, v.REVISION, "config.json").read_text()
@@ -866,10 +862,6 @@ def plan(args: argparse.Namespace) -> None:
             TransformersDiffusionGemmaConfig.from_dict(raw)
         )
         publisher.tie_weights()
-        port = DiffusionLanguageModel(
-            diffusion_gemma_config(network=diffusion_gemma_config_from_published(raw))
-        )
-        port.tie_weights()
     # The published text configuration as written (the per-layer values
     # are read from its layer types).
     text = raw["text_config"]
@@ -879,9 +871,9 @@ def plan(args: argparse.Namespace) -> None:
     # canvas (the longest clean prefix) of the longest case.
     calls = (("estimate", 2, longest), ("second", 1, longest + canvas))
     result: dict[str, Any] = {"counted": COUNTED, "not_counted": NOT_COUNTED}
-    for side, model in (("publisher", publisher), ("port", port)):
-        placement = v.device_map(model, labels, args.first_device_layers)
-        weights = v.bytes_per_device(model, placement, 2)
+    placement = v.device_map(publisher, labels, args.first_device_layers)
+    weights = v.bytes_per_device(publisher, placement, 2)
+    for side in ("publisher", "port"):
         per_device: dict[str, Any] = {}
         for label in labels:
             layers = [
@@ -911,13 +903,10 @@ def plan(args: argparse.Namespace) -> None:
                 ),
             }
         result[side] = {
-            "uncovered": v.uncovered(v.tensor_names(model), placement),
+            "uncovered": v.uncovered(v.tensor_names(publisher), placement),
             "per_device": per_device,
             "device_map": placement,
         }
-    result["differences"] = v.placement_differences(
-        result["port"]["device_map"], result["publisher"]["device_map"]
-    )
     print(json.dumps(result, indent=1), flush=True)
 
 

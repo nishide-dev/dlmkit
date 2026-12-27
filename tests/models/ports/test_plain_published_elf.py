@@ -11,13 +11,10 @@ T5-small encoder, on the CPU in float32 with one intra-op thread:
   with nothing missing, unexpected or mismatched and the encoder from its
   referenced repository and revision; the model read back computes bit for bit
   what the first one does;
-- against the composed model that ``_convert_composed_checkpoint`` reads from
-  the same files, in the same process, bit for bit: the predictions of both modes, the
-  encoder's states, the unembedding, a sample of ``elf_sampler()`` as it is and
-  one with its options at 4 steps, and the loss, the metrics and the gradients
-  of one batch. The two models share the computation, so an
-  error in it does not show here. Each of the two gets its own copy of the
-  inputs, which it must leave as they are;
+- the method: finite predictions of both modes, a sample of ``elf_sampler()``
+  as it is and one with its options at 4 steps, which make the calls that they
+  state, and the loss and the gradients of one batch. Each call leaves its
+  inputs as they are;
 - against the outputs recorded from the earlier implementation (not the
   publisher's code): the predictions and the unembedding at two times, the
   encoding of one padded batch, and a four-step sample in both forms. The
@@ -41,7 +38,7 @@ the test.
 import json
 import sys
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
 import torch
@@ -51,13 +48,11 @@ from transformers.models.t5.modeling_t5 import T5EncoderModel
 
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import elf_method, elf_sampler
-from dlmkit.models import DiffusionLanguageModel, convert_checkpoint
+from dlmkit.models import convert_checkpoint
 from dlmkit.models._loading import _read
-from dlmkit.models.conversion import _convert_composed_checkpoint
 from dlmkit.models.elf._frozen_encoder import T5_SMALL_REVISION, T5_SMALL_SOURCE
 from dlmkit.models.elf._plain_modeling import ELF
 from dlmkit.objectives import ELFState
-from dlmkit.registry import from_config, to_config
 from dlmkit.samplers import Sampler, StepSampler
 from tests.golden import golden
 from tests.models.ports.test_plain_published_score_ddit import check_digests
@@ -70,9 +65,9 @@ from tests.plain.test_elf_loading import (
     _assert_the_published_tensors,
     _without_encoder,
 )
-from tests.plain.test_llada_method import assert_same, assert_same_prediction
-from tests.support import golden_models
-from tests.support.bits import assert_same_bits, same_bits
+from tests.support import golden_methods
+from tests.support.bits import same_bits
+from tests.support.comparisons import assert_same, assert_same_prediction
 from tests.support.copies import on_copies
 from tests.support.golden_samplers import PUBLISHED_SAMPLERS, run
 
@@ -118,8 +113,8 @@ def test_the_digests_are_the_recorded_ones() -> None:
 def published_directories() -> tuple[Path, Path]:
     """The directories of the checkpoint and of the encoder, whose digests are
     checked; the test is skipped when the variable is not set."""
-    file = golden_models._weights("elf-b")
-    weights, encoder = file.parent, file.parents[2] / golden_models.ELF_ENCODER
+    file = golden_methods._weights("elf-b")
+    weights, encoder = file.parent, file.parents[2] / golden_methods.ELF_ENCODER
     check_digests(weights, WEIGHTS)
     check_digests(encoder, ENCODER)
     return weights, encoder
@@ -135,14 +130,14 @@ def _convert() -> ELF:
 def test_wrong_files_are_refused_before_they_are_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv(golden_models.WEIGHTS_VARIABLE, str(tmp_path))
-    file = tmp_path / golden_models.WEIGHTS["elf-b"]
-    encoder = tmp_path / golden_models.ELF_ENCODER
+    monkeypatch.setenv(golden_methods.WEIGHTS_VARIABLE, str(tmp_path))
+    file = tmp_path / golden_methods.WEIGHTS["elf-b"]
+    encoder = tmp_path / golden_methods.ELF_ENCODER
     for directory, digests in ((file.parent, WEIGHTS), (encoder, ENCODER)):
         directory.mkdir(parents=True)
         for name in digests:
             (directory / name).write_bytes(b"another file")
-    for read in (published_directories, _convert, _pair):
+    for read in (published_directories, _convert):
         with pytest.raises(AssertionError, match="has SHA-256"):
             read()
 
@@ -262,93 +257,52 @@ def test_the_checkpoint_is_converted_saved_and_read_back(
     _assert_same_outputs(elf_method().bind(again), elf_method().bind(model))
 
 
-# --- against the composed model of the same files ------------------------------------
-
-
-def _pair() -> tuple[DiffusionLanguageModel, BoundMethod]:
-    """The composed and the bound model of the same files, whose digests are
-    checked first."""
-    weights, encoder = published_directories()
-    composed = _convert_composed_checkpoint(
-        "elf-b", weights / "checkpoint_95085", encoder=encoder, local_files_only=True
-    )
-    return composed, elf_method().bind(_convert())
+# --- the method on the published network ----------------------------------------------
 
 
 @pytest.mark.golden_published
-def test_the_outputs_and_the_samples_are_the_composed_models(
+def test_the_outputs_are_finite_and_the_samples_make_their_calls(
     one_thread: None,  # noqa: F811
 ) -> None:
-    composed, bound = _pair()
-    for part in ("process", "parameterization", "objective"):
-        mine, theirs = getattr(bound, part), getattr(composed, part)
-        assert type(mine) is type(theirs) and to_config(mine) == to_config(theirs)
-    assert bound.time_input == composed.config.time_input
-    _assert_same_outputs(bound, composed)
-    # The preset against the sampler that the composed model stores, then the
-    # options of both at 4 steps.
-    assert to_config(elf_sampler()) == composed.config.sampler
-    stored = cast(Sampler, from_config(composed.config.sampler, kind=Sampler))
-    short = PUBLISHED_SAMPLERS["elf-b"]
-    samplers: list[tuple[Sampler, Sampler, int]] = [
-        (elf_sampler(), stored, 33),
-        (short(), short(), 5),
+    bound = elf_method().bind(_convert())
+    _assert_same_outputs(bound, bound)
+    samplers: list[tuple[Sampler, int]] = [
+        (elf_sampler(), 33),
+        (PUBLISHED_SAMPLERS["elf-b"](), 5),
     ]
-    for mine, theirs, calls in samplers:
-        actual = run(mine.sample, bound, batch_size=2, seq_len=32)
-        expected = run(theirs.sample, composed, batch_size=2, seq_len=32)
-        assert_same(actual.output.tokens, expected.output.tokens, "tokens")
-        assert_same(
-            actual.output.final_state, expected.output.final_state, "final state"
-        )
-        assert_same(actual.call_times, expected.call_times, "times")
-        assert actual.output.nfe == expected.output.nfe == len(actual.calls) == calls
-        assert actual.generator_state_sha256 == expected.generator_state_sha256
+    for sampler, calls in samplers:
+        result = run(sampler.sample, bound, batch_size=2, seq_len=32)
+        assert result.output.nfe == len(result.calls) == calls
+        final = result.output.final_state
+        assert final is not None and bool(final.isfinite().all())
 
 
 @pytest.mark.golden_published
-def test_the_loss_and_the_gradients_are_the_composed_models(
+def test_every_published_tensor_and_no_encoder_weight_gets_a_gradient(
     one_thread: None,  # noqa: F811
 ) -> None:
-    composed, bound = _pair()
-    composed.train()
-    bound.train()
+    bound = elf_method().bind(_convert()).train()
     ids, valid = _tokens()
-    batch = {"input_ids": ids, "attention_mask": valid}
-    generators = [torch.Generator().manual_seed(12) for _ in range(2)]
+    generator = torch.Generator().manual_seed(12)
 
-    def theirs_on(own: dict[str, Tensor]) -> Any:
+    def loss(own: dict[str, Tensor]) -> Tensor:
         torch.manual_seed(5)
-        output = composed(**own, generator=generators[0])
-        output.loss.backward()
-        return output
+        return bound.method.loss(bound.model, own, generator).loss
 
-    def mine_on(own: dict[str, Tensor]) -> Any:
-        torch.manual_seed(5)
-        output = bound.method.loss(bound.model, own, generators[1])
-        output.loss.backward()
-        return output
-
-    expected, actual = on_copies(batch, theirs_on, mine_on)
-    assert torch.equal(generators[0].get_state(), generators[1].get_state())
-    assert_same(actual.loss, expected.loss, "loss")
-    assert actual.metrics is not None and expected.metrics is not None
-    assert actual.metrics.keys() == expected.metrics.keys()
-    for name, value in expected.metrics.items():
-        assert_same(actual.metrics[name], value, name)
-    theirs = {name: p.grad for name, p in composed.named_parameters()}
-    compared = 0
+    (value,) = on_copies({"input_ids": ids, "attention_mask": valid}, loss)
+    value.backward()
+    assert bool(value.isfinite())
+    with_gradient = 0
     for name, parameter in bound.network.named_parameters():
         if name.startswith("encoder."):
             assert parameter.grad is None, name
             continue
-        reference = theirs[layout.todays_name(layout.KERNELS.get(name, name))]
-        assert reference is not None and parameter.grad is not None, name
-        assert_same_bits(parameter.grad, reference, name)
+        assert parameter.grad is not None, name
         # The seed draws rows of both modes, so that every tensor is used.
-        assert bool(reference.any()), name
-        compared += 1
-    assert compared == 167
+        assert bool(parameter.grad.any()), name
+        assert bool(parameter.grad.isfinite().all()), name
+        with_gradient += 1
+    assert with_gradient == 167
 
 
 # --- against the earlier implementation's records ------------------------------------

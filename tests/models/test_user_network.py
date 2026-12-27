@@ -1,8 +1,8 @@
 """A network written by a user, with the public API only, taken through the
-promises the library makes to its author: built into a model by a preset,
-called by ``predict``, trained, saved and read back, and initialised by the
-documented rule, both when it is built and when ``from_pretrained`` finds
-weights missing from a checkpoint.
+promises the library makes to its author: bound to a preset method, called by
+``predict``, trained, saved and read back, and initialised by the documented
+rule, both when it is built and when ``from_pretrained`` finds weights missing
+from a checkpoint.
 
 The network is defined here rather than taken from the guide's example, so
 that these promises are kept whatever the guide shows. It is written the way
@@ -14,7 +14,7 @@ writes the rules for the parameters that no ``reset_parameters`` writes in
 transformers' convention, by overriding ``_init_weights``.
 """
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -34,13 +34,16 @@ from transformers import initialization as init
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.interpolating import total_noise
+from dlmkit.methods import (
+    BoundMethod,
+    DiffusionMethod,
+    bd3lm_method,
+    mdlm_method,
+    sedd_method,
+)
 from dlmkit.models import (
-    DiffusionLanguageModel,
     DiffusionNetwork,
     NetworkOutput,
-    bd3lm_config,
-    mdlm_config,
-    sedd_config,
 )
 from dlmkit.processes import MaskedDiffusion
 from dlmkit.types import DiffusionState
@@ -161,24 +164,26 @@ AutoConfig.register(TimeMixerConfig.model_type, TimeMixerConfig, exist_ok=True)
 AutoModel.register(TimeMixerConfig, TimeMixer, exist_ok=True)
 
 
-def _randomized(model: DiffusionLanguageModel) -> DiffusionLanguageModel:
-    """``model`` with every weight drawn at random, so that a loaded weight is
-    told apart from a reinitialised one."""
+def _randomized(network: TimeMixer) -> TimeMixer:
+    """``network`` with every weight drawn at random, so that a loaded weight
+    is told apart from a reinitialised one."""
     generator = torch.Generator().manual_seed(0)
     with torch.no_grad():
-        for parameter in model.parameters():
+        for parameter in network.parameters():
             parameter.copy_(torch.randn(parameter.shape, generator=generator))
-    return model
-
-
-def _model(preset: Any = mdlm_config, **options: Any) -> DiffusionLanguageModel:
-    return DiffusionLanguageModel(preset(network=TimeMixerConfig(), **options))
-
-
-def _network(model: DiffusionLanguageModel) -> TimeMixer:
-    network = model.network
-    assert isinstance(network, TimeMixer)
     return network
+
+
+def _network() -> TimeMixer:
+    return TimeMixer(TimeMixerConfig())
+
+
+def _mdlm() -> DiffusionMethod:
+    return mdlm_method(mask_token_id=VOCAB - 1)
+
+
+def _sedd() -> DiffusionMethod:
+    return sedd_method(mask_token_id=VOCAB - 1, time_range=None)
 
 
 def _batch() -> Tensor:
@@ -187,16 +192,16 @@ def _batch() -> Tensor:
     )
 
 
-def _loss(model: DiffusionLanguageModel) -> Tensor:
+def _loss(model: BoundMethod) -> Tensor:
     out = model(input_ids=_batch(), generator=torch.Generator().manual_seed(2))
     assert out.loss is not None
     return out.loss
 
 
-def _saved(model: DiffusionLanguageModel, directory: Path, *missing: str) -> Path:
-    """Save ``model`` to ``directory`` and remove the weights ``missing`` from
+def _saved(network: TimeMixer, directory: Path, *missing: str) -> Path:
+    """Save ``network`` to ``directory`` and remove the weights ``missing`` from
     the file."""
-    model.save_pretrained(directory)
+    network.save_pretrained(directory)
     path = directory / "model.safetensors"
     state = load_file(path)
     for key in missing:
@@ -205,31 +210,36 @@ def _saved(model: DiffusionLanguageModel, directory: Path, *missing: str) -> Pat
     return directory
 
 
-@pytest.mark.parametrize("preset", [mdlm_config, sedd_config])
-def test_a_preset_builds_the_user_network(preset: Any) -> None:
-    model = _model(preset)
-    network = _network(model)
-    assert model.config.network is network.config
-    assert model.config.network.model_type == "user_network_contract"
+@pytest.mark.parametrize("preset", [_mdlm, _sedd])
+def test_a_preset_takes_the_user_network(
+    preset: Callable[[], DiffusionMethod],
+) -> None:
+    network = _network()
+    model = preset().bind(network)
+    assert model.network is network
+    assert model.config is network.config
 
 
-def test_an_incompatible_user_network_is_refused_at_assembly() -> None:
+def test_an_incompatible_user_network_is_refused_when_it_is_bound() -> None:
     # The vocabulary is compared with the process's; a missing capability is
     # refused rather than ignored (block diffusion needs structured masks).
     with pytest.raises(IncompatibleComponentsError, match="vocab_size"):
-        _model(vocab_size=VOCAB + 1)
+        mdlm_method(mask_token_id=VOCAB).bind(_network())
+    block = bd3lm_method(mask_token_id=VOCAB - 1, block_size=4, time_range=None)
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
-        _model(bd3lm_config)
+        block.bind(_network())
 
 
 @pytest.mark.parametrize(
-    ("preset", "time_input"), [(mdlm_config, "t"), (sedd_config, "total_noise")]
+    ("preset", "time_input"), [(_mdlm, "t"), (_sedd, "total_noise")]
 )
 def test_predict_calls_the_network_with_the_state(
-    preset: Any, time_input: str, monkeypatch: pytest.MonkeyPatch
+    preset: Callable[[], DiffusionMethod],
+    time_input: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    model = _randomized(_model(preset))
-    network = _network(model)
+    network = _randomized(_network())
+    model = preset().bind(network)
     calls: list[dict[str, Any]] = []
     forward = network.forward
 
@@ -266,33 +276,32 @@ def test_predict_calls_the_network_with_the_state(
 
 
 def test_training_reaches_every_weight_of_the_network() -> None:
-    model = _randomized(_model())
-    loss = _loss(model)
+    network = _randomized(_network())
+    loss = _loss(_mdlm().bind(network))
     assert bool(loss.isfinite())
     loss.backward()
-    for name, parameter in _network(model).named_parameters():
+    for name, parameter in network.named_parameters():
         assert parameter.grad is not None and bool(parameter.grad.any()), name
 
 
-def test_saving_and_reading_back_gives_the_same_model(tmp_path: Path) -> None:
-    model = _randomized(_model())
-    model.save_pretrained(tmp_path)
-    reloaded = DiffusionLanguageModel.from_pretrained(tmp_path)
-    assert isinstance(reloaded.network, TimeMixer)
-    assert reloaded.config.network.model_type == "user_network_contract"
-    assert reloaded.config.network.encoder.hidden_size == HIDDEN
-    expected = model.state_dict()
+def test_saving_and_reading_back_gives_the_same_network(tmp_path: Path) -> None:
+    network = _randomized(_network())
+    network.save_pretrained(tmp_path)
+    reloaded = AutoModel.from_pretrained(tmp_path)
+    assert type(reloaded) is TimeMixer
+    assert reloaded.config.model_type == "user_network_contract"
+    assert reloaded.config.encoder.hidden_size == HIDDEN
+    expected = network.state_dict()
     for name, value in reloaded.state_dict().items():
         assert torch.equal(value, expected[name]), name
     assert sorted(reloaded.state_dict()) == sorted(expected)
-    assert torch.equal(_loss(reloaded), _loss(model))
-    assert isinstance(AutoModel.from_pretrained(tmp_path), DiffusionLanguageModel)
+    assert torch.equal(_loss(_mdlm().bind(reloaded)), _loss(_mdlm().bind(network)))
 
 
 def test_a_fresh_network_follows_the_initialisation_rule() -> None:
     with torch.random.fork_rng():
         torch.manual_seed(0)
-        network = _network(_model())
+        network = _network()
     # A module's own `reset_parameters` gives the rule.
     assert not network.head.weight.any() and not network.head.bias.any()
     # transformers' default would draw linear layers from N(0, 0.02^2); a torch
@@ -318,20 +327,20 @@ def test_a_fresh_network_follows_the_initialisation_rule() -> None:
 def test_weights_missing_at_loading_follow_the_rule_and_loaded_ones_are_kept(
     tmp_path: Path,
 ) -> None:
-    model = _randomized(_model())
+    network = _randomized(_network())
     missing = (
-        "network.head.weight",
-        "network.head.bias",
-        "network.mix.weight",
-        "network.encoder.proj.weight",
+        "head.weight",
+        "head.bias",
+        "mix.weight",
+        "encoder.proj.weight",
     )
-    reloaded = DiffusionLanguageModel.from_pretrained(_saved(model, tmp_path, *missing))
-    network = _network(reloaded)
-    assert not network.head.weight.any() and not network.head.bias.any()
+    reloaded = TimeMixer.from_pretrained(_saved(network, tmp_path, *missing))
+    assert isinstance(reloaded, TimeMixer)
+    assert not reloaded.head.weight.any() and not reloaded.head.bias.any()
     bound = 1 / HIDDEN**0.5
-    assert float(network.mix.weight.detach().abs().max()) <= bound
-    assert bool((network.encoder.proj.weight == INNER_WEIGHT).all())
-    expected = model.state_dict()
+    assert float(reloaded.mix.weight.detach().abs().max()) <= bound
+    assert bool((reloaded.encoder.proj.weight == INNER_WEIGHT).all())
+    expected = network.state_dict()
     for name, value in reloaded.state_dict().items():
         if name not in missing:
             assert torch.equal(value, expected[name]), name
@@ -364,7 +373,7 @@ def _filled_uninitialised_memory() -> Generator[None]:
         torch.utils.deterministic.fill_uninitialized_memory = fill  # ty: ignore[missing-attribute] - a property set on the module's class at import
 
 
-@pytest.mark.parametrize("key", ["network.gate", "network.scale.weight"])
+@pytest.mark.parametrize("key", ["gate", "scale.weight"])
 def test_a_missing_parameter_without_a_rule_is_not_initialised_at_loading(
     tmp_path: Path, key: str
 ) -> None:
@@ -376,14 +385,14 @@ def test_a_missing_parameter_without_a_rule_is_not_initialised_at_loading(
     # writing it, is therefore left as allocated. With uninitialised memory
     # filled with NaN the outcome is deterministic: all NaN, never the
     # constructed value.
-    model = _randomized(_model())
-    directory = _saved(model, tmp_path, key)
+    network = _randomized(_network())
+    directory = _saved(network, tmp_path, key)
     before = _determinism()
     with _filled_uninitialised_memory():
-        reloaded = DiffusionLanguageModel.from_pretrained(directory)
+        reloaded = TimeMixer.from_pretrained(directory)
     assert _determinism() == before
     assert bool(reloaded.get_parameter(key).isnan().all())
-    expected = model.state_dict()
+    expected = network.state_dict()
     for name, value in reloaded.state_dict().items():
         if name != key:
             assert torch.equal(value, expected[name]), name
@@ -428,19 +437,19 @@ AutoModel.register(ConventionalTimeMixerConfig, ConventionalTimeMixer, exist_ok=
 def test_a_network_following_the_transformers_convention_initialises_its_own_parameters(
     tmp_path: Path,
 ) -> None:
-    missing = ("network.gate", "network.scale.weight")
-    fresh = DiffusionLanguageModel(mdlm_config(network=ConventionalTimeMixerConfig()))
+    missing = ("gate", "scale.weight")
+    fresh = ConventionalTimeMixer(ConventionalTimeMixerConfig())
     for key in missing:
         assert bool((fresh.get_parameter(key) == RULE_VALUE).all()), key
     # The inherited rule still reaches the layers' `reset_parameters`.
-    assert not fresh.get_parameter("network.head.weight").any()
-    model = _randomized(fresh)
-    directory = _saved(model, tmp_path, *missing)
+    assert not fresh.get_parameter("head.weight").any()
+    network = _randomized(fresh)
+    directory = _saved(network, tmp_path, *missing)
     with _filled_uninitialised_memory():
-        reloaded = DiffusionLanguageModel.from_pretrained(directory)
+        reloaded = ConventionalTimeMixer.from_pretrained(directory)
     for key in missing:
         assert bool((reloaded.get_parameter(key) == RULE_VALUE).all()), key
-    expected = model.state_dict()
+    expected = network.state_dict()
     for name, value in reloaded.state_dict().items():
         if name not in missing:
             assert torch.equal(value, expected[name]), name

@@ -1,6 +1,6 @@
 """The fixed inputs, the recording, the guards and the judgement of the
-comparison of DLMKit's FLUNG 8B port (``FLUNGModel`` through
-``DiffusionLanguageModel.predict``, and ``FLUNGBlockSampler``) with the
+comparison of DLMKit's FLUNG 8B port (``FlungModel`` bound to
+its method, and ``FLUNGBlockSampler``) with the
 publisher's network and generation routine on the published weights
 (``generate_flung_8b_references.py`` and ``compare_flung_8b.py``).
 

@@ -29,16 +29,16 @@ import pytest
 import torch
 from torch import Tensor
 
-from dlmkit.models import DiffusionLanguageModel
+from dlmkit.methods import BoundMethod, nemotron_diffusion_method
 from dlmkit.objectives import BlockDiffusionObjective
 from dlmkit.types import DiffusionState, Prediction
+from tests.models.ports.complete_loading import read_complete
 from tests.models.ports.test_published_nemotron_diffusion import (
     CPU_STRUCTURED_TOLERANCE,
     NAME,
     _reference,
 )
 from tests.models.ports.test_published_ports import _weights
-from tests.support.published import from_directory
 
 pytestmark = pytest.mark.published_ports
 
@@ -82,18 +82,17 @@ def _ids(device: torch.device) -> Tensor:
     return torch.tensor([row[:length] for row in rows], device=device)
 
 
-def _model(dtype: torch.dtype, device: torch.device) -> DiffusionLanguageModel:
-    model = from_directory(NAME, _weights(NAME), dtype=dtype).to(device)
-    return model.swap(
+def _model(dtype: torch.dtype, device: torch.device) -> BoundMethod:
+    network = read_complete(NAME, _weights(NAME), dtype=dtype)
+    method = nemotron_diffusion_method(
         objective=BlockDiffusionObjective(
             BLOCK, clean_stream="causal", ar_weight=1.0, diffusion_weight=1.0
         )
-    ).eval()
+    )
+    return method.bind(network).to(device).eval()
 
 
-def _recording(
-    monkeypatch: pytest.MonkeyPatch, model: DiffusionLanguageModel
-) -> list[Prediction]:
+def _recording(monkeypatch: pytest.MonkeyPatch, model: BoundMethod) -> list[Prediction]:
     seen: list[Prediction] = []
     predict = model.predict
 
@@ -106,7 +105,7 @@ def _recording(
     return seen
 
 
-def _causal_logits(model: DiffusionLanguageModel, ids: Tensor) -> Tensor:
+def _causal_logits(model: BoundMethod, ids: Tensor) -> Tensor:
     length = ids.shape[1]
     structure = torch.ones(length, length, dtype=torch.bool, device=ids.device)
     state = DiffusionState(

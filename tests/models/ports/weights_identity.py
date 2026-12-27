@@ -17,7 +17,7 @@ and no file changed after the cache stored it. What it does not establish:
 that the files are the revision's. Nothing binds the blob names or the
 snapshot's links to the commit, so an internally consistent snapshot of
 other files passes. That the pinned checkpoint was read is established
-elsewhere, by the composed entrance reproducing the registered references
+elsewhere, by the model that reads it reproducing the registered references
 recorded from it.
 """
 

@@ -1,4 +1,4 @@
-"""The Nemotron-Labs-Diffusion port, loaded from the published weights,
+"""``NemotronLabsDiffusionModel``, loaded from the published weights,
 reproduces the publishers' network in both attention modes (the references
 in ``tests/models/ports/references``, recorded with
 ``generate_nemotron_diffusion_references.py`` from the publishers' own code).
@@ -34,19 +34,16 @@ from typing import Any
 
 import pytest
 import torch
-import transformers
 from torch import Tensor
-from transformers import DynamicCache
+from transformers import AutoConfig, DynamicCache, PreTrainedTokenizerFast
 
+from tests.models.ports.complete_loading import read_complete
 from tests.models.ports.test_published_ports import (
     REFERENCES,
     _sha256,
     _weights,
     one_thread,  # noqa: F401 (a fixture)
 )
-from tests.support.published import checkpoints, from_directory
-
-PORTS = checkpoints()
 
 pytestmark = pytest.mark.published_ports
 
@@ -85,11 +82,11 @@ def _cached_block(network: Any, ids: Tensor, prefix: int) -> Tensor:
     """The publishers' block call with transformers' cache: the prefix runs
     causally and fills the cache, the block attends to it bidirectionally."""
     cache = DynamicCache(config=network.config)
-    network.model(input_ids=ids[:, :prefix], cache=cache, is_causal=True)
-    hidden = network.model(
+    network.encoder(input_ids=ids[:, :prefix], cache=cache, is_causal=True)
+    hidden = network.encoder(
         input_ids=ids[:, prefix:], cache=cache, is_causal=False
     ).last_hidden_state
-    return network.lm_head(hidden)
+    return network.diffusion_head(hidden)
 
 
 def _compare_cached_block(
@@ -109,8 +106,7 @@ def _compare_cached_block(
 def _compare_port(
     reference: dict[str, Any], mode: str, device: str, dtype: Any
 ) -> None:
-    model = from_directory(NAME, _weights(NAME), dtype=dtype).to(device)
-    network = model.network
+    network = read_complete(NAME, _weights(NAME), dtype=dtype).to(device)
     failures = []
     try:
         with torch.no_grad():
@@ -131,7 +127,7 @@ def _compare_port(
                     continue
                 assert list(logits.shape) == expected["shape"]
     finally:
-        del model, network
+        del network
         if device == "cuda":
             torch.cuda.empty_cache()
     assert not failures, "\n".join(failures)
@@ -140,8 +136,7 @@ def _compare_port(
 def _compare_causal(reference: dict[str, Any], device: str, dtype: Any) -> None:
     """The autoregressive mode: the port's network under a causal attention
     structure, as the publisher switches the attention of its one model."""
-    model = from_directory(NAME, _weights(NAME), dtype=dtype).to(device)
-    network = model.network
+    network = read_complete(NAME, _weights(NAME), dtype=dtype).to(device)
     failures = []
     try:
         with torch.no_grad():
@@ -164,7 +159,7 @@ def _compare_causal(reference: dict[str, Any], device: str, dtype: Any) -> None:
                         f"sampled coordinates: {_differences(logits, expected)})"
                     )
     finally:
-        del model, network
+        del network
         if device == "cuda":
             torch.cuda.empty_cache()
     assert not failures, "\n".join(failures)
@@ -198,7 +193,7 @@ def test_float32_structured_mask_blocks_on_the_cpu_are_close_to_the_publishers(
 ) -> None:
     weights = _weights(NAME)
     reference = _reference("cpu")
-    model = from_directory(NAME, weights, dtype=torch.float32)
+    network = read_complete(NAME, weights, dtype=torch.float32)
     failures = []
     with torch.no_grad():
         for case, inputs in reference["inputs"].items():
@@ -208,7 +203,7 @@ def test_float32_structured_mask_blocks_on_the_cpu_are_close_to_the_publishers(
             ids = torch.tensor(inputs["input_ids"])
             prefix = inputs["prefix"]
             mask = _structured_mask(ids.shape[1], prefix, "cpu")
-            logits = model.network(input_ids=ids, attention_mask=mask).logits
+            logits = network(input_ids=ids, attention_mask=mask).logits
             logits = logits[:, prefix:]
             assert list(logits.shape) == expected["shape"]
             difference = _differences(logits, expected)
@@ -238,8 +233,7 @@ def test_float32_autoregressive_mode_on_the_cpu_matches_the_publishers(
 def test_the_tokenizer_class_and_chat_template_give_the_publishers_ids() -> None:
     weights = _weights(NAME)
     reference = _reference("cpu")
-    tokenizer_class = getattr(transformers, PORTS[NAME].tokenizer_class)
-    tokenizer = tokenizer_class.from_pretrained(weights)
+    tokenizer = PreTrainedTokenizerFast.from_pretrained(weights)
     for messages, expected in zip(
         reference["chat"]["messages"], reference["chat"]["input_ids"], strict=True
     ):
@@ -247,9 +241,5 @@ def test_the_tokenizer_class_and_chat_template_give_the_publishers_ids() -> None
             messages, add_generation_prompt=True, tokenize=False
         )
         assert tokenizer(text, add_special_tokens=False)["input_ids"] == expected
-    mask = (
-        PORTS[NAME]
-        .network_config(json.loads((weights / "config.json").read_text()))
-        .mask_token_id
-    )
+    mask = AutoConfig.from_pretrained(weights).mask_token_id
     assert tokenizer.convert_ids_to_tokens(mask) == "<SPECIAL_100>"

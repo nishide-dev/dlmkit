@@ -11,8 +11,8 @@ drawn, or shaped into a rough denoiser so that the argmax changes in the
 early steps and settles in the late ones), a prompt drawn there, the
 routine's settings and seed, with float32 weights (no autocast) and with
 bf16 weights (under the CPU autocast the routine enters for them), with one
-intra-op thread. The tests run the sampler on the composed model of
-``flung_8b_config`` with the same weights, prompt, settings and a CPU
+intra-op thread. The tests run the sampler on the bound model of
+``flung_8b_method`` with the same weights, prompt, settings and a CPU
 generator of the same seed, and require, bit for bit:
 
 - the output: the routine's ``reply_ids`` followed by its end token in
@@ -46,7 +46,7 @@ import hashlib
 import json
 from collections.abc import Generator, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest import mock
 
 import pytest
@@ -54,15 +54,12 @@ import torch
 from torch import Tensor
 from transformers import DynamicCache
 
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    EmbeddingRepresentation,
-    FLUNGConfig,
-    flung_8b_config,
-)
+from dlmkit.methods import BoundMethod
+from dlmkit.models.flung._plain_modeling import FlungModel
 from dlmkit.samplers import FLUNGBlockSampler, SamplerOutput, flung_block
 from dlmkit.types import DiffusionState
 from tests.models.ports import flung_cases as cases
+from tests.models.ports.test_flung import _model
 
 REFERENCES = Path(__file__).parent / "references"
 DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16}
@@ -101,21 +98,6 @@ def _described(tensor: Tensor | None) -> dict[str, Any] | None:
     }
 
 
-def _model(dtype: torch.dtype, setting: cases.Setting) -> DiffusionLanguageModel:
-    """The composed model of ``flung_8b_config`` with the network and the
-    embedding table of ``setting``, rounded to ``dtype``."""
-    torch.manual_seed(0)
-    model = DiffusionLanguageModel(
-        flung_8b_config(network=FLUNGConfig(**setting.sizes()))
-    )
-    model.network.load_state_dict(cases.weights(torch.float32, setting), strict=True)
-    representation = model.representation
-    assert isinstance(representation, EmbeddingRepresentation)
-    table = cases.published_only(torch.float32, setting)["embed_table.weight"]
-    representation.embedding.load_state_dict({"weight": table}, strict=True)
-    return model.to(dtype).eval()
-
-
 def _sampler(case: cases.GenerationCase) -> FLUNGBlockSampler:
     return FLUNGBlockSampler(
         case.steps,
@@ -133,7 +115,7 @@ def _budget(case: cases.GenerationCase) -> int:
 
 
 @contextlib.contextmanager
-def _probes(model: DiffusionLanguageModel) -> Generator[dict[str, list[Any]]]:
+def _probes(model: BoundMethod) -> Generator[dict[str, list[Any]]]:
     """Record every ``model.predict`` call (its whole state, the cache's
     length before it, and at the positions it computes its logits and the
     keys and values of each layer), every estimate of the clean state and
@@ -392,11 +374,12 @@ def test_the_table_and_estimate_outside_the_routine(dtype: str) -> None:
     case = CASES["no-prompt"]
     probe = _reference(case)["runs"][dtype]["table_probe"]
     model = _model(DTYPES[dtype], case.setting)
-    representation = model.representation
-    assert isinstance(representation, EmbeddingRepresentation)
+    representation = cast(FlungModel, model.network).token_representation
     logits = cases.probe_logits(case.setting)
     assert _described(logits) == probe["logits"]
-    table = flung_block._Table(representation, torch.device("cpu"))
+    # Its table is annotated as the module's, wider than the sampler's protocol.
+    unit_rows = cast(Any, representation)
+    table = flung_block._Table(unit_rows, torch.device("cpu"))
     with torch.no_grad():
         estimate = flung_block._expected_state(logits, table, 1.2)
     assert _described(estimate) == probe["estimate"]
@@ -411,8 +394,6 @@ def test_the_table_follows_the_weights_between_runs(one_thread: None) -> None:
     table."""
     case = CASES["no-prompt"]
     model = _model(torch.float32, case.setting)
-    representation = model.representation
-    assert isinstance(representation, EmbeddingRepresentation)
     sampler = _sampler(case)
     tables: list[Tensor] = []
     normalized = flung_block._normalized_table
@@ -426,7 +407,7 @@ def test_the_table_follows_the_weights_between_runs(one_thread: None) -> None:
             model, batch_size=1, seq_len=20, generator=torch.Generator().manual_seed(0)
         )
         with torch.no_grad():
-            representation.embedding.weight.mul_(-1)
+            model.network.get_parameter("embed_table.weight").mul_(-1)
         sampler.sample(
             model, batch_size=1, seq_len=20, generator=torch.Generator().manual_seed(0)
         )

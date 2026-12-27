@@ -3800,8 +3800,10 @@ def _reported_kernels(
 
 
 def main() -> None:
-    from dlmkit.models import DiffusionLanguageModel
-    from dlmkit.models._published import known_checkpoint
+    from complete_loading import IncompleteCheckpoint, check_complete
+
+    from dlmkit.methods import nemotron_diffusion_method
+    from dlmkit.models import NemotronLabsDiffusionModel
 
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("set", choices=[*cases.SETS, *cases.DEVELOPMENT_SETS])
@@ -3889,14 +3891,19 @@ def main() -> None:
     dtype = {"float32": torch.float32, "bfloat16": torch.bfloat16}[case_set.dtype]
     if case_set.threads is not None:
         torch.set_num_threads(case_set.threads)
-    _, checkpoint = known_checkpoint(cases.NAME)
-    model = DiffusionLanguageModel.from_pretrained(
-        args.weights, preset=checkpoint.preset, dtype=dtype
+    loaded: Any = NemotronLabsDiffusionModel.from_pretrained(
+        args.weights, dtype=dtype, output_loading_info=True
     )
-    model = model.to(case_set.device).eval()
+    network, info = loaded
+    try:
+        check_complete(info)
+    except IncompleteCheckpoint as incomplete:
+        raise SystemExit(f"refused: {incomplete}") from None
+    method = nemotron_diffusion_method(mask_token_id=network.config.mask_token_id)
+    model = method.bind(network).to(case_set.device).eval()
     if model.process.mask_token_id != cases.MASK_TOKEN_ID:
         raise SystemExit(f"mask token {model.process.mask_token_id}")
-    attention = model.network.config._attn_implementation
+    attention = network.config._attn_implementation
     if attention != cases.ATTENTION_IMPLEMENTATION:
         raise SystemExit(f"attention implementation {attention}")
     applies = strict_applies(case_set)

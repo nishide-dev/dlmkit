@@ -7,7 +7,7 @@ are not distributed; ``DLMKIT_PORT_WEIGHTS`` names a directory with one
 subdirectory per model of ``MODELS``, named as the known checkpoint
 (``llada-8b-instruct``, ...), each holding the published repository's files
 at the revision of the references, which are read with
-``DiffusionLanguageModel.from_pretrained(directory, preset=...)``. Without it the tests
+the entry that its row of the table of checkpoints names. Without it the tests
 are skipped; with it set, a missing model directory fails. The GPU tests run
 in bfloat16 on the first visible CUDA device (select one with
 ``CUDA_VISIBLE_DEVICES``) and are skipped without one; the CPU tests run in
@@ -31,11 +31,9 @@ import pytest
 import torch
 import transformers
 from torch import Tensor
+from transformers import AutoConfig
 
-from dlmkit.models import DiffusionLanguageModel
-from tests.support.published import checkpoints, from_directory
-
-PORTS = checkpoints()
+from tests.models.ports.complete_loading import read_complete
 
 pytestmark = pytest.mark.published_ports
 
@@ -51,6 +49,13 @@ MODELS = (
     "dream-v0-instruct-7b",
     "diffucoder-7b-cpgrpo",
 )
+# The class that each family's published tokenizer loads with, by the first
+# part of the checkpoint's name.
+TOKENIZER_CLASSES = {
+    "llada": "PreTrainedTokenizerFast",
+    "dream": "Qwen2Tokenizer",
+    "diffucoder": "Qwen2Tokenizer",
+}
 
 
 def _weights(name: str) -> Path:
@@ -83,11 +88,8 @@ def one_thread() -> Iterator[None]:
         torch.set_num_threads(threads)
 
 
-def _compare(
-    model: DiffusionLanguageModel, reference: dict[str, Any], device: str
-) -> None:
-    network = model.network
-    # The references are the publishers' raw outputs; Dream's port shifts its
+def _compare(network: Any, reference: dict[str, Any], device: str) -> None:
+    # The references are the publishers' raw outputs; Dream's class shifts its
     # own to their positions, which is checked against the raw ones.
     shift = getattr(network.config, "shift_logits", None)
     # The recorded cases, so that a reference without them fails rather than
@@ -142,7 +144,7 @@ def test_bf16_logits_on_the_gpu_match_the_publishers(name: str) -> None:
     if not torch.cuda.is_available():
         pytest.skip("no CUDA device")
     reference = _reference(name, "gpu")
-    model = from_directory(name, weights, dtype=torch.bfloat16).to("cuda")
+    model = read_complete(name, weights, dtype=torch.bfloat16).to("cuda")
     try:
         _compare(model, reference, "cuda")
     finally:
@@ -156,7 +158,7 @@ def test_float32_logits_on_the_cpu_match_the_publishers(
 ) -> None:
     weights = _weights(name)
     reference = _reference(name, "cpu")
-    model = from_directory(name, weights, dtype=torch.float32)
+    model = read_complete(name, weights, dtype=torch.float32)
     _compare(model, reference, "cpu")
 
 
@@ -166,7 +168,7 @@ def test_the_tokenizer_class_and_chat_template_give_the_publishers_ids(
 ) -> None:
     weights = _weights(name)
     reference = _reference(name, "gpu")
-    tokenizer_class = getattr(transformers, PORTS[name].tokenizer_class)
+    tokenizer_class = getattr(transformers, TOKENIZER_CLASSES[name.split("-")[0]])
     tokenizer = tokenizer_class.from_pretrained(weights)
     for messages, expected in zip(
         reference["chat"]["messages"], reference["chat"]["input_ids"], strict=True
@@ -178,8 +180,5 @@ def test_the_tokenizer_class_and_chat_template_give_the_publishers_ids(
     if not name.startswith("llada"):
         assert tokenizer.mask_token == "<|mask|>"
         assert (
-            tokenizer.mask_token_id
-            == PORTS[name]
-            .network_config(json.loads((weights / "config.json").read_text()))
-            .mask_token_id
+            tokenizer.mask_token_id == AutoConfig.from_pretrained(weights).mask_token_id
         )

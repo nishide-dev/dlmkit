@@ -20,6 +20,7 @@ import torch
 from tests.models.ports import compare_sigma_8b as compare
 from tests.models.ports import sigma_cases as cases
 from tests.models.ports import sigma_validation as v
+from tests.support.published_checkpoints import CHECKPOINTS
 
 FIXTURE = compare.TINY_REFERENCE
 
@@ -484,7 +485,12 @@ def test_the_ports_names_cover_the_published_tensors() -> None:
     published[cases.AR_HEAD] = cases.ar_head(setting)
     names = {compare.port_name(name) for name in published}
     assert None in names
-    expected = {f"network.{name}" for name in cases.weights(torch.float32, setting)}
+    expected = {
+        f"model.{name}"
+        for name in published
+        if name not in compare.NEMOTRON_SIGMA_IGNORED_KEYS
+    }
+    assert len(expected) == len(cases.weights(torch.float32, setting))
     assert names - {None} == expected
 
 
@@ -1153,8 +1159,7 @@ def test_the_records_manifest_lists_the_kept_records() -> None:
 def test_exactly_the_compared_checkpoints_are_validated_by_the_kept_comparison() -> (
     None
 ):
-    from dlmkit.models.nemotron_sigma.published import FORMAT
-
+    """The kept comparison was made with the composed port."""
     passed = _manifest()["summary"]["overall"]["verdict"] == "pass"
     compared = {checkpoint.name for checkpoint in v.CHECKPOINTS}
     assert compared == {
@@ -1162,10 +1167,13 @@ def test_exactly_the_compared_checkpoints_are_validated_by_the_kept_comparison()
         "nemotron-labs-sigma-distill-8b-nfe4",
     }
     revisions = {checkpoint.name: checkpoint.revision for checkpoint in v.CHECKPOINTS}
-    for checkpoint in FORMAT.checkpoints:
-        assert checkpoint.validated is (passed and checkpoint.name in compared)
-        if checkpoint.name in compared:
-            assert checkpoint.revision == revisions[checkpoint.name]
+    rows = [row for row in CHECKPOINTS if "nemotron-labs-sigma" in row["name"]]
+    assert len(rows) == 12
+    for row in rows:
+        validated = row["composed_output_validated"]
+        assert validated is (passed and row["name"] in compared)
+        if row["name"] in compared:
+            assert row["revision"] == revisions[row["name"]]
 
 
 @pytest.mark.experiment_records

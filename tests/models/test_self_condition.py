@@ -15,15 +15,15 @@ import torch
 from torch import Tensor
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import DDiTModel, DiffusionLanguageModel, ELFModel
-from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model import (
-    check_assembly,
-)
-from dlmkit.models.presets import bd3lm_config, mdlm_config
+from dlmkit.methods import BoundMethod, elf_method, mdlm_method
+from dlmkit.models import DDiTConfig, DDiTModel
+from dlmkit.models.elf._plain_modeling import ELF
 from dlmkit.objectives import ELFObjective, ELFState
 from dlmkit.protocols import NETWORK_CAPABILITIES, _effective_capabilities
 from dlmkit.samplers import ELFSampler, ELFScheduler, StepSampler
 from dlmkit.types import DiffusionState
+from tests.models import small_models
+from tests.models.small_models import check_assembly
 
 V = 32
 SIZES: dict[str, Any] = {"hidden_size": 32, "num_layers": 2, "num_heads": 2}
@@ -52,12 +52,9 @@ class _SelfConditionedDDiT(DDiTModel):
         return output
 
 
-def _model(*, block: bool = False, declares: bool = True) -> DiffusionLanguageModel:
-    if block:
-        config = bd3lm_config(block_size=4, vocab_size=V, **SIZES)
-    else:
-        config = mdlm_config(vocab_size=V, dropout=0.0, cond_dim=16, **SIZES)
-    model = DiffusionLanguageModel(config).eval()
+def _model(*, declares: bool = True) -> BoundMethod:
+    network = DDiTModel(DDiTConfig(vocab_size=V, dropout=0.0, cond_dim=16, **SIZES))
+    model = mdlm_method(mask_token_id=V - 1).bind(network).eval()
     if declares:
         # The same weights and configuration, under the class that declares it.
         model.network.__class__ = _SelfConditionedDDiT
@@ -65,7 +62,7 @@ def _model(*, block: bool = False, declares: bool = True) -> DiffusionLanguageMo
     return model
 
 
-def _network(model: DiffusionLanguageModel) -> _SelfConditionedDDiT:
+def _network(model: BoundMethod) -> _SelfConditionedDDiT:
     return cast(_SelfConditionedDDiT, model.network)
 
 
@@ -167,18 +164,6 @@ def test_predict_refuses_the_field_for_a_network_that_does_not_declare_it() -> N
         model.predict(state)
 
 
-def test_forward_with_timestep_takes_the_field() -> None:
-    model = _model()
-    condition = _condition()
-    t = torch.full((B,), 0.5)
-    x = _tokens()
-    with torch.no_grad():
-        out = model(input_ids=x, timestep=t, self_condition=condition)
-        expected = model.predict(DiffusionState(x, t, self_condition=condition))
-    assert out.log_probs is not None and expected.log_probs is not None
-    assert torch.equal(out.log_probs, expected.log_probs)
-
-
 def test_state_inputs_may_not_fill_the_field() -> None:
     model = _model(declares=False)
     model.network.state_inputs = {"self_condition": "total_noise"}  # ty: ignore[invalid-assignment] - the mapping the test refuses
@@ -200,9 +185,9 @@ def test_state_inputs_may_not_fill_the_field() -> None:
 
 
 def test_elf_declares_the_capability_and_reads_the_field_from_the_state() -> None:
-    assert "self_condition" in ELFModel.capabilities
-    assert "self_condition" not in ELFModel.state_inputs
-    assert set(ELFModel.state_inputs) == {"guidance_scale", "decode"}
+    assert "self_condition" in ELF.capabilities
+    assert "self_condition" not in ELF.state_inputs
+    assert set(ELF.state_inputs) == {"guidance_scale", "decode"}
 
 
 def test_elf_states_still_require_the_field() -> None:
@@ -219,7 +204,7 @@ def test_elf_states_still_require_the_field() -> None:
 # --- ELF requires the capability ------------------------------------------------
 
 
-class _ELFWithOwnForward(ELFModel):
+class _ELFWithOwnForward(ELF):
     """An ELF network whose subclass overrides ``forward`` without declaring
     the capability again: capabilities are read on the class that defines
     ``forward``, so it declares none."""
@@ -228,10 +213,8 @@ class _ELFWithOwnForward(ELFModel):
         return super().forward(*args, **kwargs)
 
 
-def _elf_model(*, declares: bool = True) -> DiffusionLanguageModel:
-    from tests.models.test_diffusion_language_model import _elf
-
-    model = DiffusionLanguageModel(_elf()).eval()
+def _elf_model(*, declares: bool = True) -> BoundMethod:
+    model = elf_method().bind(ELF(small_models.config("elf"))).eval()
     if not declares:
         model.network.__class__ = _ELFWithOwnForward
     return model
@@ -254,12 +237,12 @@ def test_an_elf_network_without_the_capability_is_refused_at_assembly() -> None:
     model = _elf_model()
     with pytest.raises(IncompatibleComponentsError, match="self_condition"):
         check_assembly(
-            network=_ELFWithOwnForward(cast(ELFModel, model.network).config),
+            network=_ELFWithOwnForward(cast(ELF, model.network).config),
             representation=model.representation,
             process=model.process,
             parameterization=model.parameterization,
             objective=model.objective,
-            time_input=model.config.time_input,
+            time_input=model.time_input,
         )
 
 

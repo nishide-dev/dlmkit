@@ -1,6 +1,6 @@
 """The fixed inputs, the registry, the recording helpers, the guards and the
 judgement of the comparison of DLMKit's Nemotron-Labs-Sigma port
-(``NemotronSigmaModel`` through ``DiffusionLanguageModel.predict``, and
+(``NemotronLabsSigmaModel`` bound to its method, and
 ``NemotronSigmaSampler``) with the publisher's code on the published weights
 of ``nvidia/Nemotron-Labs-Sigma-8B-instruct`` and
 ``nvidia/Nemotron-Labs-Sigma-distill-8B-nfe4``

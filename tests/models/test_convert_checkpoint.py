@@ -5,18 +5,22 @@ What it converts, saves and gives back is tested with the families
 (``tests/plain/test_sedd_loading.py``, ``tests/plain/test_elf_loading.py``).
 """
 
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from dlmkit.models import convert_checkpoint
-from dlmkit.models.conversion import _CHECKPOINTS
+from tests.support.published_checkpoints import CHECKPOINTS
 
-READ_AS_THEY_ARE = sorted(set(_CHECKPOINTS) - {"sedd-small", "elf-b"})
+# ``convert_checkpoint`` has no list of its own: the table that the documentation
+# is checked against says which checkpoints it reads.
+CONVERTED = [r["name"] for r in CHECKPOINTS if r["loaded_with"] == "convert_checkpoint"]
+READ_AS_THEY_ARE = [r["name"] for r in CHECKPOINTS if r["name"] not in CONVERTED]
 
 
-@pytest.mark.parametrize("name", [*READ_AS_THEY_ARE, "llada-8b-instruct", "", "SEDD"])
+@pytest.mark.parametrize("name", [*READ_AS_THEY_ARE, "", "SEDD"])
 def test_another_checkpoint_is_refused_with_how_it_is_read(
     name: str, tmp_path: Path
 ) -> None:
@@ -28,14 +32,13 @@ def test_another_checkpoint_is_refused_with_how_it_is_read(
     assert "after import dlmkit.models" in message
 
 
-def test_the_refused_names_are_the_five_read_as_they_are() -> None:
-    assert READ_AS_THEY_ARE == [
-        "duo",
-        "duo-distilled",
-        "mdlm-owt",
-        "sedd-noeos-owt",
-        "udlm-lm1b",
-    ]
+def test_the_names_of_the_refusal_are_the_ones_the_table_converts(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError) as raised:
+        convert_checkpoint("another", tmp_path)
+    named = re.findall(r"'([^']+)'", str(raised.value).split(", got ")[0])
+    assert named == CONVERTED == ["sedd-small", "elf-b"]
 
 
 @pytest.mark.parametrize(
