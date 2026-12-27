@@ -2,7 +2,7 @@
 path over the representation's embeddings (FLUNG eq. 6), with
 self-conditioning on the expected embedding (FLUNG eq. 7).
 
-The model is a DDiT network that reads continuous states and returns logits,
+The model holds a DDiT network that reads continuous states and returns logits,
 with a self-conditioning input, around an ``EmbeddingRepresentation``, in
 float64 with random weights. ``SoftmaxParameterization`` returns float32
 log-probabilities, so the losses compared below are sums of float32 terms:
@@ -20,10 +20,12 @@ from torch import Tensor
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.gaussian import expected_embedding
+from dlmkit.methods import BoundMethod, DiffusionMethod
 from dlmkit.models import (
     DDiTConfig,
-    DiffusionLanguageModel,
-    DiffusionLanguageModelConfig,
+    DDiTModel,
+    EmbeddingDiffusionConfig,
+    EmbeddingDiffusionModel,
     EmbeddingRepresentation,
     EmbeddingRepresentationConfig,
 )
@@ -64,35 +66,40 @@ def _network(self_condition: bool = True) -> DDiTConfig:
 
 def _model(
     objective: GaussianCrossEntropyObjective, self_condition: bool = True
-) -> DiffusionLanguageModel:
-    config = DiffusionLanguageModelConfig(
+) -> BoundMethod:
+    config = EmbeddingDiffusionConfig(
         network=_network(self_condition),
         representation=EmbeddingRepresentationConfig(VOCAB, DIM, row_norm=1.2),
-        process=GaussianDiffusion(LinearGaussianSchedule()),
-        parameterization=SoftmaxParameterization(),
-        objective=objective,
     )
-    model = DiffusionLanguageModel(config)
+    model = EmbeddingDiffusionModel(config)
     generator = torch.Generator().manual_seed(0)
     with torch.no_grad():
         for parameter in model.parameters():
             parameter.copy_(0.5 * torch.randn(parameter.shape, generator=generator))
-    return model.to(torch.float64).eval()
+    return _method(objective).bind(model).to(torch.float64).eval()
 
 
-def _objective(model: DiffusionLanguageModel) -> GaussianCrossEntropyObjective:
+def _method(objective: GaussianCrossEntropyObjective) -> DiffusionMethod:
+    return DiffusionMethod(
+        GaussianDiffusion(LinearGaussianSchedule()),
+        SoftmaxParameterization(),
+        objective,
+    )
+
+
+def _objective(model: BoundMethod) -> GaussianCrossEntropyObjective:
     objective = model.objective
     assert isinstance(objective, GaussianCrossEntropyObjective)
     return objective
 
 
-def _representation(model: DiffusionLanguageModel) -> EmbeddingRepresentation:
+def _representation(model: BoundMethod) -> EmbeddingRepresentation:
     representation = model.representation
     assert isinstance(representation, EmbeddingRepresentation)
     return representation
 
 
-def _table(model: DiffusionLanguageModel) -> Tensor:
+def _table(model: BoundMethod) -> Tensor:
     """The learned embedding table (its weight, before normalisation)."""
     return _representation(model).embedding.weight
 
@@ -105,7 +112,7 @@ def _batch() -> tuple[Tensor, Tensor]:
     return ids, mask
 
 
-def _loss(model: DiffusionLanguageModel, seed: int = 2, **options: Any) -> Tensor:
+def _loss(model: BoundMethod, seed: int = 2, **options: Any) -> Tensor:
     ids, mask = _batch()
     out = _objective(model)(
         model, ids, mask, generator=torch.Generator().manual_seed(seed)
@@ -115,7 +122,7 @@ def _loss(model: DiffusionLanguageModel, seed: int = 2, **options: Any) -> Tenso
 
 
 def _by_hand(
-    model: DiffusionLanguageModel,
+    model: BoundMethod,
     probability: float,
     seed: int = 2,
     *,
@@ -184,6 +191,11 @@ def test_without_self_conditioning_the_network_gets_no_input() -> None:
     assert received == [None]
 
 
+def _with_probability(model: BoundMethod, probability: float) -> BoundMethod:
+    objective = GaussianCrossEntropyObjective(self_condition_probability=probability)
+    return model.method.swap(objective=objective).bind(model.model)
+
+
 def test_a_batch_with_no_row_chosen_equals_the_call_without_the_input() -> None:
     # With p > 0 every row that is not chosen carries zeros, which the
     # network reads as a missing input (its projection reads zeros for one).
@@ -200,9 +212,7 @@ def test_a_batch_with_no_row_chosen_equals_the_call_without_the_input() -> None:
     draws = torch.rand(B, generator=generator)
     probability = float(draws.min()) / 2
     assert probability > 0, f"a row drew 0, so no positive p leaves it out: {draws}"
-    model.swap(
-        objective=GaussianCrossEntropyObjective(self_condition_probability=probability)
-    )
+    model = _with_probability(model, probability)
     received: list[Tensor | None] = []
 
     def record(module: Any, args: Any, kwargs: dict[str, Any]) -> None:
@@ -214,7 +224,7 @@ def test_a_batch_with_no_row_chosen_equals_the_call_without_the_input() -> None:
     assert len(received) == 1
     condition = received[0]
     assert condition is not None and not condition.any()
-    model.swap(objective=GaussianCrossEntropyObjective(self_condition_probability=0.0))
+    model = _with_probability(model, 0.0)
     assert torch.equal(_loss(model), with_zeros)
 
 
@@ -293,33 +303,25 @@ def test_self_conditioning_needs_a_network_that_reads_it() -> None:
 
 
 def test_it_needs_a_gaussian_process() -> None:
-    config = DiffusionLanguageModelConfig(
-        network=DDiTConfig(
-            vocab_size=VOCAB, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
-        ),
-        process=MaskedDiffusion(LogLinearInterpolatingSchedule(), VOCAB - 1),
-        parameterization=SoftmaxParameterization(),
-        objective=GaussianCrossEntropyObjective(self_condition_probability=0.0),
-    )
-    with pytest.raises(IncompatibleComponentsError):
-        DiffusionLanguageModel(config)
+    with pytest.raises(IncompatibleComponentsError, match="HasGaussianSchedule"):
+        DiffusionMethod(
+            MaskedDiffusion(LogLinearInterpolatingSchedule(), VOCAB - 1),
+            SoftmaxParameterization(),
+            GaussianCrossEntropyObjective(self_condition_probability=0.0),
+        )
 
 
 def test_it_needs_log_probabilities() -> None:
     model = _model(GaussianCrossEntropyObjective(self_condition_probability=0.0))
     with pytest.raises(IncompatibleComponentsError, match="log_probs"):
-        model.swap(parameterization=X0Parameterization())
+        model.method.swap(parameterization=X0Parameterization())
 
 
 def test_it_needs_a_representation() -> None:
-    config = DiffusionLanguageModelConfig(
-        network=_network(False),
-        process=GaussianDiffusion(LinearGaussianSchedule()),
-        parameterization=SoftmaxParameterization(),
-        objective=GaussianCrossEntropyObjective(self_condition_probability=0.0),
-    )
-    with pytest.raises(IncompatibleComponentsError):
-        DiffusionLanguageModel(config)
+    # The model declares it, so the refusal is bind's.
+    method = _method(GaussianCrossEntropyObjective(self_condition_probability=0.0))
+    with pytest.raises(IncompatibleComponentsError, match="representation"):
+        method.bind(DDiTModel(_network(False)))
 
 
 # --- Arguments ---------------------------------------------------------------
