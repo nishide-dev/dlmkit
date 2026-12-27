@@ -1,4 +1,4 @@
-"""Saving and loading the plain model that holds an embedding table and a
+"""Saving and loading the model that holds an embedding table and a
 network over continuous states.
 
 The models are the baseline's Gaussian embedding diffusion

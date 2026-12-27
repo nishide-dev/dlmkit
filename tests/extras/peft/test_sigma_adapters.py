@@ -58,7 +58,7 @@ def _lora() -> LoraConfig:
     )
 
 
-def _plain(directory: Path) -> NemotronLabsSigmaModel:
+def _model(directory: Path) -> NemotronLabsSigmaModel:
     return NemotronLabsSigmaModel.from_pretrained(directory).eval()
 
 
@@ -66,7 +66,7 @@ def _adapted(directory: Path, dtype: str) -> PeftModel:
     """The model of a file in the published layout with seeded random
     adapters."""
     write_published(directory, DTYPES[dtype])
-    model = get_peft_model(_plain(directory), _lora())
+    model = get_peft_model(_model(directory), _lora())
     assert isinstance(model, PeftModel)
     generator = torch.Generator().manual_seed(8)
     adapters = [value for name, value in model.named_parameters() if "lora_" in name]
@@ -122,7 +122,7 @@ def test_the_adapters_change_the_predictions_and_the_samples(
     mine = _adapted(tmp_path, dtype)
     bound = _bound(mine)
     assert isinstance(bound.network, NemotronLabsSigmaModel)
-    adapted, base = _outputs(bound), _outputs(_bound(_plain(tmp_path)))
+    adapted, base = _outputs(bound), _outputs(_bound(_model(tmp_path)))
     # The adapters have an effect, and none when disabled.
     for name in ("uncached/prompt/logits", "uncached/step/3/0/logits", *TOKENS):
         assert not torch.equal(adapted.tensors[name], base.tensors[name]), name
@@ -138,7 +138,7 @@ def test_a_saved_adapter_reloads_to_the_same_outputs(
     expected = _outputs(_bound(mine))
     mine.save_pretrained(str(tmp_path / "adapter"))
     again = PeftModel.from_pretrained(
-        _plain(tmp_path / "published"), str(tmp_path / "adapter")
+        _model(tmp_path / "published"), str(tmp_path / "adapter")
     ).eval()
     _assert_same(_outputs(_bound(again)), expected)
 
@@ -166,7 +166,7 @@ def test_an_adapter_on_an_input_projection_acts_only_once_merged(
     bit of the outputs. Merged into the weight, it changes them. If this fails
     because the adapter acts, or is refused, review the documented limit."""
     write_published(tmp_path, DTYPES[dtype])
-    network = _plain(tmp_path)
+    network = _model(tmp_path)
     model = _bound(network)
     base = _outputs(model)
     weight = network.get_submodule(layer).get_parameter("weight").clone()

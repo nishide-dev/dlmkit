@@ -54,7 +54,7 @@ def _one_thread() -> Iterator[None]:
 
 
 class _RecordedNames(nn.Module):
-    """A view of a plain model that gives its output projections under the
+    """A view of a model that gives its output projections under the
     names ``_attention_layouts`` asks for."""
 
     def __init__(self, model: FlungModel) -> None:
@@ -180,16 +180,16 @@ def test_the_calls_give_the_publishers_values_and_layouts(
     dtype, sizes = DTYPES[name], SETTINGS[setting]
     _skip_in_another_environment(_reference(sizes)["environment"])
     write_published(tmp_path, dtype, sizes)
-    plain = FlungModel.from_pretrained(tmp_path).eval()
+    network = FlungModel.from_pretrained(tmp_path).eval()
     recorded = _reference(sizes)["runs"][name]
-    actual = _routine(plain, dtype, sizes)
+    actual = _routine(network, dtype, sizes)
     assert list(actual) == list(recorded["calls"])
     for call, result in actual.items():
         assert result["logits"] == _logits(recorded["calls"][call]), call
         for part in ("cache", "attention"):
             assert result[part] == recorded["calls"][call][part], (call, part)
     (expected,) = recorded["whole_state"].values()
-    rows = _rows(plain, dtype, sizes)
+    rows = _rows(network, dtype, sizes)
     assert rows["logits"] == _logits(expected)
     assert rows["attention"] == expected["attention"]
 

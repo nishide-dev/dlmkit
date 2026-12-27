@@ -62,7 +62,7 @@ DTYPES = {
 ATTENTION = ("sdpa", "eager")
 
 
-def plain_of(bound: BoundMethod) -> DreamModel:
+def network_of(bound: BoundMethod) -> DreamModel:
     network = bound.network
     assert type(network) is DreamModel
     return network
@@ -72,7 +72,7 @@ def dream(seed: int = 1, **options: bool) -> BoundMethod:
     """The baseline's model, with ``use_cache=True`` in its configuration as the
     published files have it (the baseline's has the class's default)."""
     given = weighted.dream(seed, **options)
-    config = cast(DreamConfig, copy.deepcopy(plain_of(given).config))
+    config = cast(DreamConfig, copy.deepcopy(network_of(given).config))
     config.use_cache = True
     network = DreamModel(config)
     network.load_state_dict(given.network.state_dict(), strict=True)
@@ -151,7 +151,7 @@ STATES = [
 
 
 def _with_attention(bound: BoundMethod, attention: str) -> BoundMethod:
-    plain_of(bound).set_attn_implementation(attention)
+    network_of(bound).set_attn_implementation(attention)
     return bound
 
 
@@ -173,7 +173,7 @@ def test_the_prediction_is_that_in_float64(
     """At every position with SDPA; the two implementations agree at the
     positions that are not padding."""
     bound, exact = (dream(1 if shift else 2, shift=shift) for _ in range(2))
-    assert plain_of(exact).config._attn_implementation == "sdpa"
+    assert network_of(exact).config._attn_implementation == "sdpa"
     state = (shifted_states() | structured_states())[name]
     assert_predicts_alike(
         _with_attention(bound.to(DTYPES[dtype]), attention),
@@ -329,8 +329,8 @@ def test_gradient_checkpointing_recomputes_and_gives_the_same_gradients(
     checkpointed, unchanged = (
         _with_attention(dream(cart=cart), attention) for _ in range(2)
     )
-    assert plain_of(checkpointed).config.use_cache is True
-    plain_of(checkpointed).activation_checkpointing_enable()
+    assert network_of(checkpointed).config.use_cache is True
+    network_of(checkpointed).activation_checkpointing_enable()
     results = []
     for bound, enabled in ((checkpointed, True), (unchanged, False)):
         flags = [layer.gradient_checkpointing for layer in _layers(bound.network)]
@@ -374,7 +374,7 @@ def test_nothing_is_checkpointed_without_training_and_the_cache_is_used(
     mode: str,
 ) -> None:
     checkpointed, unchanged = (dream(2, shift=False) for _ in range(2))
-    plain_of(checkpointed).activation_checkpointing_enable()
+    network_of(checkpointed).activation_checkpointing_enable()
     state = inputs.block_states(inputs.tokens(2, 12, seed=109), 4, seed=110)[2]
     results = []
     for model in (checkpointed, unchanged):

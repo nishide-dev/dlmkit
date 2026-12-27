@@ -79,7 +79,7 @@ class _SeededModule(L.LightningModule):
     def _evaluation_method(self) -> "DiffusionMethod | None":
         """The diffusion method that ``model`` is trained with, which the
         evaluation binds the model to; ``None`` (the default) evaluates
-        ``model`` as it is. A module that trains a plain model with a method
+        ``model`` as it is. A module that trains a model with a method
         overrides it; the children a module registers play no part."""
         return None
 
@@ -95,7 +95,7 @@ class _SeededModule(L.LightningModule):
 
 
 class DiffusionModule(_SeededModule):
-    """Train a plain model (a ``PreTrainedModel`` such as
+    """Train a model (a ``PreTrainedModel`` such as
     :class:`~dlmkit.models.TransformerModel`) with a diffusion method, with
     Lightning.
 

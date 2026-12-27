@@ -112,7 +112,7 @@ def test_the_wrapper_passes_and_leaves_nothing(
     assert len(result["not_judged"]) == 24 + 2
     assert {item["form"] for item in result["not_judged"]} == {"uncached"}
     probes = result["observations"]["determinism"]
-    assert len(probes["upstream"]) == 2 and len(probes["plain"]) == 1
+    assert len(probes["upstream"]) == 2 and len(probes["publisher_named"]) == 1
     assert set(result["placement"]["device_map"].values()) == set(entry.ROLES)
     assert list(tmp_path.iterdir()) == []
     assert str(tmp_path) not in json.dumps(result)

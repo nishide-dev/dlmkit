@@ -12,7 +12,7 @@ does not show here: ``tests/baseline/test_weighted_baseline.py`` compares the
 prediction, the loss, the gradients, the samples and the bound with the
 recorded baseline, cases ``bd3lm``, ``bd3lm_sampler`` and ``bd3lm_bound``.
 
-The block length and the range of times are read from the plain model and
+The block length and the range of times are read from the model and
 passed to the presets: the method looks inside no model.
 
 The network has no gradient checkpointing: enabling it is refused.

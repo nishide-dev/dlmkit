@@ -296,10 +296,10 @@ def test_a_checkpoint_holds_the_models_and_the_methods_tensors_only(
         f"model.{k}" for k in preset.model.state_dict()
     ]
     # A method with a buffer: it is saved under method., and restored.
-    plain = network(dropout=0.0)
+    model = network(dropout=0.0)
     method = mdlm_method(mask_token_id=inputs.MASK, schedule=TableSchedule())
-    module = DiffusionModule(plain, method, seed=1, learning_rate=1e-2)
-    keys = [f"model.{k}" for k in plain.state_dict()] + [
+    module = DiffusionModule(model, method, seed=1, learning_rate=1e-2)
+    keys = [f"model.{k}" for k in model.state_dict()] + [
         "method.process.schedule.table"
     ]
     assert list(module.state_dict()) == keys
@@ -307,7 +307,7 @@ def test_a_checkpoint_holds_the_models_and_the_methods_tensors_only(
     trainer = make_trainer(max_steps=2, limit_val_batches=0, callbacks=[ema])
     batches = inputs.batches()
     trainer.fit(module, make_loader(batches), make_loader(batches[:1]))
-    path = tmp_path / "plain.ckpt"
+    path = tmp_path / "module.ckpt"
     trainer.save_checkpoint(path)
     checkpoint = torch.load(path, weights_only=True)
     assert list(checkpoint) == [
@@ -327,7 +327,7 @@ def test_a_checkpoint_holds_the_models_and_the_methods_tensors_only(
     for name, value in module.state_dict().items():
         assert_same(checkpoint["state_dict"][name], value, name)
     # The average is of the model alone.
-    assert list(checkpoint["ema_state_dict"]) == list(plain.state_dict())
+    assert list(checkpoint["ema_state_dict"]) == list(model.state_dict())
 
     other = mdlm_method(mask_token_id=inputs.MASK, schedule=TableSchedule())
     table_of(other).fill_(2.0)
@@ -345,8 +345,8 @@ def _saved(
     method: DiffusionMethod,
 ) -> tuple[Path, dict[str, Tensor]]:
     """Train a module two steps with non-default settings and save it."""
-    plain = network(dropout=0.0)
-    module = DiffusionModule(plain, method, seed=5, learning_rate=1e-2, warmup_steps=2)
+    model = network(dropout=0.0)
+    module = DiffusionModule(model, method, seed=5, learning_rate=1e-2, warmup_steps=2)
     batches = inputs.batches()
     trainer = make_trainer(max_steps=2, limit_val_batches=0)
     trainer.fit(module, make_loader(batches), make_loader(batches[:1]))
@@ -431,11 +431,11 @@ def test_loading_is_strict_about_the_methods_tensors(
 
 
 def test_the_module_holds_the_model_and_the_method_and_evaluates_with_it() -> None:
-    plain = network()
+    model = network()
     method = mdlm_method(mask_token_id=inputs.MASK)
-    module = DiffusionModule(plain, method)
+    module = DiffusionModule(model, method)
     assert isinstance(module, _SeededModule)
-    assert module.model is plain and module.method is method
+    assert module.model is model and module.method is method
     assert module._evaluation_method() is method
     assert module._swapped_out_weights is None
     assert dict(module.hparams) == {}
@@ -448,13 +448,13 @@ def test_a_frozen_parameter_of_the_method_is_held_and_not_trained() -> None:
     method.objective.get_parameter("scale").requires_grad_(False)
     frozen = id(method.objective.get_parameter("scale"))
     for optimizer_name in ("adamw", "muon"):
-        plain = network()
-        plain.get_input_embeddings().weight.requires_grad_(False)
-        module = DiffusionModule(plain, method, optimizer=optimizer_name)
+        model = network()
+        model.get_input_embeddings().weight.requires_grad_(False)
+        module = DiffusionModule(model, method, optimizer=optimizer_name)
         optimizer = module.configure_optimizers()
         assert isinstance(optimizer, torch.optim.Optimizer)
         trained = {id(p) for group in optimizer.param_groups for p in group["params"]}
-        assert trained == {id(p) for p in plain.parameters() if p.requires_grad}
+        assert trained == {id(p) for p in model.parameters() if p.requires_grad}
         assert frozen not in trained
 
 
@@ -1171,15 +1171,15 @@ def _local_gradients(
     it had before that step and the seeds the module derives for it."""
     script = _script()
     bound = script.build(kind)
-    plain, method = bound.network, bound.method
-    plain.load_state_dict(weights, strict=True)
-    plain.train()
+    model, method = bound.network, bound.method
+    model.load_state_dict(weights, strict=True)
+    model.train()
     method.train()
     parts = ("train", DDP_SEED, step, rank, 0)
     with seeded_step(parts, torch.device("cpu")) as generator:
-        loss = method.loss(plain, script.batch(step), generator=generator).loss
+        loss = method.loss(model, script.batch(step), generator=generator).loss
     loss.backward()
-    return {n: p.grad for n, p in plain.named_parameters() if p.grad is not None}
+    return {n: p.grad for n, p in model.named_parameters() if p.grad is not None}
 
 
 def _check_is_causal(saved: dict[str, Any]) -> None:
@@ -1199,12 +1199,12 @@ def _check_is_causal(saved: dict[str, Any]) -> None:
 @pytest.mark.ddp
 @pytest.mark.parametrize("kind", [*KINDS, *SCORED_KINDS])
 def test_ddp_synchronises_the_gradients(kind: str, tmp_path: Path) -> None:
-    plain = _run_ddp(kind, tmp_path)
+    saved = _run_ddp(kind, tmp_path)
 
     for rank in (0, 1):
         # Every step went through Lightning's DDP wrapper of the module, and
         # the network was called inside it.
-        wrapped = plain[rank]["wrapped"]
+        wrapped = saved[rank]["wrapped"]
         assert wrapped["ddp"] and wrapped["holds_the_module"], wrapped
         assert wrapped["wrapper"] == DDP_STEPS, wrapped
         assert wrapped["network"] == wrapped["network_inside"], wrapped
@@ -1215,16 +1215,16 @@ def test_ddp_synchronises_the_gradients(kind: str, tmp_path: Path) -> None:
             assert wrapped["network"] == DDP_STEPS, wrapped
         # A bound DDP-wrapped network: the declarations from inside, the call
         # through the wrapper, the bare network's prediction.
-        bound = plain[rank]["bound"]
+        bound = saved[rank]["bound"]
         assert bound["model_is_the_wrapper"] and bound["network_is_the_inner_model"]
         assert bound["calls"]["wrapper"] == bound["calls"]["network"] == 1
         assert bound["calls"]["network_inside"] == 1
         assert bound["through"].keys() == bound["bare"].keys() and bound["bare"]
         for field, value in bound["bare"].items():
             assert_same(bound["through"][field], value, field)
-            assert_same(plain[0]["bound"]["through"][field], value, field)
+            assert_same(saved[0]["bound"]["through"][field], value, field)
         if kind == "nemotron":
-            _check_is_causal(plain[rank])
+            _check_is_causal(saved[rank])
 
     # DDP halves each process's gradient and then adds the two. The other
     # order, the half of the sum, gives back a subnormal that halving takes to
@@ -1235,10 +1235,10 @@ def test_ddp_synchronises_the_gradients(kind: str, tmp_path: Path) -> None:
     assert halves.tolist() == [0.0, first[1].item(), 1.5]
     assert ((first + second) / 2).tolist() == [2.0**-149, float("inf"), 1.5]
     for rank in (0, 1):
-        assert_same(plain[rank]["averaged"], halves, "DDP's average")
+        assert_same(saved[rank]["averaged"], halves, "DDP's average")
 
     for step in range(DDP_STEPS):
-        steps = [plain[rank]["steps"][step] for rank in (0, 1)]
+        steps = [saved[rank]["steps"][step] for rank in (0, 1)]
         # The processes drew different numbers: their losses differ.
         assert not torch.equal(steps[0]["loss"], steps[1]["loss"]), step
         # Each process had the same weights before the step.
@@ -1261,6 +1261,6 @@ def test_ddp_synchronises_the_gradients(kind: str, tmp_path: Path) -> None:
             differ = differ or not torch.equal(local[0][name], local[1][name])
         assert differ, step
 
-    assert plain[0]["weights"].keys() == plain[1]["weights"].keys()
-    for name, value in plain[0]["weights"].items():
-        assert_same(plain[1]["weights"][name], value, name)
+    assert saved[0]["weights"].keys() == saved[1]["weights"].keys()
+    for name, value in saved[0]["weights"].items():
+        assert_same(saved[1]["weights"][name], value, name)

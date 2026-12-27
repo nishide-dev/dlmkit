@@ -116,7 +116,7 @@ _HANDLED_BY_TRANSFORMERS = (
 
 TRANSFORMERS_FIELDS = _HANDLED_BY_TRANSFORMERS - _PUBLISHER_FIELDS
 """The fields of transformers' base configuration plus the loading fields, as
-the plain LLaDA configuration lists them, but for the publisher's fields among
+LLaDA's configuration lists them, but for the publisher's fields among
 them, which are left to their rules. They are handed to ``PreTrainedConfig``
 (and not checked further)."""
 

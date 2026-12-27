@@ -1,6 +1,6 @@
 """ELF under the publisher's parameter names (private): the network of
 Embedded Language Flows (Hu et al., 2026), its frozen T5 encoder and its
-unembedding as one plain ``PreTrainedModel``.
+unembedding as one ``PreTrainedModel``.
 
 The network's computation and its specification are in
 :mod:`dlmkit.models.elf._network_call`, and what the model does with the
@@ -133,7 +133,7 @@ class ELFTokenRepresentation(nn.Module):
 
 
 class ELF(FrozenEncoderModel, SDPAAttention, DiffusionNetwork):
-    """The plain ELF model (``model_type`` ``"elf"``).
+    """The ELF model (``model_type`` ``"elf"``).
 
     ``forward`` is the network's call: it reads continuous states
     (``latents``, ``[B, L, D]``) and an ``ELFState``'s other inputs

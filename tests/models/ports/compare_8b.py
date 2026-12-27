@@ -12,11 +12,11 @@ once)::
 
     CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \\
         tests/models/ports/compare_8b.py flung \\
-        --reference outputs/flung-8b/reference --output outputs/flung-8b/plain
+        --reference outputs/flung-8b/reference --output outputs/flung-8b/publisher-named
     CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \\
         tests/models/ports/compare_8b.py sigma \\
         --reference outputs/nemotron-labs-sigma-8b/reference \\
-        --output outputs/nemotron-labs-sigma-8b/plain
+        --output outputs/nemotron-labs-sigma-8b/publisher-named
 
 The items, the rules and the refusals are the registered ones because the
 code is: this file calls the ``compare`` function of the registered tool, with
@@ -45,7 +45,7 @@ items per checkpoint do (``ENTRANCE_ITEMS``):
   compared after rounding; its unrounded bytes are covered by the pinned
   SHA-256 of the whole file only.
 
-It writes three records. ``plain.json`` is the result: it holds the three
+It writes three records. ``publisher_named.json`` is the result: it holds the three
 items per checkpoint and the SHA-256 of the other records, and its ``verdict``
 is that of the whole, ``pass`` only if the registered comparison passes and
 every item here does. The command succeeds only then.
@@ -54,8 +54,8 @@ The registered tool writes the other two, ``port.json`` and
 ``comparison.json``, before the three items are known, so both are marked as
 they are written (``marked``) and never exist without the marks: a kind of
 their own, which the registered reading functions refuse, and an entry
-``plain`` with the classes of the models. ``comparison.json`` has its summary
-under ``registered_summary``, and ``plain`` says that it is a part of the
+``publisher_named`` with the classes of the models. ``comparison.json`` has its summary
+under ``registered_summary``, and ``publisher_named`` says that it is a part of the
 result only. The registered tool judges what it holds in memory, not these
 files, so the marks change no item. To judge a ``port.json`` again, drop the
 marks first. The line with the registered total that the registered tool
@@ -157,7 +157,7 @@ class Loaded:
 # --- loading ----------------------------------------------------------------------
 
 
-def load_plain(
+def load_publisher_named(
     files: Sequence[Path], expected: type[nn.Module], **options: Any
 ) -> tuple[Any, Loaded]:
     """The publisher-named model of the directory of ``files`` (its
@@ -267,7 +267,7 @@ def reading(evidence: dict[str, Loaded]) -> Callable[..., nn.Module]:
     def read(
         files: Sequence[Path], expected: type[nn.Module], **options: Any
     ) -> nn.Module:
-        model, loaded = load_plain(files, expected, **options)
+        model, loaded = load_publisher_named(files, expected, **options)
         if expected is FlungModel:
             key = FLUNG_KEY
         else:
@@ -324,7 +324,10 @@ def replaced(family: Family, evidence: dict[str, Loaded]) -> Generator[None]:
         yield
 
 
-KINDS = {"port": "plain-port", "comparison": "plain-registered-items"}
+KINDS = {
+    "port": "publisher-named-port",
+    "comparison": "publisher-named-registered-items",
+}
 """The kind of a record the registered tool writes, and the kind it has here."""
 
 
@@ -332,15 +335,16 @@ def marked(record: Mapping[str, Any], evidence: Mapping[str, Loaded]) -> dict[st
     """A record of the registered tool, made not to read as one that
     the tool wrote alone, nor as the verdict of the whole."""
     kind = record["kind"]
-    plain: dict[str, Any] = {
+    publisher_named: dict[str, Any] = {
         "models": {key: loaded.model_class for key, loaded in evidence.items()}
     }
-    changed = {**record, "kind": KINDS[kind], "plain": plain}
+    changed = {**record, "kind": KINDS[kind], "publisher_named": publisher_named}
     if kind == "comparison":
         changed["registered_summary"] = changed.pop("summary")
-        plain["partial"] = (
+        publisher_named["partial"] = (
             "the registered items only; the verdict, which needs the items about "
-            "the loading too, is in plain.json, and without that file there is none"
+            "the loading too, is in publisher_named.json, and without that file there "
+            "is none"
         )
     return changed
 
@@ -403,7 +407,7 @@ def compare(name: str, reference_path: Path, output: Path, tiny: bool) -> str:
     file_sha256 = flung.v.file_sha256
     result = {
         "schema": SCHEMA,
-        "kind": "plain",
+        "kind": "publisher-named",
         "name": comparison["name"],
         "mode": comparison["mode"],
         "models": {key: loaded.model_class for key, loaded in evidence.items()},
@@ -419,7 +423,7 @@ def compare(name: str, reference_path: Path, output: Path, tiny: bool) -> str:
         "entrance_summary": sigma.v.summary_of(items),
         "verdict": verdict,
     }
-    flung.v.write_json(path.with_name("plain.json"), result)
+    flung.v.write_json(path.with_name("publisher_named.json"), result)
     for item in items:
         if item["verdict"] != "pass":
             flung.v.print_progress(
@@ -436,7 +440,9 @@ def compare(name: str, reference_path: Path, output: Path, tiny: bool) -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="The plain 8B models' comparisons.")
+    parser = argparse.ArgumentParser(
+        description="The publisher-named 8B models' comparisons."
+    )
     parser.add_argument("family", choices=sorted(FAMILIES))
     parser.add_argument("--reference", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)

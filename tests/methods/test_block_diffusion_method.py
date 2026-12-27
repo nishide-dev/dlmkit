@@ -307,7 +307,7 @@ def _inner_modules(name: str, bound: BoundMethod) -> list[nn.Module]:
     pass needs, so that a recomputed layer calls it a second time."""
     if name.startswith("llada"):
         return [cast(Any, block).ff_norm for block in llada._blocks(bound)]
-    layers = nemotron.plain_of(bound).encoder.layers
+    layers = nemotron.network_of(bound).encoder.layers
     return [cast(Any, layer).post_attention_layernorm for layer in layers]
 
 
@@ -491,15 +491,15 @@ def test_the_objective_is_refused_over_the_transformer() -> None:
     """The objective needs a time per position, which the Transformer does
     not declare: binding the method, binding another method with the objective
     swapped in, and the method's loss are refused with one message."""
-    plain = TransformerModel(inputs.transformer_network())
-    calls = nemotron._Calls([plain])
+    network = TransformerModel(inputs.transformer_network())
+    calls = nemotron._Calls([network])
     method = bound_model("llada").method
     mdlm = weighted.transformer_mdlm().method
     swapped = mdlm.swap(objective=BlockDiffusionObjective(BLOCK))
     messages = {
-        _refusal(lambda: swapped.bind(plain)),
-        _refusal(lambda: method.bind(plain)),
-        _refusal(lambda: method.loss(plain, inputs.block_batches()[0])),
+        _refusal(lambda: swapped.bind(network)),
+        _refusal(lambda: method.bind(network)),
+        _refusal(lambda: method.loss(network, inputs.block_batches()[0])),
     }
     calls.remove()
     assert calls.counts == [0]

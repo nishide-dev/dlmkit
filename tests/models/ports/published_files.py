@@ -1,6 +1,6 @@
-"""The listed digests of the published files that the plain entrances of
-Dream and Nemotron-Labs-Diffusion read, and the check of a local copy
-against them.
+"""The listed digests of the published files that the
+``published_gate_families.py`` harness and the tests of Dream and
+Nemotron-Labs-Diffusion read, and the check of a local copy against them.
 
 ``references/published-files.json`` is the committed listing that
 represents the pinned revisions. For each checkpoint it has the repository,

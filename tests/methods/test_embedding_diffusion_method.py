@@ -366,7 +366,7 @@ GOLDEN_SAMPLERS: dict[str, Callable[[], Sampler]] = {
 
 
 def golden_bound(prediction: str, case: GoldenCase) -> BoundMethod:
-    """The plain model with the case's recorded weights, bound to
+    """The model with the case's recorded weights, bound to
     ``gaussian_embedding_method``, in eval mode."""
     method = gaussian_embedding_method(prediction=prediction)
     return method.bind(golden_method(case).network).eval()

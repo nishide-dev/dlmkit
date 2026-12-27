@@ -1,4 +1,4 @@
-"""A plain model saved in shards reads back whole: DLMKit's Transformer and
+"""A model saved in shards reads back whole: DLMKit's Transformer and
 the publisher-named LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, FLUNG
 8B, Nemotron-Labs-Sigma, SEDD (in both layouts), UDLM and Duo, the
 ``EmbeddingDiffusionModel``, ELF, and transformers' DiffusionGemma under DLMKit's

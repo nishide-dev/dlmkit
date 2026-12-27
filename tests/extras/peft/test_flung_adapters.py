@@ -107,12 +107,12 @@ def _assert_same(actual: list[Prediction], expected: list[Prediction]) -> None:
 def test_the_adapters_change_the_predictions(
     dtype: torch.dtype, tmp_path: Path
 ) -> None:
-    plain = adapted(tmp_path, dtype)
-    layers = [n for n, m in plain.named_modules() if isinstance(m, LoraLinear)]
+    peft_model = adapted(tmp_path, dtype)
+    layers = [n for n, m in peft_model.named_modules() if isinstance(m, LoraLinear)]
     assert len(layers) == 2 + 2 * 4  # two blocks
-    bound = _bound(plain)
+    bound = _bound(peft_model)
     assert isinstance(bound.network, FlungModel)
-    assert bound.model is plain
+    assert bound.model is peft_model
     states = _states(bound)
     mine = _predictions(bound, states)
     base = _predictions(_bound(FlungModel.from_pretrained(tmp_path).eval()), states)
@@ -120,13 +120,13 @@ def test_the_adapters_change_the_predictions(
         assert not torch.equal(
             cast(Tensor, with_adapters.logits), cast(Tensor, without.logits)
         )
-    with plain.disable_adapter():
+    with peft_model.disable_adapter():
         _assert_same(_predictions(bound, states), base)
 
 
 @pytest.mark.parametrize("dtype", DTYPES, ids=["float32", "bfloat16"])
 def test_the_adapters_change_the_samples(dtype: torch.dtype, tmp_path: Path) -> None:
-    plain = adapted(tmp_path, dtype)
+    peft_model = adapted(tmp_path, dtype)
     case = generation.CASES["plain-weights-two-token-block"]
 
     def sample(model: BoundMethod) -> tuple[SamplerOutput, Tensor]:
@@ -139,41 +139,41 @@ def test_the_adapters_change_the_samples(dtype: torch.dtype, tmp_path: Path) -> 
         )
         return out, generator.get_state()
 
-    bound = _bound(plain)
+    bound = _bound(peft_model)
     mine = sample(bound)
     base = sample(_bound(FlungModel.from_pretrained(tmp_path).eval()))
     assert not torch.equal(mine[0].tokens, base[0].tokens)
-    with plain.disable_adapter():
+    with peft_model.disable_adapter():
         assert_same_samples(sample(bound), base)
 
 
 def test_a_saved_adapter_reads_back_to_the_same_predictions(tmp_path: Path) -> None:
-    plain = adapted(tmp_path / "published")
-    plain.save_pretrained(str(tmp_path / "adapter"))
+    peft_model = adapted(tmp_path / "published")
+    peft_model.save_pretrained(str(tmp_path / "adapter"))
     base = FlungModel.from_pretrained(tmp_path / "published")
     again = PeftModel.from_pretrained(base, str(tmp_path / "adapter")).eval()
-    before = {n: p for n, p in plain.named_parameters() if "lora_" in n}
+    before = {n: p for n, p in peft_model.named_parameters() if "lora_" in n}
     after = {n: p for n, p in again.named_parameters() if "lora_" in n}
     assert before.keys() == after.keys()
     for name, value in before.items():
         assert_same(after[name], value, name)
-    states = _states(_bound(plain))
+    states = _states(_bound(peft_model))
     _assert_same(
-        _predictions(_bound(again), states), _predictions(_bound(plain), states)
+        _predictions(_bound(again), states), _predictions(_bound(peft_model), states)
     )
 
 
 def test_the_loss_of_the_adapted_model_is_refused(tmp_path: Path) -> None:
-    plain = adapted(tmp_path)
+    peft_model = adapted(tmp_path)
     calls: list[int] = []
-    plain.get_base_model().register_forward_pre_hook(lambda *_: calls.append(1))
+    peft_model.get_base_model().register_forward_pre_hook(lambda *_: calls.append(1))
     with pytest.raises(ValueError, match="for inference only: its objective"):
-        _bound(plain)(input_ids=inputs.tokens(2, 6, seed=50))
+        _bound(peft_model)(input_ids=inputs.tokens(2, 6, seed=50))
     assert calls == []
 
 
 def test_an_adapter_on_the_table_is_refused_by_the_sampler(tmp_path: Path) -> None:
-    plain = adapted(tmp_path, targets=["embed_table"])
+    peft_model = adapted(tmp_path, targets=["embed_table"])
     sampler = generation._sampler(generation.CASES["no-prompt"])
     with pytest.raises(IncompatibleComponentsError, match="without them"):
-        sampler.check(_bound(plain))
+        sampler.check(_bound(peft_model))

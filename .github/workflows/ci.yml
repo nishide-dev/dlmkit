@@ -133,12 +133,12 @@ jobs:
           DLMKIT_CHECK_WHEEL_DIR: ${{ steps.temp-dir.outputs.dir }}
         run: bash scripts/check_wheel.sh --lowest
 
-      # The tests of the plain models, against the wheel installed with the
+      # The tests of the models and methods, against the wheel installed with the
       # extras they use, every requirement at its lowest declared bound. The
       # comparisons with outputs recorded in one environment (the marker
       # recorded_environment) are deselected; a skipped test, or none
       # selected, fails the step.
-      - name: Wheel, lowest declared dependencies, tests of the plain models
+      - name: Wheel, lowest declared dependencies, tests of the models and methods
         if: ${{ !cancelled() && steps.temp-dir.outcome == 'success' }}
         env:
           DLMKIT_CHECK_WHEEL_DIR: ${{ steps.temp-dir.outputs.dir }}

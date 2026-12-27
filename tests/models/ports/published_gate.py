@@ -17,13 +17,13 @@ the device to use::
         tests/models/ports/published_gate.py \\
         --model GSAI-ML/LLaDA-8B-Instruct \\
         --revision 08b83a6feb34df1a6011b80c3c00c7563e963b07 \\
-        --device cuda --dtype bfloat16 --output outputs/plain-gate/gpu.json
+        --device cuda --dtype bfloat16 --output outputs/published-gate/gpu.json
 
     CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 .venv/bin/python -B \\
         tests/models/ports/published_gate.py \\
         --model GSAI-ML/LLaDA-8B-Instruct \\
         --revision 08b83a6feb34df1a6011b80c3c00c7563e963b07 \\
-        --device cpu --dtype float32 --output outputs/plain-gate/cpu.json
+        --device cpu --dtype float32 --output outputs/published-gate/cpu.json
 
 ``uv run --offline --locked --all-extras python`` in place of
 ``.venv/bin/python`` also works without network, but uv may still write its
@@ -187,7 +187,7 @@ KNOWN = {row["name"]: row for row in CHECKPOINTS}
 NAME = "llada-8b-instruct"
 REFERENCES = Path(__file__).parent / "references"
 # The one model the results are about; a result names it in each comparison.
-ENTRANCES = ("plain",)
+ENTRANCES = ("publisher_named",)
 FORMS = ("loop", "step")
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
 REFERENCE_KINDS = ("logits", "tokenizer", "generation")
@@ -280,12 +280,14 @@ def cases_of(mode: str) -> tuple[str, ...]:
 def planned_comparisons(mode: str) -> list[Key]:
     """Every comparison of ``mode``, as ``(entrance, kind, case, form)``, in
     the order of the result file."""
-    planned: list[Key] = [("plain", "loading", "checkpoint", None)]
-    planned += [("plain", "logits", case, None) for case in cases_of(mode)]
-    planned.append(("plain", "tokenizer", "chat", None))
+    planned: list[Key] = [("publisher_named", "loading", "checkpoint", None)]
+    planned += [("publisher_named", "logits", case, None) for case in cases_of(mode)]
+    planned.append(("publisher_named", "tokenizer", "chat", None))
     if mode == "gpu":
         planned += [
-            ("plain", "generation", run, form) for run in LLADA_RUNS for form in FORMS
+            ("publisher_named", "generation", run, form)
+            for run in LLADA_RUNS
+            for form in FORMS
         ]
     return planned
 
@@ -825,7 +827,7 @@ def _checkpoint_names(weights: Path) -> list[str]:
         return sorted(handle.keys())
 
 
-def _load_plain(
+def _load_publisher_named(
     weights: Path, dtype: torch.dtype, device: str, result: dict[str, Any]
 ) -> tuple[Any, dict[str, Any]]:
     """The network and its loading check. A list of the
@@ -868,7 +870,7 @@ def _load_plain(
         and loading["dtypes"] == [str(dtype).removeprefix("torch.")]
     )
     item = _item(
-        ("plain", "loading", "checkpoint", None),
+        ("publisher_named", "loading", "checkpoint", None),
         "pass" if passed else "fail",
         **loading,
     )
@@ -896,7 +898,7 @@ def _compare(
     logits_reference = references[mode]
     cases = cases_of(mode)
     items: list[dict[str, Any]] = record["items"]
-    network, loading = _load_plain(weights, dtype, device, result)
+    network, loading = _load_publisher_named(weights, dtype, device, result)
     items.append(loading)
     model = llada_method(mask_token_id=network.config.mask_token_id).bind(network)
     model = model.to(device)
@@ -909,20 +911,20 @@ def _compare(
     attention = check_attention_flags(
         forward, list(references.values()), first, device, conditions
     )
-    result["conditions"]["attention_in_call"]["plain"] = attention
+    result["conditions"]["attention_in_call"]["publisher_named"] = attention
     for field, difference in attention.items():
         result["conditions"]["differences"][field] = {
             **difference,
-            "entrance": "plain",
+            "entrance": "publisher_named",
         }
     if attention:
         record["skipped"] = "attention_conditions"
         return
-    compare_logits("plain", forward, logits_reference, cases, device, items)
-    items.append(compare_tokenizer("plain", tokenizer, logits_reference))
+    compare_logits("publisher_named", forward, logits_reference, cases, device, items)
+    items.append(compare_tokenizer("publisher_named", tokenizer, logits_reference))
     if mode == "gpu":
         compare_generation(
-            "plain",
+            "publisher_named",
             model,
             network.config.mask_token_id,
             references["generation"],
@@ -1148,8 +1150,8 @@ def _run(
             record=record,
         )
     except Exception as error:
-        record["error"] = execution_error("plain", error)
-    return {"plain": record}
+        record["error"] = execution_error("publisher_named", error)
+    return {"publisher_named": record}
 
 
 # --- the command ---------------------------------------------------------------------

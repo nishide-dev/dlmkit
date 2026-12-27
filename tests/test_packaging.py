@@ -68,7 +68,7 @@ def test_ci_checks_the_lower_bounds() -> None:
     assert re.search(r"check_wheel\.sh --lowest$", CI.read_text(), re.MULTILINE)
 
 
-def test_ci_runs_the_plain_models_tests_at_the_lower_bounds() -> None:
+def test_ci_runs_the_model_and_method_tests_at_the_lower_bounds() -> None:
     assert re.search(
         r"check_wheel\.sh --lowest --tests --workers \"\$\{TEST_WORKERS\}\"$",
         CI.read_text(),
@@ -89,7 +89,7 @@ def test_the_extras_of_the_tests_at_the_lower_bounds_each_have_one_lower_bound()
             assert re.fullmatch(r"[A-Za-z0-9_.-]+>=[^,;\s]+", requirement), requirement
 
 
-# The plain test files left out of the run at the lower bounds, each with its
+# The test files left out of the run at the lower bounds, each with its
 # reason. torchao is a dependency group, not an extra, and is not installed in
 # that run; its declared lowest version (0.18.0) cannot be imported with the
 # lowest torch declared (2.7). CI runs the file in its separate torchao step.
@@ -286,7 +286,7 @@ def _named_at_the_lower_bounds() -> set[str]:
     return {line.strip().strip('"') for line in match[1].splitlines()}
 
 
-def test_the_tests_at_the_lower_bounds_name_every_plain_test_file() -> None:
+def test_every_test_file_is_decided_on_for_the_lower_bounds() -> None:
     named = _named_at_the_lower_bounds()
     files = _test_files(ROOT)
     # An exception names a file that exists and that the run leaves out.
@@ -302,11 +302,11 @@ def test_the_tests_at_the_lower_bounds_name_every_plain_test_file() -> None:
         "tests/evaluation/test_evaluation.py",
         "tests/evaluation/test_task_registry_isolation.py",
         "tests/samplers/test_sampler_contracts.py",
-        # The plain BD3LM's time_range() reads its stored scalars with it.
+        # BD3LM's time_range() reads its stored scalars with it.
         "tests/test_shortest_decimal.py",
-        # The plain models' comparisons give each side its inputs with it.
+        # The models' comparisons give each side its inputs with it.
         "tests/test_copies.py",
-        # The checks of ELF's representation, which the plain ELFConfig shares.
+        # The checks of ELF's representation, which ELFConfig shares.
         "tests/models/test_elf_configuration.py",
     } <= named
     for entry in named:

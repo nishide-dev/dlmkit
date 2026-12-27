@@ -1,4 +1,4 @@
-"""The plain ELF model: the conversion of the publisher's checkpoint, the save
+"""The ELF model: the conversion of the publisher's checkpoint, the save
 and the load, the frozen encoder held by reference, and the predictions.
 
 The files are small, with seeded random weights and a small random T5 encoder

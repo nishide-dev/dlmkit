@@ -29,9 +29,9 @@ from tests.baseline import inputs
 from tests.support.bound_methods import network
 
 
-class PlainModule(_SeededModule):
+class MethodModule(_SeededModule):
     """Trains ``model`` with ``method.loss``: a small stand-in for a module
-    that holds a plain model and a method."""
+    that holds a model and a method."""
 
     def __init__(self, model: torch.nn.Module, method: DiffusionMethod) -> None:
         super().__init__()
@@ -53,14 +53,14 @@ class Unrelated(L.LightningModule):
     pass
 
 
-def plain_module() -> PlainModule:
-    return PlainModule(network(dropout=0.0), mdlm_method(mask_token_id=inputs.MASK))
+def method_module() -> MethodModule:
+    return MethodModule(network(dropout=0.0), mdlm_method(mask_token_id=inputs.MASK))
 
 
 def test_the_ema_callback_takes_a_seeded_module(
     make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
 ) -> None:
-    module = plain_module()
+    module = method_module()
     ema = EMACallback(decay=0.5)
     start = {k: v.clone() for k, v in module.model.state_dict().items()}
     trainer = make_trainer(max_steps=2, callbacks=[ema])
@@ -83,11 +83,11 @@ def test_the_ema_callback_takes_a_seeded_module(
 def test_the_evaluation_callback_evaluates_the_model_bound_to_the_modules_method(
     make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
 ) -> None:
-    module = plain_module()
+    module = method_module()
     tasks = inputs.training_tasks()
     callback = EvaluationCallback(
         tasks,
-        name="plain",
+        name="bound",
         every_n_steps=2,
         seed=5,
         sampler=inputs.ancestral_sampler(),
@@ -123,7 +123,7 @@ def test_both_callbacks_refuse_an_unrelated_module_as_before(
         ema.on_train_batch_start(make_trainer(), Unrelated(), {}, 0)
     callback = EvaluationCallback(
         inputs.training_tasks(),
-        name="plain",
+        name="bound",
         every_n_steps=1,
         seed=0,
         sampler=inputs.ancestral_sampler(),
@@ -138,12 +138,12 @@ def test_both_callbacks_refuse_an_unrelated_module_as_before(
 def test_the_evaluation_callback_sees_the_average_through_the_bound_model(
     make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
 ) -> None:
-    module = plain_module()
+    module = method_module()
     tasks = inputs.training_tasks()
     ema = EMACallback(decay=0.5)
     callback = EvaluationCallback(
         tasks,
-        name="plain",
+        name="bound",
         every_n_steps=2,
         seed=5,
         sampler=inputs.ancestral_sampler(),

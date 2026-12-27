@@ -22,7 +22,7 @@ TRANSFORMERS_FIELDS = (
     | _IDENTITY
 ) - {"model_type", "tie_word_embeddings"}
 """The fields of transformers' base configuration plus the loading fields, as
-the plain LLaDA configuration lists them. They are handed to
+LLaDA's configuration lists them. They are handed to
 ``PreTrainedConfig`` (and not checked further). ``tie_word_embeddings`` is
 not among them: it is checked."""
 

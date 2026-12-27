@@ -245,20 +245,20 @@ def test_lora_trains_the_adapters_only(
     kind: str, entrance: str, tmp_path: Path
 ) -> None:
     network, method = model_of(kind)
-    plain = get_peft_model(network, lora(TARGETS[kind]))
-    assert isinstance(plain, PeftModel)
-    initial, base = adapters(plain), base_weights(plain)
+    peft_model = get_peft_model(network, lora(TARGETS[kind]))
+    assert isinstance(peft_model, PeftModel)
+    initial, base = adapters(peft_model), base_weights(peft_model)
     with procedures.one_thread():
-        first = ENTRANCES[entrance](tmp_path, plain, method)
+        first = ENTRANCES[entrance](tmp_path, peft_model, method)
 
     # (a) Only the adapters are trainable, and only they have gradients.
-    trainable = {n for n, p in plain.named_parameters() if p.requires_grad}
+    trainable = {n for n, p in peft_model.named_parameters() if p.requires_grad}
     assert trainable == set(initial)
     assert {name for name, grad in first.items() if grad is not None} == trainable
 
     # (b) The base weights are unchanged.
-    assert base_weights(plain).keys() == base.keys()
-    for name, value in base_weights(plain).items():
+    assert base_weights(peft_model).keys() == base.keys()
+    for name, value in base_weights(peft_model).items():
         assert_same(value, base[name], name)
 
     # (c) Every lora_B has a gradient at the first step; after three steps,
@@ -268,7 +268,7 @@ def test_lora_trains_the_adapters_only(
     for name in lora_b:
         grad = first[name]
         assert grad is not None and bool(grad.ne(0).any()), name
-    trained = adapters(plain)
+    trained = adapters(peft_model)
     layers = {name.split(".lora_")[0] for name in initial}
     for layer in layers:
         moved = [

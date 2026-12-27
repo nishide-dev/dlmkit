@@ -151,8 +151,8 @@ def test_the_planned_dream_comparisons_are_complete(name: str) -> None:
     inputs = ["s16", "m16", "m128", "m512b2", "pad", "chat", "chatpad"]
     for kind in ("logits", "shift"):
         assert [k[2] for k in planned if k[1] == kind] == inputs
-    assert ("plain", "tokenizer", "chat", None) in planned
-    assert ("plain", "loading", "checkpoint", None) in planned
+    assert ("publisher_named", "tokenizer", "chat", None) in planned
+    assert ("publisher_named", "loading", "checkpoint", None) in planned
     assert [k[2:] for k in planned if k[1] == "generation"] == [
         (run, form) for run in runs for form in ("loop", "step")
     ]
@@ -167,8 +167,8 @@ def test_the_planned_nemotron_comparisons_are_complete() -> None:
     runs = [run.name for run in cases.SETS["gpu-confirmation-2"].runs]
     primary = [name for name in runs if "_t05" not in name]
     assert (len(runs), len(primary)) == (14, 12)
-    assert {k[0] for k in planned} == {"plain"}
-    assert ("plain", "loading", "checkpoint", None) in planned
+    assert {k[0] for k in planned} == {"publisher_named"}
+    assert ("publisher_named", "loading", "checkpoint", None) in planned
     assert [k[2] for k in planned if k[1] == "tokenizer"] == ["chat", "prompts"]
     for kind in ("confirmation", "generate"):
         assert [k[2] for k in planned if k[1] == kind] == primary
@@ -224,7 +224,9 @@ def test_a_run_of_the_defaults_uses_the_familys_preset(name: str) -> None:
 # --- the comparisons ----------------------------------------------------------------
 
 
-def test_it_passes_when_the_plain_dream_reproduces_the_references(dream: Path) -> None:
+def test_it_passes_when_the_publisher_named_dream_reproduces_the_references(
+    dream: Path,
+) -> None:
     result = _run(DREAM, dream)
     assert families._not_passed(result) == []
     assert [published_gate._key(item) for item in result["comparisons"]] == (
@@ -235,7 +237,7 @@ def test_it_passes_when_the_plain_dream_reproduces_the_references(dream: Path) -
     assert set(result["references"]) == {"gpu", "generation"}
 
 
-def test_it_passes_when_the_plain_nemotron_reproduces_the_references(
+def test_it_passes_when_the_publisher_named_nemotron_reproduces_the_references(
     nemotron: Path,
 ) -> None:
     result = _run(NEMOTRON, nemotron)
@@ -243,13 +245,13 @@ def test_it_passes_when_the_plain_nemotron_reproduces_the_references(
     assert [published_gate._key(item) for item in result["comparisons"]] == (
         gate.planned_comparisons(gate.NEMOTRON, MODE, NEMOTRON)
     )
-    assert result["generation_set"]["verdict"] == {"plain": PASSED}
+    assert result["generation_set"]["verdict"] == {"publisher_named": PASSED}
     first = result["generation_set"]["first_set"]
     assert (first["verdict"], first["run_here"]) == ("fail", False)
     # The secondary run and the uncached form are observed, not judged.
     secondary = "spider-card_t05-32"
     assert secondary not in {item["case"] for item in result["comparisons"]}
-    assert set(result["observations"]["generation"]) == {"plain"}
+    assert set(result["observations"]["generation"]) == {"publisher_named"}
     for seen in result["observations"]["generation"].values():
         assert list(seen) == [run.name for run in RUNS]
         assert all({"uncached", "teacher_forced"} <= set(run) for run in seen.values())
@@ -272,7 +274,7 @@ def test_a_required_ending_that_does_not_arise_leaves_the_set_inconclusive(
 
 
 @pytest.mark.parametrize("name", [DREAM, NEMOTRON])
-def test_a_plain_model_that_computes_otherwise_fails(
+def test_a_publisher_named_model_that_computes_otherwise_fails(
     dream: Path, nemotron: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     forward_of: Any = DreamModel if name == DREAM else NemotronLabsDiffusionModel
@@ -288,9 +290,11 @@ def test_a_plain_model_that_computes_otherwise_fails(
     assert result["verdict"] == "fail"
     kinds = ["logits"] if name == DREAM else ["confirmation", "confirmation_set"]
     for kind in kinds:
-        assert families._verdicts(result, entrance="plain", kind=kind) == {"fail"}
+        assert families._verdicts(result, entrance="publisher_named", kind=kind) == {
+            "fail"
+        }
     if name == NEMOTRON:
-        assert result["generation_set"]["verdict"]["plain"] == "fail"
+        assert result["generation_set"]["verdict"]["publisher_named"] == "fail"
 
 
 def test_a_dream_run_with_other_tokens_fails_in_both_forms(
@@ -304,7 +308,8 @@ def test_a_dream_run_with_other_tokens_fails_in_both_forms(
     result = _run(DREAM, root)
     name = published_generation.DREAM_RUNS[1]
     assert families._not_passed(result) == [
-        ("plain", "generation", name, form, "fail") for form in ("loop", "step")
+        ("publisher_named", "generation", name, form, "fail")
+        for form in ("loop", "step")
     ]
     assert result["verdict"] == "fail"
 
@@ -350,7 +355,7 @@ def test_evidence_the_criterion_refuses_fails_the_run_and_the_set(
     run = RUNS[0].name
     assert families._verdicts(result, kind="confirmation", case=run) == {"fail"}
     assert families._verdicts(result, kind="generate", case=run) == {"pass"}
-    assert result["generation_set"]["verdict"] == {"plain": "fail"}
+    assert result["generation_set"]["verdict"] == {"publisher_named": "fail"}
 
 
 def test_a_run_out_of_the_criterions_scope_is_inconclusive(

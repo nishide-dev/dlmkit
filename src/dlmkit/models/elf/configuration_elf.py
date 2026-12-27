@@ -1,4 +1,4 @@
-"""The configuration of the plain ELF model (private)."""
+"""The configuration of the ELF model (private)."""
 
 from collections.abc import Mapping
 from typing import Any, ClassVar
@@ -32,7 +32,7 @@ _IGNORED = frozenset({"use_cache"})
 
 
 class ELFConfig(PreTrainedConfig):
-    """The configuration of the plain ELF model
+    """The configuration of the ELF model
     (:class:`~dlmkit.models.elf.modeling_elf.ELF`): the network of Embedded
     Language Flows (Hu et al., 2026), its frozen T5 encoder and its
     unembedding, in one. The defaults are ELF-B's.

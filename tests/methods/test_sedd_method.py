@@ -118,7 +118,7 @@ CLASSES: dict[tuple[str, str], tuple[type[Any], type[Any]]] = {
 # --- the pair: the method over DDiTModel and over the published network ---------
 
 
-def plain_network(today: DDiTModel, layout: str) -> Any:
+def published_network(today: DDiTModel, layout: str) -> Any:
     """The published network in the layout, with the weights, the dtype, the
     mode and the rotary expression of ``today``."""
     config = today.config
@@ -165,7 +165,7 @@ def pair(
     assert isinstance(today, DDiTModel)
     assert today.config.rotary_frequencies == "reciprocal"
     if layout == "noeos":
-        bound = bound.method.bind(plain_network(today, layout))
+        bound = bound.method.bind(published_network(today, layout))
     return reference, bound
 
 
@@ -642,13 +642,13 @@ GOLDEN_SAMPLERS = ["analytic_to_zero", "sedd_preset", "analytic_float64"]
 
 
 def golden_bound(case: GoldenCase, variant: str) -> BoundMethod:
-    """The test-only plain network, with the rotary expression and the weights
+    """The test-only published network, with the rotary expression and the weights
     of the case, bound to the preset method, in eval mode."""
     layout, graph = VARIANTS[variant]
     reference = golden_method(case)
     today = reference.network
     assert isinstance(today, DDiTModel)
-    network = plain_network(today, layout)
+    network = published_network(today, layout)
     assert network.config.rotary_frequencies == "negative_power"
     bound = method_for(graph, network.vocab_size).bind(network).eval()
     assert to_config(bound.process) == to_config(reference.process)

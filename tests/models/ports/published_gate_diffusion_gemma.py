@@ -1,4 +1,4 @@
-"""The real-checkpoint entrance of DiffusionGemma's plain path, on two GPUs
+"""The real-checkpoint entrance of the wrapped DiffusionGemma, on two GPUs
 in bfloat16: transformers' ``DiffusionGemmaForBlockDiffusion``, loaded once,
 against the same object inside DLMKit's ``DiffusionGemmaWrapper``, bound to
 ``diffusion_gemma_method()``, in the same process.
@@ -11,7 +11,7 @@ provisioned environment, offline::
         tests/models/ports/published_gate_diffusion_gemma.py \\
         --model google/diffusiongemma-26B-A4B-it \\
         --revision f7f5b7f5fa82ffc52addd066915886d497f5517b \\
-        --output outputs/plain-gate/diffusiongemma-26b-a4b-it.cuda.json
+        --output outputs/published-gate/diffusiongemma-26b-a4b-it.cuda.json
 
 The comparisons are those registered for DLMKit's port
 (``docs/validation/published-ports.md``), with the same inputs, calls,
@@ -100,7 +100,7 @@ SCHEMA = 1
 ROLES = ("embeddings_device", "other_device")
 DEVICES = len(ROLES)
 # The layers of each text stack, and the largest memory of the largest call
-# (``p2048``'s ``estimate-all`` of the plain model) in MiB, by the number of
+# (``p2048``'s ``estimate-all`` of the wrapped model) in MiB, by the number of
 # layers with the embeddings: (allocated by tensors, reserved by the
 # allocator) on each device, in the order of ``ROLES``.
 LAYERS = 30
@@ -118,7 +118,7 @@ SPLIT_RULE = (
     "largest measured difference of the reserved from the allocated); a split that "
     f"leaves less than {ROOM // MIB} MiB on a device is not used"
 )
-ENTRANCE = "plain"
+ENTRANCE = "publisher_named"
 # The outputs of a logits case, and the encoder calls that wrote the prefix.
 OUTPUTS = {
     "noise-1.0.canvas": 1,
@@ -483,7 +483,9 @@ def _compare(
         "determinism",
         lambda: {
             "upstream": ref.determinism(upstream, cases, window),
-            "plain": compare.port_determinism(model, {**record, "logits": cases}),
+            "publisher_named": compare.port_determinism(
+                model, {**record, "logits": cases}
+            ),
         },
     )
     # After the calls as before them.
@@ -623,7 +625,9 @@ def run_gate(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="DiffusionGemma's plain entrance.")
+    parser = argparse.ArgumentParser(
+        description="The wrapped DiffusionGemma's entrance."
+    )
     parser.add_argument("--model", required=True, help="a repository id or a snapshot")
     parser.add_argument("--revision", required=True, help="the full commit hash")
     parser.add_argument("--output", type=Path, required=True, help="the result file")

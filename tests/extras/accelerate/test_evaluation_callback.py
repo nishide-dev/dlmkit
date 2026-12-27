@@ -31,7 +31,7 @@ def arguments(tmp_path: Path) -> TrainingArguments:
 def callback(**options: Any) -> EvaluationTrainerCallback:
     return EvaluationTrainerCallback(
         inputs.training_tasks(),
-        name="plain",
+        name="bound",
         every_n_steps=3,
         seed=5,
         sampler=inputs.ancestral_sampler(),

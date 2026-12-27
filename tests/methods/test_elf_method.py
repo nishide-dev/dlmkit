@@ -979,7 +979,7 @@ GOLDEN_SAMPLERS: dict[str, Callable[[], ELFSampler]] = {
 
 
 def golden_bound(case: GoldenCase, label: str = "model") -> BoundMethod:
-    """The plain model with the case's recorded weights, bound to the preset or
+    """The model with the case's recorded weights, bound to the preset or
     to the preset with another recorded objective, in eval mode."""
     objective = None if label == "model" else OBJECTIVES[label]()
     model = golden_method(case).network

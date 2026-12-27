@@ -4,6 +4,8 @@
 
 **File names.** The files are named here by their present names. In the commits named on this page, where they exist, they have earlier ones: `published_gate*.py` is `plain_gate*.py`, `compare_8b.py` is `compare_plain_8b.py`, `test_8b_validation.py` is `test_plain_8b_validation.py`, and `test_published_ddit.py`, `test_published_score_ddit.py` and `test_published_elf.py` are `test_plain_published_ddit.py`, `test_plain_published_score_ddit.py` and `test_plain_published_elf.py`.
 
+**The word `plain` in records.** At those commits, `published_gate*.py` and `compare_8b.py` wrote `plain` in their records for the model that DLMKit has now: a publisher-named model or, for DiffusionGemma, transformers' model in DLMKit's wrapper. They now write `publisher_named` or `publisher-named`. The two files `plain-flung-8b.records-manifest.json` and `plain-nemotron-labs-sigma-8b.records-manifest.json` each list the records of one run of the 8B comparisons (those of `compare_8b.py`, those of the composed port's comparison and the publisher's reference), with their paths, SHA-256 and sizes, and the totals. They keep the names of that run, `plain` among them.
+
 ## The known checkpoints: status and evidence
 
 Every row of the table of [known checkpoints](../models/loading.md#known-checkpoints) links to its evidence here. There are three statuses.

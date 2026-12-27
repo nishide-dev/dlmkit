@@ -57,7 +57,7 @@ from tests.support.states import llada_states as states
 pytestmark = pytest.mark.filterwarnings("error")
 
 
-def plain_of(bound: BoundMethod) -> LLaDAModelLM:
+def network_of(bound: BoundMethod) -> LLaDAModelLM:
     network = bound.network
     assert isinstance(network, LLaDAModelLM)
     return network
@@ -97,7 +97,7 @@ def test_the_presets_components() -> None:
 
 
 def test_the_declarations() -> None:
-    network = plain_of(weighted.llada())
+    network = network_of(weighted.llada())
     assert network.capabilities == (
         "attention_structure",
         "position_ids",
@@ -207,7 +207,7 @@ def test_the_exact_attention_kernel_option_restores_the_backends(
     restores them afterwards; the option's two values give the same prediction
     to ``assert_close``'s defaults."""
     given = weighted.llada().eval()
-    config = copy.deepcopy(plain_of(given).config)
+    config = copy.deepcopy(network_of(given).config)
     config.exact_attention_kernel = exact
     network = LLaDAModelLM(config)
     network.load_state_dict(given.network.state_dict())
@@ -286,8 +286,8 @@ def test_gradient_checkpointing_recomputes_and_gives_the_same_gradients(
     output is saved for the backward of the projections after it, so the
     recomputation reaches it."""
     checkpointed, unchanged = weighted.llada(), weighted.llada()
-    plain_of(checkpointed).activation_checkpointing_enable()
-    assert len(_blocks(checkpointed)) == plain_of(checkpointed).config.n_layers
+    network_of(checkpointed).activation_checkpointing_enable()
+    assert len(_blocks(checkpointed)) == network_of(checkpointed).config.n_layers
     assert all(b.gradient_checkpointing is True for b in _blocks(checkpointed))
     assert not any(b.gradient_checkpointing for b in _blocks(unchanged))
     results = []

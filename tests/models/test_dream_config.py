@@ -282,7 +282,7 @@ def test_the_ignored_fields_are_accepted_at_other_values(tmp_path: Path) -> None
 
 # --- (B) the fields of transformers' own configuration ----------------------
 
-# As of the locked transformers: those of the plain LLaDA configuration, but
+# As of the locked transformers: those of LLaDA's configuration, but
 # for torch_dtype, which the published Dream files have (group A).
 EXPECTED_TRANSFORMERS_FIELDS = {
     "chunk_size_feed_forward",

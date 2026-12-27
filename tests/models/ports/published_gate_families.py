@@ -17,7 +17,7 @@ repository root, in a provisioned environment, offline::
         --checkpoint dream-v0-instruct-7b \\
         --model Dream-org/Dream-v0-Instruct-7B \\
         --revision 05334cb9faaf763692dcf9d8737c642be2b2a6ae \\
-        --output outputs/plain-gate/dream-v0-instruct-7b.cpu.json
+        --output outputs/published-gate/dream-v0-instruct-7b.cpu.json
 
 ``--checkpoint`` names a known checkpoint of ``CHECKPOINTS``, the only one
 the run judges (``--check-results FILE...`` checks that a set of result files
@@ -223,8 +223,8 @@ MODES = {"cpu": CPU, "cuda": GPU}
 
 @dataclass(frozen=True)
 class Family:
-    """What differs between the families: the plain model's class and method,
-    the class the plain path reads the tokenizer with (``None``:
+    """What differs between the families: the publisher-named model's class and method,
+    the class its path reads the tokenizer with (``None``:
     ``AutoTokenizer``), the mask token's text, and the reference files of
     each mode. A reference of the kind ``inputs`` gives only its inputs and
     its chat: it was recorded in another dtype, on another device."""
@@ -412,21 +412,26 @@ def _block_cases() -> list[str]:
 
 
 def _planned_on_the_gpu(name: str, family: Family) -> list[Key]:
-    planned: list[Key] = [("plain", "loading", "checkpoint", None)]
+    planned: list[Key] = [("publisher_named", "loading", "checkpoint", None)]
     if family is DREAM:
         for kind in ("logits", "shift"):
-            planned += [("plain", kind, c, None) for c in base.GPU_CASES]
-        planned.append(("plain", "tokenizer", "chat", None))
+            planned += [("publisher_named", kind, c, None) for c in base.GPU_CASES]
+        planned.append(("publisher_named", "tokenizer", "chat", None))
         planned += [
-            ("plain", "generation", run, form)
+            ("publisher_named", "generation", run, form)
             for run in RECORDED_RUNS[name]
             for form in base.FORMS
         ]
         return planned
-    planned += [("plain", "tokenizer", c, None) for c in ("chat", "prompts")]
-    planned += [("plain", "confirmation", run.name, "cached") for run in primary_runs()]
-    planned.append(("plain", "confirmation_set", GPU_SET, "cached"))
-    planned += [("plain", "generate", run.name, None) for run in primary_runs()]
+    planned += [("publisher_named", "tokenizer", c, None) for c in ("chat", "prompts")]
+    planned += [
+        ("publisher_named", "confirmation", run.name, "cached")
+        for run in primary_runs()
+    ]
+    planned.append(("publisher_named", "confirmation_set", GPU_SET, "cached"))
+    planned += [
+        ("publisher_named", "generate", run.name, None) for run in primary_runs()
+    ]
     return planned
 
 
@@ -438,20 +443,20 @@ def planned_comparisons(
     generation runs on the GPU depend."""
     if mode.name == "gpu":
         return _planned_on_the_gpu(name, family)
-    planned: list[Key] = [("plain", "loading", "checkpoint", None)]
-    planned += [("plain", "logits", c, None) for c in _logits_cases(family)]
+    planned: list[Key] = [("publisher_named", "loading", "checkpoint", None)]
+    planned += [("publisher_named", "logits", c, None) for c in _logits_cases(family)]
     if family is DREAM:
-        planned += [("plain", "shift", c, None) for c in CPU_CASES]
-        planned.append(("plain", "tokenizer", "chat", None))
+        planned += [("publisher_named", "shift", c, None) for c in CPU_CASES]
+        planned.append(("publisher_named", "tokenizer", "chat", None))
         return planned
     for kind in ("block_cached", "block_one_pass"):
-        planned += [("plain", kind, c, None) for c in _block_cases()]
-    planned += [("plain", "tokenizer", c, None) for c in ("chat", "prompts")]
+        planned += [("publisher_named", kind, c, None) for c in _block_cases()]
+    planned += [("publisher_named", "tokenizer", c, None) for c in ("chat", "prompts")]
     for run in runs_of_the_set():
-        planned += [("plain", "generation", run.name, form) for form in FORMS]
-        planned.append(("plain", "teacher_forced", run.name, "cached"))
-        planned.append(("plain", "strict", run.name, "cached"))
-        planned.append(("plain", "generate", run.name, None))
+        planned += [("publisher_named", "generation", run.name, form) for form in FORMS]
+        planned.append(("publisher_named", "teacher_forced", run.name, "cached"))
+        planned.append(("publisher_named", "strict", run.name, "cached"))
+        planned.append(("publisher_named", "generate", run.name, None))
     return planned
 
 
@@ -966,7 +971,7 @@ def _generated(network: Any, run: Any, recorded: dict[str, Any]) -> dict[str, An
         )
     same = ids.tolist() == [recorded["output_ids"]]
     return _judged(
-        ("plain", "generate", run.name, None),
+        ("publisher_named", "generate", run.name, None),
         same and nfe == recorded["nfe"],
         ids_equal=same,
         length=ids.shape[1],
@@ -1280,7 +1285,7 @@ def compare_confirmation_set(
 # --- the model ------------------------------------------------------------------
 
 
-def _load_plain(
+def _load_publisher_named(
     family: Family, weights: Path, mode: Mode = CPU
 ) -> tuple[Any, dict[str, Any]]:
     """The network and its loading check, as ``published_gate.py`` makes
@@ -1314,7 +1319,9 @@ def _load_plain(
         and loading["names_equal_the_checkpoint"]
         and loading["dtypes"] == [mode.dtype_name]
     )
-    return network, _judged(("plain", "loading", "checkpoint", None), passed, **loading)
+    return network, _judged(
+        ("publisher_named", "loading", "checkpoint", None), passed, **loading
+    )
 
 
 def _compare(
@@ -1333,7 +1340,7 @@ def _compare(
     reference = inputs_reference(references)
     config = json.loads((weights / "config.json").read_text())
     items: Items = record["items"]
-    network, loading = _load_plain(family, weights, mode)
+    network, loading = _load_publisher_named(family, weights, mode)
     items.append(loading)
     method = family.method(mask_token_id=network.config.mask_token_id)
     model = method.bind(network).to(mode.device)
@@ -1355,29 +1362,34 @@ def _compare(
         mode.device,
         conditions,
     )
-    result["conditions"]["attention_in_call"]["plain"] = attention
+    result["conditions"]["attention_in_call"]["publisher_named"] = attention
     if attention:
         for field, difference in attention.items():
             result["conditions"]["differences"][field] = {
                 **difference,
-                "entrance": "plain",
+                "entrance": "publisher_named",
             }
         record["skipped"] = "attention_conditions"
         return
     if family is DREAM:
-        compare_dream_network("plain", network, reference, items, mode)
+        compare_dream_network("publisher_named", network, reference, items, mode)
     elif mode.name == "cpu":
-        compare_nemotron_network("plain", network, reference, items)
+        compare_nemotron_network("publisher_named", network, reference, items)
     compare_tokenizer(
-        "plain", family, tokenizer, config["mask_token_id"], reference["chat"], items
+        "publisher_named",
+        family,
+        tokenizer,
+        config["mask_token_id"],
+        reference["chat"],
+        items,
     )
     if family is NEMOTRON and mode.name == "cpu":
-        compare_generation_set("plain", model, references, workers, items)
+        compare_generation_set("publisher_named", model, references, workers, items)
     elif family is NEMOTRON:
-        compare_confirmation_set("plain", model, references, record)
+        compare_confirmation_set("publisher_named", model, references, record)
     elif mode.name == "gpu":
         compare_dream_generation(
-            "plain", name, model, references["generation"], mode.device, items
+            "publisher_named", name, model, references["generation"], mode.device, items
         )
 
 
@@ -1731,8 +1743,8 @@ def _run(
     try:
         _compare(name, weights, references, conditions, workers, result, record, mode)
     except Exception as error:
-        record["error"] = base.execution_error("plain", error)
-    records = {"plain": record}
+        record["error"] = base.execution_error("publisher_named", error)
+    records = {"publisher_named": record}
     result["observations"] = {
         "auto_tokenizer": observe_auto_tokenizer(
             name, weights, inputs_reference(references)["chat"]
@@ -1888,7 +1900,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["--check-results"]:
         return _check_results(argv[1:])
-    parser = argparse.ArgumentParser(description="The plain entrance.")
+    parser = argparse.ArgumentParser(
+        description="The entrance of the publisher-named models."
+    )
     parser.add_argument("--checkpoint", required=True, choices=sorted(CHECKPOINTS))
     parser.add_argument("--model", required=True, help="a repository id or a directory")
     parser.add_argument("--revision", required=True, help="the full commit hash")

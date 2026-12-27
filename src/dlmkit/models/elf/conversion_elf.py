@@ -1,5 +1,5 @@
-"""The one-time conversion of ELF's published training checkpoint into the
-plain :class:`~dlmkit.models.elf.modeling_elf.ELF` (private).
+"""The one-time conversion of ELF's published training checkpoint into
+:class:`~dlmkit.models.elf.modeling_elf.ELF` (private).
 
 ``embedded-language-flows/ELF-B-owt-torch`` holds a dump of the training
 settings (``config.yml``) and a training checkpoint (``checkpoint_95085``: the
@@ -173,7 +173,7 @@ def convert_elf_checkpoint(
 ) -> ELF:
     """Read the published ELF checkpoint (``config.yml`` and
     ``checkpoint_95085`` in ``directory``, a snapshot of
-    ``embedded-language-flows/ELF-B-owt-torch``) into the plain model.
+    ``embedded-language-flows/ELF-B-owt-torch``) into the model.
 
     Of the checkpoint, the moving average ``ema_params1`` is read; the other
     entries (``params``, the optimizer's state and the rest) are loaded with

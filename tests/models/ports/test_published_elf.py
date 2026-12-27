@@ -1,4 +1,4 @@
-"""The plain ``ELF`` on the published ELF-B checkpoint and the published
+"""The class ``ELF`` on the published ELF-B checkpoint and the published
 T5-small encoder, on the CPU in float32 with one intra-op thread:
 
 - the identity of the files: their SHA-256, or nothing is read (every test on

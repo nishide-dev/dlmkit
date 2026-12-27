@@ -1,4 +1,4 @@
-"""The one-time conversion of SEDD's published checkpoint into the plain
+"""The one-time conversion of SEDD's published checkpoint into
 :class:`~dlmkit.models.ddit.modeling_published_ddit.SEDD` (private).
 
 ``louaaron/sedd-small`` holds a dump of the training settings as
@@ -39,7 +39,7 @@ _READ = {
 
 _REQUIRED: dict[str, object] = {
     "model.type": "ddit",
-    # The plain model does not record these three; the method built for it
+    # The model does not record these three; the method built for it
     # assumes them.
     "model.scale_by_sigma": True,
     "graph.type": "absorb",
@@ -121,7 +121,7 @@ def sedd_config_from_published(config: Mapping[str, Any]) -> SEDDConfig:
 def convert_sedd_checkpoint(directory: str | os.PathLike[str]) -> SEDD:
     """Read a published SEDD checkpoint (``config.json`` and
     ``pytorch_model.bin`` in ``directory``, a snapshot of
-    ``louaaron/sedd-small``) into the plain model.
+    ``louaaron/sedd-small``) into the model.
 
     ``save_pretrained`` of the result writes a model that ``from_pretrained``
     and ``AutoModel.from_pretrained`` read. Every tensor keeps its published
