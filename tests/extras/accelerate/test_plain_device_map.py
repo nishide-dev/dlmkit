@@ -1,28 +1,25 @@
-"""A plain model read with ``device_map`` and bound to its method predicts
-as the same checkpoint read without one: DLMKit's Transformer with
-``mdlm_method``, and the publisher-named LLaDA, Dream,
-Nemotron-Labs-Diffusion, MDLM, BD3-LM, FLUNG 8B and Nemotron-Labs-Sigma with
-their methods; and SEDD (in both layouts), UDLM, Duo, the plain
+"""A model read with ``device_map`` and bound to its method predicts as the
+same checkpoint read without one: DLMKit's Transformer, the publisher-named
+LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, FLUNG 8B and
+Nemotron-Labs-Sigma, SEDD (in both layouts), UDLM, Duo,
 ``EmbeddingDiffusionModel`` (Gaussian and ``flung_config``'s) and ELF (its
-encoder in memory) with theirs, from ``tests/support/score_and_embedding_families.py``.
+encoder in memory), each with its method, from
+``tests/support/bound_families.py``.
 
-Two references, both in the same process, on the CPU, in float32 and eval
-mode: the same saved model read without ``device_map``, and the composed
-model holding the same weights (the pair of the plain-versus-composed
-prediction tests in ``tests/plain``); every field of
-``method.bind(model).predict(state)`` is compared bit for bit with both, each
-call given its own copy of the state. Two maps are read for each model:
+The reference, in the same process, on the CPU, in float32 and eval mode, is
+the same saved model read without ``device_map``; every field of
+``method.bind(model).predict(state)`` is compared bit for bit, each call given
+its own copy of the state. Two maps are read for each model:
 ``device_map="cpu"``, and an explicit map that puts one block (the unit of
 the model's ``_no_split_modules``) on the disk, with an offload folder. The
 tests check that the weights (the offloaded ones read back through
-Accelerate) are the same as the model's read whole and as the composed
-model's under its names, the dtype and the mode.
+Accelerate) are the same as the model's read whole and as the saved model's,
+the dtype and the mode.
 
 The last tests offload the first parameter, whose device transformers gives
-as the model's, and sample without naming a device, from the bound models and
-from the composed ones. Nemotron-Labs-Sigma is not among them: it refuses to
-read some of its weights offloaded, and ``test_plain_sigma_offload.py`` tests
-which and its sampler.
+as the model's, and sample from the bound models without naming a device.
+Nemotron-Labs-Sigma is not among them: it refuses to read some of its weights
+offloaded, and ``test_plain_sigma_offload.py`` tests which and its sampler.
 
 Only the CPU and the disk are exercised: this machine's tests see no GPU, so
 a map over GPUs, a method on another device than the model's first
@@ -31,7 +28,6 @@ parameter and ``device_map="auto"`` across accelerators are not.
 
 import copy
 from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -43,15 +39,8 @@ from accelerate.utils.modeling import get_state_dict_offloaded_model
 from torch import Tensor, nn
 from transformers import PreTrainedModel
 
-from dlmkit.methods.method import DiffusionMethod
-from dlmkit.methods.presets import (
-    dream_method,
-    elf_method,
-    llada_method,
-    mdlm_method,
-    nemotron_diffusion_method,
-)
-from dlmkit.models import DiffusionLanguageModel, TransformerModel
+from dlmkit.methods import DiffusionMethod, elf_method
+from dlmkit.models import TransformerModel
 from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD
 from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM
 from dlmkit.models.dream._plain_modeling import DreamModel
@@ -73,93 +62,14 @@ from dlmkit.samplers import (
     Sampler,
 )
 from dlmkit.schedules import LinearTimeGrid
-from dlmkit.types import DiffusionState
-from tests.plain import elf_layout as layout
-from tests.plain import test_dream_method as dream
-from tests.plain import test_elf_method as elf
-from tests.plain import test_flung_method as flung
-from tests.plain import test_llada_method as llada
-from tests.plain import test_mdlm_method as published_mdlm
-from tests.plain import test_nemotron_method as nemotron
-from tests.plain import test_transformer_mdlm as mdlm
-from tests.plain.baseline import cases
-from tests.support import published_families as families
-from tests.support import score_and_embedding_families as scored
+from tests.plain.baseline import inputs
+from tests.support import bound_families as families
+from tests.support import elf_checkpoint as layout
+from tests.support.comparisons import FIELDS, assert_same
 from tests.support.copies import on_copies
 
 pytestmark = pytest.mark.filterwarnings("error")
 
-
-def transformer() -> tuple[DiffusionLanguageModel, PreTrainedModel, DiffusionMethod]:
-    """The composed MDLM of the plain-versus-composed prediction tests and
-    the plain Transformer with its weights."""
-    composed, bound = mdlm.pair()
-    model = bound.network
-    assert isinstance(model, TransformerModel)
-    return composed, model, mdlm_method(mask_token_id=cases.MASK)
-
-
-def plain_llada() -> tuple[DiffusionLanguageModel, PreTrainedModel, DiffusionMethod]:
-    """The composed LLaDA of the plain-versus-composed prediction tests and
-    the publisher-named LLaDA with its weights."""
-    composed, bound = llada.pair()
-    model = bound.network
-    assert isinstance(model, LLaDAModelLM)
-    return composed, model, llada_method(mask_token_id=cases.MASK)
-
-
-def plain_dream() -> tuple[DiffusionLanguageModel, PreTrainedModel, DiffusionMethod]:
-    """The composed Dream of the plain-versus-composed prediction tests and
-    the publisher-named Dream with its weights."""
-    composed, bound = dream.pair()
-    return composed, dream.plain_of(bound), dream_method(mask_token_id=cases.MASK)
-
-
-def plain_nemotron() -> tuple[DiffusionLanguageModel, PreTrainedModel, DiffusionMethod]:
-    """The composed Nemotron-Labs-Diffusion of the plain-versus-composed
-    prediction tests and the publisher-named one with its weights."""
-    composed, bound = nemotron.pair()
-    method = nemotron_diffusion_method(mask_token_id=cases.MASK)
-    return composed, nemotron.plain_of(bound), method
-
-
-def published(
-    pair: Callable[[], families.Pair],
-) -> tuple[DiffusionLanguageModel, PreTrainedModel, DiffusionMethod]:
-    """The composed model of a pair, the publisher-named one with its weights
-    and the method."""
-    composed, bound = pair()
-    model = bound.network
-    assert isinstance(model, PreTrainedModel)
-    return composed, model, bound.method
-
-
-MODELS: dict[
-    str, Callable[[], tuple[DiffusionLanguageModel, PreTrainedModel, DiffusionMethod]]
-] = {
-    "transformer": transformer,
-    "llada": plain_llada,
-    "dream": plain_dream,
-    "nemotron": plain_nemotron,
-    "mdlm": lambda: published(published_mdlm.pair),
-    "bd3lm": lambda: published(families.bd3lm_pair),
-    "flung": lambda: published(families.flung_pair),
-    "sigma": lambda: published(families.sigma_pair),
-    **{kind: partial(published, f.pair) for kind, f in scored.FAMILIES.items()},
-}
-
-COMPOSED_NAMES: dict[str, Callable[[str], str]] = {
-    "transformer": lambda name: f"network.{name}",
-    "llada": lambda name: f"network.{llada.port_name(name)}",
-    "dream": lambda name: f"network.{name}",
-    "nemotron": lambda name: f"network.{nemotron.port_name(name)}",
-    "mdlm": lambda name: f"network.{families.ddit_network_name(name)}",
-    "bd3lm": lambda name: f"network.{families.ddit_network_name(name)}",
-    "flung": flung.composed_name,
-    "sigma": lambda name: f"network.{families.sigma_network_name(name)}",
-    **{kind: f.composed_name for kind, f in scored.FAMILIES.items()},
-}
-"""The composed model's name of a plain model's tensor."""
 
 CLASSES: dict[str, type[PreTrainedModel]] = {
     "transformer": TransformerModel,
@@ -181,17 +91,16 @@ CLASSES: dict[str, type[PreTrainedModel]] = {
     "elf": ELF,
 }
 
-STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
-    "transformer": mdlm.states,
-    "llada": llada.states,
-    "dream": dream.shifted_states,
-    "nemotron": nemotron.states,
-    "mdlm": llada.states,
-    "bd3lm": llada.states,
-    "flung": families.flung_states,
-    "sigma": families.sigma_states,
-    **{kind: f.states for kind, f in scored.FAMILIES.items()},
-}
+KINDS = sorted(CLASSES)
+
+
+def model_of(kind: str) -> tuple[PreTrainedModel, DiffusionMethod]:
+    """The family's model in eval mode, and its method."""
+    bound = families.bound(kind)
+    model = bound.network
+    assert isinstance(model, CLASSES[kind])
+    return model.eval(), bound.method
+
 
 # One block on the disk, every other module on the CPU (the blocks are the
 # units of each model's _no_split_modules).
@@ -332,18 +241,23 @@ BLOCKS = {
     "bd3lm": "DDiTBlock",
     "flung": "FlungBlock",
     "sigma": "Ministral3DecoderLayer",
-    **dict.fromkeys(scored.FAMILIES, "DDiTBlock"),
+    "sedd": "DDiTBlock",
+    "sedd_uniform": "DDiTBlock",
+    "sedd_noeos": "DDiTBlock",
+    "udlm": "DDiTBlock",
+    "duo": "DDiTBlock",
+    "gaussian_velocity": "DDiTBlock",
+    "embedding_flow": "DDiTBlock",
     "gaussian": "TransformerBlock",
     "elf": "ELFBlock",
 }
 
 
-def saved(kind: str, path: Path) -> tuple[DiffusionLanguageModel, DiffusionMethod]:
-    """Save the plain model; the composed model with the same weights, in
-    eval mode, and the method."""
-    composed, model, method = MODELS[kind]()
+def saved(kind: str, path: Path) -> tuple[PreTrainedModel, DiffusionMethod]:
+    """The model, saved at ``path``, and its method."""
+    model, method = model_of(kind)
     model.save_pretrained(path)
-    return composed.eval(), method
+    return model, method
 
 
 HELD_BY_THE_MODEL: dict[type[PreTrainedModel], list[str]] = {
@@ -384,78 +298,55 @@ def weights(model: nn.Module) -> dict[str, Tensor]:
     return own | get_state_dict_offloaded_model(model)
 
 
-def assert_alike(
-    kind: str, mapped: nn.Module, whole: nn.Module, composed: DiffusionLanguageModel
-) -> None:
-    """The conditions of the comparisons: the same weights (the composed
-    model's under its names), float32, eval mode. The states are built
-    afresh for each call."""
+def assert_alike(mapped: nn.Module, whole: nn.Module, source: nn.Module) -> None:
+    """The conditions of the comparisons: the weights of the saved model,
+    float32, eval mode."""
     expected = whole.state_dict()
     actual = weights(mapped)
-    theirs = composed.state_dict()
-    rename = COMPOSED_NAMES[kind]
-    assert sorted(actual) == sorted(expected)
-    # The DDiT family also stores tensors that the composed model does not hold.
-    shared = families.ddit_shared(expected)
-    assert sorted(rename(name) for name in shared) == sorted(theirs)
+    theirs = source.state_dict()
+    assert sorted(actual) == sorted(expected) == sorted(theirs)
     for name, value in expected.items():
         assert actual[name].dtype == value.dtype == torch.float32, name
-        mdlm.assert_same(actual[name].cpu(), value, name)
-        if name in shared:
-            mdlm.assert_same(theirs[rename(name)], value, name)
-    for model in (mapped, whole, composed):
+        assert_same(actual[name].cpu(), value, name)
+        assert_same(theirs[name], value, name)
+    for model in (mapped, whole):
         assert not any(module.training for module in model.modules())
 
 
 def assert_same_predictions(
-    kind: str,
-    method: DiffusionMethod,
-    mapped: nn.Module,
-    whole: nn.Module,
-    composed: DiffusionLanguageModel,
+    kind: str, method: DiffusionMethod, mapped: nn.Module, whole: nn.Module
 ) -> None:
-    """Every field of the mapped model's bound prediction equals that of
-    the model read whole and that of the composed model, each call given
-    its own copy of the state."""
+    """Every field of the mapped model's bound prediction equals that of the
+    model read whole, each call given its own copy of the state."""
     bound, reference = method.bind(mapped), copy.deepcopy(method).bind(whole)
     assert bound.network is mapped and bound.device == torch.device("cpu")
-    copies = zip(
-        STATES[kind]().items(),
-        STATES[kind]().values(),
-        STATES[kind]().values(),
-        strict=True,
-    )
-    for (name, state), again, once_more in copies:
+    states = families.FAMILIES[kind].states
+    for (name, state), again in zip(states().items(), states().values(), strict=True):
         with torch.no_grad():
-            actual = bound.predict(state)
-            expected = reference.predict(again)
-            direct = composed.predict(once_more)
-        for field in mdlm.FIELDS:
-            for other, what in ((expected, "whole"), (direct, "composed")):
-                mdlm.assert_same(
-                    getattr(actual, field),
-                    getattr(other, field),
-                    f"{name}: {field} ({what})",
-                )
+            actual, expected = bound.predict(state), reference.predict(again)
+        for field in FIELDS:
+            assert_same(
+                getattr(actual, field), getattr(expected, field), f"{name}: {field}"
+            )
 
 
-@pytest.mark.parametrize("kind", sorted(MODELS))
+@pytest.mark.parametrize("kind", KINDS)
 def test_device_map_cpu_predicts_as_the_model_read_whole(
     kind: str, tmp_path: Path
 ) -> None:
-    composed, method = saved(kind, tmp_path / "model")
+    source, method = saved(kind, tmp_path / "model")
     whole = CLASSES[kind].from_pretrained(tmp_path / "model")
     mapped = CLASSES[kind].from_pretrained(tmp_path / "model", device_map="cpu")
     assert {p.device.type for p in mapped.parameters()} == {"cpu"}
-    assert_alike(kind, mapped, whole, composed)
-    assert_same_predictions(kind, method, mapped, whole, composed)
+    assert_alike(mapped, whole, source)
+    assert_same_predictions(kind, method, mapped, whole)
 
 
-@pytest.mark.parametrize("kind", sorted(MODELS))
+@pytest.mark.parametrize("kind", KINDS)
 def test_a_block_offloaded_to_the_disk_predicts_as_the_model_read_whole(
     kind: str, tmp_path: Path
 ) -> None:
-    composed, method = saved(kind, tmp_path / "model")
+    source, method = saved(kind, tmp_path / "model")
     whole = CLASSES[kind].from_pretrained(tmp_path / "model")
     assert BLOCKS[kind] in (whole._no_split_modules or ())
     offloaded = read_with_map(
@@ -472,8 +363,8 @@ def test_a_block_offloaded_to_the_disk_predicts_as_the_model_read_whole(
     assert {p.device.type for p in offloaded.get_submodule(disk[0]).parameters()} == {
         "meta"
     }
-    assert_alike(kind, offloaded, whole, composed)
-    assert_same_predictions(kind, method, offloaded, whole, composed)
+    assert_alike(offloaded, whole, source)
+    assert_same_predictions(kind, method, offloaded, whole)
 
 
 # --- the first parameter offloaded --------------------------------------------------
@@ -484,21 +375,34 @@ SAMPLERS: dict[str, Callable[[], Sampler]] = {
     "dream": lambda: DreamSampler(num_steps=4),
     "nemotron": lambda: NemotronDiffusionSampler(4, use_cache=True),
     "mdlm": lambda: MaskedAncestralSampler(LinearTimeGrid(4)),
-    "bd3lm": lambda: BlockDiffusionSampler(cases.BLOCK, use_cache=True),
+    "bd3lm": lambda: BlockDiffusionSampler(inputs.BLOCK, use_cache=True),
     # It reads the table, which is offloaded too, through the module.
     "flung": lambda: FLUNGBlockSampler(
         3,
         stable_stop=0,
         max_new_tokens=8,
-        eos_token_id=cases.ABSENT,
-        pad_token_id=cases.PAD,
+        eos_token_id=inputs.ABSENT,
+        pad_token_id=inputs.PAD,
     ),
-    **{kind: f.sampler for kind, f in scored.FAMILIES.items()},
+    **{
+        kind: families.FAMILIES[kind].sampler
+        for kind in (
+            "sedd",
+            "sedd_uniform",
+            "sedd_noeos",
+            "udlm",
+            "duo",
+            "gaussian",
+            "gaussian_velocity",
+            "embedding_flow",
+            "elf",
+        )
+    },
 }
 
 
 def assert_same_losses(actual: Any, expected: Any) -> None:
-    """The loss of a bound or composed model on a batch, each given its own
+    """The loss of a bound model on a batch, each given its own
     copy and a generator of its own."""
 
     def loss_of(model: Any) -> Callable[[Any], Tensor]:
@@ -510,9 +414,9 @@ def assert_same_losses(actual: Any, expected: Any) -> None:
 
     with torch.no_grad():
         mine, theirs = on_copies(
-            cases.whole_batches()[0], loss_of(actual), loss_of(expected)
+            inputs.whole_batches()[0], loss_of(actual), loss_of(expected)
         )
-    mdlm.assert_same(mine, theirs, "loss")
+    assert_same(mine, theirs, "loss")
 
 
 def first_on_disk(model: PreTrainedModel, path: Path) -> PreTrainedModel:
@@ -567,7 +471,7 @@ def in_chains(model: PreTrainedModel, path: Path) -> PreTrainedModel:
 def sample(kind: str, model: Any) -> tuple[Tensor, int | None, Tensor]:
     generator = torch.Generator().manual_seed(5)
     given: dict[str, Any] = {"prompt_ids": torch.tensor([[3, 1, 4, 2]])}
-    if kind in scored.FAMILIES and not scored.FAMILIES[kind].takes_a_prompt:
+    if not families.FAMILIES[kind].takes_a_prompt:
         given = {"batch_size": 1}
     out = SAMPLERS[kind]().sample(
         model,
@@ -579,36 +483,30 @@ def sample(kind: str, model: Any) -> tuple[Tensor, int | None, Tensor]:
 
 
 @pytest.mark.parametrize("place", [first_on_disk, in_cpu_memory, in_chains])
-@pytest.mark.parametrize("form", ["bound", "composed"])
 @pytest.mark.parametrize("kind", sorted(SAMPLERS))
 def test_a_sampler_without_a_device_runs_with_the_first_parameter_offloaded(
     kind: str,
-    form: str,
     place: Callable[[PreTrainedModel, Path], PreTrainedModel],
     tmp_path: Path,
 ) -> None:
-    if (kind, form, place) == ("elf", "bound", first_on_disk):
+    whole, method = model_of(kind)
+    if (kind, place) == ("elf", first_on_disk):
         # The first parameter is the model's own, and a map cannot put a
         # tensor that is in no module on the disk.
-        composed, plain, _ = MODELS[kind]()
         with pytest.raises(ValueError, match="t_emb_tokens is on the meta device"):
-            place(plain.eval(), tmp_path)
+            place(whole, tmp_path)
         return
-    composed, plain, method = MODELS[kind]()
-    whole = (plain if form == "bound" else composed).eval()
     offloaded = place(whole, tmp_path)
     # What transformers gives as the device: the first parameter's placeholder.
     assert offloaded.device.type == "meta"
-    model, reference = offloaded, whole
-    if form == "bound":
-        model = method.bind(offloaded)
-        reference = copy.deepcopy(method).bind(whole)
-        assert model.device == torch.device("cpu")
+    model = method.bind(offloaded)
+    reference = copy.deepcopy(method).bind(whole)
+    assert model.device == torch.device("cpu")
     tokens, nfe, state = sample(kind, model)
     expected, expected_nfe, expected_state = sample(kind, reference)
-    mdlm.assert_same(tokens, expected, "tokens")
+    assert_same(tokens, expected, "tokens")
     assert nfe == expected_nfe
-    mdlm.assert_same(state, expected_state, "generator state")
+    assert_same(state, expected_state, "generator state")
     assert offloaded.device.type == "meta"
 
 
@@ -618,7 +516,7 @@ def test_a_table_on_the_disk_decodes_and_scores_as_the_model_read_whole(
 ) -> None:
     """The table of an ``EmbeddingDiffusionModel`` is called by the sampler
     and the objective, not by the model's ``forward``."""
-    composed, method = saved(kind, tmp_path / "model")
+    source, method = saved(kind, tmp_path / "model")
     placed = DISK_MAPS[kind] | {
         "network.backbone.blocks.1": "cpu",
         "representation": "disk",
@@ -629,15 +527,15 @@ def test_a_table_on_the_disk_decodes_and_scores_as_the_model_read_whole(
     table = offloaded.get_parameter("representation.embedding.weight")
     assert table.is_meta
     whole = CLASSES[kind].from_pretrained(tmp_path / "model")
-    assert_alike(kind, offloaded, whole, composed)
-    assert_same_predictions(kind, method, offloaded, whole, composed)
+    assert_alike(offloaded, whole, source)
+    assert_same_predictions(kind, method, offloaded, whole)
     sides = [copy.deepcopy(method).bind(model) for model in (offloaded, whole)]
     (tokens, nfe, state), (expected, expected_nfe, expected_state) = (
         sample(kind, side) for side in sides
     )
-    mdlm.assert_same(tokens, expected, "tokens")
+    assert_same(tokens, expected, "tokens")
     assert nfe == expected_nfe
-    mdlm.assert_same(state, expected_state, "generator state")
+    assert_same(state, expected_state, "generator state")
     assert_same_losses(*sides)
 
 
@@ -649,8 +547,8 @@ def test_elf_with_a_referenced_encoder_kept_in_memory(
     them from their source. A map that puts such an encoder on the disk is a
     known limitation, not run here."""
     layout.save_encoder(tmp_path / "t5")
-    composed = layout.composed(layout.random_tensors(0), tmp_path / "t5")
-    elf.plain_of(composed).save_pretrained(tmp_path / "model")
+    whole = layout.model(layout.random_tensors(0), tmp_path / "t5")
+    whole.save_pretrained(tmp_path / "model")
     if place == "cpu":
         model = ELF.from_pretrained(tmp_path / "model", device_map="cpu")
     else:
@@ -662,5 +560,5 @@ def test_elf_with_a_referenced_encoder_kept_in_memory(
         )
         assert model.get_parameter("blocks.1.attn.qkv.weight").is_meta
     assert model.encoder_loaded
-    layout.assert_same_predictions(model, composed)
-    assert_same_losses(elf_method().bind(model), composed)
+    layout.assert_same_predictions(model, whole)
+    assert_same_losses(elf_method().bind(model), elf_method().bind(whole))

@@ -1,13 +1,12 @@
 """PEFT's LoRA on the publisher-named FLUNG 8B network (``FlungModel``) bound
 to ``flung_8b_method``, for inference, at a tiny size with random weights on
-the CPU: with seeded random adapters, the predictions and the samples are bit
-for bit those of the composed model of ``flung_8b_config`` with the same
-adapters, and adapters saved with ``PeftModel.save_pretrained`` read back to
-the same predictions.
+the CPU: seeded random adapters change the predictions and the samples, which
+are bit for bit the base model's while the adapters are disabled, and adapters
+saved with ``PeftModel.save_pretrained`` read back to the same predictions.
 
 Nothing is trained: the method's objective refuses the loss. The adapters are
 on linear layers. One on the embedding table itself is refused by the
-sampler, as on the composed model (PEFT's layer is not an ``nn.Embedding``).
+sampler (PEFT's layer is not an ``nn.Embedding``).
 """
 
 from pathlib import Path
@@ -23,17 +22,16 @@ from transformers import DynamicCache
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import flung_8b_method
-from dlmkit.models import DiffusionLanguageModel
 from dlmkit.models.flung._plain_modeling import FlungModel
+from dlmkit.samplers import SamplerOutput
 from dlmkit.types import DiffusionState, Prediction
 from tests.models.ports import test_flung_generation as generation
 from tests.models.ports.test_flung_published import write_published
-from tests.plain.baseline import cases
-from tests.plain.test_flung_method import composed_name
-from tests.plain.test_nemotron_method import (
-    _assert_same_samples,
+from tests.plain.baseline import inputs
+from tests.support.comparisons import (
     assert_same,
     assert_same_prediction,
+    assert_same_samples,
 )
 
 pytestmark = pytest.mark.filterwarnings("error")
@@ -46,17 +44,6 @@ TARGETS = [
     "mlp.2",
     "output_head.proj",
 ]
-COMPOSED_TARGETS = [
-    "self_condition_proj",
-    "qkv",
-    "attention_out",
-    "mlp_in",
-    "mlp_out",
-    "network.head",
-]
-"""The same layers under the composed model's names."""
-
-PEFT_PREFIX = "base_model.model."
 DTYPES = [torch.float32, torch.bfloat16]
 WIDTH = 64
 
@@ -65,42 +52,22 @@ def _lora(targets: list[str]) -> LoraConfig:
     return LoraConfig(r=4, lora_alpha=8, lora_dropout=0.0, target_modules=targets)
 
 
-def _composed(peft_model: PeftModel) -> DiffusionLanguageModel:
-    model = peft_model.get_base_model()
-    assert isinstance(model, DiffusionLanguageModel)
-    return model
-
-
 def adapted(
     directory: Path,
     dtype: torch.dtype = torch.float32,
     targets: list[str] = TARGETS,
-    composed_targets: list[str] = COMPOSED_TARGETS,
-) -> tuple[PeftModel, PeftModel]:
-    """The plain and the composed model read from one file in the published
-    layout, with the same seeded random adapters, in eval mode."""
+) -> PeftModel:
+    """The model read from a file in the published layout, with seeded random
+    adapters, in eval mode."""
     write_published(directory, dtype)
-    plain = get_peft_model(FlungModel.from_pretrained(directory), _lora(targets))
-    composed = get_peft_model(
-        DiffusionLanguageModel.from_pretrained(directory), _lora(composed_targets)
-    )
-    assert isinstance(plain, PeftModel) and isinstance(composed, PeftModel)
-    theirs = {n: p for n, p in composed.named_parameters() if "lora_" in n}
+    model = get_peft_model(FlungModel.from_pretrained(directory), _lora(targets))
+    assert isinstance(model, PeftModel)
     generator = torch.Generator().manual_seed(8)
-    copied = set()
     with torch.no_grad():
-        for name, parameter in plain.named_parameters():
-            if "lora_" not in name:
-                continue
-            # A name of an adapter, renamed as the weight of its layer is.
-            layer, _, rest = name.removeprefix(PEFT_PREFIX).partition(".lora_")
-            other = composed_name(f"{layer}.weight").removesuffix(".weight")
-            target = f"{PEFT_PREFIX}{other}.lora_{rest}"
-            parameter.copy_(0.1 * torch.randn(parameter.shape, generator=generator))
-            theirs[target].copy_(parameter)
-            copied.add(target)
-    assert copied == set(theirs)
-    return plain.eval(), composed.eval()
+        for name, parameter in model.named_parameters():
+            if "lora_" in name:
+                parameter.copy_(0.1 * torch.randn(parameter.shape, generator=generator))
+    return model.eval()
 
 
 def _bound(model: Any) -> BoundMethod:
@@ -110,10 +77,10 @@ def _bound(model: Any) -> BoundMethod:
 def _states(model: Any) -> list[tuple[str, DiffusionState, int | None]]:
     """The calls of a run on a cache, then calls with one time per row."""
     with torch.no_grad():
-        clean = model.representation.encode(cases.tokens(2, 12, seed=30))
-    rows = cases.flung_row_states(2, 6, WIDTH, seed=32)
+        clean = model.representation.encode(inputs.tokens(2, 12, seed=30))
+    rows = inputs.flung_row_states(2, 6, WIDTH, seed=32)
     return [
-        *cases.flung_states(clean, cases.BLOCK, seed=31),
+        *inputs.flung_states(clean, inputs.BLOCK, seed=31),
         *((name, state, 0) for name, state in rows.items()),
     ]
 
@@ -137,10 +104,10 @@ def _assert_same(actual: list[Prediction], expected: list[Prediction]) -> None:
 
 
 @pytest.mark.parametrize("dtype", DTYPES, ids=["float32", "bfloat16"])
-def test_the_adapted_model_predicts_as_the_adapted_composed_model(
+def test_the_adapters_change_the_predictions(
     dtype: torch.dtype, tmp_path: Path
 ) -> None:
-    plain, composed = adapted(tmp_path, dtype)
+    plain = adapted(tmp_path, dtype)
     layers = [n for n, m in plain.named_modules() if isinstance(m, LoraLinear)]
     assert len(layers) == 2 + 2 * 4  # two blocks
     bound = _bound(plain)
@@ -148,7 +115,6 @@ def test_the_adapted_model_predicts_as_the_adapted_composed_model(
     assert bound.model is plain
     states = _states(bound)
     mine = _predictions(bound, states)
-    _assert_same(mine, _predictions(_composed(composed), states))
     base = _predictions(_bound(FlungModel.from_pretrained(tmp_path).eval()), states)
     for with_adapters, without in zip(mine, base, strict=True):
         assert not torch.equal(
@@ -159,26 +125,30 @@ def test_the_adapted_model_predicts_as_the_adapted_composed_model(
 
 
 @pytest.mark.parametrize("dtype", DTYPES, ids=["float32", "bfloat16"])
-def test_the_adapted_model_samples_as_the_adapted_composed_model(
-    dtype: torch.dtype, tmp_path: Path
-) -> None:
-    plain, composed = adapted(tmp_path, dtype)
+def test_the_adapters_change_the_samples(dtype: torch.dtype, tmp_path: Path) -> None:
+    plain = adapted(tmp_path, dtype)
     case = generation.CASES["plain-weights-two-token-block"]
-    outputs = []
-    for model in (_bound(plain), _composed(composed)):
+
+    def sample(model: BoundMethod) -> tuple[SamplerOutput, Tensor]:
         generator = torch.Generator().manual_seed(9)
         out = generation._sampler(case).sample(
-            cast(Any, model),
-            prompt_ids=cases.tokens(1, 5, seed=33),
+            model,
+            prompt_ids=inputs.tokens(1, 5, seed=33),
             seq_len=5 + case.max_new_tokens,
             generator=generator,
         )
-        outputs.append((out, generator.get_state()))
-    _assert_same_samples(*outputs)
+        return out, generator.get_state()
+
+    bound = _bound(plain)
+    mine = sample(bound)
+    base = sample(_bound(FlungModel.from_pretrained(tmp_path).eval()))
+    assert not torch.equal(mine[0].tokens, base[0].tokens)
+    with plain.disable_adapter():
+        assert_same_samples(sample(bound), base)
 
 
 def test_a_saved_adapter_reads_back_to_the_same_predictions(tmp_path: Path) -> None:
-    plain, _ = adapted(tmp_path / "published")
+    plain = adapted(tmp_path / "published")
     plain.save_pretrained(str(tmp_path / "adapter"))
     base = FlungModel.from_pretrained(tmp_path / "published")
     again = PeftModel.from_pretrained(base, str(tmp_path / "adapter")).eval()
@@ -194,21 +164,16 @@ def test_a_saved_adapter_reads_back_to_the_same_predictions(tmp_path: Path) -> N
 
 
 def test_the_loss_of_the_adapted_model_is_refused(tmp_path: Path) -> None:
-    plain, _ = adapted(tmp_path)
+    plain = adapted(tmp_path)
     calls: list[int] = []
     plain.get_base_model().register_forward_pre_hook(lambda *_: calls.append(1))
     with pytest.raises(ValueError, match="for inference only: its objective"):
-        _bound(plain)(input_ids=cases.tokens(2, 6, seed=50))
+        _bound(plain)(input_ids=inputs.tokens(2, 6, seed=50))
     assert calls == []
 
 
-def test_an_adapter_on_the_table_is_refused_by_the_sampler_alike(
-    tmp_path: Path,
-) -> None:
-    plain, composed = adapted(
-        tmp_path, targets=["embed_table"], composed_targets=["representation.embedding"]
-    )
+def test_an_adapter_on_the_table_is_refused_by_the_sampler(tmp_path: Path) -> None:
+    plain = adapted(tmp_path, targets=["embed_table"])
     sampler = generation._sampler(generation.CASES["no-prompt"])
-    for model in (_bound(plain), _composed(composed)):
-        with pytest.raises(IncompatibleComponentsError, match="without them"):
-            sampler.check(cast(Any, model))
+    with pytest.raises(IncompatibleComponentsError, match="without them"):
+        sampler.check(_bound(plain))

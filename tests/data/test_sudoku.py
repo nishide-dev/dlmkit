@@ -7,7 +7,8 @@ import torch
 from dlmkit.data import SudokuCollator, balanced_subset, sudoku_symmetry
 from dlmkit.data._sudoku import UNITS, symmetry_maps
 from dlmkit.evaluation import generate_sudoku, is_solution
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import mdlm_method
+from dlmkit.models import MDLM, MDLMConfig
 
 SOLUTION = (
     "534678912672195348198342567859761423426853791713924856961537284287419635345286179"
@@ -239,12 +240,10 @@ def test_invalid_collators_are_refused(options: dict, match: str) -> None:
         SudokuCollator(**options)
 
 
-def test_a_batch_trains_the_composed_model_on_the_blanks_only() -> None:
-    config = mdlm_config(
-        vocab_size=11, mask_token_id=10, hidden_size=32, num_layers=1, num_heads=2
-    )
-    model = DiffusionLanguageModel(config)
+def test_a_batch_trains_a_model_on_the_blanks_only() -> None:
+    config = MDLMConfig(vocab_size=11, hidden_dim=32, n_blocks=1, n_heads=2)
+    model = mdlm_method(mask_token_id=10).bind(MDLM(config))
     batch = SudokuCollator()([{"puzzle": PUZZLE, "solution": SOLUTION}])
     out = model(**batch, generator=_generator(0))
-    assert torch.isfinite(out.loss)
+    assert out.loss is not None and torch.isfinite(out.loss)
     assert int((batch["labels"] != -100).sum()) == PUZZLE.count("0")

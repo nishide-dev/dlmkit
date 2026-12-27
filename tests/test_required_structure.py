@@ -20,7 +20,8 @@ from dlmkit.evaluation import (
     masked_diffusion_nelbo,
 )
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import DiffusionLanguageModel, bd3lm_config
+from dlmkit.methods import BoundMethod, bd3lm_method
+from dlmkit.models import BD3LM, BD3LMConfig
 from dlmkit.objectives import MDLMObjective
 from dlmkit.protocols import check_required_structure
 from dlmkit.samplers import (
@@ -34,17 +35,24 @@ from dlmkit.types import DiffusionState
 V = 16
 
 
-def _block_model() -> DiffusionLanguageModel:
-    config = bd3lm_config(
+def _block_model() -> BoundMethod:
+    config = BD3LMConfig(
         block_size=2,
         vocab_size=V,
-        hidden_size=16,
-        num_layers=1,
-        num_heads=2,
+        hidden_dim=16,
+        n_blocks=1,
+        n_heads=2,
         cond_dim=8,
         dropout=0.0,
     )
-    return DiffusionLanguageModel(config).eval()
+    method = bd3lm_method(mask_token_id=V - 1, block_size=2, time_range=None)
+    return method.bind(BD3LM(config)).eval()
+
+
+def _with_mdlm_objective(model: BoundMethod) -> BoundMethod:
+    """The same network bound to the method with MDLM's objective."""
+    objective = MDLMObjective(UniformTimeSampler())
+    return model.method.swap(objective=objective).bind(model.model)
 
 
 IDS = torch.tensor([[1, 2, 3, 4]])
@@ -118,8 +126,7 @@ def test_a_consumer_that_builds_the_structure_is_accepted() -> None:
 
 
 def test_the_same_network_without_a_structured_objective_is_accepted() -> None:
-    model = _block_model()
-    model.swap(objective=MDLMObjective(UniformTimeSampler()))
+    model = _with_mdlm_objective(_block_model())
     check_masked_bound(model)
     MaskedAncestralSampler(LinearTimeGrid(4)).check(model)
 
@@ -196,9 +203,10 @@ def test_the_loop_predicts_on_the_states_a_declared_structure_builds() -> None:
 
 
 def test_the_check_follows_the_current_objective() -> None:
-    # What is inspected is the objective the model holds now, not how its
-    # weights were trained: after a swap the check follows the new objective.
+    # What is inspected is the objective the model is bound to now, not how
+    # its weights were trained: after a swap the check follows the new one.
     model = _block_model()
     sampler = MaskedAncestralSampler(LinearTimeGrid(4))
-    model.swap(objective=MDLMObjective(UniformTimeSampler()))
-    sampler.check(model)
+    with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
+        sampler.check(model)
+    sampler.check(_with_mdlm_objective(model))

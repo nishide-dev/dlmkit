@@ -1,4 +1,4 @@
-"""LoRA through the PEFT API on a plain model trained with a diffusion
+"""LoRA through the PEFT API on a model trained with a diffusion
 method: DLMKit's Transformer with ``mdlm_method`` and the publisher-named
 LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, SEDD (absorbing and
 uniform), UDLM and ELF with their methods, with
@@ -16,11 +16,7 @@ process, float32:
 - only the adapters have gradients, and the base weights are bit for bit
   those before training;
 - at the first step every ``lora_B`` has a non-zero gradient, and after
-  three steps every adapted layer has ``lora_A`` or ``lora_B`` changed;
-- the adapters after three steps are bit for bit those of the composed
-  model trained with PEFT through the same entrance's composed counterpart
-  (``DiffusionLanguageModule``, ``Trainer``), with the same weights, initial
-  adapters (copied by name), batches and seeds.
+  three steps every adapted layer has ``lora_A`` or ``lora_B`` changed.
 
 Reloading, for every model: the base model saved with ``save_pretrained``
 and the adapters with ``PeftModel.save_pretrained`` (seeded random adapters,
@@ -34,7 +30,7 @@ names.
 Merging, for every model but ELF and those of the DDiT family (the merged
 networks of MDLM, SEDD and UDLM are compared in
 ``test_plain_ddit_adapters.py``) and both kinds of adapters: in eval mode, after
-``merge_and_unload()`` the model is the plain model again (its class, no PEFT
+``merge_and_unload()`` the model is the base model again (its class, no PEFT
 module) and the method binds it; every adapted weight is within the empirical
 ``WEIGHT_RTOL`` of ``W + scaling * (B @ A)`` computed in the test, and every
 other tensor is unchanged; every field of the prediction and the loss under a
@@ -52,7 +48,6 @@ reloading included, is skipped where either is missing.
 """
 
 import copy
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -67,10 +62,10 @@ from peft import LoraConfig, PeftModel, get_peft_model
 from peft.tuners.lora import Linear as LoraLinear
 from safetensors.torch import load_file
 from torch import Tensor, nn
-from transformers import AutoModel, PreTrainedModel, Trainer, TrainerCallback
+from transformers import AutoModel, PreTrainedModel, TrainerCallback
 
 from dlmkit.methods.method import DiffusionMethod
-from dlmkit.models import DiffusionLanguageModel
+from dlmkit.models.ddit._plain_configuration import MDLMConfig
 from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD
 from dlmkit.models.ddit._plain_udlm_duo import UDLM
 from dlmkit.models.dream._plain_modeling import DreamModel
@@ -79,19 +74,13 @@ from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.models.nemotron_diffusion._plain_modeling import (
     NemotronLabsDiffusionModel,
 )
-from dlmkit.training import DiffusionLanguageModule, StepSeedCallback
+from dlmkit.training import StepSeedCallback
 from dlmkit.training._lightning import DiffusionModule
 from dlmkit.training._plain_trainer import DiffusionTrainer
-from dlmkit.types import DiffusionState
 from tests.extras.accelerate.test_plain_trainer import record_arguments
-from tests.plain import test_dream_method as dream
-from tests.plain import test_llada_method as llada
-from tests.plain import test_mdlm_method as published_mdlm
-from tests.plain import test_nemotron_method as nemotron
-from tests.plain import test_transformer_mdlm as mdlm
-from tests.plain.baseline import cases, record
-from tests.support import published_families as families
-from tests.support import score_and_embedding_families as scored
+from tests.plain.baseline import inputs, procedures
+from tests.support import bound_families as families
+from tests.support.comparisons import FIELDS, assert_same, assert_same_prediction
 
 Weights = dict[str, Tensor]
 
@@ -105,78 +94,32 @@ TARGETS = {
     **{kind: ["attn_qkv", "attn_out"] for kind in ("sedd", "sedd_uniform", "udlm")},
     "elf": ["attn.qkv", "attn.proj"],
 }
-"""The adapted layers of each plain model."""
+"""The adapted layers of each model, by its name in ``bound_families``."""
 
 MERGED = ["dream", "llada", "nemotron", "transformer"]
 """The models of the merging tests, for which their thresholds were
 measured."""
 
-COMPOSED_TARGETS = {
-    "transformer": ["qkv", "attn_out"],
-    "llada": ["q_proj", "v_proj", "o_proj"],
-    "dream": ["q_proj", "v_proj", "o_proj"],
-    "nemotron": ["q_proj", "v_proj", "o_proj"],
-    "mdlm": ["attn_qkv", "attn_out"],
-    "bd3lm": ["attn_qkv", "attn_out"],
-    **{kind: ["attn_qkv", "attn_out"] for kind in ("sedd", "sedd_uniform", "udlm")},
-    "elf": ["attn.qkv", "attn.proj"],
-}
-"""The same layers in the composed models (the port names LLaDA's output
-projection ``o_proj``)."""
-
 PEFT_PREFIX = "base_model.model."
 
 
 @pytest.fixture(autouse=True)
-def _whole_blocks(
+def _its_inputs(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    families.give_bd3lm_whole_blocks(request, monkeypatch)
-    scored.give_a_test_its_inputs(request, monkeypatch)
+    families.give_a_test_its_inputs(request, monkeypatch)
 
 
 def lora(targets: list[str]) -> LoraConfig:
     return LoraConfig(r=4, lora_alpha=8, lora_dropout=0.0, target_modules=targets)
 
 
-def composed_name(kind: str) -> Callable[[str], str]:
-    """The composed PEFT model's name of a plain PEFT model's tensor."""
-
-    def name(plain: str) -> str:
-        inner = plain.removeprefix(PEFT_PREFIX)
-        if kind in scored.FAMILIES:
-            return f"{PEFT_PREFIX}{scored.FAMILIES[kind].composed_name(inner)}"
-        if kind == "llada":
-            inner = llada.port_name(inner)
-        elif kind == "nemotron":
-            inner = nemotron.port_name(inner)
-        elif kind in ("mdlm", "bd3lm"):
-            inner = families.ddit_network_name(inner)
-        return f"{PEFT_PREFIX}network.{inner}"
-
-    return name
-
-
-def pair(kind: str) -> tuple[DiffusionLanguageModel, PreTrainedModel, DiffusionMethod]:
-    """The composed model and the plain model with the same weights (those
-    of the plain trainer's tests), and the plain model's method."""
-    if kind == "transformer":
-        composed, bound = mdlm.pair(seed=4, dropout=0.1)
-    elif kind == "llada":
-        composed, bound = llada.pair(seed=7)
-    elif kind == "dream":
-        composed, bound = dream.pair(seed=7)
-    elif kind == "mdlm":
-        composed, bound = published_mdlm.pair(seed=7, dropout=0.1)
-    elif kind == "bd3lm":
-        composed, bound = families.bd3lm_pair(seed=7, dropout=0.1)
-    elif kind in scored.FAMILIES:
-        composed, bound = scored.FAMILIES[kind].pair(seed=7, dropout=0.1)
-    else:
-        composed, bound = nemotron.pair(seed=7)
+def model_of(kind: str) -> tuple[PreTrainedModel, DiffusionMethod]:
+    """The model with the weights of the trainer's tests, and its method."""
+    bound = families.bound(kind, 4 if kind == "transformer" else 7, dropout=0.1)
     network = bound.network
     assert isinstance(network, PreTrainedModel)
-    return composed, network, bound.method
+    return network, bound.method
 
 
 def adapters(model: nn.Module) -> Weights:
@@ -193,25 +136,6 @@ def base_weights(model: nn.Module) -> Weights:
         for name, parameter in model.named_parameters()
         if "lora_" not in name
     }
-
-
-def adapted_pair(kind: str) -> tuple[PeftModel, PeftModel, DiffusionMethod]:
-    """Both models with adapters; the composed one's initial adapters are
-    the plain one's, copied by name."""
-    composed, plain, method = pair(kind)
-    plain_peft = get_peft_model(plain, lora(TARGETS[kind]))
-    composed_peft = get_peft_model(composed, lora(COMPOSED_TARGETS[kind]))
-    assert isinstance(plain_peft, PeftModel) and isinstance(composed_peft, PeftModel)
-    initial = adapters(plain_peft)
-    rename = composed_name(kind)
-    targets = dict(composed_peft.named_parameters())
-    assert sorted(rename(name) for name in initial) == sorted(
-        name for name in targets if "lora_" in name
-    )
-    with torch.no_grad():
-        for name, value in initial.items():
-            targets[rename(name)].copy_(value)
-    return plain_peft, composed_peft, method
 
 
 # --- training -----------------------------------------------------------------------
@@ -256,7 +180,7 @@ def lightning_fit(work: Path, module: L.LightningModule, callback: L.Callback) -
     trainer = L.Trainer(
         accelerator="cpu",
         devices=1,
-        max_steps=record.TRAINING_STEPS,
+        max_steps=procedures.TRAINING_STEPS,
         default_root_dir=work,
         logger=False,
         enable_checkpointing=False,
@@ -266,63 +190,41 @@ def lightning_fit(work: Path, module: L.LightningModule, callback: L.Callback) -
         limit_val_batches=0,
         callbacks=[callback],
     )
-    batches = cases.batches()
+    batches = inputs.batches()
     trainer.fit(
         module,
-        record._Loader([batches[i % 2] for i in range(record.TRAINING_STEPS)]),
-        record._Loader(batches[:1]),
+        procedures._Loader([batches[i % 2] for i in range(procedures.TRAINING_STEPS)]),
+        procedures._Loader(batches[:1]),
     )
-    assert trainer.global_step == record.TRAINING_STEPS
+    assert trainer.global_step == procedures.TRAINING_STEPS
 
 
 def lightning_run(
-    work: Path, plain: PeftModel, composed: PeftModel, method: DiffusionMethod
+    work: Path, model: PeftModel, method: DiffusionMethod
 ) -> dict[str, Tensor | None]:
-    """Three AdamW steps of each module; the plain run's first gradients."""
-    first = LightningGradients(plain)
-    lightning_fit(
-        work / "plain",
-        DiffusionModule(plain, method, seed=61, learning_rate=1e-2),
-        first,
-    )
-    lightning_fit(
-        work / "composed",
-        DiffusionLanguageModule(composed, seed=61, learning_rate=1e-2),
-        LightningGradients(composed),
-    )
+    """Three AdamW steps of ``DiffusionModule``; the first gradients."""
+    first = LightningGradients(model)
+    module = DiffusionModule(model, method, seed=61, learning_rate=1e-2)
+    lightning_fit(work, module, first)
     assert first.first is not None
     return first.first
 
 
 def trainer_run(
-    work: Path, plain: PeftModel, composed: PeftModel, method: DiffusionMethod
+    work: Path, model: PeftModel, method: DiffusionMethod
 ) -> dict[str, Tensor | None]:
-    """Three steps of ``record._trainer``'s procedure with each trainer; the
-    plain run's first gradients."""
-    first = TrainerGradients(plain)
-    # Each trainer is built just before it trains: building one seeds
-    # torch's generators, from which the data order is drawn.
-    builds: list[Callable[[], Trainer]] = [
-        lambda: DiffusionTrainer(
-            plain,
-            method,
-            record_arguments(work / "plain", 1),
-            train_dataset=record._Examples(cases.examples()),
-            data_collator=cases.collator(),
-            callbacks=[StepSeedCallback(), first],
-        ),
-        lambda: Trainer(
-            model=composed,
-            args=record_arguments(work / "composed", 1),
-            train_dataset=record._Examples(cases.examples()),
-            data_collator=cases.collator(),
-            callbacks=[StepSeedCallback()],
-        ),
-    ]
-    for build in builds:
-        run = build()
-        run.train()
-        assert run.state.global_step == record.TRAINING_STEPS
+    """Three steps of ``DiffusionTrainer``; the first gradients."""
+    first = TrainerGradients(model)
+    run = DiffusionTrainer(
+        model,
+        method,
+        record_arguments(work, 1),
+        train_dataset=procedures._Examples(inputs.examples()),
+        data_collator=inputs.collator(),
+        callbacks=[StepSeedCallback(), first],
+    )
+    run.train()
+    assert run.state.global_step == procedures.TRAINING_STEPS
     assert first.first is not None
     return first.first
 
@@ -339,13 +241,15 @@ machine-dependent hints (the SLURM hint where ``srun`` is installed)."""
     "entrance", ["lightning", pytest.param("trainer", marks=ERRORS)]
 )
 @pytest.mark.parametrize("kind", sorted(TARGETS))
-def test_lora_trains_the_adapters_as_on_the_composed_model(
+def test_lora_trains_the_adapters_only(
     kind: str, entrance: str, tmp_path: Path
 ) -> None:
-    plain, composed, method = adapted_pair(kind)
+    network, method = model_of(kind)
+    plain = get_peft_model(network, lora(TARGETS[kind]))
+    assert isinstance(plain, PeftModel)
     initial, base = adapters(plain), base_weights(plain)
-    with record.one_thread():
-        first = ENTRANCES[entrance](tmp_path, plain, composed, method)
+    with procedures.one_thread():
+        first = ENTRANCES[entrance](tmp_path, plain, method)
 
     # (a) Only the adapters are trainable, and only they have gradients.
     trainable = {n for n, p in plain.named_parameters() if p.requires_grad}
@@ -355,7 +259,7 @@ def test_lora_trains_the_adapters_as_on_the_composed_model(
     # (b) The base weights are unchanged.
     assert base_weights(plain).keys() == base.keys()
     for name, value in base_weights(plain).items():
-        mdlm.assert_same(value, base[name], name)
+        assert_same(value, base[name], name)
 
     # (c) Every lora_B has a gradient at the first step; after three steps,
     # every adapted layer has moved.
@@ -375,12 +279,6 @@ def test_lora_trains_the_adapters_as_on_the_composed_model(
         ]
         assert moved, f"{layer}: neither lora_A nor lora_B changed"
 
-    # (d) The adapters are the composed model's, bit for bit.
-    rename = composed_name(kind)
-    theirs = adapters(composed)
-    for name, value in trained.items():
-        mdlm.assert_same(value, theirs[rename(name)], name)
-
 
 @ERRORS
 @pytest.mark.parametrize("target", ["q_proj", "v_proj", "o_proj", "diffusion_head"])
@@ -389,7 +287,7 @@ def test_an_adapter_on_a_published_module_of_nemotron_takes_effect(target: str) 
     methods; they give the modules PEFT replaced, under the publishers'
     names: an adapter on one kind of layer changes the prediction in every
     state (a causal structure among them) and receives a gradient."""
-    _, model, method = pair("nemotron")
+    model, method = model_of("nemotron")
     base = predictions("nemotron", copy.deepcopy(model).eval(), method)
     peft_model = get_peft_model(model, lora([target]))
     assert isinstance(peft_model, PeftModel)
@@ -411,7 +309,7 @@ def test_an_adapter_on_a_published_module_of_nemotron_takes_effect(target: str) 
     for name, prediction in predictions("nemotron", peft_model.eval(), method).items():
         assert_moved(prediction.log_probs, base[name].log_probs, name)
     peft_model.train()
-    batch = cases.batches()[0]
+    batch = inputs.batches()[0]
     method.loss(
         peft_model, batch, generator=torch.Generator().manual_seed(3)
     ).loss.backward()
@@ -420,26 +318,22 @@ def test_an_adapter_on_a_published_module_of_nemotron_takes_effect(target: str) 
         assert gradient is None or bool(gradient.ne(0).any()), name
 
 
+@pytest.mark.parametrize("target", [["attn_qkv"], ["attn_qkv", "attn_out"]])
+def test_explicit_target_modules_name_the_networks_layers(target: list[str]) -> None:
+    torch.manual_seed(0)
+    network = MDLM(
+        MDLMConfig(vocab_size=16, hidden_dim=16, n_blocks=1, n_heads=2, cond_dim=8)
+    )
+    peft_model = get_peft_model(network, LoraConfig(r=2, target_modules=target))
+    wrapped = {
+        name.rsplit(".", 1)[-1]
+        for name, module in peft_model.named_modules()
+        if hasattr(module, "lora_A")
+    }
+    assert wrapped == set(target)
+
+
 # --- saving and reloading -----------------------------------------------------------
-
-
-STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
-    "transformer": mdlm.states,
-    "llada": llada.states,
-    "dream": dream.shifted_states,
-    "nemotron": nemotron.states,
-    "mdlm": llada.states,
-    "bd3lm": llada.states,
-    **{
-        kind: scored.FAMILIES[kind].states
-        for kind in TARGETS
-        if kind in scored.FAMILIES
-    },
-}
-
-
-def reload_states(kind: str) -> dict[str, DiffusionState]:
-    return STATES[kind]()
 
 
 PUBLISHED: dict[str, tuple[type[PreTrainedModel], str]] = {
@@ -468,19 +362,18 @@ def published_adapter_names(kind: str, layers: int) -> set[str]:
 
 
 def train_alone(work: Path, model: PeftModel, method: DiffusionMethod) -> None:
-    """Three steps of ``record._trainer``'s procedure with
-    ``DiffusionTrainer`` on the plain model alone."""
-    with record.one_thread():
+    """Three steps of ``DiffusionTrainer``."""
+    with procedures.one_thread():
         run = DiffusionTrainer(
             model,
             method,
             record_arguments(work, 1),
-            train_dataset=record._Examples(cases.examples()),
-            data_collator=cases.collator(),
+            train_dataset=procedures._Examples(inputs.examples()),
+            data_collator=inputs.collator(),
             callbacks=[StepSeedCallback()],
         )
         run.train()
-    assert run.state.global_step == record.TRAINING_STEPS
+    assert run.state.global_step == procedures.TRAINING_STEPS
 
 
 def set_adapters(
@@ -510,7 +403,7 @@ def set_adapters(
 def test_saved_adapters_reload_to_the_same_predictions(
     kind: str, how: str, tmp_path: Path
 ) -> None:
-    _, model, method = pair(kind)
+    model, method = model_of(kind)
     model.save_pretrained(tmp_path / "base")
     peft_model = get_peft_model(model, lora(TARGETS[kind]))
     assert isinstance(peft_model, PeftModel)
@@ -531,7 +424,7 @@ def test_saved_adapters_reload_to_the_same_predictions(
     expected = adapters(peft_model)
     assert sorted(adapters(reloaded)) == sorted(expected)
     for name, value in adapters(reloaded).items():
-        mdlm.assert_same(value, expected[name], name)
+        assert_same(value, expected[name], name)
 
     base = AutoModel.from_pretrained(tmp_path / "base").eval()
     bound, before, unadapted = (
@@ -539,20 +432,20 @@ def test_saved_adapters_reload_to_the_same_predictions(
     )
     # Each call is given its own copy of the state.
     copies = zip(
-        reload_states(kind).items(),
-        reload_states(kind).values(),
-        reload_states(kind).values(),
+        families.FAMILIES[kind].states().items(),
+        families.FAMILIES[kind].states().values(),
+        families.FAMILIES[kind].states().values(),
         strict=True,
     )
     for (name, state), again, once_more in copies:
         with torch.no_grad():
             actual, wanted = bound.predict(state), before.predict(again)
             without = unadapted.predict(once_more)
-        for field in mdlm.FIELDS:
-            mdlm.assert_same(
+        for field in FIELDS:
+            assert_same(
                 getattr(actual, field), getattr(wanted, field), f"{name}: {field}"
             )
-        field = next(f for f in mdlm.FIELDS if getattr(wanted, f) is not None)
+        field = next(f for f in FIELDS if getattr(wanted, f) is not None)
         assert not torch.equal(getattr(wanted, field), getattr(without, field)), name
 
 
@@ -562,7 +455,7 @@ def test_saved_adapters_reload_to_the_same_predictions(
 MERGE_RTOL = 16 * torch.finfo(torch.float32).eps
 """An empirical regression threshold, not a derived error bound, for the
 difference between the merged and the adapted model's outputs in these
-small CPU float32 cases. It is a global check per output: the largest
+small CPU float32 inputs. It is a global check per output: the largest
 absolute difference of the finite entries of a prediction field must not
 exceed ``MERGE_RTOL`` times that field's largest finite magnitude in the
 adapted model (for the loss, times the loss itself). It does not bound the
@@ -713,8 +606,8 @@ def predictions(kind: str, model: nn.Module, method: DiffusionMethod) -> dict[st
     bound = copy.deepcopy(method).bind(model)
     with torch.no_grad():
         return {
-            name: bound.predict(reload_states(kind)[name])
-            for name in reload_states(kind)
+            name: bound.predict(families.FAMILIES[kind].states()[name])
+            for name in families.FAMILIES[kind].states()
         }
 
 
@@ -725,7 +618,7 @@ def losses(model: nn.Module, method: DiffusionMethod) -> list[Tensor]:
     with torch.no_grad():
         return [
             method.loss(model, batch, generator=torch.Generator().manual_seed(3)).loss
-            for batch in cases.batches()
+            for batch in inputs.batches()
         ]
 
 
@@ -760,7 +653,7 @@ def expected_merges(model: PeftModel) -> dict[str, Tensor]:
 def test_merged_adapters_match_the_adapted_model_within_thresholds(
     kind: str, how: str, tmp_path: Path
 ) -> None:
-    _, model, method = pair(kind)
+    model, method = model_of(kind)
     base = copy.deepcopy(model).eval()
     peft_model = seeded_peft_model(model, kind)
     set_adapters(how, tmp_path / "training", peft_model, method)
@@ -780,7 +673,7 @@ def test_merged_adapters_match_the_adapted_model_within_thresholds(
 
     # The adapters change every field of the prediction and the losses.
     for name, prediction in adapted.items():
-        for field in mdlm.FIELDS:
+        for field in FIELDS:
             value = getattr(prediction, field)
             if value is not None:
                 assert_moved(value, getattr(without[name], field), f"{name}: {field}")
@@ -807,12 +700,12 @@ def test_merged_adapters_match_the_adapted_model_within_thresholds(
         if name in merges:
             assert_within_weight_threshold(value, merges[name], name)
         else:
-            mdlm.assert_same(value, base.state_dict()[name], name)
+            assert_same(value, base.state_dict()[name], name)
     assert method.bind(merged).network is merged
 
     after = predictions(kind, merged, method)
     for name, prediction in adapted.items():
-        for field in mdlm.FIELDS:
+        for field in FIELDS:
             expected, actual = getattr(prediction, field), getattr(after[name], field)
             if expected is None:
                 assert actual is None, f"{name}: {field}"
@@ -824,7 +717,7 @@ def test_merged_adapters_match_the_adapted_model_within_thresholds(
     ):
         assert_within_merge_threshold(value, expected, f"loss {index}")
 
-    # The merged model saves and reads back as a plain model.
+    # The merged model saves and reads back.
     assert isinstance(merged, PreTrainedModel)
     merged.save_pretrained(tmp_path / "merged")
     reloaded, info = AutoModel.from_pretrained(
@@ -837,7 +730,7 @@ def test_merged_adapters_match_the_adapted_model_within_thresholds(
     weights = merged.state_dict()
     assert sorted(reloaded.state_dict()) == sorted(weights)
     for name, value in reloaded.state_dict().items():
-        mdlm.assert_same(value, weights[name], name)
+        assert_same(value, weights[name], name)
     again = predictions(kind, reloaded, method)
     for name, prediction in predictions(kind, merged, method).items():
-        mdlm.assert_same_prediction(again[name], prediction)
+        assert_same_prediction(again[name], prediction)

@@ -33,18 +33,15 @@ from dlmkit.methods.presets import diffusion_gemma_method
 from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 from dlmkit.samplers import DiffusionGemmaSampler
 from tests.models.ports import test_diffusion_gemma as port
-from tests.plain.test_diffusion_gemma_method import (
-    LAYERS,
-    assert_same_prediction,
-    pair,
-)
 from tests.samplers import test_diffusion_gemma_sampler as port_sampler
+from tests.support import small_diffusion_gemma as small
 from tests.support.bits import assert_same_bits
 
 # The suite's configuration does not turn warnings into errors; this does.
 pytestmark = pytest.mark.filterwarnings("error")
 
-V, C = port.V, port.C
+V, C = small.V, small.C
+LAYERS = len(small.LAYER_TYPES)
 
 TEXT_TARGETS = (
     r"model\.(encoder\.language_model|decoder)\.layers\.\d+"
@@ -69,8 +66,16 @@ def lora(targets: str | list[str]) -> LoraConfig:
 
 def upstream() -> DiffusionGemmaForBlockDiffusion:
     """The same weights at every call."""
-    torch.manual_seed(0)
-    return pair(torch.float32)[1]
+    return small.upstream(torch.float32)
+
+
+def assert_same_prediction(actual: Any, expected: Any, what: str) -> None:
+    for field in ("logits", "log_probs"):
+        mine, theirs = getattr(actual, field), getattr(expected, field)
+        assert mine is not None and theirs is not None, field
+        assert_same_bits(mine, theirs, f"{what}: {field}")
+        # Equal bits let a NaN match a NaN; none is expected here.
+        assert not bool(theirs.isnan().any()), f"{what}: {field}"
 
 
 def adapted() -> tuple[DiffusionGemmaForBlockDiffusion, PeftModel]:
@@ -103,7 +108,7 @@ def test_a_peft_model_bound_without_the_wrapper_is_refused_before_it_runs() -> N
     with pytest.raises(
         IncompatibleComponentsError, match=r"DiffusionGemmaForBlockDiffusion"
     ):
-        bound.predict(port._state(port._tokens(2, 5 + C, seed=62), 5))
+        bound.predict(small.state(small.tokens(2, 5 + C, seed=62), 5))
     generator = torch.Generator().manual_seed(0)
     before = generator.get_state()
     with pytest.raises(
@@ -111,7 +116,7 @@ def test_a_peft_model_bound_without_the_wrapper_is_refused_before_it_runs() -> N
     ):
         DiffusionGemmaSampler(**port_sampler._options(3)).sample(
             bound,
-            prompt_ids=port._tokens(2, 5, seed=62),
+            prompt_ids=small.tokens(2, 5, seed=62),
             seq_len=5 + C,
             generator=generator,
         )
@@ -138,7 +143,7 @@ def test_the_text_targets_adapt_the_text_layers_only() -> None:
         for index in range(LAYERS)
         for name in ("q_proj", "v_proj", "o_proj")
         # A full-attention layer has no v_proj: its values are the keys'.
-        if name != "v_proj" or port.LAYER_TYPES[index] == "sliding_attention"
+        if name != "v_proj" or small.LAYER_TYPES[index] == "sliding_attention"
     )
 
 
@@ -147,8 +152,8 @@ def test_the_wrapper_on_the_adapted_model_predicts_with_the_adapters(
     prompt: int,
 ) -> None:
     method = diffusion_gemma_method(vocab_size=V)
-    tokens = port._tokens(2, prompt + C, seed=63)
-    state = port._state(tokens, prompt)
+    tokens = small.tokens(2, prompt + C, seed=63)
+    state = small.state(tokens, prompt)
     with torch.no_grad():
         base = method.bind(DiffusionGemmaWrapper(upstream())).predict(state)
     model, peft_model = adapted()
@@ -176,7 +181,7 @@ def test_the_sampler_runs_the_adapted_model(use_cache: bool) -> None:
     adapted object, which are not those without the adapters."""
     model, _ = adapted()
     bound = diffusion_gemma_method(vocab_size=V).bind(DiffusionGemmaWrapper(model))
-    prompt = port._tokens(2, 5, seed=75)
+    prompt = small.tokens(2, 5, seed=75)
     options = port_sampler._options(6, use_cache=use_cache)
     sampled = DiffusionGemmaSampler(**options).sample(
         bound,
@@ -195,4 +200,4 @@ def test_the_loss_of_the_adapted_model_is_refused() -> None:
     model, _ = adapted()
     bound = diffusion_gemma_method(vocab_size=V).bind(DiffusionGemmaWrapper(model))
     with pytest.raises(ValueError, match=r"for inference only: its objective"):
-        bound(input_ids=port._tokens(2, 5 + C, seed=61))
+        bound(input_ids=small.tokens(2, 5 + C, seed=61))

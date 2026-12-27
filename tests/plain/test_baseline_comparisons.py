@@ -32,8 +32,6 @@ BOUND_GAUSSIAN = "tests/plain/test_embedding_diffusion_method.py::"
 BOUND_SEDD = "tests/plain/test_sedd_method.py::"
 BOUND_UDLM_DUO = "tests/plain/test_udlm_duo_method.py::"
 BOUND_EVALUATION = "tests/evaluation/test_plain_evaluation.py::"
-PLAIN_TRAINER = "tests/extras/accelerate/test_plain_trainer.py::"
-PLAIN_MODULE = "tests/extras/lightning/test_plain_module.py::"
 
 
 def test_the_listed_comparisons_are_well_formed() -> None:
@@ -220,43 +218,6 @@ BOUND_EVALUATION_COMPARISONS = {
     ],
 }
 
-PLAIN_MODULE_COMPARISONS = {
-    **{
-        case: [PLAIN_MODULE + f"test_the_plain_module_matches_the_baseline[{case}]"]
-        for case in (
-            "lightning",
-            "lightning_muon",
-            "llada_lightning",
-            "llada_lightning_muon",
-        )
-    },
-    **{
-        case: [
-            PLAIN_MODULE
-            + f"test_the_plain_muon_groups_and_steps_match_the_baseline[{case}-{kind}]"
-        ]
-        for case, kind in (("muon", "transformer"), ("llada_muon", "llada"))
-    },
-}
-
-
-PLAIN_TRAINER_COMPARISONS = {
-    "collator": [
-        PLAIN_TRAINER + f"test_the_batches_reach_the_method_as_recorded[{kind}-{form}]"
-        for kind in ("llada", "transformer")
-        for form in ("dataset", "list")
-    ],
-    **{
-        case: [PLAIN_TRAINER + f"test_the_plain_trainer_matches_the_baseline[{case}]"]
-        for case in (
-            "trainer",
-            "trainer_accumulation",
-            "llada_trainer",
-            "llada_trainer_accumulation",
-        )
-    },
-}
-
 
 def test_the_bound_comparisons_are_listed() -> None:
     assert MANIFEST["comparisons"] == (
@@ -277,8 +238,6 @@ def test_the_bound_comparisons_are_listed() -> None:
         | BOUND_SEDD_COMPARISONS
         | BOUND_UDLM_DUO_COMPARISONS
         | BOUND_EVALUATION_COMPARISONS
-        | PLAIN_TRAINER_COMPARISONS
-        | PLAIN_MODULE_COMPARISONS
     )
 
 

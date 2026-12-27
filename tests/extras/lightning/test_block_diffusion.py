@@ -8,27 +8,32 @@ from typing import Any
 import lightning as L
 import torch
 
-from dlmkit.models import DiffusionLanguageModel, bd3lm_config
+from dlmkit.methods import bd3lm_method
+from dlmkit.models import BD3LM, BD3LMConfig
 from dlmkit.objectives import BlockDiffusionObjective
 from dlmkit.parameterizations import SoftmaxParameterization
-from dlmkit.schedules import ClippedUniformTimeSampler
-from dlmkit.training import DiffusionLanguageModule
+from dlmkit.training import DiffusionModule
+
+
+def _network() -> BD3LM:
+    config = BD3LMConfig(
+        vocab_size=64, hidden_dim=32, n_blocks=2, n_heads=2, cond_dim=16, dropout=0.0,
+        block_size=4,
+    )  # fmt: skip
+    return BD3LM(config)
 
 
 def test_a_block_diffusion_model_trains(
     make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
 ) -> None:
     torch.manual_seed(0)
-    config = bd3lm_config(
-        block_size=4, vocab_size=64, hidden_size=32, num_layers=2, num_heads=2,
-        cond_dim=16, dropout=0.0, time_sampler=ClippedUniformTimeSampler(0.3, 0.8),
-    )  # fmt: skip
-    model = DiffusionLanguageModel(config)
+    model = _network()
+    method = bd3lm_method(mask_token_id=63, block_size=4, time_range=(0.3, 0.8))
     ids = (torch.arange(4)[:, None] * 7 + torch.arange(12)) % 60
     before = {k: v.clone() for k, v in model.state_dict().items()}
     trainer = make_trainer(max_steps=3)
     trainer.fit(
-        DiffusionLanguageModule(model, learning_rate=1e-3),
+        DiffusionModule(model, method, learning_rate=1e-3),
         make_loader([{"input_ids": ids}] * 3),
         make_loader([{"input_ids": ids}]),
     )
@@ -45,11 +50,8 @@ def test_a_causal_clean_stream_with_the_autoregressive_term_trains(
     make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
 ) -> None:
     torch.manual_seed(0)
-    config = bd3lm_config(
-        block_size=4, vocab_size=64, hidden_size=32, num_layers=2, num_heads=2,
-        cond_dim=16, dropout=0.0,
-    )  # fmt: skip
-    model = DiffusionLanguageModel(config).swap(
+    model = _network()
+    method = bd3lm_method(mask_token_id=63, block_size=4, time_range=None).swap(
         parameterization=SoftmaxParameterization(),
         objective=BlockDiffusionObjective(
             4,
@@ -63,7 +65,7 @@ def test_a_causal_clean_stream_with_the_autoregressive_term_trains(
     trainer = make_trainer(max_steps=1)
     with warnings.catch_warnings(record=True) as caught:
         trainer.fit(
-            DiffusionLanguageModule(model, learning_rate=1e-3),
+            DiffusionModule(model, method, learning_rate=1e-3),
             make_loader([{"input_ids": ids}]),
             make_loader([{"input_ids": ids}]),
         )

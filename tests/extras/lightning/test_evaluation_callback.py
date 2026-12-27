@@ -33,14 +33,14 @@ from torch import Tensor
 
 from dlmkit.data import ShuffledBatches
 from dlmkit.evaluation import GenerationTask, Task, evaluate
+from dlmkit.methods import BoundMethod
 from dlmkit.training import (
-    DiffusionLanguageModule,
+    DiffusionModule,
     EMACallback,
     EvaluationCallback,
     derive_seed,
 )
-from tests.support.sessions import run_sessions
-from tests.support.training_evaluation import (
+from tests.support.evaluated_training import (
     NonFiniteTask,
     all_tasks,
     builtin_tasks,
@@ -48,6 +48,7 @@ from tests.support.training_evaluation import (
     sequences,
     tiny_mdlm,
 )
+from tests.support.sessions import run_sessions
 
 State = dict[str, Tensor]
 SCRIPT = Path(__file__).with_name("evaluation_ddp_script.py")
@@ -69,6 +70,10 @@ class ShuffledLoader:
 
     def __len__(self) -> int:
         return -(-len(self.data) // self.batch_size)
+
+
+def _module(bound: BoundMethod, **options: Any) -> DiffusionModule:
+    return DiffusionModule(bound.network, bound.method, **options)
 
 
 def _input_ids(rows: list[Tensor]) -> dict[str, Tensor]:
@@ -256,7 +261,7 @@ def _fit_shuffled(root: Path, *, with_evaluation: bool) -> dict[str, Any]:
         logger=CSVLogger(root, name="log"),
         limit_val_batches=1,
     )
-    module = DiffusionLanguageModule(tiny_mdlm(dropout=0.1), seed=0, learning_rate=1e-2)
+    module = _module(tiny_mdlm(dropout=0.1), seed=0, learning_rate=1e-2)
     trainer.fit(module, ShuffledLoader(sequences(16)), ShuffledLoader(sequences(4)))
     assert ema._ema is not None
     return {
@@ -301,7 +306,7 @@ def _offline(
     model = tiny_mdlm(dropout=0.1)
     if precision == "bf16-true":
         model = model.to(torch.bfloat16)
-    model.load_state_dict(state)
+    model.network.load_state_dict(state)
     model.eval()
     generator = torch.Generator().manual_seed(derive_seed("evaluation", seed, label))
     result = evaluate(
@@ -332,7 +337,7 @@ def test_the_numbers_equal_an_offline_evaluation(
         output_dir=tmp_path / "records",
     )
     callbacks = [c for c in (ema, snapshot, evaluation) if c is not None]
-    module = DiffusionLanguageModule(tiny_mdlm(dropout=0.1), seed=0, learning_rate=1e-2)
+    module = _module(tiny_mdlm(dropout=0.1), seed=0, learning_rate=1e-2)
     _trainer(tmp_path, max_steps=5, accumulate_grad_batches=2, callbacks=callbacks).fit(
         module, ShuffledLoader(sequences(16)), _validation()
     )
@@ -360,9 +365,7 @@ def _fit_resumable(
     checkpoint: Path | None = None,
     crash: int | None = None,
     seed_b: int = 6,
-) -> tuple[
-    DiffusionLanguageModule, EMACallback, EvaluationCallback, EvaluationCallback
-]:
+) -> tuple[DiffusionModule, EMACallback, EvaluationCallback, EvaluationCallback]:
     ema = EMACallback(decay=0.9)
     first = EvaluationCallback(
         all_tasks(),
@@ -391,9 +394,7 @@ def _fit_resumable(
         accumulate_grad_batches=2,
         callbacks=callbacks,
     )
-    module = DiffusionLanguageModule(
-        tiny_mdlm(dropout=0.1), seed=11, learning_rate=1e-2
-    )
+    module = _module(tiny_mdlm(dropout=0.1), seed=11, learning_rate=1e-2)
     trainer.fit(module, resumable_loader(), _validation(), ckpt_path=checkpoint)
     return module, ema, first, second
 
@@ -484,7 +485,7 @@ def test_a_checkpoint_without_the_callbacks_state_resumes(tmp_path: Path) -> Non
         max_steps=2,
         callbacks=[Save(tmp_path / "ck", 2)],
     ).fit(
-        DiffusionLanguageModule(tiny_mdlm(), seed=0),
+        _module(tiny_mdlm(), seed=0),
         resumable_loader(),
         _validation(),
     )
@@ -497,7 +498,7 @@ def test_a_checkpoint_without_the_callbacks_state_resumes(tmp_path: Path) -> Non
         output_dir=tmp_path / "records",
     )
     _trainer(tmp_path, max_steps=4, callbacks=[evaluation], limit_val_batches=0).fit(
-        DiffusionLanguageModule(tiny_mdlm(), seed=0),
+        _module(tiny_mdlm(), seed=0),
         resumable_loader(),
         _validation(),
         ckpt_path=checkpoint,
@@ -524,7 +525,7 @@ def _fit_with_model_checkpoint(
         enable_checkpointing=True,
         callbacks=[saver, evaluation],
     ).fit(
-        DiffusionLanguageModule(tiny_mdlm(), seed=0),
+        _module(tiny_mdlm(), seed=0),
         resumable_loader(),
         _validation(),
         ckpt_path=checkpoint,
@@ -585,7 +586,7 @@ def test_a_checkpoint_saved_before_the_evaluation_resumes_without_its_record(
             output_dir=tmp_path / "records",
         )
         _trainer(tmp_path, max_steps=6, callbacks=[*callbacks, evaluation]).fit(
-            DiffusionLanguageModule(tiny_mdlm(), seed=0),
+            _module(tiny_mdlm(), seed=0),
             resumable_loader(),
             _validation(),
             ckpt_path=checkpoint,
@@ -608,7 +609,7 @@ def test_a_fresh_run_refuses_existing_records(tmp_path: Path) -> None:
             output_dir=tmp_path / "records",
         )
         _trainer(tmp_path, max_steps=1, callbacks=[evaluation]).fit(
-            DiffusionLanguageModule(tiny_mdlm(), seed=0),
+            _module(tiny_mdlm(), seed=0),
             ShuffledLoader(sequences(4)),
             _validation(),
         )
@@ -633,7 +634,7 @@ def _steps_evaluated(
         output_dir=tmp_path / "records",
     )
     _trainer(tmp_path, callbacks=[evaluation], limit_val_batches=0, **options).fit(
-        DiffusionLanguageModule(tiny_mdlm(), seed=0),
+        _module(tiny_mdlm(), seed=0),
         ShuffledLoader(sequences(10)),
         _validation(),
     )
@@ -683,7 +684,7 @@ def test_every_evaluation_is_written_to_the_loggers_not_to_callback_metrics(
         limit_val_batches=0,
     )
     trainer.fit(
-        DiffusionLanguageModule(tiny_mdlm(), seed=0),
+        _module(tiny_mdlm(), seed=0),
         ShuffledLoader(sequences(10)),
         _validation(),
     )
@@ -699,12 +700,13 @@ def test_every_evaluation_is_written_to_the_loggers_not_to_callback_metrics(
     assert record["conditions"]["training"]["framework_version"] == L.__version__
 
 
-class LossesSeen(DiffusionLanguageModule):
+class LossesSeen(DiffusionModule):
     """Keeps, for every training batch, the optimizer updates its weights
     had and its loss."""
 
     def __init__(self) -> None:
-        super().__init__(tiny_mdlm(), seed=0)
+        bound = tiny_mdlm()
+        super().__init__(bound.network, bound.method, seed=0)
         self.seen: list[tuple[int, float]] = []
 
     def training_step(self, batch: Any, batch_idx: int) -> Tensor:
@@ -766,7 +768,7 @@ def _one(**trainer_options: Any) -> Callable[[Path], None]:
             limit_val_batches=0,
             **trainer_options,
         )
-        module = DiffusionLanguageModule(tiny_mdlm(), seed=0)
+        module = _module(tiny_mdlm(), seed=0)
         trainer.fit(module, ShuffledLoader(sequences(4)), _validation())
 
     return fit
@@ -856,7 +858,7 @@ def test_bf16_numbers_equal_an_offline_evaluation_in_the_stored_dtype(
         callbacks=[snapshot, evaluation],
         limit_val_batches=0,
     ).fit(
-        DiffusionLanguageModule(tiny_mdlm(), seed=0),
+        _module(tiny_mdlm(), seed=0),
         ShuffledLoader(sequences(8)),
         _validation(),
     )
@@ -881,10 +883,10 @@ def _fit_with(
     root: Path, callbacks: list[L.Callback], module: L.LightningModule | None = None
 ) -> None:
     if module is None:
-        module = DiffusionLanguageModule(tiny_mdlm(), seed=0)
+        module = _module(tiny_mdlm(), seed=0)
     # Lightning warns about a validation loader for a module without
     # validation_step.
-    validation = _validation() if isinstance(module, DiffusionLanguageModule) else None
+    validation = _validation() if isinstance(module, DiffusionModule) else None
     _trainer(root, max_steps=1, callbacks=callbacks).fit(
         module, ShuffledLoader(sequences(4)), validation
     )
@@ -924,16 +926,17 @@ def test_two_callbacks_with_one_name_or_one_label_are_refused(tmp_path: Path) ->
 
 
 def test_manual_optimization_is_refused(tmp_path: Path) -> None:
-    class Manual(DiffusionLanguageModule):
+    class Manual(DiffusionModule):
         def __init__(self) -> None:
-            super().__init__(tiny_mdlm(), seed=0)
+            bound = tiny_mdlm()
+            super().__init__(bound.network, bound.method, seed=0)
             self.automatic_optimization = False
 
     with pytest.raises(ValueError, match="automatic optimization"):
         _fit_with(tmp_path, [_callback()], Manual())
 
 
-def test_a_module_other_than_diffusion_language_module_is_refused(
+def test_a_module_that_does_not_train_a_diffusion_model_is_refused(
     tmp_path: Path,
 ) -> None:
     class Other(L.LightningModule):
