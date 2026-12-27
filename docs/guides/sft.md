@@ -199,6 +199,8 @@ prompt and response per assistant turn, with the earlier turns in the
 prompt, taking each response as the difference of two renderings as
 `prompt_and_completion` does.
 
+<a id="the-model-and-the-loss"></a>
+
 ## The model, the method and the loss
 
 A tiny LLaDA network, with the token ids of the tokenizer, and LLaDA's method
@@ -281,6 +283,8 @@ new_masks = (seen["x"] == tokenizer.mask_token_id) & (
 assert not bool((new_masks & ~response).any())
 assert torch.isfinite(loss)
 ```
+
+<a id="train-with-transformers-trainer"></a>
 
 ## Train with `DiffusionTrainer`
 

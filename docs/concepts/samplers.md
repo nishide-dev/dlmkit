@@ -233,6 +233,9 @@ texts = [row[:end].tolist() for row, end in zip(out.tokens, out.lengths)]
 
 What the tests show (`tests/samplers/test_block_diffusion_eos.py`, on the CPU with a small random BD3-LM and stand-ins): with the rule, the tokens up to each row's end and `lengths` equal, bit for bit, those of the run without the rule from the same generator state cut afterwards with `eos_end`, and `nfe` is at most that run's; the calls up to the exit see the same states with the generator in the same state, and each reading of the rule, the last one included, leaves the supplied and the global generators, the run and the step form's counters unchanged; a run in which some row never ends makes every call and leaves the generator where the run without the rule does. This rests on each model call being deterministic for its input state; it was tested for both reveal modes (first hitting also with nucleus filtering and with float32 draws), with and without a prompt, one and several EOS ids, rows that end at different times, rows that never end and EOS at the first generated position. With `use_cache=True`, a stopped cached run equals the cached run without the rule cut afterwards in the same way, and makes no call after every row has ended. Not promised: that a cached and an uncached run stop at the same time or give the same lengths (their predictions agree within rounding only, and a near tie can change a token); that a batch gives the results of its rows run one by one (the draws depend on the batch, as without the rule).
 
+<a id="registration-and-the-default-sampler"></a>
+<a id="modelgenerate"></a>
+
 ## Registration and the sampler presets
 
 Samplers are registered components, like the other components (["Registry"](registry.md)). `to_config(sampler)` returns `{"type": "masked_ancestral", "time_grid": {...}, ...}`, and `from_config` rebuilds the sampler.
