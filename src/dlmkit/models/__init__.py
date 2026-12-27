@@ -11,9 +11,12 @@ another class. DLMKit's own networks (:class:`TransformerModel`,
 :class:`DDiTModel`, ...) are not registered: read a saved one with the
 ``from_pretrained`` of its class.
 
-A model holds the network alone and is used with a method of
-:mod:`dlmkit.methods`. :func:`convert_checkpoint` converts the two published
-checkpoints that are not in transformers' layout into these models.
+A model holds the network; :class:`ELF` also holds its frozen encoder and its
+unembedding, and :class:`EmbeddingDiffusionModel` its embedding table. The
+process, the parameterization and the objective are not in the model: it is used
+with a method of :mod:`dlmkit.methods`. :func:`convert_checkpoint` converts the
+two published checkpoints that are not in transformers' layout into these
+models.
 """
 
 from transformers import AutoConfig, AutoModel

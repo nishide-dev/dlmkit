@@ -45,7 +45,7 @@ There are three entry points for weights:
 
 ### Known checkpoints
 
-The table lists the 39 published checkpoints that DLMKit reads, each pinned to a full commit, with the class that holds the network and the method and the sampler that go with it. DLMKit does not choose them: the model that is loaded holds the network alone, and the caller builds the method and the sampler from `dlmkit.methods`. Take both from the row. A wrong choice is often not refused: another method can bind, and sampling then returns plausible tokens ([Binding](../concepts/methods.md#binding) says what is checked).
+The table lists the 39 published checkpoints that DLMKit reads, each pinned to a full commit, with the class of the model and the method and the sampler that go with it. DLMKit does not choose them: the model that is loaded holds the network (`ELF` also its frozen encoder and its unembedding) and no method, and the caller builds the method and the sampler from `dlmkit.methods`. Take both from the row. A wrong choice is often not refused: another method can bind, and sampling then returns plausible tokens ([Binding](../concepts/methods.md#binding) says what is checked).
 
 ```python downloads
 import torch

@@ -40,8 +40,7 @@ class ELFConfig(PreTrainedConfig):
     The publisher's ``config.yml`` is a dump of the training settings without
     a ``model_type`` and without the network's sizes, so ``"elf"`` is DLMKit's
     name; ``dlmkit.models.elf._plain_conversion`` builds a configuration from
-    the publisher's file. It is not the class of the same name in
-    ``dlmkit.models``, which describes the network alone.
+    the publisher's file.
 
     The width of the states is the encoder's (``encoder.d_model``). Building
     a configuration and building a model from it make the same checks
