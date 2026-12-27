@@ -1,9 +1,9 @@
 # Swap one component
 
 This guide changes one part of a method while everything else stays fixed:
-build a model from a preset, replace its process, its parameterization or
-its objective with `model.swap(...)`, read the error of a combination that
-does not fit, save the result, and compare two variants fairly. It uses only
+build a method from a preset, replace its process, its parameterization or
+its objective with `method.swap(...)`, read the error of a combination that
+does not fit, keep a record of the result, and compare two variants fairly. It uses only
 built-in components; to write your own, see
 [Try a new method from training](new-method.md). Every code block on this
 page runs as written, in order, like the cells of a notebook (the test-suite
@@ -11,33 +11,36 @@ runs them), on the CPU and without downloads.
 
 ## 1. Start from a preset
 
-A preset returns the configuration of a published method; the model built
-from it holds the four components and a network with random weights. This
-one is MDLM at a tiny size: masked diffusion with a log-linear schedule, the
-SUBS parameterization and the MDLM objective.
+The model is a network with its weights; the method (the process, the
+parameterization and the objective) is an object outside it
+([Models and methods](../concepts/methods.md)). A preset returns the method of
+a published model family. This one is MDLM: masked diffusion with a log-linear
+schedule, the SUBS parameterization and the MDLM objective. The network is
+MDLM's at a tiny size, with random weights.
 
 ```python
 import tempfile
 
 import torch
 
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import DiffusionMethod, mdlm_method
+from dlmkit.models import MDLM, MDLMConfig
 
-LETTERS, LENGTH = 8, 16  # token ids 0..7; the preset makes id 8 the mask token
+LETTERS, LENGTH = 8, 16  # token ids 0..7; id 8 is the mask token
 
 
-def build(**preset) -> DiffusionLanguageModel:
-    """The tiny MDLM model, with the same initial weights on every call."""
+def network() -> MDLM:
+    """The tiny network, with the same initial weights on every call."""
     torch.manual_seed(0)
-    return DiffusionLanguageModel(
-        mdlm_config(
+    return MDLM(
+        MDLMConfig(
             vocab_size=LETTERS + 1,
-            hidden_size=32,
-            num_layers=2,
-            num_heads=2,
+            hidden_dim=32,
+            n_blocks=2,
+            n_heads=2,
             cond_dim=16,
+            model_length=LENGTH,
             dropout=0.0,
-            **preset,
         )
     )
 
@@ -47,89 +50,88 @@ batch = torch.randint(
 )
 
 
-def loss_of(model: DiffusionLanguageModel) -> torch.Tensor:
+def loss_of(model: MDLM, method: DiffusionMethod) -> torch.Tensor:
     """The training loss on a fixed batch, with fixed draws."""
-    return model(input_ids=batch, generator=torch.Generator().manual_seed(1)).loss
+    draws = torch.Generator().manual_seed(1)
+    return method.loss(model, {"input_ids": batch}, generator=draws).loss
 
 
-model = build()
-assert model.config.process["type"] == "masked"
-assert model.config.process["schedule"] == {"type": "log_linear", "eps": 0.001}
-assert model.config.parameterization == {"type": "subs"}
-assert model.config.objective["type"] == "mdlm"
+model = network()
+method = mdlm_method(mask_token_id=LETTERS)
+assert type(method.process).__name__ == "MaskedDiffusion"
+assert type(method.parameterization).__name__ == "SUBSParameterization"
+assert type(method.objective).__name__ == "MDLMObjective"
+assert torch.isfinite(loss_of(model, method))
 ```
-
-`model.config` holds each weightless component as its registered name and
-arguments; that is what `save_pretrained` writes to `config.json`.
 
 ## 2. Swap one component
 
-`model.swap(...)` takes the keywords `process`, `parameterization` and
-`objective`, each a component or its registered configuration (a dict). It
-keeps the network and its weights, checks the new combination as the model
-did when it was built, and records the new component in `model.config`.
+`method.swap(...)` takes the keywords `process`, `parameterization` and
+`objective`, each a component, and returns a new method. The new method holds
+copies of all its components and is checked as any method is when it is built;
+the method you started from does not change. The model is not involved: the
+same network, with the same weights, is used with either method.
 
 ### The parameterization
 
-`SoftmaxParameterization` is the parameterization of the LLaDA and Dream
-presets: a log-softmax over the whole vocabulary, which keeps probability on
+`SoftmaxParameterization` is the parameterization of `llada_method` and
+`dream_method`: a log-softmax over the whole vocabulary, which keeps probability on
 the mask token, where SUBS sets it to zero and carries unmasked tokens over.
 The MDLM objective accepts it.
 
 ```python
 from dlmkit.parameterizations import SoftmaxParameterization
 
-model = build()
-weights = {name: p.detach().clone() for name, p in model.network.named_parameters()}
-model.swap(parameterization=SoftmaxParameterization())
-assert model.config.parameterization == {"type": "softmax"}
-assert all(
-    torch.equal(p, weights[name]) for name, p in model.network.named_parameters()
-)
-assert torch.isfinite(loss_of(model))
+softmax = method.swap(parameterization=SoftmaxParameterization())
+assert isinstance(softmax.parameterization, SoftmaxParameterization)
+assert type(method.parameterization).__name__ == "SUBSParameterization"  # unchanged
+assert torch.isfinite(loss_of(model, softmax))
 ```
 
 ### The process
 
-The MDLM preset's schedule has `eps=0.001`, so `alpha(1) = 0.001`: a token
+The schedule of `mdlm_method` has `eps=0.001`, so `alpha(1) = 0.001`: a token
 survives to `t = 1` with that probability. The schedule with `eps=0.0`
 reaches `alpha(1) = 0`, which the D3PM objective needs with an absorbing
 process. A new schedule means a new process, built with the same mask token.
 The swap changes the forward process that the objective trains on. For a
-network whose prediction depends on the tokens and the time `t` (such as this
-preset's DDiT), it does not change the model that starts from all masks at
+network whose prediction depends on the tokens alone (as MDLM's, which does not
+read the time) or on the tokens and the time `t`, it does not change the model that starts from all masks at
 `t = 1`, which the samplers run and the NELBO estimator bounds: conditioned
 on every position being masked at `t = 1`, both log-linear schedules mask a
 position with probability `t`, and their reverse steps unmask with the same
 probability. A network that reads the total noise `-log alpha(t)` sees
-another input after the swap, so for it the model changes (and `eps=0.0`
-is refused for it at assembly).
+another input after the swap, so for it the model changes (and a method with
+`time_input="total_noise"` refuses `eps=0.0` when it is built).
 
 ```python
 from dlmkit.processes import MaskedDiffusion
 from dlmkit.schedules import LogLinearInterpolatingSchedule
 
-model = build()
-model.swap(process=MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), LETTERS))
-assert model.config.process["schedule"]["eps"] == 0.0
-assert torch.isfinite(loss_of(model))
+without_eps = method.swap(
+    process=MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), LETTERS)
+)
+assert without_eps.process.schedule.eps == 0.0
+assert torch.isfinite(loss_of(model, without_eps))
 ```
 
 ### The objective
 
 `D3PMObjective` trains on D3PM's discrete-time bound plus its auxiliary
 cross-entropy, on a grid of `num_steps` times. With an absorbing process it
-needs a schedule with `eps = 0`, so this model is built with the preset's
-`schedule=` keyword; the next section shows what happens without it.
+needs a schedule with `eps = 0`, so this starts from a method built with the
+preset's `schedule=` keyword; the next section shows what happens without it.
 
 ```python
 from dlmkit.objectives import D3PMObjective
 
-model = build(schedule=LogLinearInterpolatingSchedule(eps=0.0))
-model.swap(objective=D3PMObjective(num_steps=100))
-assert model.config.objective["type"] == "d3pm"
-assert model.config.objective["num_steps"] == 100
-output = model(input_ids=batch, generator=torch.Generator().manual_seed(1))
+base = mdlm_method(
+    mask_token_id=LETTERS, schedule=LogLinearInterpolatingSchedule(eps=0.0)
+)
+d3pm = base.swap(objective=D3PMObjective(num_steps=100))
+output = d3pm.loss(
+    model, {"input_ids": batch}, generator=torch.Generator().manual_seed(1)
+)
 assert torch.isfinite(output.loss) and "nll_bound" in output.metrics
 ```
 
@@ -138,20 +140,18 @@ The objective's metrics change with it: D3PM reports `nll_bound`, `bpc` and
 
 ### A swap that does not fit
 
-The same objective swapped into the preset as it is, with `eps=0.001`:
+The same objective swapped into the first method, with `eps=0.001`:
 
 ```python
 from dlmkit.exceptions import IncompatibleComponentsError
 
-model = build()
 try:
-    model.swap(objective=D3PMObjective(num_steps=100))
+    method.swap(objective=D3PMObjective(num_steps=100))
 except IncompatibleComponentsError as error:
     message = str(error)
 else:
     raise AssertionError("the swap should have been refused")
 assert "eps = 0" in message
-assert model.config.objective["type"] == "mdlm"  # nothing changed
 ```
 
 The message is:
@@ -164,48 +164,49 @@ use LogLinearInterpolatingSchedule(eps=0)
 ```
 
 Read it in three parts. Before "but": the component that refuses and what it
-requires. Between "but" and the colon: what the model holds instead. After
-the colon: why, and what to use. When a swap is refused, the model keeps all
-its components and its configuration. Here the fix is to
-change the process first, then the objective; the configuration form of a
-component works too:
+requires. Between "but" and the colon: what the method holds instead. After
+the colon: why, and what to use. When a swap is refused, no method is
+returned, and the one you started from is as it was. Here the fix is to give
+both components in one swap:
 
 ```python
-model.swap(process=MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), LETTERS))
-model.swap(objective={"type": "d3pm", "num_steps": 100})
-assert isinstance(model.objective, D3PMObjective)
+both = method.swap(
+    process=MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), LETTERS),
+    objective=D3PMObjective(num_steps=100),
+)
+assert isinstance(both.objective, D3PMObjective)
 ```
 
-## 3. What `swap` checks
+<a id="3-what-swap-checks"></a>
 
-When a component is swapped in, the model checks, before anything changes:
+## 3. What is checked, and when
+
+At the swap, before a method is returned:
 
 - the keyword and the kind of the component (`TypeError` for another
   keyword or a component of the wrong kind);
-- that the component can be written to a configuration: a class that is not
-  registered raises `ComponentConfigError`, at the swap rather than when you
-  save;
 - the declarations: what the objective and the parameterization require of
   the process (such as `HasMaskingSchedule`), the prediction fields the
   objective requires and the parameterization provides, and the guarantees
   the components ask for;
-- each component's own checks (the D3PM check above), the settings the
-  network and the process share (`vocab_size`, the mask token), and the
-  capabilities the objective requires of the network and the process.
+- each component's own checks (the D3PM check above).
 
-Samplers live outside the model, so a sampler checks the model when
-sampling starts, not at the swap. A model with the softmax parameterization trains,
+When the method meets the model, at every `method.bind(model)` and so at
+every loss: the settings the network and the process share (`vocab_size`, the
+mask token), and the capabilities the objective requires of the network and
+the process.
+
+A sampler checks the bound model when sampling starts, not at the swap. A
+model trains with the softmax parameterization,
 but `ConfidenceUnmaskingSampler` refuses it, because the prediction may put
 probability on the mask token:
 
 ```python
 from dlmkit.samplers import ConfidenceUnmaskingSampler
 
-model = build()
-model.swap(parameterization=SoftmaxParameterization())
 try:
-    model.generate(
-        sampler=ConfidenceUnmaskingSampler(num_steps=8),
+    ConfidenceUnmaskingSampler(num_steps=8).sample(
+        softmax.bind(model),
         batch_size=2,
         seq_len=LENGTH,
         generator=torch.Generator().manual_seed(2),
@@ -216,59 +217,59 @@ else:
     raise AssertionError("the sampler should have refused the parameterization")
 ```
 
-[Swapping](../concepts/methods.md#swapping) and
+[Swapping](../concepts/methods.md#swapping),
+[Binding](../concepts/methods.md#binding) and
 [Components](../concepts/index.md#components) describe the checks in full.
 
-## 4. Save and reload
+<a id="4-save-and-reload"></a>
 
-`save_pretrained` writes the configuration as it stands after the last
-swap, so the reloaded model has the swapped component and its arguments.
+## 4. Save, reload and record
+
+`save_pretrained` writes the model: its configuration and weights, and
+nothing of the method, whichever method it was trained with. Keep the code
+that builds the method; the loading program builds it again.
 
 ```python
-model = build(schedule=LogLinearInterpolatingSchedule(eps=0.0))
-model.swap(objective=D3PMObjective(num_steps=100))
 with tempfile.TemporaryDirectory() as directory:
     model.save_pretrained(directory)
-    reloaded = DiffusionLanguageModel.from_pretrained(directory)
-assert isinstance(reloaded.objective, D3PMObjective)
-assert reloaded.config.objective == model.config.objective
-assert torch.equal(loss_of(reloaded), loss_of(model))
+    reloaded = MDLM.from_pretrained(directory)
+assert torch.equal(loss_of(reloaded, d3pm), loss_of(model, d3pm))
 ```
 
-The configuration is recorded at the swap. Changing an attribute of a live
-component afterwards is not tracked, and `model.objective = ...` raises an
-`AttributeError` that points to `swap`; replace components with `swap`.
+Nothing compares a method with the one the weights were trained with: the
+first method would bind to this model too, without an error. To write down
+which components were used, turn each one into its registered name and
+arguments; evaluation records hold the same
+([Evaluation](../concepts/evaluation/index.md)).
+
+```python
+from dlmkit.registry import from_config, to_config
+
+written = to_config(d3pm.objective)
+assert written["type"] == "d3pm" and written["num_steps"] == 100
+assert isinstance(from_config(written), D3PMObjective)
+```
+
+A method is read-only: `method.objective = ...` raises an `AttributeError`
+that points to `swap`.
 
 ## 5. What `swap` does not cover
 
-**The default sampler.** `model.generate(...)` without `sampler=` builds the
-sampler named in `model.config.sampler`. Assign a new one through the
-configuration, as a registered configuration; `save_pretrained` saves the
-choice.
-
-```python
-from dlmkit.registry import to_config
-
-model = build()
-model.config.sampler = to_config(ConfidenceUnmaskingSampler(num_steps=7))
-out = model.generate(
-    batch_size=2, seq_len=LENGTH, generator=torch.Generator().manual_seed(2)
-)
-assert out.nfe == 7
-```
-
-**The network and the representation.** They hold weights, so there is
-nothing to keep; `swap` refuses them with `TypeError`. Build a new model:
-pass the new size keywords or `network=` to the preset, together with the
-components you swapped (`schedule=`, `objective=`).
+- **The sampler.** It is no part of the method: build another one and pass it
+  the bound model.
+- **What the network is conditioned on** (`time_input`). Build a new
+  `DiffusionMethod(process, parameterization, objective, time_input=...)`.
+- **The network, and the embedding table or the encoder it holds.** They are
+  the model: bind the method to another one. `swap` refuses them with
+  `TypeError`.
 
 ## 6. Compare two variants fairly
 
 To learn what one component changes, keep everything else equal:
 
-- **The same initial weights.** Build both variants from the same preset
-  under the same seed (`build()` above calls `torch.manual_seed(0)`), then
-  swap.
+- **The same initial weights.** Build the network of each variant under the
+  same seed (`network()` above calls `torch.manual_seed(0)`): two models, one
+  per method.
 - **The same data, in the same order.** Draw the batches from a generator
   with the same seed for each variant.
 - **Reproducible draws.** Give each variant a generator reset to the same
@@ -297,12 +298,13 @@ def cyclic_letters(size: int, generator: torch.Generator) -> torch.Tensor:
     return (start + torch.arange(LENGTH)) % LETTERS
 
 
-def train(model: DiffusionLanguageModel, steps: int = 30) -> DiffusionLanguageModel:
+def train(model: MDLM, method: DiffusionMethod, steps: int = 30) -> MDLM:
     data = torch.Generator().manual_seed(10)
     draws = torch.Generator().manual_seed(11)
     optimizer = torch.optim.AdamW(model.parameters(), lr=3e-3)
     for _ in range(steps):
-        loss = model(input_ids=cyclic_letters(16, data), generator=draws).loss
+        step_batch = {"input_ids": cyclic_letters(16, data)}
+        loss = method.loss(model, step_batch, generator=draws).loss
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
@@ -311,16 +313,11 @@ def train(model: DiffusionLanguageModel, steps: int = 30) -> DiffusionLanguageMo
 
 held_out = cyclic_letters(16, torch.Generator().manual_seed(12)).tolist()
 NUM_TIME_SAMPLES, NUM_REPLICATES = 8, 4
-variants = {
-    "mdlm": build(schedule=LogLinearInterpolatingSchedule(eps=0.0)),
-    "d3pm": build(schedule=LogLinearInterpolatingSchedule(eps=0.0)).swap(
-        objective=D3PMObjective(num_steps=100)
-    ),
-}
+variants = {"mdlm": base, "d3pm": base.swap(objective=D3PMObjective(num_steps=100))}
 nelbo = {}
 for name, variant in variants.items():
     result = evaluate(
-        train(variant),
+        variant.bind(train(network(), variant)),
         MaskedLikelihoodBound(
             held_out, num_time_samples=NUM_TIME_SAMPLES, num_replicates=NUM_REPLICATES
         ),

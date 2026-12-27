@@ -14,7 +14,7 @@ ELF's input projection, prefix positions (time and guidance embeddings) and two 
 
 Within a measurement on the decoding path with ELF-B (115 positions) and a small random ELF (256 positions), computing the projections and heads in bf16 showed no difference beyond the 1–3% disagreement caused by bf16 itself ([Validation](../validation/training.md#elfs-projections-and-heads-in-bfloat16)).
 
-For the DDiT, Transformer and ELF networks, and for the composed MDLM, SEDD (absorbing and uniform), Gaussian embedding and ELF models, the forward pass with bf16 parameters and one training step without autocast (finite loss and gradients) are checked on the CPU.
+On the CPU, tests check, on small random models, the forward pass of the DDiT, Transformer and ELF networks with bf16 parameters, and the loss and the gradients of one batch without autocast (both finite) of every family bound to its method but DiffusionGemma, FLUNG and Nemotron-Labs-Sigma, whose published settings are for inference only.
 
 - The normalisation of probabilities and scores, and the losses, are computed in float32.
   - `SUBSParameterization`, `SoftmaxParameterization`, `LogScoreParameterization` and `PlugInParameterization` cast the output to float32 before computing (even under autocast). `VelocityParameterization` evaluates the schedule's values in float64, casts them to float32 and computes `x_0` in float32. `X0Parameterization` passes the output on in its own dtype.

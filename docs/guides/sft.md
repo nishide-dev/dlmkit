@@ -2,8 +2,8 @@
 
 This guide fine-tunes a masked diffusion language model on conversations
 (supervised fine-tuning, SFT) with DLMKit's public API, transformers'
-tokenizer and chat templates, and transformers' `Trainer` without a
-subclass. It uses a tiny randomly initialised LLaDA network and a word-level
+tokenizer and chat templates, and `DiffusionTrainer`, DLMKit's subclass of
+transformers' `Trainer`. It uses a tiny randomly initialised LLaDA network and a word-level
 tokenizer built in memory, so every block runs in seconds on the CPU and
 nothing is downloaded; with a published model, the same steps take its
 tokenizer and weights ([Loading weights](../models/loading.md)). The test
@@ -35,7 +35,7 @@ DLMKit expresses this with the three kinds of position of a training batch
 `DiffusionCollator` builds such batches from examples of
 `prompt_ids` and `completion_ids`, or of `input_ids` with `labels`. The
 objectives that keep context clean are `MDLMObjective` (the objective of
-`mdlm_config`, `llada_config` and `dream_config`), `BlockDiffusionObjective`,
+`mdlm_method`, `llada_method` and `dream_method`), `BlockDiffusionObjective`,
 and `D3PMObjective` and `ScoreEntropyObjective` under an absorbing process;
 the other built-in objectives refuse a batch with context with `ValueError`
 ([Prediction and loss](../concepts/model.md#prediction-and-loss)). Nothing
@@ -199,10 +199,13 @@ prompt and response per assistant turn, with the earlier turns in the
 prompt, taking each response as the difference of two renderings as
 `prompt_and_completion` does.
 
-## The model and the loss
+<a id="the-model-and-the-loss"></a>
 
-A tiny LLaDA network, with the token ids of the tokenizer. `llada_config`
-trains with `MDLMObjective`, whose default normalisation divides the batch's
+## The model, the method and the loss
+
+A tiny LLaDA network, with the token ids of the tokenizer, and LLaDA's method
+([Models and methods](../concepts/methods.md)). `llada_method` trains with
+`MDLMObjective`, whose default normalisation divides the batch's
 summed loss by its number of scored tokens. LLaDA's supervised fine-tuning
 divides each sequence's loss by its own response length and averages over
 the sequences; `normalization="sequence"` selects that form. The two agree
@@ -215,33 +218,39 @@ instead of `1 / t` and divides by the number of masked tokens;
 ```python
 import torch
 
-from dlmkit.models import DiffusionLanguageModel, llada_config
+from dlmkit.methods import llada_method
+from dlmkit.models import LLaDAModelLM
+from dlmkit.models.llada._plain_configuration import LLaDAConfig
 from dlmkit.objectives import MDLMObjective
 from dlmkit.schedules import UniformTimeSampler
 from dlmkit.training import DiffusionCollator
 
-TINY = dict(
-    vocab_size=len(VOCABULARY),
-    hidden_size=32,
-    intermediate_size=64,
-    num_hidden_layers=2,
-    num_attention_heads=4,
-    max_position_embeddings=64,
-    mask_token_id=tokenizer.mask_token_id,
-    pad_token_id=tokenizer.pad_token_id,
-    eos_token_id=tokenizer.eos_token_id,
-)
-SFT_OBJECTIVE = MDLMObjective(
-    UniformTimeSampler(eps=1e-3, low_discrepancy=False), normalization="sequence"
-)
 
-
-def tiny_model() -> DiffusionLanguageModel:
+def tiny_model() -> LLaDAModelLM:
     torch.manual_seed(0)  # the same initial weights every time
-    return DiffusionLanguageModel(llada_config(objective=SFT_OBJECTIVE, **TINY))
+    return LLaDAModelLM(
+        LLaDAConfig(
+            vocab_size=len(VOCABULARY),
+            embedding_size=len(VOCABULARY),
+            d_model=32,
+            mlp_hidden_size=64,
+            n_layers=2,
+            n_heads=4,
+            max_sequence_length=64,
+            mask_token_id=tokenizer.mask_token_id,
+            pad_token_id=tokenizer.pad_token_id,
+            eos_token_id=tokenizer.eos_token_id,
+        )
+    )
 
 
 model = tiny_model()
+method = llada_method(
+    mask_token_id=tokenizer.mask_token_id,
+    objective=MDLMObjective(
+        UniformTimeSampler(eps=1e-3, low_discrepancy=False), normalization="sequence"
+    ),
+)
 collate = DiffusionCollator(pad_token_id=tokenizer.pad_token_id)
 batch = collate([fill_with_eos(example), multi_turn])
 ```
@@ -258,8 +267,8 @@ def record_input(module, args, kwargs, output) -> None:
     seen["x"] = kwargs["input_ids"]
 
 
-hook = model.network.register_forward_hook(record_input, with_kwargs=True)
-loss = model(**batch, generator=torch.Generator().manual_seed(0)).loss
+hook = model.register_forward_hook(record_input, with_kwargs=True)
+loss = method.loss(model, batch, generator=torch.Generator().manual_seed(0)).loss
 hook.remove()
 
 valid = batch["attention_mask"].bool()
@@ -275,22 +284,23 @@ assert not bool((new_masks & ~response).any())
 assert torch.isfinite(loss)
 ```
 
-## Train with transformers' `Trainer`
+<a id="train-with-transformers-trainer"></a>
 
-The composed model computes its loss in `forward`, so `Trainer` is used as
-it is (extra `accelerate`). What matters:
+## Train with `DiffusionTrainer`
+
+`DiffusionTrainer(model, method, args=...)` is transformers' `Trainer` with the
+method's loss (extra `accelerate`;
+[Training](../concepts/methods.md#training)). What matters:
 
 - `data_collator=DiffusionCollator(...)`. It always returns
   `labels`, which `Trainer` needs to report `eval_loss`.
 - `remove_unused_columns=False` for examples of `prompt_ids` and
-  `completion_ids`: `Trainer` drops the dataset columns that the model's
-  `forward` does not name before the collator sees them. Examples of
+  `completion_ids`: with the default, `Trainer` drops the dataset columns that
+  the loss does not read before the collator sees them. Examples of
   `input_ids` and `labels` (the multi-turn form) pass with the default.
-- Do not pass `compute_loss_func` or enable label smoothing
-  (`label_smoothing_factor`). Both cause `Trainer` to remove `labels` before
-  calling the model, so context positions are noised and scored. Label
-  smoothing also expects logits that the training output does not provide.
-  Use the loss returned by the model's `forward`
+- The method computes the loss, so `compute_loss_func`, `compute_metrics` and
+  label smoothing (`label_smoothing_factor`) are refused with `ValueError`
+  when the trainer is built
   ([Batches and the collator](../concepts/data-and-training.md#batches-and-the-collator)).
 - `StepSeedCallback` seeds each step's draws from the seed and the step
   ([Randomness](../concepts/data-and-training.md#randomness)).
@@ -322,12 +332,12 @@ Training with an evaluation loss every four steps:
 ```python extra=accelerate
 import tempfile
 
-from transformers import Trainer, TrainingArguments
+from transformers import TrainingArguments
 
-from dlmkit.training import StepSeedCallback
+from dlmkit.training import DiffusionTrainer, StepSeedCallback
 
 
-def train(directory: str, *, evaluate: bool, max_steps: int = 16) -> Trainer:
+def train(directory: str, *, evaluate: bool, max_steps: int = 16) -> DiffusionTrainer:
     arguments = TrainingArguments(
         directory,
         max_steps=max_steps,
@@ -344,8 +354,9 @@ def train(directory: str, *, evaluate: bool, max_steps: int = 16) -> Trainer:
         # Keep prompt_ids and completion_ids for the collator.
         remove_unused_columns=False,
     )
-    trainer = Trainer(
-        model=tiny_model(),
+    trainer = DiffusionTrainer(
+        tiny_model(),
+        method,
         args=arguments,
         train_dataset=train_examples,
         eval_dataset=eval_examples if evaluate else None,
@@ -406,7 +417,7 @@ from dlmkit.samplers import LLaDASampler
 
 prompt = torch.tensor([prompt_and_completion("repeat one two", "")["prompt_ids"]])
 out = LLaDASampler(num_steps=RESPONSE_LENGTH).sample(
-    trainer.model,
+    method.bind(trainer.model),
     prompt_ids=prompt,
     seq_len=prompt.shape[1] + RESPONSE_LENGTH,
     generator=torch.Generator().manual_seed(0),
@@ -425,10 +436,12 @@ expected to be right, and the block shows the calls.
 ## LoRA with PEFT
 
 The PEFT API is used as it is (extra `peft`): `get_peft_model` with the
-network's layer names as `target_modules` (the linear layers of the LLaDA
-and Dream ports are `q_proj`, `k_proj`, `v_proj`, `o_proj`, `gate_proj`,
-`up_proj`, `down_proj` and `lm_head`;
-[PEFT](../concepts/data-and-training.md#peft)). Only the adapter's weights
+network's layer names as `target_modules` (in LLaDA's blocks `q_proj`,
+`k_proj`, `v_proj`, `attn_out`, `ff_proj`, `up_proj` and `ff_out`, the last
+also the name of the output layer; in Dream `q_proj`, `k_proj`, `v_proj`,
+`o_proj`, `gate_proj`, `up_proj`, `down_proj` and `lm_head`;
+[PEFT](../concepts/data-and-training.md#peft)). The method takes the PEFT
+model as it takes the model. Only the adapter's weights
 are trained, and `save_pretrained` writes the adapter alone. Here the
 training is a plain loop over collated batches.
 
@@ -454,31 +467,33 @@ with tempfile.TemporaryDirectory() as directory:
     draws = torch.Generator().manual_seed(0)
     for step in range(4):
         batch = collate(train_examples[8 * step : 8 * (step + 1)])
-        loss = lora(**batch, generator=draws).loss
+        loss = method.loss(lora, batch, generator=draws).loss
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
 
     lora.save_pretrained(f"{directory}/adapter")  # the adapter alone
     reloaded = PeftModel.from_pretrained(
-        DiffusionLanguageModel.from_pretrained(f"{directory}/base"),
+        LLaDAModelLM.from_pretrained(f"{directory}/base"),
         f"{directory}/adapter",
     )
 
 lora.eval()
 batch = collate(eval_examples)
 with torch.no_grad():
-    before = lora(**batch, generator=torch.Generator().manual_seed(1)).loss
-    after = reloaded(**batch, generator=torch.Generator().manual_seed(1)).loss
+    before = method.loss(lora, batch, generator=torch.Generator().manual_seed(1)).loss
+    after = method.loss(
+        reloaded, batch, generator=torch.Generator().manual_seed(1)
+    ).loss
 assert torch.equal(before, after)
 
-# A sampler takes the PEFT model as it takes the model.
+# A sampler takes the bound PEFT model as it takes the bound model.
 prompt = torch.tensor([prompt_and_completion("repeat one two", "")["prompt_ids"]])
 
 
 def generate(model) -> torch.Tensor:
     out = LLaDASampler(num_steps=RESPONSE_LENGTH).sample(
-        model,
+        method.bind(model),
         prompt_ids=prompt,
         seq_len=prompt.shape[1] + RESPONSE_LENGTH,
         generator=torch.Generator().manual_seed(0),
@@ -487,14 +502,14 @@ def generate(model) -> torch.Tensor:
 
 
 assert torch.equal(generate(reloaded), generate(lora))
-merged = reloaded.merge_and_unload()  # a DiffusionLanguageModel again
-assert isinstance(merged, DiffusionLanguageModel)
+merged = reloaded.merge_and_unload()  # a LLaDAModelLM again
+assert isinstance(merged, LLaDAModelLM)
 ```
 
-To train with `Trainer`, pass the PEFT model as `model`, with the arguments
-of the previous section. This was checked by hand (transformers 5.26.0,
-PEFT 0.22.0: evaluation losses reported, only the LoRA weights changed); the
-tests run the plain loop above.
+To train with `DiffusionTrainer`, pass the PEFT model in the place of the
+model, with the arguments of the previous section. This page's training was
+run that way by hand (transformers 5.26.0, PEFT 0.22.0: evaluation losses
+reported, only the LoRA weights changed); the block above is a plain loop.
 
 ## With a real model
 
@@ -519,28 +534,29 @@ tests run the plain loop above.
 ## What this guide does not cover
 
 - **TRL's `SFTTrainer`.** In TRL 1.19.0, its ordinary training path
-  computes the loss itself rather than taking the loss of the model's
-  `forward`, where a DLMKit model computes its diffusion loss: by default the
+  computes the loss itself from the model's outputs, and knows nothing of a
+  `DiffusionMethod`: by default the
   negative log-probability of each next token (the labels shifted by one
   position, the autoregressive loss), or `compute_loss_func` applied to the
   model's outputs. (Other configurations, such as its DeepSpeed sequence
   parallelism, take another path.) This comes from reading that version's
-  source, not from a run. Use `Trainer` as above.
+  source, not from a run. Use `DiffusionTrainer` as above.
 - **Published weights.** The steps above were run on a tiny random model
   only. What [Validation](../validation/overview.md) records for fine-tuning
   published weights is one 4-bit LoRA training step on LLaDA-8B-Instruct and
   on Dream-v0-Instruct-7B, and one QLoRA fine-tuning of LLaDA-8B-Instruct on
   4 x 4 Sudoku pairs, whose adapter, saved and loaded back, reproduced the
-  logits and the generated tokens bit for bit; that run shows the
+  logits and the generated tokens bit for bit. Those runs were made with
+  earlier releases, whose model held the method. The last one shows the
   fine-tuning path works at real size, not reasoning ability
   ([QLoRA fine-tuning of LLaDA-8B-Instruct](../validation/by-use.md#qlora-fine-tuning-of-llada-8b-instruct)).
-  Real-size LoRA training on Dream and on the ports other than
+  Real-size LoRA training on Dream and on the models other than
   LLaDA-8B-Instruct is listed as not verified there. Fine-tuning a published
   model on chat data or on conversations of several turns, and the quality
   of a fine-tuned chat model, have not been verified.
 - **Recipes of other published models.** Which response padding, time
   distribution and normalisation each publisher used is not covered here;
-  the presets' objectives, the options for LLaDA's and Dream's SFT losses
+  the objectives of the presets, the options for LLaDA's and Dream's SFT losses
   and what they do not express are on
   [LLaDA and Dream](../models/llada-and-dream.md#presets-and-the-training-objective).
   Dream's SFT loss was compared with the publisher's training code by

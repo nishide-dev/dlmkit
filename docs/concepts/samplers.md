@@ -1,10 +1,10 @@
 # Samplers
 
-This page describes how samplers are called, the built-in samplers, prompts and padding, the default sampler and `model.generate`, the step-form protocol and the rules on randomness. It is for anyone who generates from a model or writes a sampler.
+This page describes how samplers are called, the built-in samplers, prompts and padding, the sampler presets, the step-form protocol and the rules on randomness. It is for anyone who generates from a model or writes a sampler.
 
 Status: implemented (first released in 0.1.0; later additions are noted where they are described)
 
-Samplers live outside the model (`dlmkit.samplers`). A sampler takes the model as an argument, obtains predictions only from `model.predict(state)` (it never calls the network directly), and draws every random number from the `torch.Generator` passed to it. The main form is a class that owns the whole loop (a subclass of `Sampler`), whose state exists only within one call. Beside it there are a step-form protocol (`StepScheduler`) and a generic loop that drives it (`StepSampler`). A researcher can choose to write the whole loop or just one step.
+Samplers live outside the model (`dlmkit.samplers`). A sampler takes the bound model, `method.bind(model)` ([Models and methods](methods.md)), as its argument (`model` on this page), obtains predictions only from `model.predict(state)` (it never calls the network directly), and draws every random number from the `torch.Generator` passed to it. The main form is a class that owns the whole loop (a subclass of `Sampler`), whose state exists only within one call. Beside it there are a step-form protocol (`StepScheduler`) and a generic loop that drives it (`StepSampler`). A researcher can choose to write the whole loop or just one step.
 
 ## Calling convention
 
@@ -44,7 +44,7 @@ The samplers' formulas call pure functions of `dlmkit.functional`, and the sampl
 | `ELFSampler` | `elf` | Gaussian (`LinearGaussianSchedule`); a network with `self_condition` | `x0` | `num_steps`, `gamma`, `guidance_scale` |
 | `FLUNGSampler` | `flung` | Gaussian (`LinearGaussianSchedule`); a representation with `encode`; a network with `self_condition` | `log_probs` | `time_grid`, `gamma`, `temperature`, `top_p` |
 | `FLUNGBlockSampler` | `flung_block` | Gaussian (`LinearGaussianSchedule`, `noise_scale` 1); an `EmbeddingRepresentation` with `normalize`; a network with `attention_structure`, `position_ids`, `positionwise_time`, `prefix_cache`, `self_condition`, `target_time`; a parameterization that guarantees `positionwise` | `logits` | `steps`, `stable_stop`, `temperature`, `top_p`, `max_new_tokens`, `eos_token_id`, `pad_token_id` ([below](#flung-8b)) |
-| `NemotronSigmaSampler` | `nemotron_sigma` | Gaussian (`CosineGaussianSchedule`, nominal); a `NemotronSigmaModel` network (with `attention_structure`, `clean_tokens`, `log_snr`, `position_ids`, `positionwise_time`, `prefix_cache`, `self_condition`); a parameterization that guarantees `positionwise` | `logits` | `steps`, `method`, `block_length`, `score_temp`, `guidance_scale`, `sampling_gamma_bounds`, `max_new_tokens` ([below](#nemotron-labs-sigma)) |
+| `NemotronSigmaSampler` | `nemotron_sigma` | Gaussian (`CosineGaussianSchedule`, nominal); a `NemotronLabsSigmaModel` network (with `attention_structure`, `clean_tokens`, `log_snr`, `position_ids`, `positionwise_time`, `prefix_cache`, `self_condition`); a parameterization that guarantees `positionwise` | `logits` | `steps`, `method`, `block_length`, `score_temp`, `guidance_scale`, `sampling_gamma_bounds`, `max_new_tokens` ([below](#nemotron-labs-sigma)) |
 | `LLaDASampler` | `llada` | Absorbing | `logits` | `num_steps`, `block_length`, `temperature`, `remasking`, `cfg_scale` (["Generation"](../models/llada-and-dream.md#generation)) |
 | `BlockDiffusionSampler` | `block_diffusion` | Absorbing; a network with `attention_structure`, `position_ids`, `positionwise_time` | `log_probs` | `block_size`, `reveal` (`"first_hitting"` / `"ancestral"`), `time_grid` (ancestral), `top_p`, `sampling_dtype`, `use_cache` (an exact cache of the clean prefix, off by default; it also needs a network with `prefix_cache` and a parameterization that guarantees `positionwise`) (["Block diffusion (BD3-LMs)"](block-diffusion.md)) |
 | `DreamSampler` | `dream` | Absorbing | `logits` | `num_steps`, `eps`, `algorithm`, `temperature`, `top_p`, `top_k`, `algorithm_temperature` (["Generation"](../models/llada-and-dream.md#generation)) |
@@ -73,12 +73,12 @@ Notes on the built-in samplers (those covered by the [recorded reference outputs
 
 ### DiffusionGemma
 
-`DiffusionGemmaSampler(num_steps=48, *, t_min=0.4, t_max=0.8, entropy_bound=0.1, stability_threshold=1, confidence_threshold=0.005, canvas_length=256, eos_token_id=(1, 106, 50), pad_token_id=0, use_cache=True)`, registered as `diffusion_gemma`, is the generation routine of DiffusionGemma's publisher (transformers' `generate` of `DiffusionGemmaForBlockDiffusion`, its default path) on top of `model.predict`, for the DiffusionGemma network ([The DiffusionGemma network](model.md#calling-a-network)). The defaults are the values of the publisher's `generation_config.json` of `google/diffusiongemma-26B-A4B-it` and the canvas of its configuration. The model's preset `diffusion_gemma_config()` names no default sampler: pass this one to `model.generate(..., sampler=...)` or call it directly.
+`DiffusionGemmaSampler(num_steps=48, *, t_min=0.4, t_max=0.8, entropy_bound=0.1, stability_threshold=1, confidence_threshold=0.005, canvas_length=256, eos_token_id=(1, 106, 50), pad_token_id=0, use_cache=True)`, registered as `diffusion_gemma`, is the generation routine of DiffusionGemma's publisher (transformers' `generate` of `DiffusionGemmaForBlockDiffusion`, its default path) on top of `model.predict`, for the DiffusionGemma network ([The DiffusionGemma network](model.md#calling-a-network)). The defaults are the values of the publisher's `generation_config.json` of `google/diffusiongemma-26B-A4B-it` and the canvas of its configuration. `diffusion_gemma_sampler()` returns it with these defaults.
 
 - The canvas is a prompt (required, a prefix of the same length in every row, no padding) followed by canvases of `canvas_length` positions, generated one after another; the positions after the prompt must be a whole number of canvases. Each call's state is the network's one accepted form: the clean prefix (every token before the canvas, at the time 0, causal per token) and the canvas (at the time `n / num_steps`, attending to every position).
 - A canvas starts as uniformly drawn tokens. Each of its steps, `n = num_steps` down to 1, divides the canvas's logits by the temperature `t_min + (t_max − t_min) n / num_steps` (computed in float32 from an int32 step, as the routine does), draws a token per position from their softmax in float32, accepts positions by `dlmkit.functional.entropy_bound_accept` on the entropies of the divided logits (order the positions by increasing entropy and accept the first `k` for the largest `k` whose entropies before the `k`-th sum to at most `entropy_bound`; ties are ordered by `torch.sort` without a stable order, as the routine orders them, where the paper orders them by position), keeps the drawn token at the accepted positions and draws a new uniform token at every other one. A row stops when its argmax canvas has equalled that of each of its previous `stability_threshold` steps and the mean entropy of its divided logits is below `confidence_threshold` (strictly, as the routine compares; the paper's Algorithm 1 has `≤`); a stopped row keeps its canvas, argmax and estimate while the others go on, and the steps end once every row has stopped. The argmax canvas is the canvas's output and joins the clean prefix.
 - Self-conditioning: the divided logits, cast to the dtype of the model's input embedding, are the next step's `self_condition` at the canvas; every clean position, and the canvas at a canvas's first step, hold `-inf` (no estimate). The tensor is passed from the first call on.
-- With `use_cache=True` the sampler builds the run's cache with the network's `new_cache()` when it has one (`DiffusionGemmaModel` does: transformers' cache built from the configuration, as the routine builds it), and a plain `DynamicCache()` otherwise. A canvas's first call commits its clean prefix (`commit_until`), exactly the positions it writes, writing the positions not yet written before it reads the canvas, as the routine's encoder call does; the other calls only read the cache. Without the cache every call computes the whole state.
+- With `use_cache=True` the sampler builds the run's cache with the network's `new_cache()` when it has one (`DiffusionGemmaWrapper` does: transformers' cache built from the configuration, as the routine builds it), and a plain `DynamicCache()` otherwise. A canvas's first call commits its clean prefix (`commit_until`), exactly the positions it writes, writing the positions not yet written before it reads the canvas, as the routine's encoder call does; the other calls only read the cache. Without the cache every call computes the whole state.
 - With `eos_token_id` (`pad_token_id` required), a row whose canvas holds an EOS ends at its first one; the positions after it hold `pad_token_id`, also in the clean prefix the later canvases read (as the routine writes them), and no canvas is generated once every row has ended. An ended or stopped row is still computed and drawn for, so the draws of the other rows do not depend on it. `nfe` counts the calls, one per step of each canvas: the routine's number of decoder calls.
 - Every draw comes from `generator`, in the routine's order and shapes: the first canvas's tokens, then per step the multinomial draw and the new tokens. The routine draws from torch's global generator, so for equal logits on the same device a generator seeded as the global generator was gives its draws.
 - What the tests establish (`tests/samplers/test_diffusion_gemma_sampler.py`), on a tiny random DiffusionGemma configuration on the CPU, for that configuration and fixed seeds: the tokens and the number of calls are those of transformers' `generate` with the same weights, prompt and seed, in float64, each case with and without the cache, for one canvas and three canvases, a prompt inside and beyond the window, rows that stop at different steps, one row that stops while the others do not, a row that ends at an EOS and one that does not, and every row ending in the first canvas; in bfloat16 for one canvas with the prompt inside the window (the estimate's cast to bfloat16 is needed for it), and for three canvases with the cache, with the prompt inside the window and beyond it, with the experts implementations `"grouped_mm"` (transformers' default) and `"eager"`. Without the cache the calls are computed with matrices of other shapes than the routine's. The pure functions are tested against transformers' acceptance, temperature and stopping rule; for exactly tied entropies the accepted positions are asserted to equal the routine's and those of the same unstable sort (on the CPU the sort was observed to accept other positions than the first, which the paper's order would; another version or device may order the ties otherwise, so that is not asserted). With the published weights, in bfloat16 on two GPUs with SDPA attention and `"grouped_mm"`, the tokens and the number of calls equal those of transformers' `generate` in 7 cases (one and two canvases, a batch of two rows, prompts inside and beyond the window), each run with and without the cache: 12 judged runs and 2 observations (the runs of two canvases without the cache), all equal ([Validation](../validation/published-ports.md#diffusiongemma-against-transformers-diffusiongemmaforblockdiffusion-on-the-published-weights)).
@@ -86,7 +86,7 @@ Notes on the built-in samplers (those covered by the [recorded reference outputs
 
 ### FLUNG 8B
 
-`FLUNGBlockSampler(steps=64, *, stable_stop=4, temperature=0.3, top_p=0.9, max_new_tokens=2048, eos_token_id, pad_token_id)`, registered as `flung_block`, is the generation routine of the publisher of the FLUNG 8B weights (`black-forest-labs/flung-8b`) on top of `model.predict` with a cache, and the default sampler of `flung_8b_config` (with `eos_token_id=151645`, `<|im_end|>`, and `pad_token_id=151643`). The defaults are those of the publisher's routine. It generates one row: a prompt of `P` tokens (or none) followed by at most `max_new_tokens` positions, within a context of 16,384 positions, so `seq_len` must be `P + min(max_new_tokens, 16384 - P)` (another value raises `ValueError` naming the one required).
+`FLUNGBlockSampler(steps=64, *, stable_stop=4, temperature=0.3, top_p=0.9, max_new_tokens=2048, eos_token_id, pad_token_id)`, registered as `flung_block`, is the generation routine of the publisher of the FLUNG 8B weights (`black-forest-labs/flung-8b`) on top of `model.predict` with a cache, and what `flung_8b_sampler()` returns (with `eos_token_id=151645`, `<|im_end|>`, and `pad_token_id=151643`). The defaults are those of the publisher's routine. It generates one row: a prompt of `P` tokens (or none) followed by at most `max_new_tokens` positions, within a context of 16,384 positions, so `seq_len` must be `P + min(max_new_tokens, 16384 - P)` (another value raises `ValueError` naming the one required).
 
 - The positions the network sees are shifted by `(-P) mod 128`, so that the reply starts on a multiple of 128, and the attention structure is causal by block of 128 on that grid. The prompt is written into the cache in chunks that end on the grid, at the time 0, with its clean state (the representation's `encode`) as the state and as the self-conditioning input.
 - Blocks of 128 positions follow (the last one shorter when the budget ends inside it). A block starts as standard normal noise and a zero self-conditioning input on the grid `linspace(1, 0.01, steps + 1)`. Each step backtracks the state with fresh noise (FLUNG eq. 21, rate 5), calls the model at the backtracked time with the next grid time as the target time and the previous estimate as the self-conditioning input, and takes the argmax of the logits; except at the last step, it estimates the clean state as `softmax(nucleus(logits / temperature, top_p)) @ N * 1.2` (`N` the unit rows of the embedding) and moves the state to the next grid time with fresh noise (FLUNG eq. 22). With `stable_stop > 0` a block also ends once its argmax has stayed the same for `stable_stop` steps in a row. The block's tokens are its last argmax.
@@ -98,7 +98,7 @@ Notes on the built-in samplers (those covered by the [recorded reference outputs
 
 ### Nemotron-Labs-Sigma
 
-`NemotronSigmaSampler(steps=32, *, method="ddpm", block_length=64, score_temp=0.75, guidance_scale=1.0, sampling_gamma_bounds=None, max_new_tokens=128)`, registered as `nemotron_sigma`, is the generation routine of the publisher of the Nemotron-Labs-Sigma weights (`nvidia/Nemotron-Labs-Sigma-*`) on top of `model.predict` with a cache, and the default sampler of `nemotron_sigma_config`. The defaults are those of the publisher's routine; a distilled checkpoint read with `from_pretrained` gets its own settings as its default sampler ([Nemotron-Labs-Sigma](../models/nemotron-labs-sigma.md#generation)). It generates one row: a prompt of `P >= 1` tokens followed by `N = max_new_tokens` positions, so `seq_len` must be `P + N`.
+`NemotronSigmaSampler(steps=32, *, method="ddpm", block_length=64, score_temp=0.75, guidance_scale=1.0, sampling_gamma_bounds=None, max_new_tokens=128)`, registered as `nemotron_sigma`, is the generation routine of the publisher of the Nemotron-Labs-Sigma weights (`nvidia/Nemotron-Labs-Sigma-*`) on top of `model.predict` with a cache, and what `nemotron_sigma_sampler()` returns. The defaults are those of the publisher's routine; `nemotron_sigma_distilled_sampler(steps)` has the settings of a distilled checkpoint ([Nemotron-Labs-Sigma](../models/nemotron-labs-sigma.md#generation)). It generates one row: a prompt of `P >= 1` tokens followed by `N = max_new_tokens` positions, so `seq_len` must be `P + N`.
 
 - The prompt is written into the cache in one call, at the time 0 with its tokens (`clean_tokens`) and causal attention. The new tokens are made in `ceil(N / block_length)` blocks; the last one is denoised whole and cut, so the network sees positions up to the end of that block. As in the publisher's routine, neither `seq_len` nor these positions are bounded by `max_position_embeddings`; a block past the network's original context is refused.
 - A block starts from standard normal noise `z` in the network's 16-dimensional embedding space and makes `steps + 1` calls on the grid `linspace(g1, g0, steps + 1)` of the noise level `gamma` (float64; the ends are `sampling_gamma_bounds`, else the network configuration's, else the network's learned ones). Each call gives the block `log_snr = -gamma`, a nominal time (that of `GaussianDiffusion(CosineGaussianSchedule())` at that level) and the previous call's estimate `softmax(logits) @ E_n` as the self-conditioning input (none in the first call, marked by `-inf`). With `guidance_scale` other than 1, each call is followed by an unconditional call of the block alone, without the cache, and the estimate is guided in the embedding space. The last call's argmax is the block's tokens; after the others the state moves to the next level by `method`: `"ddpm"` (ancestral), `"ddim"` (deterministic) or `"fresh_x0"` (the distilled checkpoints'), after the noise estimate is divided by `score_temp`. Every block but the last is then written into the cache as the prompt is.
@@ -157,13 +157,15 @@ The rule (`dlmkit.functional.eos_end(tokens, committed, free, eos_token_id) -> (
 ```python
 import torch
 from dlmkit.functional import eos_end
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import mdlm_method
+from dlmkit.models import MDLM, MDLMConfig
 from dlmkit.samplers import MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
 
-model = DiffusionLanguageModel(
-    mdlm_config(vocab_size=16, hidden_size=32, num_layers=1, num_heads=2)
+network = MDLM(
+    MDLMConfig(vocab_size=16, hidden_dim=32, n_blocks=1, n_heads=2, cond_dim=16)
 )
+model = mdlm_method(mask_token_id=15).bind(network)
 prompt = torch.tensor([[3, 4], [5, 6]])
 out = MaskedAncestralSampler(LinearTimeGrid(8)).sample(
     model, prompt_ids=prompt, seq_len=10, generator=torch.Generator().manual_seed(0)
@@ -206,12 +208,17 @@ Not included: freezing ended rows, removing them from the batch, skipping a bloc
 
 ```python
 import torch
-from dlmkit.models import DiffusionLanguageModel, bd3lm_config
+from dlmkit.methods import bd3lm_method
+from dlmkit.models import BD3LM, BD3LMConfig
 from dlmkit.samplers import BlockDiffusionSampler
 
-model = DiffusionLanguageModel(
-    bd3lm_config(block_size=4, vocab_size=16, hidden_size=32, num_layers=1, num_heads=2)
+network = BD3LM(
+    BD3LMConfig(
+        block_size=4, vocab_size=16, hidden_dim=32, n_blocks=1, n_heads=2, cond_dim=16
+    )
 )
+method = bd3lm_method(mask_token_id=15, block_size=4, time_range=None)
+model = method.bind(network)
 sampler = BlockDiffusionSampler(4, eos_token_id=[2, 3], pad_token_id=0)
 assert sampler.variable_length
 out = sampler.sample(
@@ -226,54 +233,31 @@ texts = [row[:end].tolist() for row, end in zip(out.tokens, out.lengths)]
 
 What the tests show (`tests/samplers/test_block_diffusion_eos.py`, on the CPU with a small random BD3-LM and stand-ins): with the rule, the tokens up to each row's end and `lengths` equal, bit for bit, those of the run without the rule from the same generator state cut afterwards with `eos_end`, and `nfe` is at most that run's; the calls up to the exit see the same states with the generator in the same state, and each reading of the rule, the last one included, leaves the supplied and the global generators, the run and the step form's counters unchanged; a run in which some row never ends makes every call and leaves the generator where the run without the rule does. This rests on each model call being deterministic for its input state; it was tested for both reveal modes (first hitting also with nucleus filtering and with float32 draws), with and without a prompt, one and several EOS ids, rows that end at different times, rows that never end and EOS at the first generated position. With `use_cache=True`, a stopped cached run equals the cached run without the rule cut afterwards in the same way, and makes no call after every row has ended. Not promised: that a cached and an uncached run stop at the same time or give the same lengths (their predictions agree within rounding only, and a near tie can change a token); that a batch gives the results of its rows run one by one (the draws depend on the batch, as without the rule).
 
-## Registration and the default sampler
+<a id="registration-and-the-default-sampler"></a>
+<a id="modelgenerate"></a>
+
+## Registration and the sampler presets
 
 Samplers are registered components, like the other components (["Registry"](registry.md)). `to_config(sampler)` returns `{"type": "masked_ancestral", "time_grid": {...}, ...}`, and `from_config` rebuilds the sampler.
 
-The composed model's configuration holds the default sampler in `sampler` (a registered configuration, or `None`). The model's computation (`forward`, `predict`) does not use it; `dlmkit.samplers.default_sampler(model)` builds it, and `model.generate` uses it when no sampler is given (["`model.generate`"](#modelgenerate) below). It is in the configuration so that a saved model can carry "how to generate" with it; the sampler is not made a child of the model (samplers hold no weights, and one model can be generated from in many ways). The configuration's `sampler` is neither built nor checked at assembly (it is built when it is used, and the combination is checked then).
+A saved model names no sampler, and none is chosen for it: the caller builds one. `dlmkit.methods` has a function for each family that returns the sampler of the method it reproduces, with its settings (`mdlm_sampler()`, `llada_sampler()`, `bd3lm_sampler(block_size=...)` and others; the table is in [The presets](methods.md#the-presets)). Where a family has a published generation routine, the settings are its defaults ([LLaDA and Dream](../models/llada-and-dream.md#generation)). Any other sampler whose requirements the bound model meets can be used instead.
 
-The presets put in the sampler of the method they reproduce: `mdlm_config` has `MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5), final_step="argmax")`, `sedd_config` has `AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")`, and `elf_config` has `ELFSampler(32, gamma=1.5, guidance_scale=3.0)`. `udlm_config` has `InterpolatingAncestralSampler(LinearTimeGrid(128, t_end=1e-5), final_step="stop")` and `duo_config` has `InterpolatingAncestralSampler(LinearTimeGrid(1024, t_end=1e-5), sampling_dtype="float64", final_step="denoise")` (since 0.3.0; [UDLM and Duo](../models/udlm-and-duo.md)). `bd3lm_config` has `BlockDiffusionSampler(block_size)` (first hitting, no nucleus, float64 draws; ["Block diffusion (BD3-LMs)"](block-diffusion.md)). `llada_config` has `LLaDASampler()` and `dream_config` has `DreamSampler()` (the defaults of the publishers' generation routines; [Generation](../models/llada-and-dream.md#generation)). `flung_config` reproduces no published model: it has `FLUNGSampler(LinearTimeGrid(128, t_end=0.01))`: the linear grid of 128 steps and `gamma = 5` come from the paper's 1B and 8B settings (temperature 0.3, top-p 0.9, applied there per block), and temperature 1, top-p 1 and `t_end = 0.01` are DLMKit's choices; the paper's small-scale experiments use a 64-step Euler ODE on times drawn as quantiles of the training distribution at temperature 1.0 and top-p 0.9, which is not implemented ([FLUNG's preset](../continuous-diffusion.md#66-flungs-preset-flung_config)). Every preset can change it with `sampler=`. On a built model it is changed with `model.config.sampler = to_config(sampler)`, and `save_pretrained` saves it.
+`flung_sampler()` reproduces no published model: it is `FLUNGSampler(LinearTimeGrid(128, t_end=0.01))`: the linear grid of 128 steps and `gamma = 5` come from the paper's 1B and 8B settings (temperature 0.3, top-p 0.9, applied there per block), and temperature 1, top-p 1 and `t_end = 0.01` are DLMKit's choices; the paper's small-scale experiments use a 64-step Euler ODE on times drawn as quantiles of the training distribution at temperature 1.0 and top-p 0.9, which is not implemented ([FLUNG's preset](../continuous-diffusion.md#66-flungs-preset-flung_config)).
 
-## `model.generate`
+There is no `model.generate` that takes a DLMKit sampler: call `sampler.sample(method.bind(model), ...)`. The two models with a `generate` of their own are named in [Models and methods](methods.md#what-a-model-holds-and-what-a-method-holds).
 
-Status: implemented (0.2.1)
-
-`DiffusionLanguageModel.generate(*, sampler=None, batch_size=None, seq_len=None, prompt_ids=None, prompt_mask=None, attention_mask=None, generator=None, device=None) -> SamplerOutput` is a shortcut for users used to transformers' `model.generate(...)`. It only hands the call over: with `sampler=None` it builds `default_sampler(self)` (anew on every call), and it returns `sampler.sample(self, ...)` with the other arguments as given. The checks, the random draws and the restoring of the training modes are those of `Sampler.sample`, so `model.generate(...)` is bit for bit `default_sampler(model).sample(model, ...)` with the same generator (`tests/models/test_generate.py` checks masked, block and continuous methods). The rule "samplers live outside the model" holds: the model holds no sampling code and no sampler.
+A sampler with a prompt, the same sampler in its step form under the generic loop ([below](#the-step-form-protocol)), and a sampler of `dlmkit.methods`, on a small MDLM model with random weights:
 
 ```python
 import torch
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
-from dlmkit.samplers import ConfidenceUnmaskingSampler
+from dlmkit.methods import mdlm_method, mdlm_sampler
+from dlmkit.models import MDLM, MDLMConfig
+from dlmkit.samplers import ConfidenceUnmaskingSampler, StepSampler
 
-model = DiffusionLanguageModel(
-    mdlm_config(vocab_size=32, hidden_size=32, num_layers=2, num_heads=2)
+network = MDLM(
+    MDLMConfig(vocab_size=64, hidden_dim=32, n_blocks=2, n_heads=2, cond_dim=16)
 )
-# A sampler passed as sampler= is used instead of the default one.
-out = model.generate(
-    sampler=ConfidenceUnmaskingSampler(4),
-    batch_size=2,
-    seq_len=8,
-    generator=torch.Generator().manual_seed(0),
-)
-assert out.tokens.shape == (2, 8) and out.nfe == 4
-```
-
-- `sampler` takes a `Sampler`, or anything with a callable `sample` of the same call (`StepSampler`). A configuration or a registered name is not taken: `Sampler.from_config(config)` builds one, and keeping `generate` a pass-through keeps one way of naming a sampler. Anything without a callable `sample` raises `TypeError` before anything else happens, with a message that points to `Sampler.from_config`.
-- The arguments are those of `Sampler.sample`, keywords only. They are not those of transformers' `GenerationMixin.generate`: `max_new_tokens`, `do_sample`, streaming and the like are not taken, and an unknown keyword is Python's `TypeError`. The length is `seq_len`, the full length prompt included.
-- A model whose configuration names no sampler raises `default_sampler`'s `ValueError`, unless `sampler=` is given.
-
-For transformers the model stays non-generative (checked with transformers 5.26.0 and in the source of 5.24.0; `can_generate()` is False, it has no `generation_config`, and `save_pretrained` still writes only `config.json` and `model.safetensors`); how transformers treats the method is in [Design notes](internals.md#modelgenerate-and-transformers).
-
-A sampler with a prompt, the same sampler in its step form under the generic loop ([below](#the-step-form-protocol)), the preset's default sampler, and `model.generate`, on a small MDLM model with random weights:
-
-```python
-import torch
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
-from dlmkit.samplers import ConfidenceUnmaskingSampler, StepSampler, default_sampler
-
-model = DiffusionLanguageModel(
-    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
-)
+model = mdlm_method(mask_token_id=63).bind(network)
 batch = torch.randint(0, 63, (4, 16))
 
 # Sample outside the model, every random number from the generator given; the
@@ -293,18 +277,8 @@ again = loop.sample(
 )
 assert torch.equal(again.tokens, out.tokens)
 
-# The preset names its default sampler in the configuration.
-print(default_sampler(model).to_config()["type"])  # masked_ancestral
-
-# model.generate hands the call to that sampler, or to the one given, and
-# returns its output unchanged; the sampling stays outside the model.
-same = model.generate(
-    sampler=sampler,
-    prompt_ids=prompt,
-    seq_len=16,
-    generator=torch.Generator().manual_seed(0),
-)
-assert torch.equal(same.tokens, out.tokens)
+# The sampler of MDLM's preset; it makes 1001 calls, so it is not run here.
+print(mdlm_sampler().to_config()["type"])  # masked_ancestral
 ```
 
 ## The step-form protocol
@@ -348,8 +322,8 @@ A scheduler holds the state of one run, so one instance can be used for only one
 
 Every built-in sampler has its step form, with six exceptions. `BlockDiffusionSampler(use_cache=True)` refuses it (the step form does not take the cache). `InterpolatingAncestralSampler(final_step="greedy")` (since 0.3.0) refuses it with `ValueError`, before the model is called: its last call reads the prediction's `logits` and the others its `log_probs`, but a step form steps on one prediction field. `NemotronDiffusionSampler` (since 0.3.0) has none, with or without the cache: its `scheduler(model)` raises `ValueError` with the reason, before the model is called. Its number of calls depends on the data (a block ends once no row's block holds a mask, so a block takes from zero to `block_length` calls), and the generic loop has no way to skip planned entries; such a way will be designed when a use of the step form needs it. `DiffusionGemmaSampler` has none either, for the same reason (a canvas's steps end once every row has stopped, and the canvases once every row has ended), nor has `FLUNGBlockSampler` (a block's steps end at its early stop, and the blocks at the end token), nor `NemotronSigmaSampler` (its calls alternate between a cached prefix that grows by block and, with guidance, uncached calls of the block alone, which the generic loop does not make). For the others, `sampler.scheduler(model)` returns the paired step object (`MaskedAncestralScheduler` and so on), bound to that model by a weak reference (`weakref`); `check` rejects driving it with another model with `ValueError`.
 
-- When it is built, it holds only the sampler's settings and the weak reference, not the model's components. A successful `set_timesteps` redoes the sampler's checks against the model's current components before it stores the components that run needs (depending on the step form: the schedule or values read from it, the mask id, the process, the representation); the next call of `set_timesteps` reads them anew from the model. So if components are changed with `model.swap(...)` between runs, the next run uses the new components, or is rejected if they do not fit (it never silently runs with the old components).
-- Because the reference is weak, a step form does not keep the model object alive; `check` and `set_timesteps` raise `RuntimeError` when they reach the bound model after it is gone. The components stored for a run are held by ordinary references, so those with weights (such as a representation with a learned embedding table, which the Gaussian step forms store) stay alive until the next `set_timesteps` replaces them or the step form is dropped, even after the model is gone. `copy.copy` and `copy.deepcopy` stay bound to the same model and do not copy the model. It cannot be pickled (`TypeError`); save the sampler (a registered component) and rebuild the step form.
+- When it is built, it holds only the sampler's settings and the weak reference, not the model's components. A successful `set_timesteps` redoes the sampler's checks against the model's current components before it stores the components that run needs (depending on the step form: the schedule or values read from it, the mask id, the process, the representation); the next call of `set_timesteps` reads them anew from the model. A method's components do not change: `method.swap(...)` returns another method, which is bound anew and gets its own step form.
+- Because the reference is weak, a step form does not keep the bound model alive: keep `method.bind(model)` in a variable, since `sampler.scheduler(method.bind(model))` leaves a step form whose model is already gone; `check` and `set_timesteps` raise `RuntimeError` when they reach the bound model after it is gone. The components stored for a run are held by ordinary references, so those with weights (such as a representation with a learned embedding table, which the Gaussian step forms store) stay alive until the next `set_timesteps` replaces them or the step form is dropped, even after the model is gone. `copy.copy` and `copy.deepcopy` stay bound to the same model and do not copy the model. It cannot be pickled (`TypeError`); save the sampler (a registered component) and rebuild the step form.
 
 The step form is a paired class rather than the sampler's own class in order to keep the property of the classes that own their loop that "the state exists only within a call". The step form, like a Diffusers scheduler, holds the state of the run in the instance (the step index, Heun's first velocity, ELF's self-conditioning and renoised state, FLUNG's previous estimate and embedding table, `log pi`). The step index is kept by counting the calls of `step`, not looked up from the value of `timestep` (the grid `1 − i/n` of Diffusers' proposed convention (PR #14741) and the grid of DLMKit's `LinearTimeGrid` can differ by 1 ulp at times that should be equal, so looking up the index by exact equality of times can fail). Heun, like Diffusers' second-order schedulers, is called twice per interval, and `timesteps` lists the two times of each interval. `set_timesteps(n)` changes the number of steps of `LinearTimeGrid` to `n` (`ValueError` with other grids).
 

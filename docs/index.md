@@ -160,7 +160,7 @@ More examples, each on the page that describes it:
 - [Samplers](concepts/samplers.md#prompts): prompts, the step form under
   the generic loop; [Block diffusion](concepts/block-diffusion.md):
   training and sampling block by block.
-- [Data and training](concepts/data-and-training.md): transformers' `Trainer`
+- [Data and training](concepts/data-and-training.md): `DiffusionTrainer`
   on prompt–completion pairs, the Lightning module, the moving average of the
   weights, resumable training and LoRA.
 - [Evaluation](concepts/evaluation/index.md#running-and-records): a
