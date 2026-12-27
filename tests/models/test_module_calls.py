@@ -1,6 +1,6 @@
 """Every layer is called as a module, in float32 and in bf16, so that hooks
-run and adapters that wrap or replace a layer apply (the ELF network's
-float32 regions, the ELF unembedding, the embedding representation)."""
+run and adapters that wrap or replace a layer apply (ELF's float32
+regions and its unembedding, the embedding representation)."""
 
 from collections.abc import Callable
 from typing import Any
@@ -10,51 +10,32 @@ import torch
 from torch import Tensor, nn
 
 from dlmkit.models import (
-    ELFConfig,
-    ELFModel,
-    ELFRepresentation,
-    ELFRepresentationConfig,
     EmbeddingRepresentation,
     EmbeddingRepresentationConfig,
 )
+from dlmkit.models.elf._plain_modeling import ELF
+from tests.models import small_models
 
-TINY_T5 = {
-    "model_type": "t5",
-    "vocab_size": 64,
-    "d_model": 8,
-    "d_kv": 4,
-    "d_ff": 16,
-    "num_layers": 1,
-    "num_heads": 2,
-}
 ELF_LAYERS = (
     "self_cond_proj",
     "text_proj.proj1",
     "text_proj.proj2",
     "final_layer.linear",
     "decode_proj",
-    "backbone.time_embedder.mlp.0",
-    "backbone.time_embedder.mlp.2",
-    "backbone.guidance_embedder.mlp.0",
+    "t_embedder.mlp_0",
+    "t_embedder.mlp_2",
+    "self_cond_cfg_embedder.mlp_0",
 )
 
 
-def _elf(dtype: torch.dtype) -> ELFModel:
-    config = ELFConfig(
-        embedding_dim=8,
-        hidden_size=16,
-        num_layers=1,
-        num_heads=2,
-        max_position_embeddings=8,
-        bottleneck_dim=4,
-    )
-    return ELFModel(config).to(dtype).eval()
+def _elf(dtype: torch.dtype) -> ELF:
+    return ELF(small_models.config("elf")).to(dtype).eval()
 
 
 def _elf_inputs() -> dict[str, Tensor]:
     generator = torch.Generator().manual_seed(0)
     return {
-        "latents": torch.randn(2, 6, 8, generator=generator),
+        "latents": torch.randn(2, 6, 16, generator=generator),
         "timestep": torch.tensor([0.3, 0.7]),
         "guidance_scale": torch.tensor([1.0, 2.0]),
         "decode": torch.tensor([False, True]),
@@ -100,12 +81,9 @@ def test_elf_network_calls_its_float32_layers(dtype: torch.dtype) -> None:
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 def test_elf_unembedding_is_called(dtype: torch.dtype) -> None:
-    config = ELFRepresentationConfig(
-        encoder=TINY_T5, vocab_size=20, allow_random_encoder=True
-    )
-    representation = ELFRepresentation(config).to(dtype)
-    y = torch.randn(2, 5, 8)
-    _fires(representation, ("unembedding",), lambda: representation.unembed_logits(y))
+    model = _elf(dtype)
+    y = torch.randn(2, 5, 16)
+    _fires(model, ("unembedding",), lambda: model.unembed_logits(y))
 
 
 @pytest.mark.parametrize("normalize", [True, False])

@@ -1,11 +1,12 @@
-"""The contracts of transformers' ``PreTrainedModel`` that every network and
-representation keeps: the attention implementation it declares, the names
-``save_pretrained`` writes and its arguments, and the refusal to resize the
-vocabulary."""
+"""The contracts of transformers' ``PreTrainedModel`` that every network, the
+embedding table and the publisher-named models keep: the attention
+implementation it declares, the names ``save_pretrained`` writes and its
+arguments, and the refusal to resize the vocabulary."""
 
 import logging
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -14,34 +15,17 @@ import torch
 from safetensors.torch import load_file, save_file
 from torch import nn
 from transformers import AutoModel, PreTrainedConfig, PreTrainedModel
-from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
-    DiffusionGemmaPreTrainedModel,
-)
 from transformers.models.ministral3.modeling_ministral3 import Ministral3PreTrainedModel
 from transformers.models.qwen2.modeling_qwen2 import Qwen2PreTrainedModel
 
 from dlmkit.models import (
     DDiTConfig,
-    DiffusionGemmaModel,
-    DiffusionLanguageModel,
-    DiffusionLanguageModelConfig,
     DiffusionNetwork,
-    DreamModel,
-    ELFConfig,
-    ELFRepresentationConfig,
     EmbeddingRepresentationConfig,
-    FLUNGConfig,
-    LLaDAConfig,
-    LLaDAModel,
-    NemotronDiffusionModel,
-    NemotronSigmaConfig,
-    NemotronSigmaModel,
     TransformerConfig,
-    llada_config,
-    mdlm_config,
 )
-from dlmkit.registry import to_config
-from tests.support.golden_models import TINY_T5
+from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
+from tests.models import small_models
 
 VOCAB = 64
 SIZES: dict[str, Any] = {"hidden_size": 32, "num_layers": 2, "num_heads": 2}
@@ -51,35 +35,21 @@ def _ddit(**options: Any) -> DDiTConfig:
     return DDiTConfig(cond_dim=16, dropout=0.0, **SIZES, **options)
 
 
-def _elf() -> ELFConfig:
-    return ELFConfig(
-        embedding_dim=8, max_position_embeddings=16, bottleneck_dim=4, **SIZES
-    )
-
-
-def _llada() -> LLaDAConfig:
-    return LLaDAConfig(
-        vocab_size=VOCAB,
-        hidden_size=32,
-        intermediate_size=48,
-        num_hidden_layers=2,
-        num_attention_heads=4,
-        max_position_embeddings=64,
-        mask_token_id=VOCAB - 1,
-    )
-
-
-# The networks whose attention is a call of
-# torch.nn.functional.scaled_dot_product_attention in DLMKit's own code.
+# The models whose attention is a call of
+# torch.nn.functional.scaled_dot_product_attention in DLMKit's own code. The
+# models that hold an embedding table and one of these networks are left out:
+# their network is, and the table has no attention.
 SDPA_NETWORKS: dict[str, Callable[[], PreTrainedConfig]] = {
     "ddit": lambda: _ddit(vocab_size=VOCAB),
     "transformer": lambda: TransformerConfig(vocab_size=VOCAB, **SIZES),
-    "elf": _elf,
-    "llada": _llada,
-    "flung": lambda: FLUNGConfig(vocab_size=VOCAB, intermediate_size=48, **SIZES),
+    **{
+        name: partial(small_models.config, name)
+        for name in small_models.NAMES
+        if name not in ("dream", "nemotron", "sigma", "gaussian", "embedding_flow")
+    },
 }
 
-# Every model with weights that DLMKit defines, except the composed one.
+# Every model with weights that DLMKit defines.
 MODELS: dict[str, Callable[[], PreTrainedConfig]] = {
     **SDPA_NETWORKS,
     "ddit_continuous": lambda: _ddit(embedding_dim=8, time_conditioning=True),
@@ -87,18 +57,7 @@ MODELS: dict[str, Callable[[], PreTrainedConfig]] = {
     "embedding_representation": lambda: EmbeddingRepresentationConfig(
         vocab_size=VOCAB, embedding_dim=8
     ),
-    "elf_representation": lambda: ELFRepresentationConfig(
-        encoder=TINY_T5, vocab_size=60, allow_random_encoder=True
-    ),
-    "nemotron_sigma": lambda: NemotronSigmaConfig(
-        vocab_size=VOCAB,
-        hidden_size=32,
-        intermediate_size=48,
-        num_hidden_layers=2,
-        num_attention_heads=4,
-        num_key_value_heads=2,
-        head_dim=8,
-    ),
+    **{name: partial(small_models.config, name) for name in small_models.NAMES},
 }
 
 
@@ -161,14 +120,10 @@ def _transformers_warnings(
 
 # The setter's path depends on transformers' own check of whether a model can
 # change its implementation: a module that defines an attention class without
-# transformers' attention interface (LLaDA's and ELF's) cannot, and transformers
+# transformers' attention interface (FLUNG's) cannot, and transformers
 # logs that and changes nothing before the network's refusal is reached.
-SETTER_REFUSES = ["ddit", "transformer", "flung"]
-SETTER_LOGS = ["elf", "llada"]
-
-
-def test_every_network_calling_sdpa_has_a_setter_path() -> None:
-    assert sorted(SETTER_REFUSES + SETTER_LOGS) == sorted(SDPA_NETWORKS)
+SETTER_LOGS = ["flung"]
+SETTER_REFUSES = sorted(set(SDPA_NETWORKS) - set(SETTER_LOGS))
 
 
 @pytest.mark.parametrize("implementation", ["eager", "flex_attention"])
@@ -200,20 +155,6 @@ def test_setting_another_implementation_is_logged_and_not_recorded(
         for r in records
     ] == [True]
     assert network.config._attn_implementation == "sdpa"
-
-
-def test_setting_the_elf_representations_implementation_is_logged_and_not_recorded(
-    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    representation = _build(MODELS["elf_representation"]())
-    assert representation.config._attn_implementation == "eager"
-    with _transformers_warnings(caplog, monkeypatch) as records:
-        representation.set_attn_implementation("sdpa")
-    assert [
-        "does not support setting its attention implementation" in r.getMessage()
-        for r in records
-    ] == [True]
-    assert representation.config._attn_implementation == "eager"
 
 
 @pytest.mark.parametrize("name", sorted(MODELS))
@@ -251,7 +192,7 @@ def test_saving_after_a_key_mapping_writes_the_models_own_names(
 
 
 # Every model DLMKit writes; the ports keep transformers' resizing.
-REFUSES_RESIZING = sorted(name for name in MODELS if name != "llada")
+REFUSES_RESIZING = sorted(set(MODELS) - {"llada", "dream", "nemotron"})
 
 
 @pytest.mark.parametrize("name", REFUSES_RESIZING)
@@ -272,75 +213,18 @@ def test_replacing_a_token_networks_output_layer_is_refused(name: str) -> None:
     assert network.get_output_embeddings() is head
 
 
-def _composed_state(model: DiffusionLanguageModel) -> dict[str, Any]:
-    network = model.network
-    embedding = network.get_input_embeddings()
-    assert isinstance(embedding, nn.Embedding)
-    return {
-        "input": embedding.weight.detach().clone(),
-        "output": {
-            name: tensor.clone()
-            for name, tensor in network.get_output_embeddings().state_dict().items()
-        },
-        "head": network.get_output_embeddings(),
-        "network": network.config.to_dict(),
-        "model": model.config.to_dict(),
-        "process": to_config(model.process),
-    }
-
-
-COMPOSED: dict[str, Callable[[], DiffusionLanguageModelConfig]] = {
-    "ddit": lambda: mdlm_config(
-        vocab_size=VOCAB, mask_token_id=VOCAB - 1, cond_dim=16, **SIZES
-    ),
-    "llada": lambda: llada_config(network=_llada()),
-}
-
-
-@pytest.mark.parametrize("name", sorted(COMPOSED))
-def test_resizing_the_composed_model_is_refused_and_changes_nothing(
-    name: str,
-) -> None:
-    torch.manual_seed(0)
-    model = DiffusionLanguageModel(COMPOSED[name]())
-    before = _composed_state(model)
-    with pytest.raises(NotImplementedError, match="mask_token_id must change"):
-        model.resize_token_embeddings(VOCAB + 8)
-    after = _composed_state(model)
-    assert after["head"] is before["head"]
-    torch.testing.assert_close(after["input"], before["input"], rtol=0, atol=0)
-    torch.testing.assert_close(after["output"], before["output"], rtol=0, atol=0)
-    assert after["network"] == before["network"]
-    assert after["model"] == before["model"]
-    assert after["process"] == before["process"]
-
-
 def test_only_a_token_network_has_an_output_embedding() -> None:
     network = _build(_ddit(vocab_size=VOCAB))
     assert network.get_output_embeddings() is network.get_submodule("head")
     assert _build(_ddit(embedding_dim=8)).get_output_embeddings() is None
 
 
-def test_the_composed_model_takes_transformers_positional_arguments(
-    tmp_path: Path,
-) -> None:
-    model = DiffusionLanguageModel(
-        mdlm_config(vocab_size=VOCAB, mask_token_id=VOCAB - 1, cond_dim=16, **SIZES)
-    )
-    model.save_pretrained(
-        tmp_path, True, None, False, "50GB", None, None, True, True, False
-    )
-    loaded = DiffusionLanguageModel.from_pretrained(tmp_path)
-    assert set(loaded.state_dict()) == set(model.state_dict())
-
-
 @pytest.mark.parametrize(
     ("network", "family"),
     [
-        (LLaDAModel, PreTrainedModel),
-        (DreamModel, Qwen2PreTrainedModel),
-        (NemotronDiffusionModel, Ministral3PreTrainedModel),
-        (DiffusionGemmaModel, DiffusionGemmaPreTrainedModel),
+        (small_models.model_class("llada"), PreTrainedModel),
+        (small_models.model_class("dream"), Qwen2PreTrainedModel),
+        (small_models.model_class("nemotron"), Ministral3PreTrainedModel),
     ],
 )
 def test_a_port_is_a_diffusion_network_with_its_familys_initialisation(
@@ -356,11 +240,8 @@ def test_the_default_state_inputs_cannot_be_changed() -> None:
     its own (the ports among them), so it is read-only."""
     for network in (
         DiffusionNetwork,
-        LLaDAModel,
-        DreamModel,
-        NemotronDiffusionModel,
-        DiffusionGemmaModel,
-        NemotronSigmaModel,
+        *map(small_models.model_class, ("llada", "dream", "nemotron", "sigma")),
+        DiffusionGemmaWrapper,
     ):
         assert network.state_inputs == {}
         with pytest.raises(TypeError):

@@ -17,17 +17,16 @@ from dlmkit.models import (
     DDiTConfig,
     DDiTModel,
     DiffusionNetwork,
-    DreamModel,
-    ELFConfig,
-    ELFModel,
-    LLaDAModel,
     TransformerConfig,
     TransformerModel,
 )
 from dlmkit.models._network import NetworkOutput
 from dlmkit.models.ddit.modeling_ddit import DDiTBackbone
+from dlmkit.models.elf._plain_configuration import ELFConfig
+from dlmkit.models.elf._plain_modeling import ELF
 from tests.golden import golden
-from tests.support.golden_models import convert_recorded_state_dict
+from tests.models import small_models
+from tests.support.golden_methods import load_recorded
 
 SIZES: dict[str, Any] = {"hidden_size": 32, "num_layers": 2, "num_heads": 2}
 
@@ -37,9 +36,7 @@ def _ddit(**options: Any) -> DDiTConfig:
 
 
 def _elf() -> ELFConfig:
-    return ELFConfig(
-        embedding_dim=8, max_position_embeddings=16, bottleneck_dim=4, **SIZES
-    )
+    return small_models.config("elf")
 
 
 NETWORKS: dict[str, Callable[[], PreTrainedConfig]] = {
@@ -66,6 +63,11 @@ def _linear(module: nn.Module, name: str) -> nn.Linear:
     return layer
 
 
+def _width(network: DiffusionNetwork) -> int:
+    """The width of the continuous states that ``network`` reads."""
+    return network.embedding_dim if isinstance(network, ELF) else 8
+
+
 def _inputs(network: DiffusionNetwork, dtype: torch.dtype = torch.float32) -> dict:
     generator = torch.Generator().manual_seed(0)
     batch, length = 3, 10
@@ -76,9 +78,10 @@ def _inputs(network: DiffusionNetwork, dtype: torch.dtype = torch.float32) -> di
     if network.reads_tokens:
         inputs["input_ids"] = torch.randint(0, 64, (batch, length), generator=generator)
     else:
-        inputs["latents"] = torch.randn(batch, length, 8, generator=generator).to(dtype)
-    if isinstance(network, ELFModel):
-        inputs["self_condition"] = torch.randn(batch, length, 8, generator=generator)
+        shape = (batch, length, _width(network))
+        inputs["latents"] = torch.randn(shape, generator=generator).to(dtype)
+    if isinstance(network, ELF):
+        inputs["self_condition"] = torch.randn(shape, generator=generator)
         inputs["guidance_scale"] = torch.tensor([1.0, 2.0, 3.0])
         inputs["decode"] = torch.tensor([False, True, False])
     return inputs
@@ -100,7 +103,7 @@ def test_network_call_and_output(name: str) -> None:
     with torch.no_grad():
         out = network(**inputs)
     assert isinstance(out, NetworkOutput)
-    width = 64 if network.reads_tokens else 8
+    width = 64 if network.reads_tokens else _width(network)
     assert out.logits.shape == (3, 10, width)
     assert out.logits.dtype == torch.float32
     assert bool(out.logits.isfinite().all())
@@ -115,7 +118,7 @@ def test_network_refuses_the_state_it_does_not_read(name: str) -> None:
     network = AutoModel.from_config(NETWORKS[name]())
     inputs = _inputs(network)
     if network.reads_tokens:
-        inputs["latents"] = torch.zeros(3, 10, 8)
+        inputs["latents"] = torch.zeros(3, 10, _width(network))
     else:
         inputs["input_ids"] = torch.zeros(3, 10, dtype=torch.long)
     with pytest.raises(ValueError, match="was given"):
@@ -134,7 +137,12 @@ def test_network_is_registered_and_round_trips(name: str, tmp_path: Path) -> Non
     network.save_pretrained(tmp_path)
     reloaded = AutoModel.from_pretrained(tmp_path)
     assert type(reloaded) is type(network)
-    assert reloaded.config.to_diff_dict() == network.config.to_diff_dict()
+    read, given = reloaded.config.to_diff_dict(), network.config.to_diff_dict()
+    if name == "elf":
+        # Saving records the dtype in the encoder's nested configuration too.
+        assert read["encoder"].pop("dtype") == "float32"
+        del given["encoder"]["dtype"]
+    assert read == given
     for key, value in network.state_dict().items():
         assert torch.equal(reloaded.state_dict()[key], value), key
     inputs = _inputs(network)
@@ -149,7 +157,7 @@ def test_elf_bound_has_a_name_transformers_saves(tmp_path: Path) -> None:
     config = NETWORKS["elf"]()
     assert config.max_position_embeddings == 16
     assert not hasattr(config, "max_length")
-    ELFModel(config).save_pretrained(tmp_path)
+    ELF(config).save_pretrained(tmp_path)
     assert AutoConfig.from_pretrained(tmp_path).max_position_embeddings == 16
 
 
@@ -172,9 +180,9 @@ def test_input_embeddings_and_no_split_modules() -> None:
     continuous = TransformerModel(TransformerConfig(embedding_dim=8, **SIZES))
     assert continuous.get_input_embeddings() is continuous.in_proj
     assert continuous._no_split_modules == {"TransformerBlock"}
-    elf = ELFModel(_elf())
+    elf = ELF(_elf())
     assert elf.get_input_embeddings() is elf.self_cond_proj
-    assert elf._no_split_modules == {"ELFBlock"}
+    assert elf._no_split_modules == {"ELFBlock", "T5Block"}
 
 
 def test_fresh_networks_follow_the_initialisation_rule() -> None:
@@ -196,10 +204,10 @@ def test_fresh_networks_follow_the_initialisation_rule() -> None:
     for block in _blocks(transformer):
         assert not _linear(block, "modulation").weight.any()
 
-    elf = ELFModel(_elf())
+    elf = ELF(_elf())
     assert not elf.final_layer.linear.weight.any()
     assert not elf.self_cond_proj.bias.any()
-    tokens = elf.backbone.time_tokens.detach()
+    tokens = elf.t_emb_tokens.detach()
     assert 0.01 < float(tokens.std()) < 0.03
 
 
@@ -241,7 +249,7 @@ def test_networks_run_with_bf16_parameters(name: str) -> None:
         network = network.to(torch.bfloat16)
         out = network(**_inputs(network, torch.bfloat16)).logits
     # ELF's heads compute in float32; the others in the parameters' dtype.
-    expected = torch.float32 if isinstance(network, ELFModel) else torch.bfloat16
+    expected = torch.float32 if isinstance(network, ELF) else torch.bfloat16
     assert out.dtype == expected
     assert bool(out.isfinite().all())
     error = (out.float() - reference).abs().max() / reference.abs().max()
@@ -259,12 +267,8 @@ def test_standalone_network_reads_an_earlier_state_dict(
     golden_case, case: str, config: Callable[[], PreTrainedConfig]
 ) -> None:
     golden_data = golden_case(case)
-    converted = convert_recorded_state_dict(golden_data.state_dict)
     network = AutoModel.from_config(config()).eval()
-    network.load_state_dict(
-        {key.removeprefix("network."): value for key, value in converted.items()},
-        strict=True,
-    )
+    load_recorded(network, golden_data.state_dict)
     state = golden_data.with_prefix("predict/a/state")
     with torch.no_grad():
         out = network(input_ids=state["x"], timestep=state["t"])
@@ -297,8 +301,9 @@ def test_the_ddit_says_whether_it_reads_the_time(time_conditioning: bool) -> Non
 
 
 def test_the_networks_say_whether_they_read_the_time() -> None:
-    assert TransformerModel.reads_time and ELFModel.reads_time
-    assert not LLaDAModel.reads_time and not DreamModel.reads_time
+    assert TransformerModel.reads_time and ELF.reads_time
+    for name in ("llada", "dream"):
+        assert not small_models.model_class(name).reads_time
 
 
 # --- the DDiT's rotary frequency expression ------------------------------------
