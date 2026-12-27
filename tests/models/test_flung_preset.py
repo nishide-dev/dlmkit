@@ -3,6 +3,7 @@ keywords the method takes and refuses, assembly at full size on the meta device,
 short training run, generation, and saving and reading back, at a tiny size on the
 CPU, with ``EmbeddingDiffusionModel``."""
 
+import json
 import math
 import warnings
 from pathlib import Path
@@ -28,7 +29,7 @@ from dlmkit.models.embedding._plain_configuration import EmbeddingDiffusionConfi
 from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
 from dlmkit.objectives import GaussianCrossEntropyObjective
 from dlmkit.registry import to_config
-from dlmkit.samplers import FLUNGSampler
+from dlmkit.samplers import FLUNGSampler, Sampler
 from dlmkit.schedules import (
     LinearTimeGrid,
     LogitNormalMixtureTimeSampler,
@@ -51,8 +52,13 @@ def _network(**options: Any) -> EmbeddingDiffusionModel:
         **SIZES,
         **options,
     }
-    row_norm = sizes.pop("row_norm")
-    network = DDiTConfig(output="logits", self_condition=True, **sizes)
+    return _embedding_network(**sizes)
+
+
+def _embedding_network(row_norm: float, **sizes: Any) -> EmbeddingDiffusionModel:
+    network = DDiTConfig(
+        output="logits", self_condition=True, time_conditioning=True, **sizes
+    )
     table = EmbeddingRepresentationConfig(
         sizes["vocab_size"], sizes["embedding_dim"], row_norm=row_norm
     )
@@ -105,21 +111,29 @@ def test_the_preset_fixes_the_method() -> None:
 
 def test_the_preset_assembles_at_full_size() -> None:
     with torch.device("meta"):
-        network = _network(
-            vocab_size=151936,
-            embedding_dim=768,
-            hidden_size=768,
-            num_layers=12,
-            num_heads=12,
-            cond_dim=128,
-            dropout=0.1,
-        )
+        network = _embedding_network(vocab_size=151936, embedding_dim=768, row_norm=1.2)
+    # The other sizes are the DDiT's defaults.
+    config = network.config.network
+    assert isinstance(config, DDiTConfig)
+    assert (config.vocab_size, config.embedding_dim, config.output) == (
+        151936,
+        768,
+        "logits",
+    )
+    assert config.self_condition is True and config.time_conditioning is True
+    assert (config.hidden_size, config.num_layers, config.num_heads) == (768, 12, 12)
+    assert (config.cond_dim, config.dropout) == (128, 0.1)
+    table = network.config.representation
+    assert isinstance(table, EmbeddingRepresentationConfig)
+    assert (table.vocab_size, table.embedding_dim) == (151936, 768)
+    assert table.row_norm == 1.2
     method = flung_method(vocab_size=151936, embedding_dim=768, row_norm=1.2)
     model = method.bind(network)
     representation = model.representation
     assert isinstance(representation, EmbeddingRepresentation)
     assert representation.embedding.weight.shape == (151936, 768)
     assert isinstance(network.network, DDiTModel)
+    assert network.network.reads_time
     assert "self_condition" in network.capabilities
 
 
@@ -216,6 +230,12 @@ def test_the_preset_saves_and_reads_back(tmp_path: Path) -> None:
     saved.pop("_name_or_path")
     read_back.pop("_name_or_path")
     assert read_back == saved
+    # The sampler is not in the model's files; its own configuration, written
+    # as JSON, gives the same one back.
+    stored = json.loads(json.dumps(to_config(flung_sampler())))
+    sampler = Sampler.from_config(stored)
+    assert isinstance(sampler, FLUNGSampler)
+    assert to_config(sampler) == to_config(flung_sampler())
     state, read = model.state_dict(), again.state_dict()
     assert set(state) == set(read)
     assert all(torch.equal(state[key], read[key]) for key in state)

@@ -12,6 +12,7 @@ from typing import Any
 from torch import nn
 
 from dlmkit.models import _prediction
+from dlmkit.models.elf._plain_configuration import ELFConfig
 from dlmkit.objectives import Objective
 from tests.support import bound_families
 
@@ -45,6 +46,33 @@ def model_class(name: str) -> type[Any]:
 def config(name: str) -> Any:
     """A configuration of its own for each call."""
     return copy.deepcopy(_made(name)[1])
+
+
+def elf_of_width_8(**sizes: Any) -> ELFConfig:
+    """ELF with states of width 8 and a tiny random T5 encoder of that width;
+    ``sizes`` replaces sizes of the network."""
+    network = {
+        "hidden_size": 32,
+        "num_layers": 2,
+        "num_heads": 2,
+        "max_position_embeddings": 16,
+        "bottleneck_dim": 4,
+        **sizes,
+    }
+    return ELFConfig(
+        encoder={
+            "model_type": "t5",
+            "vocab_size": 64,
+            "d_model": 8,
+            "d_kv": 4,
+            "d_ff": 16,
+            "num_layers": 1,
+            "num_heads": 2,
+        },
+        allow_random_encoder=True,
+        vocab_size=20,
+        **network,
+    )
 
 
 def check_assembly(

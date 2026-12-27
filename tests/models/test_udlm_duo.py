@@ -14,8 +14,8 @@ them in the Hugging Face cache layout (``pretrained/models--<owner>--<name>/
 snapshots/<revision>``); without it the test is skipped, and with it a
 missing file fails. Select it with ``DLMKIT_PUBLISHED_FILES=<directory> uv
 run pytest -m published_files``. It checks each file's size and SHA-256,
-reads it and runs one forward call on the CPU; it compares no output with
-anything.
+reads it, refuses it if a tensor is missing or unexpected, and runs one forward
+call on the CPU; it compares no output with anything.
 """
 
 import hashlib
@@ -56,6 +56,7 @@ from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState
 from tests.golden.golden import FILES_ENVIRONMENT_VARIABLE as FILES_VARIABLE
 from tests.golden.golden import FILES_MARKER
+from tests.models.ports.complete_loading import read_complete
 from tests.support.golden_methods import WEIGHTS_VARIABLE
 
 METHODS: dict[str, Callable[..., DiffusionMethod]] = {
@@ -346,7 +347,8 @@ def test_the_published_file_converts_and_runs_on_the_cpu(name: str) -> None:
         for chunk in iter(lambda: file.read(1 << 24), b""):
             digest.update(chunk)
     assert digest.hexdigest() == sha256
-    network = NETWORKS[preset][1].from_pretrained(path.parent)
+    network = read_complete(name, path.parent)
+    assert type(network) is NETWORKS[preset][1]
     model = METHODS[preset](vocab_size=VOCAB[preset]).bind(network)
     x = torch.randint(
         0, VOCAB[preset], (1, 16), generator=torch.Generator().manual_seed(0)

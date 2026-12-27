@@ -73,6 +73,7 @@ from dlmkit.samplers import StepSampler
 from dlmkit.types import DiffusionState
 from tests.golden import golden
 from tests.models.ports import test_published_bd3lm as published_bd3lm
+from tests.models.ports.complete_loading import read_complete
 from tests.models.ports.test_published_ports import (
     REFERENCES,
     _weights,
@@ -204,9 +205,11 @@ def _bound(name: str, directory: Path) -> BoundMethod:
     """The plain network read from the files, bound to its method; what the
     file says of the method is read from the model."""
     if name == "mdlm-owt":
-        network = MDLM.from_pretrained(directory)
+        network = read_complete(name, directory)
+        assert type(network) is MDLM
         return mdlm_method(mask_token_id=network.config.vocab_size - 1).bind(network)
-    network = BD3LM.from_pretrained(directory)
+    network = read_complete(name, directory)
+    assert type(network) is BD3LM
     return bd3lm_method(
         mask_token_id=network.config.vocab_size - 1,
         block_size=network.config.block_size,

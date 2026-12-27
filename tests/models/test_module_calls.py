@@ -29,13 +29,16 @@ ELF_LAYERS = (
 
 
 def _elf(dtype: torch.dtype) -> ELF:
-    return ELF(small_models.config("elf")).to(dtype).eval()
+    config = small_models.elf_of_width_8(
+        hidden_size=16, num_layers=1, max_position_embeddings=8
+    )
+    return ELF(config).to(dtype).eval()
 
 
 def _elf_inputs() -> dict[str, Tensor]:
     generator = torch.Generator().manual_seed(0)
     return {
-        "latents": torch.randn(2, 6, 16, generator=generator),
+        "latents": torch.randn(2, 6, 8, generator=generator),
         "timestep": torch.tensor([0.3, 0.7]),
         "guidance_scale": torch.tensor([1.0, 2.0]),
         "decode": torch.tensor([False, True]),
@@ -82,7 +85,7 @@ def test_elf_network_calls_its_float32_layers(dtype: torch.dtype) -> None:
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 def test_elf_unembedding_is_called(dtype: torch.dtype) -> None:
     model = _elf(dtype)
-    y = torch.randn(2, 5, 16)
+    y = torch.randn(2, 5, 8)
     _fires(model, ("unembedding",), lambda: model.unembed_logits(y))
 
 

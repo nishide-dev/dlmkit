@@ -75,6 +75,7 @@ from dlmkit.samplers import InterpolatingAncestralSampler, Sampler, StepSampler
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
 from tests.golden import golden
+from tests.models.ports.complete_loading import read_complete
 from tests.models.ports.test_plain_published_ddit import _digest
 from tests.models.ports.test_published_ports import (
     one_thread,  # noqa: F401 (a fixture)
@@ -243,9 +244,9 @@ def published_directory(name: str) -> Path:
 
 
 def _network(name: str, directory: Path) -> Any:
-    if name == "sedd-small":
-        return convert_checkpoint("sedd-small", directory)
-    return CLASSES[name][1].from_pretrained(directory)
+    network = read_complete(name, directory)
+    assert type(network) is CLASSES[name][1]
+    return network
 
 
 def _bind(name: str, network: Any) -> BoundMethod:

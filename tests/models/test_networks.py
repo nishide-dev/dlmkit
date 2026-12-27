@@ -36,7 +36,7 @@ def _ddit(**options: Any) -> DDiTConfig:
 
 
 def _elf() -> ELFConfig:
-    return small_models.config("elf")
+    return small_models.elf_of_width_8()
 
 
 NETWORKS: dict[str, Callable[[], PreTrainedConfig]] = {
@@ -63,11 +63,6 @@ def _linear(module: nn.Module, name: str) -> nn.Linear:
     return layer
 
 
-def _width(network: DiffusionNetwork) -> int:
-    """The width of the continuous states that ``network`` reads."""
-    return network.embedding_dim if isinstance(network, ELF) else 8
-
-
 def _inputs(network: DiffusionNetwork, dtype: torch.dtype = torch.float32) -> dict:
     generator = torch.Generator().manual_seed(0)
     batch, length = 3, 10
@@ -75,13 +70,12 @@ def _inputs(network: DiffusionNetwork, dtype: torch.dtype = torch.float32) -> di
         "timestep": torch.tensor([0.1, 0.5, 0.9]),
         "attention_mask": torch.tensor([[1] * length, [1] * 7 + [0] * 3, [1] * length]),
     }
-    shape = (batch, length, _width(network))
     if network.reads_tokens:
         inputs["input_ids"] = torch.randint(0, 64, (batch, length), generator=generator)
     else:
-        inputs["latents"] = torch.randn(shape, generator=generator).to(dtype)
+        inputs["latents"] = torch.randn(batch, length, 8, generator=generator).to(dtype)
     if isinstance(network, ELF):
-        inputs["self_condition"] = torch.randn(shape, generator=generator)
+        inputs["self_condition"] = torch.randn(batch, length, 8, generator=generator)
         inputs["guidance_scale"] = torch.tensor([1.0, 2.0, 3.0])
         inputs["decode"] = torch.tensor([False, True, False])
     return inputs
@@ -103,7 +97,7 @@ def test_network_call_and_output(name: str) -> None:
     with torch.no_grad():
         out = network(**inputs)
     assert isinstance(out, NetworkOutput)
-    width = 64 if network.reads_tokens else _width(network)
+    width = 64 if network.reads_tokens else 8
     assert out.logits.shape == (3, 10, width)
     assert out.logits.dtype == torch.float32
     assert bool(out.logits.isfinite().all())
@@ -118,7 +112,7 @@ def test_network_refuses_the_state_it_does_not_read(name: str) -> None:
     network = AutoModel.from_config(NETWORKS[name]())
     inputs = _inputs(network)
     if network.reads_tokens:
-        inputs["latents"] = torch.zeros(3, 10, _width(network))
+        inputs["latents"] = torch.zeros(3, 10, 8)
     else:
         inputs["input_ids"] = torch.zeros(3, 10, dtype=torch.long)
     with pytest.raises(ValueError, match="was given"):
@@ -182,6 +176,7 @@ def test_input_embeddings_and_no_split_modules() -> None:
     assert continuous._no_split_modules == {"TransformerBlock"}
     elf = ELF(_elf())
     assert elf.get_input_embeddings() is elf.self_cond_proj
+    # The model holds the T5 encoder too, whose blocks are not split either.
     assert elf._no_split_modules == {"ELFBlock", "T5Block"}
 
 
