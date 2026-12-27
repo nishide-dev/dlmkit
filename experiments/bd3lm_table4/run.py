@@ -180,11 +180,12 @@ def _load_rows(out: Path) -> torch.Tensor:
 
 
 def _model(name: str, weights: str | None) -> tuple[Any, dict[str, Any]]:
-    from dlmkit.models import DiffusionLanguageModel
+    from dlmkit.methods import bd3lm_method
+    from dlmkit.models import BD3LM
 
     entry = CONFIG["checkpoints"][name]
     if weights is None:
-        model = DiffusionLanguageModel.from_pretrained(
+        network = BD3LM.from_pretrained(
             entry["repository"], revision=entry["revision"], dtype=torch.float32
         )
         origin = {"source": entry["repository"], "revision": entry["revision"]}
@@ -192,11 +193,14 @@ def _model(name: str, weights: str | None) -> tuple[Any, dict[str, Any]]:
         directory = Path(weights) / name
         digest = _sha256_file(directory / "model.safetensors")
         assert digest == entry["model_sha256"], f"{name}: another model.safetensors"
-        model = DiffusionLanguageModel.from_pretrained(directory, dtype=torch.float32)
+        network = BD3LM.from_pretrained(directory, dtype=torch.float32)
         origin = {"source": "local copy", "model_sha256": digest}
-    block_size = model.objective.block_size
+    block_size = network.config.block_size
     assert block_size == entry["block_size"], (name, block_size)
-    return model, origin
+    method = bd3lm_method(
+        mask_token_id=50257, block_size=block_size, time_range=network.time_range()
+    )
+    return method.bind(network), origin
 
 
 def evaluate_command(args: argparse.Namespace) -> None:

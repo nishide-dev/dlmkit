@@ -359,11 +359,12 @@ for _name, _value in SETTINGS.items():
 def load_model(
     entry: Mapping[str, Any], device: torch.device
 ) -> tuple[Any, dict[str, Any]]:
-    """The pinned checkpoint, checked by SHA-256, read with
-    ``_convert_composed_checkpoint``."""
+    """The pinned checkpoint, checked by SHA-256, read into ``UDLM`` and bound
+    to ``udlm_method``."""
     from huggingface_hub import hf_hub_download
 
-    from dlmkit.models.conversion import _convert_composed_checkpoint
+    from dlmkit.methods import udlm_method
+    from dlmkit.models import UDLM
 
     path = Path(
         hf_hub_download(entry["repository"], entry["file"], revision=entry["revision"])
@@ -374,7 +375,10 @@ def load_model(
             digest.update(block)
     if digest.hexdigest() != entry["model_sha256"]:
         raise ValueError(f"another {entry['file']}: SHA-256 {digest.hexdigest()}")
-    model = _convert_composed_checkpoint(entry["name"], path).to(device).eval()
+    # The network is built from the config.json beside the file just checked.
+    hf_hub_download(entry["repository"], "config.json", revision=entry["revision"])
+    network = UDLM.from_pretrained(path.parent, dtype=torch.float32)
+    model = udlm_method(vocab_size=30522).bind(network).to(device).eval()
     keys = ("name", "repository", "revision", "file", "model_sha256")
     return model, {key: entry[key] for key in keys}
 

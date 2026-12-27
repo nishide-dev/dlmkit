@@ -48,7 +48,8 @@ from dlmkit.data import (  # noqa: E402
 )
 from dlmkit.evaluation import SudokuInfilling, evaluate  # noqa: E402
 from dlmkit.functional.masked import reveal_counts  # noqa: E402
-from dlmkit.models import DiffusionLanguageModel, mdlm_config  # noqa: E402
+from dlmkit.methods import BoundMethod, DiffusionMethod, mdlm_method  # noqa: E402
+from dlmkit.models import DDiTConfig, DDiTModel  # noqa: E402
 from dlmkit.samplers import (  # noqa: E402
     ConfidenceUnmaskingSampler,
     MaskedAncestralSampler,
@@ -173,10 +174,14 @@ def subsets() -> dict[str, Any]:
 # --- Training -------------------------------------------------------------------
 
 
-def _model(seed: int) -> DiffusionLanguageModel:
-    options = dict(CONFIG["model"])
+def _method() -> DiffusionMethod:
+    return mdlm_method(mask_token_id=CONFIG["model"]["mask_token_id"])
+
+
+def _network(seed: int) -> DDiTModel:
+    options = {k: v for k, v in CONFIG["model"].items() if k != "mask_token_id"}
     torch.manual_seed(derive_seed("init", seed))
-    return DiffusionLanguageModel(mdlm_config(**options))
+    return DDiTModel(DDiTConfig(**options))
 
 
 class _Examples(torch.utils.data.Dataset):
@@ -194,7 +199,7 @@ def train(seed: int, max_steps: int | None = None) -> None:
     import lightning as L
     from lightning.pytorch.loggers import CSVLogger
 
-    from dlmkit.training import DiffusionLanguageModule, EMACallback
+    from dlmkit.training import DiffusionModule, EMACallback
 
     settings = CONFIG["training"]
     rows = subsets()["training"][str(seed)]
@@ -217,9 +222,10 @@ def train(seed: int, max_steps: int | None = None) -> None:
         generator=torch.Generator().manual_seed(derive_seed("order", seed)),
         collate_fn=collator,
     )
-    model = _model(seed)
-    module = DiffusionLanguageModule(
+    model = _network(seed)
+    module = DiffusionModule(
         model,
+        _method(),
         seed=seed,
         learning_rate=settings["learning_rate"],
         weight_decay=settings["weight_decay"],
@@ -310,6 +316,11 @@ def _device() -> torch.device:
     return torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
+def _read(directory: Path) -> BoundMethod:
+    """A saved network, bound to the method, on the device of the runs."""
+    return _method().bind(DDiTModel.from_pretrained(directory)).to(_device())
+
+
 def _run(model: Any, task: SudokuInfilling, sampler: Sampler) -> dict[str, Any]:
     device = _device()
     generator = torch.Generator(device).manual_seed(
@@ -375,9 +386,7 @@ def evaluate_seed(seed: int, records: Path = RECORDS) -> None:
     checkpoints = sorted(p.name for p in directory.glob("step*"))
     scores: dict[tuple[str, str], int] = {}
     for checkpoint in checkpoints:
-        model = DiffusionLanguageModel.from_pretrained(directory / checkpoint).to(
-            _device()
-        )
+        model = _read(directory / checkpoint)
         for name, (_, sampler) in settings.items():
             scores[checkpoint, name] = _run(model, validation, sampler)["solved_count"]
     families = {
@@ -394,9 +403,7 @@ def evaluate_seed(seed: int, records: Path = RECORDS) -> None:
     runs = {key: key for key in {*selected.values(), *fixed.values()} if key}
     tests: dict[str, Any] = {}
     for checkpoint, name in sorted(runs):
-        model = DiffusionLanguageModel.from_pretrained(directory / checkpoint).to(
-            _device()
-        )
+        model = _read(directory / checkpoint)
         record = _run(model, test, settings[name][1])
         record["nfe_per_puzzle"] = _nfe_per_puzzle(test, name)
         tests[f"{checkpoint}/{name}"] = record
@@ -459,9 +466,7 @@ def breakdown(seed: int) -> None:
     for family in ("vanilla", "adaptive"):
         key = record["selected"][family]
         checkpoint, name = key.split("/")
-        model = DiffusionLanguageModel.from_pretrained(
-            OUT / f"seed{seed}" / checkpoint
-        ).to(_device())
+        model = _read(OUT / f"seed{seed}" / checkpoint)
         device = _device()
         result = evaluate(
             model,

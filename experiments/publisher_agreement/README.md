@@ -32,7 +32,7 @@ Environment variables the scripts read: `REMDM_CODE` (the ReMDM clone; `gpu/`), 
 | `shim/flash_attn/`, `shim/kernels.py` | A CPU stand-in for flash-attn: flash-attn's own rotary file is loaded unedited; its Triton rotary kernel and its variable-length attention raise, and `kernels.py` replaces them with flash-attn's pure-PyTorch rotary function and PyTorch's scaled dot-product attention (rows of equal length, no dropout). Put `shim/` first on `PYTHONPATH` | Publishers' (CPU) |
 | `network/make_inputs.py` | Two rows of 128 random token ids (seed 0) and the time inputs 0.25 and 3.0 | Either |
 | `network/pub_net_duo.py`, `network/pub_net_udlm.py` | The publishers' DiT with the published weights, on the CPU in float32, on those inputs | Publishers' (CPU), with the shim |
-| `network/dlmkit_net.py` | The network that `_convert_composed_checkpoint` reads, on the same inputs, compared with the publisher's output | DLMKit |
+| `network/dlmkit_net.py` | The published checkpoint read into `DUO` or `UDLM`, on the same inputs, compared with the publisher's output | DLMKit |
 | `chain/stub_net.py` | A deterministic stand-in network (no weights, no random numbers) that both sides share | Both |
 | `chain/pub_duo.py`, `chain/pub_udlm.py` | The publishers' sampling loops on the stand-in network: a short trace with the distribution of every draw recorded, and 200,000 end-to-end samples of a vocabulary of 5 | Publishers' (CPU) |
 | `chain/dlmkit_net.py`, `chain/dlmkit_duo.py`, `chain/dlmkit_udlm.py` | `InterpolatingAncestralSampler` with the presets' settings on the same network: each step on the publisher's recorded states, and the end-to-end distribution with a two-sample chi-square test | DLMKit |

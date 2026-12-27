@@ -439,12 +439,26 @@ def _timed(
     return value, clock() - start
 
 
+def _bound(name: str, directory: Path) -> Any:
+    """The published network of the checkpoint ``name`` in ``directory``, in
+    float32, bound to its method (``mdlm-owt``, and ``duo`` for the Duo
+    experiment, which loads its checkpoint here)."""
+    from dlmkit.methods import duo_method, mdlm_method
+    from dlmkit.models import DUO, MDLM
+
+    if name == "mdlm-owt":
+        network = MDLM.from_pretrained(directory, dtype=torch.float32)
+        return mdlm_method(mask_token_id=50257).bind(network)
+    if name == "duo":
+        network = DUO.from_pretrained(directory, dtype=torch.float32)
+        return duo_method(vocab_size=50258).bind(network)
+    raise ValueError(f"no method for the checkpoint {name!r}")
+
+
 def _model(
     entry: Mapping[str, Any], device: torch.device
 ) -> tuple[Any, dict[str, Any]]:
     from huggingface_hub import hf_hub_download
-
-    from dlmkit.models.conversion import _convert_composed_checkpoint
 
     path = Path(
         hf_hub_download(entry["repository"], entry["file"], revision=entry["revision"])
@@ -455,7 +469,9 @@ def _model(
             digest.update(block)
     if digest.hexdigest() != entry["model_sha256"]:
         raise ValueError(f"another {entry['file']}: SHA-256 {digest.hexdigest()}")
-    model = _convert_composed_checkpoint(entry["name"], path).to(device)
+    # The network is built from the config.json beside the file just checked.
+    hf_hub_download(entry["repository"], "config.json", revision=entry["revision"])
+    model = _bound(entry["name"], path.parent).to(device)
     keys = ("name", "repository", "revision", "file", "model_sha256")
     return model, {key: entry[key] for key in keys}
 

@@ -182,13 +182,12 @@ def data_identity(files: dict[str, Path], task: str) -> dict[str, Any]:
 
 
 def load_model(name: str, files: dict[str, Path], device: torch.device) -> Any:
-    from dlmkit.models import DiffusionLanguageModel
+    from dlmkit.methods import llada_method
+    from dlmkit.models import LLaDAModelLM
 
-    # A local copy of the published files, read with the model's preset.
-    model = DiffusionLanguageModel.from_pretrained(
-        files[name], preset="llada", dtype=torch.bfloat16
-    )
-    return model.to(device).eval()
+    # A local copy of the published files, bound to the model's method.
+    network = LLaDAModelLM.from_pretrained(files[name], dtype=torch.bfloat16)
+    return llada_method().bind(network).to(device).eval()
 
 
 def load_tokenizer(name: str, files: dict[str, Path]) -> Any:

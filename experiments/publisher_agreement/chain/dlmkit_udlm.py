@@ -1,4 +1,4 @@
-"""DLMKit's side of the UDLM chain comparison: udlm_config's sampler
+"""DLMKit's side of the UDLM chain comparison: UDLM's method and sampler
 (128-step grid replaced by the same short grid) on the stand-in network,
 against pub_udlm.py's output.
 
@@ -11,10 +11,10 @@ import sys
 from unittest.mock import patch
 
 import torch
-from dlmkit_net import StubConfig
+from dlmkit_net import StubConfig, StubNet
 
 import dlmkit.samplers.interpolating as interpolating
-from dlmkit.models import DiffusionLanguageModel, udlm_config
+from dlmkit.methods import udlm_method
 from dlmkit.samplers import InterpolatingAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
@@ -37,9 +37,8 @@ def setup(vocab_size: int, steps: int):
     sampler = InterpolatingAncestralSampler(
         LinearTimeGrid(steps, t_end=1e-5), final_step="stop"
     )
-    model = DiffusionLanguageModel(
-        udlm_config(network=StubConfig(vocab_size=vocab_size), sampler=sampler)
-    ).eval()
+    network = StubNet(StubConfig(vocab_size=vocab_size))
+    model = udlm_method(vocab_size=vocab_size).bind(network).eval()
     return model, sampler
 
 
