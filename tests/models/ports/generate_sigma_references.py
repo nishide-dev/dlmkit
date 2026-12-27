@@ -1,6 +1,6 @@
 """Record the outputs of the publisher's Nemotron-Labs-Sigma network at small
 sizes with DLMKit's seeded weights, for the bit-for-bit tests of
-``NemotronSigmaModel`` (``test_nemotron_sigma.py``).
+``NemotronLabsSigmaModel`` (``test_nemotron_sigma.py``).
 
 This script is not run by the test suite, and it does not run in this
 repository's environment: it builds the publisher's network from the

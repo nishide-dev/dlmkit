@@ -23,8 +23,9 @@ from transformers import DynamicCache
 from transformers.modeling_layers import GradientCheckpointingLayer
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import NemotronSigmaConfig, NemotronSigmaModel
+from dlmkit.models import NemotronLabsSigmaModel
 from dlmkit.models._prefix_cache import refuse_checkpointed_cache
+from tests.models import small_models
 from tests.plain import test_diffusion_gemma_method as gemma
 from tests.plain.baseline import inputs, weighted
 from tests.support.comparisons import assert_same_caches, assert_same_prediction
@@ -255,22 +256,12 @@ def test_a_checkpointed_layer_inside_another_module_is_refused_unrun() -> None:
 @pytest.mark.parametrize("prefix", [0, 4])
 def test_the_sigma_network_refuses_it_too(prefix: int) -> None:
     torch.manual_seed(0)
-    network = NemotronSigmaModel(
-        NemotronSigmaConfig(
-            vocab_size=50,
-            hidden_size=32,
-            intermediate_size=64,
-            num_hidden_layers=1,
-            num_attention_heads=2,
-            num_key_value_heads=1,
-            head_dim=16,
-        )
-    )
+    network = NemotronLabsSigmaModel(small_models.config("sigma"))
     network.activation_checkpointing_enable()
 
     def call(start: int, end: int, cache: DynamicCache) -> Any:
         return network(
-            latents=torch.zeros(1, end - start, network.config.embed_dim),
+            latents=torch.zeros(1, end - start, network.embedding_dim),
             timestep=torch.zeros(1, end - start),
             clean_tokens=torch.arange(start, end)[None],
             cache=cache,

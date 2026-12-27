@@ -50,7 +50,7 @@ The names the components share are in four top-level modules, imported on first 
 Module naming:
 
 - In the component packages (`objectives`, `samplers`, `processes`, `schedules`, `parameterizations`, `functional`), the public implementations are grouped by method or family in modules without an underscore, whose paths are public (`dlmkit.objectives.mdlm`, `dlmkit.samplers.llada`). Beside them are shared modules (`base.py`, `samplers/steps.py`) and underscore-prefixed private helpers (`functional/_categorical.py`, `samplers/_options.py`).
-- `models` has one subpackage per model (the networks and the representations) and underscore-prefixed private modules (`_saving.py` and others).
+- `models` has one subpackage per model (the networks and the representations) and underscore-prefixed private modules (`_network.py` and others).
 - `data`, `training`, `evaluation`, `methods` and `integrations` expose their public names from the package. Their implementation modules (underscore-prefixed, such as `dlmkit.data._packing`, the internal subpackages `evaluation/tasks` and `evaluation/metrics`, and `methods/method.py` and `methods/presets.py`) may move without notice.
 
 A mention of a private module in these documents, or its use by the repository's own experiment scripts, does not make it public.

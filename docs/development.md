@@ -44,7 +44,7 @@ examples of these two pages and of the model pages that show a small model,
 `tests/test_shortest_decimal.py` (the reading of a stored float32 scalar that
 `BD3LM` uses), `tests/test_copies.py` (the helper that gives each
 side of a comparison its own inputs), `tests/models/test_elf_configuration.py`
-(checks that the two ELF configuration classes share),
+(the order of `ELFConfig`'s checks),
 `tests/models/test_published_checkpoints.py` (the class, the method and the
 sampler of every published checkpoint of the documented table), and
 the tests of the training collator (`tests/data/test_collator.py` and, with rows

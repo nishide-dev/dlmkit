@@ -1,8 +1,7 @@
 """What a model of ELF does with its frozen T5 encoder and its unembedding
 (private): the checks of the configuration's fields for them, holding the
 encoder by reference or by weight, reading it, and the two directions between
-tokens and the encoder's space. ELF's representation and the plain model share
-it.
+tokens and the encoder's space.
 """
 
 import math

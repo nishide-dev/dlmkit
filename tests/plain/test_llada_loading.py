@@ -18,7 +18,6 @@ from transformers import AutoModel, PreTrainedModel
 from transformers.cache_utils import DynamicLayer
 
 from dlmkit.models._network import DiffusionNetwork
-from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.llada._plain_configuration import LLaDAConfig
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.models.llada._rotary import LLaDARotary
@@ -102,12 +101,8 @@ def test_a_saved_model_reads_back_with_nothing_missing_and_the_same_values(
     )
 
 
-def test_the_network_base_is_kept_since_its_save_writes_the_published_names() -> None:
-    # The decision the save test above supports: the network keeps the base
-    # of DLMKit's networks (whose save defaults to the model's own names),
-    # because those names are the publishers'.
+def test_the_bases_of_the_network() -> None:
     assert issubclass(LLaDAModelLM, DiffusionNetwork)
-    assert issubclass(LLaDAModelLM, OwnNamesOnSave)
     assert issubclass(LLaDAModelLM, LLaDARotary)
 
 

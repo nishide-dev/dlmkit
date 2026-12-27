@@ -270,7 +270,7 @@ class NemotronSigmaSampler(Sampler):
 
     Noise levels: with the clean end ``g0`` and the noisy end ``g1`` of
     ``gamma`` (the negative log signal-to-noise ratio), learned by the
-    network (:meth:`~dlmkit.models.NemotronSigmaModel.gamma_endpoints`) or
+    network (:meth:`~dlmkit.models.NemotronLabsSigmaModel.gamma_endpoints`) or
     given as ``sampling_gamma_bounds`` (the sampler's, else the network
     configuration's), the grid is ``linspace(g1, g0, steps
     + 1)`` in float64, the same for every block. The network takes the noise
@@ -294,7 +294,7 @@ class NemotronSigmaSampler(Sampler):
       ``-inf`` at every value); nothing is committed. The conditional
       estimate is ``softmax(logits) @ E_n``, ``E_n`` the network's
       normalised embedding table
-      (:meth:`~dlmkit.models.NemotronSigmaModel.normalized_embedding_matrix`,
+      (:meth:`~dlmkit.models.NemotronLabsSigmaModel.normalized_embedding_matrix`,
       read once per run). With ``guidance_scale`` other than 1, each
       conditional call is followed by an unconditional one: the block alone
       at the same positions, without the cache, the self-conditioning input
@@ -432,8 +432,7 @@ class NemotronSigmaSampler(Sampler):
 
     def check(self, model: SamplingModel) -> None:
         """The declarations (:meth:`Sampler.check`), then a
-        Nemotron-Labs-Sigma network (``NemotronSigmaModel``, or the class
-        with the publisher's parameter names), the process
+        Nemotron-Labs-Sigma network (``NemotronLabsSigmaModel``), the process
         ``GaussianDiffusion(CosineGaussianSchedule())``, a parameterization
         that guarantees ``"positionwise"``, and what the publisher's
         generation refuses by the network's configuration: for a distilled

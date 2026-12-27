@@ -1,15 +1,13 @@
 """The Nemotron-Labs-Diffusion network under the publishers' parameter names
 (private).
 
-The same computation as :class:`~dlmkit.models.NemotronDiffusionModel` (the
-module docstring of
-``dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion`` lists what it
-reproduces of the published network and the masks it takes), with the modules
-named as in the published checkpoint, so that the checkpoint is read and
-written without a renaming: the backbone ``encoder`` (transformers'
-``Ministral3Model``, whose inner names are the publishers' already) and the
-output layer ``diffusion_head``. Only the names are the publishers'; the code
-is DLMKit's own.
+The computation is in ``dlmkit.models.nemotron_diffusion._network_call``, whose
+module docstring lists what it reproduces of the published network and the
+masks it takes. The modules are named as in the published checkpoint, so that
+the checkpoint is read and written without a renaming: the backbone ``encoder``
+(transformers' ``Ministral3Model``, whose inner names are the publishers'
+already) and the output layer ``diffusion_head``. Only the names are the
+publishers'; the code is DLMKit's own.
 
 ``generate`` has the publishers' arguments and return value. It is the one
 place where a model of DLMKit knows a method and a sampler: it runs DLMKit's
@@ -96,12 +94,11 @@ class NemotronLabsDiffusionModel(
     ``model_type`` ``"nemotron_labs_diffusion"``).
 
     The published checkpoint is read with ``from_pretrained`` as it is, and
-    ``save_pretrained`` writes the same names. The call and its options are
-    those of :class:`~dlmkit.models.NemotronDiffusionModel`: the network is
+    ``save_pretrained`` writes the same names. The network is
     not conditioned on time (``timestep`` is accepted and not read); it takes
     a structured attention mask, position ids and, under the rotary
-    embeddings ``"default"`` and ``"yarn"``, the cache of a clean prefix. As
-    there, a causal structure sets the configuration's ``is_causal`` for the
+    embeddings ``"default"`` and ``"yarn"``, the cache of a clean prefix. A
+    causal structure sets the configuration's ``is_causal`` for the
     duration of the call, so the network and its configuration object must
     not be used by another call meanwhile.
 
@@ -169,8 +166,8 @@ class NemotronLabsDiffusionModel(
     def set_output_embeddings(self, new_embeddings: nn.Linear) -> None:
         self.diffusion_head = new_embeddings
 
-    # The call is shared with NemotronDiffusionModel; it is stated on this
-    # class, which declares the capabilities for its own forward.
+    # Stated on this class, which declares the capabilities for its own
+    # forward.
     capabilities = NemotronDiffusionNetworkCall.capabilities
     forward = NemotronDiffusionNetworkCall.forward
 

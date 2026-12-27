@@ -19,7 +19,6 @@ from torch import Tensor, nn
 from transformers import AutoModel
 
 from dlmkit.models import DDiTModel
-from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.ddit._plain_configuration import MDLMConfig
 from dlmkit.models.ddit._plain_modeling import MDLM, VocabEmbedding
 from tests.models.test_udlm_duo import _published_layout
@@ -228,7 +227,7 @@ def test_the_names_are_those_the_published_file_points_to() -> None:
 def test_the_declarations_of_the_network() -> None:
     model = _tiny()
     today = files.todays_network()
-    assert issubclass(MDLM, OwnNamesOnSave) and not issubclass(MDLM, DDiTModel)
+    assert not issubclass(MDLM, DDiTModel)
     for name in ("capabilities", "reads_tokens", "reads_time", "vocab_size"):
         assert getattr(model, name) == getattr(today, name), name
     for name in ("state_type", "state_inputs", "cache_layer_types"):

@@ -17,7 +17,6 @@ from torch import Tensor
 from transformers import AutoConfig, AutoModel, AutoModelForMaskedLM
 
 from dlmkit.models import DDiTModel
-from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.ddit._plain_modeling import BD3LM
 from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from tests.models.test_udlm_duo import _published_layout
@@ -232,7 +231,7 @@ def test_the_names_are_those_the_published_file_points_to(name: str) -> None:
 def test_the_declarations_of_the_network(tmp_path: Path, name: str) -> None:
     _, network = udlm_duo.write(tmp_path, name)
     model: Any = udlm_duo.CLASSES[name].from_pretrained(tmp_path)
-    assert isinstance(model, OwnNamesOnSave) and not isinstance(model, DDiTModel)
+    assert not isinstance(model, DDiTModel)
     for declared in ("capabilities", "reads_tokens", "reads_time", "vocab_size"):
         assert getattr(model, declared) == getattr(network, declared), declared
     assert not model.can_generate() and not hasattr(model, "generate")

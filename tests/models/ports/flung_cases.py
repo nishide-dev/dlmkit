@@ -1,4 +1,4 @@
-"""The fixed weights and calls of the comparison of ``FLUNGModel`` with the
+"""The fixed weights and calls of the comparison of ``FlungModel`` with the
 network of the published FLUNG 8B (``black-forest-labs/flung-8b``), at small
 sizes with seeded random weights.
 
@@ -15,10 +15,10 @@ publisher's code: the sizes, the names of the published tensors (the keys of
 the published ``model.safetensors``) and the inputs are written here.
 
 The weights are DLMKit's, drawn from a seeded generator, never the
-publisher's. They are given under the names of ``FLUNGModel``; the recording
-script loads them under the published names (``published_name``), and adds
-the two published tensors the network does not hold (the embedding table and
-the velocity head), which none of the recorded outputs reads.
+publisher's. They are given under names of this module; the recording script
+and the tests load them under the published names (``published_name``), and
+the script adds the two published tensors that the call does not read (the
+embedding table and the velocity head).
 
 The calls are those of the publisher's generation routine on one row, in
 the order it makes them, each continuing the cache the previous ones wrote:
@@ -160,7 +160,7 @@ class Setting:
         return self.hidden // self.heads
 
     def sizes(self) -> dict[str, int]:
-        """The sizes as the arguments of ``FLUNGConfig``."""
+        """The sizes, by name."""
         return {
             "vocab_size": self.vocab,
             "hidden_size": self.hidden,
@@ -224,8 +224,8 @@ class Call:
 
 
 def parameter_shapes(setting: Setting = TINY) -> dict[str, tuple[int, ...]]:
-    """The parameters of ``FLUNGModel`` in ``setting``, by name, in the order
-    in which they are drawn."""
+    """The parameters of the network in ``setting``, by this module's names,
+    in the order in which they are drawn."""
     h, i, d = setting.hidden, setting.intermediate, setting.head_dim
     shapes: dict[str, tuple[int, ...]] = {
         "self_condition_proj.weight": (h, 2 * h),
@@ -272,8 +272,8 @@ _PUBLISHED_PARTS = {
 
 
 def published_name(name: str) -> str:
-    """The published tensor name of the parameter ``name`` of
-    ``FLUNGModel``."""
+    """The published tensor name of the parameter that this module names
+    ``name``."""
     prefix, rest = "", name
     if name.startswith("blocks."):
         _, layer, rest = name.split(".", 2)
@@ -297,7 +297,7 @@ def _draw(name: str, shape: tuple[int, ...], index: int) -> Tensor:
 def weights(
     dtype: torch.dtype = torch.float32, setting: Setting = TINY
 ) -> dict[str, Tensor]:
-    """The weights of ``FLUNGModel`` in ``setting``, drawn in float32 (each
+    """The weights of the network in ``setting``, drawn in float32 (each
     tensor from its own seeded generator), shaped by ``readout_weights`` in
     a setting with ``readout``, and rounded to ``dtype``."""
     drawn = {

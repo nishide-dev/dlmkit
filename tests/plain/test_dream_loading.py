@@ -24,7 +24,6 @@ from transformers.cache_utils import DynamicLayer
 from transformers.models.qwen2.modeling_qwen2 import Qwen2Model, Qwen2PreTrainedModel
 
 from dlmkit.models._network import DiffusionNetwork
-from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.dream._network_call import DreamNetworkCall
 from dlmkit.models.dream._plain_configuration import DreamConfig
 from dlmkit.models.dream._plain_modeling import DreamModel
@@ -242,7 +241,6 @@ def test_the_bases_of_the_network() -> None:
         DiffusionNetwork,
         Qwen2PreTrainedModel,
     )
-    assert issubclass(DreamModel, OwnNamesOnSave)
     for name in ("capabilities", "forward"):
         assert vars(DreamModel)[name] is vars(DreamNetworkCall)[name], name
 

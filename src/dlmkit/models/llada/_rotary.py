@@ -1,10 +1,8 @@
-"""The rotary table of the LLaDA networks (private).
+"""The rotary table of the LLaDA network (private).
 
-Both LLaDA network classes, the one with transformers' Llama names and the
-one with the publishers' names, compute the rotary embedding's sine and
-cosine table the same way: once in float32 on the CPU, for
-``max_position_embeddings`` positions, moved to the activations' device
-(CPU and CUDA give different last bits for sin and cos).
+The network computes the rotary embedding's sine and cosine table once in
+float32 on the CPU, for ``max_position_embeddings`` positions, moved to the
+activations' device (CPU and CUDA give different last bits for sin and cos).
 """
 
 from typing import Any

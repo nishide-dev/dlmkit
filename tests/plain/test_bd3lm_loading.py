@@ -20,7 +20,6 @@ from torch import Tensor
 from transformers import AutoModel
 
 from dlmkit.models import DDiTModel
-from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.ddit._plain_configuration import BD3LMConfig
 from dlmkit.models.ddit._plain_modeling import BD3LM
 from tests.models.test_udlm_duo import _published_layout
@@ -310,7 +309,7 @@ def test_the_names_are_those_the_published_file_points_to() -> None:
 def test_the_declarations_of_the_network() -> None:
     model = BD3LM(BD3LMConfig(**files.SIZES))
     today = files.todays_network(rotary_frequencies="reciprocal")
-    assert issubclass(BD3LM, OwnNamesOnSave) and not issubclass(BD3LM, DDiTModel)
+    assert not issubclass(BD3LM, DDiTModel)
     for name in ("capabilities", "reads_tokens", "reads_time", "vocab_size"):
         assert getattr(model, name) == getattr(today, name), name
     assert not model.can_generate() and not hasattr(model, "generate")

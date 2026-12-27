@@ -12,15 +12,7 @@ from transformers import PreTrainedModel
 from transformers.cache_utils import DynamicLayer
 from transformers.utils import ModelOutput
 
-from dlmkit.models._backbone_ends import BackboneEnds
-from dlmkit.models._layers import (
-    SelfConditionProjection,
-    TokenEmbedding,
-    ZeroLinear,
-    input_dtype,
-    reset_module,
-)
-from dlmkit.models._saving import OwnNamesOnSave
+from dlmkit.models._layers import input_dtype, reset_module
 from dlmkit.types import DiffusionState
 
 
@@ -40,7 +32,7 @@ class NetworkOutput(ModelOutput):
     logits: Tensor | None = None
 
 
-class DiffusionNetwork(OwnNamesOnSave):
+class DiffusionNetwork(PreTrainedModel):
     """The base of the networks: a ``PreTrainedModel`` that maps a noisy state
     and its time to a raw output.
 
@@ -123,9 +115,9 @@ class DiffusionNetwork(OwnNamesOnSave):
     ELF and a network of your own that does not override it. Every network
     subclasses this class, the ports included: a port keeps the
     initialisation of the published network's transformers family by
-    setting ``_init_weights`` to that family's (``LLaDAModel``:
+    setting ``_init_weights`` to that family's (``LLaDAModelLM``:
     ``PreTrainedModel._init_weights``; ``DreamModel`` and
-    ``NemotronDiffusionModel``, which also subclass the family's
+    ``NemotronLabsDiffusionModel``, which also subclass the family's
     ``PreTrainedModel`` after this class, that class's).
 
     When transformers calls ``_init_weights`` is its behaviour: as of
@@ -160,14 +152,16 @@ class DiffusionNetwork(OwnNamesOnSave):
     such a module. When rules run, and what was checked, are in
     ``docs/concepts/model.md``, "Calling a network".
 
-    ``save_pretrained`` writes the network's own parameter names, also after
-    loading with ``key_mapping``.
+    ``save_pretrained`` is transformers'. After ``from_pretrained(...,
+    key_mapping=...)`` it writes the checkpoint's names, not the network's,
+    and a later ``from_pretrained`` needs the same ``key_mapping``; pass
+    ``save_original_format=False`` to save the network's own names.
 
     This class holds only what every network shares. The input and output
     layers, ``get_output_embeddings`` and the refusal of resizing are each
-    network's own: DDiT and Transformer take theirs from
-    :class:`BackboneNetwork`, the ports from their transformers family, and
-    ELF and FLUNG 8B define the ones they have.
+    network's own: DDiT and Transformer share theirs, Dream and
+    Nemotron-Labs-Diffusion take them from their transformers family, and the
+    others define the ones they have.
     """
 
     reads_tokens: bool = True
@@ -234,38 +228,6 @@ def check_inputs(
     if given is None:
         raise ValueError(f"{type(network).__name__} needs {name}")
     return given
-
-
-class BackboneNetwork(BackboneEnds, DiffusionNetwork):
-    """A network around an ``H``-wide backbone (DDiT, Transformer): the ends
-    those networks share. A network whose input and output layers have
-    another form (ELF, the ports, FLUNG 8B) subclasses
-    :class:`DiffusionNetwork` directly.
-
-    The backbone maps hidden states ``[B, L, H]``, the time input ``[B]`` and
-    a bool validity mask to ``[B, L, H]``. Around it, the input is a token
-    embedding (``embedding``) for tokens or a linear projection
-    (``in_proj``) for continuous states, and the output a projection to
-    logits over the vocabulary (``head``, zero at initialisation) or, for
-    continuous states, a linear projection back to their width
-    (``out_proj``). A network that reads continuous states may also read a
-    self-conditioning input: ``[state, self_condition]`` goes through
-    ``self_condition_proj`` (``[I | 0]`` at initialisation) before
-    ``in_proj``.
-
-    The layers and methods of the ends (``build_ends``, ``run_ends``,
-    ``self_conditioned``, the embedding accessors and the refusals) are
-    defined on a private mixin that this class puts before
-    :class:`DiffusionNetwork`; a subclass reaches and overrides them as
-    before. The layers are also declared here, on the public class.
-    """
-
-    backbone: nn.Module
-    embedding: TokenEmbedding
-    head: ZeroLinear
-    in_proj: nn.Linear
-    out_proj: nn.Linear
-    self_condition_proj: SelfConditionProjection
 
 
 RESIZING_GUIDANCE = (

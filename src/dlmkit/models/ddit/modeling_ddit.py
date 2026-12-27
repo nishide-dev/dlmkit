@@ -55,8 +55,9 @@ import torch
 from torch import Tensor, nn
 from transformers import Cache
 
+from dlmkit.models._backbone_ends import BackboneEnds
 from dlmkit.models._network import (
-    BackboneNetwork,
+    DiffusionNetwork,
     NetworkOutput,
     SDPAAttention,
     check_inputs,
@@ -140,7 +141,7 @@ class DDiTBackbone(nn.Module):
         return rotary_frequencies(self.head_dim, self.rotary_frequencies, device)
 
 
-class DDiTModel(SDPAAttention, BackboneNetwork):
+class DDiTModel(SDPAAttention, BackboneEnds, DiffusionNetwork):
     """The DDiT network as a standalone ``PreTrainedModel``.
 
     A network that reads tokens embeds them (``embedding``), runs the

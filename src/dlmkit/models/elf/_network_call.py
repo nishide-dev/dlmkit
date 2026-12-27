@@ -1,9 +1,8 @@
-"""The network call of the ELF networks (private).
+"""The network call of ELF (private).
 
-The layers and the computation of :class:`~dlmkit.models.ELFModel`, so that
-network classes that hold the layers under other names share one copy: a
-network gives them to :func:`run_backbone` (:class:`BackboneLayers`), and its
-own ends to :func:`run_network`.
+The layers and the computation, apart from the names under which a network
+holds the layers: a network gives them to :func:`run_backbone`
+(:class:`BackboneLayers`), and its own ends to :func:`run_network`.
 
 The network was written from the description in the paper and the parameter
 names, shapes and counts of the published PyTorch weights; its conventions
@@ -293,9 +292,9 @@ def run_network(
     self_condition: Tensor | None,
     guidance_scale: Tensor | None,
     decode: Tensor | None,
-    name: str = "ELFModel",
+    name: str,
 ) -> NetworkOutput:
-    """The checks and the computation of :meth:`ELFModel.forward` for
+    """The checks and the computation of a network's ``forward`` for
     ``network``, ``name`` in the messages. ``backbone(h, t, guidance_scale,
     decode, mask)`` runs the transformer; ``decode_proj(h)`` is the float32
     projection of the decoding head, before its GELU."""

@@ -301,6 +301,37 @@ torch.testing.assert_close(causal_logits(llada, ids), expected)
 > network has no dropout either, so Llama's `attention_dropout` is not
 > reproduced. The assertions above refuse these cases.
 
+## Save the converted model
+
+transformers saves a model that was read with `key_mapping` under the names of
+the checkpoint it came from. `from_pretrained` without the same `key_mapping`
+finds none of its own names there and draws the weights anew, with only a
+warning. `Trainer` (`DiffusionTrainer` included) writes its checkpoints this
+way too, and resuming from one keeps the weights the model had before, also
+with only a warning. So save the converted model once with
+`save_original_format=False`, read that directory back, and go on with the
+model read back:
+
+```python
+from safetensors.torch import load_file
+
+converted_dir = Path(workdir.name, "converted")
+nemotron.save_pretrained(converted_dir, save_original_format=False)
+nemotron, info = NemotronLabsDiffusionModel.from_pretrained(
+    converted_dir, output_loading_info=True
+)
+nemotron.eval()
+assert not info["missing_keys"] and not info["unexpected_keys"]
+
+# From here on, save_pretrained writes the model's own names.
+saved_dir = Path(workdir.name, "saved")
+nemotron.save_pretrained(saved_dir)
+assert set(load_file(saved_dir / "model.safetensors")) == set(nemotron.state_dict())
+```
+
+The Dream model above was read without `key_mapping`, so this does not concern
+it.
+
 ## The mask token
 
 Masked diffusion needs a mask token id below the network's `vocab_size`. A

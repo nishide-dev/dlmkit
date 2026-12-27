@@ -21,7 +21,6 @@ from torch import Tensor
 from transformers import AutoModel, PreTrainedModel
 
 from dlmkit.models import DDiTModel, convert_checkpoint
-from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.ddit._plain_configuration import BD3LMConfig, SEDDConfig
 from dlmkit.models.ddit._plain_conversion import convert_sedd_checkpoint
 from dlmkit.models.ddit._plain_modeling import BD3LM, SEDD
@@ -360,7 +359,7 @@ def test_the_golden_network_outputs_by_the_goldens_rule(
 def test_the_declarations_of_the_network() -> None:
     model = SEDD(SEDDConfig(**files.SIZES))
     today = files.todays_network(time_conditioning=True)
-    assert issubclass(SEDD, OwnNamesOnSave) and not issubclass(SEDD, DDiTModel)
+    assert not issubclass(SEDD, DDiTModel)
     for name in ("capabilities", "reads_tokens", "reads_time", "vocab_size"):
         assert getattr(model, name) == getattr(today, name), name
     assert not model.can_generate() and not hasattr(model, "generate")

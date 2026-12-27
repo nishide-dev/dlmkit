@@ -173,9 +173,12 @@ def test_save_pretrained_takes_transformers_positional_arguments(
 
 
 @pytest.mark.parametrize("name", sorted(MODELS))
-def test_saving_after_a_key_mapping_writes_the_models_own_names(
+def test_saving_after_a_key_mapping_writes_the_checkpoints_names_by_default(
     name: str, tmp_path: Path
 ) -> None:
+    """transformers' own rule: a model loaded with ``key_mapping`` is saved
+    under the names of the checkpoint it was read from, and under its own with
+    ``save_original_format=False``. The tensors are the same."""
     model = _build(MODELS[name]())
     model.save_pretrained(tmp_path / "own")
     own = load_file(tmp_path / "own" / "model.safetensors")
@@ -188,7 +191,14 @@ def test_saving_after_a_key_mapping_writes_the_models_own_names(
     )
     loaded = type(model).from_pretrained(renamed, key_mapping={r"^published\.": ""})
     loaded.save_pretrained(tmp_path / "again")
-    assert set(load_file(tmp_path / "again" / "model.safetensors")) == set(own)
+    again = load_file(tmp_path / "again" / "model.safetensors")
+    assert set(again) == {f"published.{key}" for key in own}
+    loaded.save_pretrained(tmp_path / "chosen", save_original_format=False)
+    chosen = load_file(tmp_path / "chosen" / "model.safetensors")
+    assert set(chosen) == set(own)
+    for key, value in own.items():
+        assert torch.equal(again[f"published.{key}"], value), key
+        assert torch.equal(chosen[key], value), key
 
 
 # Every model DLMKit writes; the ports keep transformers' resizing.

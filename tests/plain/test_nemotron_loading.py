@@ -36,7 +36,6 @@ from transformers.models.ministral3.modeling_ministral3 import (
 )
 
 from dlmkit.models._network import DiffusionNetwork, NetworkOutput
-from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.nemotron_diffusion._network_call import (
     NemotronDiffusionNetworkCall,
 )
@@ -350,8 +349,6 @@ def test_the_declarations_of_the_network() -> None:
         Ministral3PreTrainedModel,
         GenerationMixin,
     )
-    # The save of the model's own names, which are the publishers'.
-    assert issubclass(cls, OwnNamesOnSave)
     assert cls.config_class is NemotronLabsDiffusionConfig
     assert cls.base_model_prefix == "encoder"
     assert cls._tied_weights_keys == {
