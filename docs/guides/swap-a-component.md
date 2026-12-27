@@ -216,7 +216,7 @@ else:
     raise AssertionError("the sampler should have refused the parameterization")
 ```
 
-[Model structure](../concepts/model.md#swapping) and
+[Swapping](../concepts/methods.md#swapping) and
 [Components](../concepts/index.md#components) describe the checks in full.
 
 ## 4. Save and reload

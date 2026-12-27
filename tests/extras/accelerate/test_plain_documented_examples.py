@@ -1,13 +1,13 @@
-"""The examples of the plain-model pages that need the extra ``accelerate``, run
-on their own so that a run that selects the plain models' tests (the check
-at the lowest declared dependencies) runs them too. Each block of the extra,
-counted in the page's source, must have run."""
+"""The examples of the pages on models and methods that need the extra
+``accelerate``, run on their own so that a run that selects the tests of the models
+and methods (the check at the lowest declared dependencies) runs them too.
+Each block of the extra, counted in the page's source, must have run."""
 
 import pytest
 
 from tests.test_docs import EXTRA_BLOCK, ROOT, run_extra_document
 
-PAGES = ["docs/concepts/plain-models.md", "docs/guides/plain-models.md"]
+PAGES = ["docs/concepts/methods.md", "docs/guides/train-and-sample.md"]
 
 
 def expected_blocks(name: str) -> int:

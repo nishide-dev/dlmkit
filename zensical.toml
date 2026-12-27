@@ -28,7 +28,8 @@ nav = [
   { "Get started" = "index.md" },
   { "Concepts" = [
     "concepts/index.md",
-    { "Model structure" = "concepts/model.md" },
+    { "Models and methods" = "concepts/methods.md" },
+    { "The networks" = "concepts/model.md" },
     { "Registry" = "concepts/registry.md" },
     { "Attention structure and time" = "concepts/attention-structure.md" },
     { "Samplers" = "concepts/samplers.md" },
@@ -42,26 +43,29 @@ nav = [
     { "Integrations" = "concepts/integrations.md" },
     { "Dtypes and dependencies" = "concepts/rules.md" },
     { "Correspondence with the ecosystem" = "concepts/ecosystem.md" },
-    { "Plain models and methods" = "concepts/plain-models.md" },
     { "Design notes" = "concepts/internals.md" },
   ] },
   { "Guides" = [
+    { "Train and sample a model" = "guides/train-and-sample.md" },
     { "Try a new method from training" = "guides/new-method.md" },
     { "Train a conditional method" = "guides/conditioning.md" },
     { "Fine-tune on chat data" = "guides/sft.md" },
     { "Start from an autoregressive checkpoint" = "guides/from-causal-lm.md" },
     { "Swap one component" = "guides/swap-a-component.md" },
-    { "Train and sample a plain model" = "guides/plain-models.md" },
   ] },
   { "Models" = [
     "models/index.md",
     { "Loading weights" = "models/loading.md" },
     { "LLaDA and Dream" = "models/llada-and-dream.md" },
     { "Nemotron-Labs-Diffusion" = "models/nemotron-labs-diffusion.md" },
+    { "DiffusionGemma" = "models/diffusiongemma.md" },
+    { "MDLM and SEDD" = "models/mdlm-and-sedd.md" },
     { "BD3-LMs" = "models/bd3lm.md" },
+    { "UDLM and Duo" = "models/udlm-and-duo.md" },
+    { "ELF" = "models/elf.md" },
+    { "Diffusion over an embedding table" = "models/embedding-diffusion.md" },
     { "FLUNG 8B" = "models/flung-8b.md" },
     { "Nemotron-Labs-Sigma" = "models/nemotron-labs-sigma.md" },
-    { "UDLM and Duo" = "models/udlm-and-duo.md" },
     { "Adding a port" = "models/adding-a-port.md" },
   ] },
   { "Mathematics" = [
@@ -70,6 +74,7 @@ nav = [
   ] },
   { "Validation" = [
     { "Overview" = "validation/overview.md" },
+    { "What the tests compare" = "validation/models-and-methods.md" },
     { "Reference outputs" = "validation/reference-outputs.md" },
     { "Publishers' networks and routines" = "validation/published-ports.md" },
     { "BD3-LMs" = "validation/bd3lm.md" },
@@ -194,12 +199,12 @@ show_symbol_type_toc = true
 "architecture.md#registration-contract-components-and-tasks" = "concepts/registry.md#registration-contract-components-and-tasks"
 "architecture.md#dtypes" = "concepts/rules.md#dtypes"
 "architecture.md#3-model-structure" = "concepts/model.md"
-"architecture.md#configuration" = "concepts/model.md#configuration"
+"architecture.md#configuration" = "concepts/methods.md#what-a-model-holds-and-what-a-method-holds"
 "architecture.md#calling-a-network" = "concepts/model.md#calling-a-network"
 "architecture.md#prediction-and-loss" = "concepts/model.md#prediction-and-loss"
-"architecture.md#swapping" = "concepts/model.md#swapping"
-"architecture.md#saving-and-loading" = "concepts/model.md#saving-and-loading"
-"architecture.md#presets" = "concepts/model.md#presets"
+"architecture.md#swapping" = "concepts/methods.md#swapping"
+"architecture.md#saving-and-loading" = "concepts/methods.md#saving-and-loading"
+"architecture.md#presets" = "concepts/methods.md#the-presets"
 "architecture.md#loading-the-earlier-implementations-weights-and-published-weights" = "models/loading.md#loading-published-weights-that-need-conversion"
 "architecture.md#dependence-on-transformers-internals" = "concepts/internals.md#dependence-on-transformers-internals"
 "architecture.md#4-samplers" = "concepts/samplers.md"

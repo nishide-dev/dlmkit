@@ -88,8 +88,14 @@ TESTS=(
     tests/extras/peft/test_plain_lora.py
     tests/extras/peft/test_plain_sigma_adapters.py
     tests/models/ports/test_plain_8b_validation.py
-    "tests/test_docs.py::test_documented_examples_run[docs/concepts/plain-models.md]"
-    "tests/test_docs.py::test_documented_examples_run[docs/guides/plain-models.md]"
+    "tests/test_docs.py::test_documented_examples_run[docs/concepts/methods.md]"
+    "tests/test_docs.py::test_documented_examples_run[docs/guides/train-and-sample.md]"
+    "tests/test_docs.py::test_documented_examples_run[docs/models/mdlm-and-sedd.md]"
+    "tests/test_docs.py::test_documented_examples_run[docs/models/elf.md]"
+    "tests/test_docs.py::test_documented_examples_run[docs/models/embedding-diffusion.md]"
+    "tests/test_docs.py::test_documented_examples_run[docs/models/bd3lm.md]"
+    "tests/test_docs.py::test_documented_examples_run[docs/models/udlm-and-duo.md]"
+    "tests/test_docs.py::test_documented_examples_run[docs/models/nemotron-labs-diffusion.md]"
 )
 # The directories of tests/extras that hold some of TESTS: the root
 # conftest.py fails the run if one of their tests is skipped or none ran.

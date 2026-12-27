@@ -6,6 +6,45 @@ Status: implemented (0.1.1): the network, the composed model, loading, the autor
 
 Nemotron-Labs-Diffusion (NVIDIA, 2026; technical report "Nemotron-Labs-Diffusion: A Tri-Mode Language Model Unifying Autoregressive, Diffusion, and Self-Speculation Decoding") is a Ministral 3 network trained further with an autoregressive (AR) loss and a blockwise diffusion loss. The same weights run both as AR (causal attention) and as diffusion (bidirectional attention), only by changing the direction of attention. The publisher's code switches the direction with an attribute of each attention layer.
 
+## The model
+
+`NemotronLabsDiffusionConfig` (`model_type` `"nemotron_labs_diffusion"`) and `NemotronLabsDiffusionModel`, in `dlmkit.models`, read the published files as they are. The backbone is `encoder` (transformers' `Ministral3Model`) and the output layer `diffusion_head`. The method is `nemotron_diffusion_method()`. [The guide](../guides/train-and-sample.md#10-nemotron-labs-diffusion) has an example.
+
+- **The configuration.** A `Ministral3Config` with `mask_token_id` and `is_causal` (only `False`), with the publishers' fields read, refused unless at the published value, or ignored, as for Dream; `tie_word_embeddings=True` is accepted with transformers' meaning. As for Dream, the file's dtype is the default precision.
+- **Causal calls.** The network takes an attention structure, position ids and, with the `"default"` and `"yarn"` rotary embeddings, the cache of a clean prefix. A causal structure gives the autoregressive mode. During such a call the network sets `config.is_causal` and restores it afterwards, so do not use the model or its configuration object from another thread meanwhile.
+- **The tokenizer.** `AutoTokenizer.from_pretrained(...)` reads the published files without remote code. On the 8B Instruct files it gave the publisher's recorded token ids for the chats and prompts compared.
+
+### The end-of-sequence id of the Base models
+
+`nemotron_diffusion_sampler()` has the values of the example call on the 8B model's card, with the end-of-sequence id 11 of the **Instruct** models. The published Base models' id is 2. The default sampler does not use a Base model's own end-of-sequence token as its stopping rule: a generated 2 does not end the output. It stops instead at a generated 11, if one occurs with no mask token left at an earlier generated position. Nothing reports this, because a sampler does not read the model's configuration. Pass the configuration's id:
+
+```python
+from dlmkit.methods import nemotron_diffusion_sampler
+from dlmkit.models import NemotronLabsDiffusionConfig
+
+base = NemotronLabsDiffusionConfig(eos_token_id=2)  # as in a Base model's file
+assert nemotron_diffusion_sampler().eos_token_id == 11
+sampler = nemotron_diffusion_sampler(
+    eos_token_id=base.eos_token_id, pad_token_id=base.eos_token_id
+)
+assert sampler.eos_token_id == sampler.pad_token_id == 2
+```
+
+`pad_token_id` is written after each row's end; the publisher's routine has no such id. Read the sampler output's `lengths` for the ends. `generate` below takes the id from the model's configuration and is not affected.
+
+### `generate`
+
+`NemotronLabsDiffusionModel.generate(prompt_ids, max_new_tokens, block_length, threshold=None, causal_context=True, temperature=0.0, eos_token_id=None, max_thinking_tokens=None, end_think_token_id=None)` has the arguments and the return value of the publisher's method, `(ids, nfe)`: the prompt with the generated tokens, and the publisher's count of calls. The output is cut one past the first *generated* end-of-sequence token; one in the prompt does not count, and without a generated one the full output is returned. No other family has one from DLMKit: sample with a sampler. The method runs `NemotronDiffusionSampler` with the cache on `nemotron_diffusion_method` bound to the model, and contains none of the publisher's code.
+
+- **Defaults.** They are the publisher's method's, not the model card's example: no threshold, temperature 0, the end-of-sequence id of the model's configuration. Random draws come from torch's default generator.
+- **Refused.** More than one row, `causal_context=False`, `max_thinking_tokens` and `end_think_token_id` raise `NotImplementedError`; a `max_new_tokens` that is not a positive multiple of `block_length` raises `ValueError`. For batches, use the sampler.
+- **What was compared.** On small random models, one row against a reference written from a description of the routine. On the published 8B Instruct weights, the ids and `nfe` against the publisher's recorded outputs, one row each: 16 runs on the CPU in float32 (64 new tokens at most; 15 at temperature 0 and one at 0.5) and 12 on a GPU in bfloat16 (at most 128 or 256 new tokens, all at temperature 0), with block lengths 1, 2, 8 and 32. All were equal.
+- **Not judged.** Batches, `causal_context=False`, the thinking budget, a positive temperature beyond that one run (block length 1), longer outputs and the other checkpoints, the Base models included.
+- **The count is tied to the sampler.** The sampler counts its calls differently from the publisher's routine, so `generate` records the tokens given to each block call while the sampler runs and derives `nfe` from them. This relies on how `NemotronDiffusionSampler` makes its calls. When a mask token is left before the end-of-sequence token, the sampler goes on to the full length, so more calls are made than `nfe` says.
+- **`GenerationMixin`.** Like the publisher's class, the model inherits transformers' `GenerationMixin`. So `can_generate()` is `True`, the model has a `generation_config`, and `save_pretrained` also writes `generation_config.json`, in `Trainer`'s checkpoints too. `generate` reads nothing of it. The mixin's other, autoregressive entry points (`generate_batch`, for example) are inherited but not a supported interface; calling them is not refused.
+
+## The network
+
 **Network correspondence.** The publisher's network (`modeling_ministral.py` and `modeling_nemotron_labs_diffusion.py`) is a copy of transformers' Ministral3 with the switch of attention direction and the output layer `diffusion_head` added. The port uses transformers' own `Ministral3Model` with `config.is_causal = False` (the configuration defines it so; another value is not supported). It masks padding keys and counts positions from the first valid token of each row, which the publisher's diffusion mode does not do (it discards `attention_mask`); agreement on padded inputs and on inputs longer than 16384 positions is not verified, and the table of the other differences, and why each does not affect the numbers, is in [Design notes](../concepts/internals.md#nemotron-labs-diffusion-network-correspondence).
 
 The `attention_mask` of the port's call ([Calling a network](../concepts/model.md#calling-a-network)) is either a `[B, L]` padding mask or a `[B, 1, L, L]` structured mask (True where a query may attend to a key), with the same `B` and `L` as the input `[B, L]`. Other dimensions and shapes (including broadcasting across rows) are rejected. The values must be bool, or integers or floats that are only 0 and 1; other values, such as additive masks (negative values), are rejected (both with `ValueError`). The value check examines all the values of the mask on every call, but a bool mask skips this check, so a structured mask that is reused over many calls is better passed as bool.
