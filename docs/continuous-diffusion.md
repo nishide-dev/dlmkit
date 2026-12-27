@@ -286,6 +286,8 @@ with `s = 0.40`, `α_hi = α_lo = 0.05`, `t_hi = 0.55`, `t_lo = 0.2` (FLUNG Appe
 
 `tests/schedules/test_time_logit_normal_mixture.py` checks the independent draws against the mixture's distribution function (Kolmogorov–Smirnov at the 10⁻³ level, with the same body without tails as a negative control), that the draws of a sampler whose tails' weights are exchanged, with the body unchanged, are rejected, the share above `t = 0.9` at the boundary's mean (within five binomial standard errors of `0.011`), and the counts and strata of stratified batches.
 
+<a id="66-flungs-preset-flung_config"></a>
+
 ### 6.6 FLUNG's method (`flung_method`)
 
 `flung_method(...)` and `flung_sampler()` assemble the parts of FLUNG above; the network and the embedding table are an `EmbeddingDiffusionModel` of the caller's ([FLUNG's flow over a learned embedding](models/embedding-diffusion.md#flungs-flow-over-a-learned-embedding)). The table gives the values of the paper and DLMKit's choices, for the model of the paper's small-scale size too, which no function builds: 0.3.0's `flung_config()` had them as its defaults. FLUNG has no published weights that DLMKit reads, and nothing in the paper has been reproduced with this method: it is the method's structure, checked by tests on small random networks on the CPU. One model was trained with `flung_config()` at a small size and compared with MDLM under a registered rule ([FLUNG against MDLM on OpenWebText](validation/by-use.md#flung-against-mdlm-on-openwebtext)).
