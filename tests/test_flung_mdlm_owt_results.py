@@ -16,10 +16,14 @@ the registered sampling settings, every score chunk names its ids and the
 registered scoring settings, the committed judgement is the one recomputed
 from the score chunks, the environment the pages state is the one the
 training records hold, and the figures of the unregistered look are those of
-its output. The networks are not run again. CPU only; no network."""
+its output. The networks are not run again. The script that made the records
+is not in the tree any more; the hashes it wrote are recomputed here in its
+way. CPU only; no network."""
 
+import hashlib
 import importlib.util
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -33,6 +37,7 @@ EXPERIMENT = ROOT / "experiments" / "flung_mdlm_owt"
 RESULTS = EXPERIMENT / "results"
 RESULTS_PATH = "results"
 README = EXPERIMENT / "README.md"
+CONFIG = json.loads((EXPERIMENT / "config.json").read_text())
 VALIDATION = ROOT / "docs" / "validation" / "by-use.md"
 RELEASE_NOTE = ROOT / "docs" / "releases" / "unreleased.md"
 RUN_COMMIT = "6d50f8ae2b58fabd4bee1991791b076f3d0d4bd3"
@@ -64,9 +69,9 @@ OTHER_RECORDS = [
 
 
 @pytest.fixture(scope="module")
-def run() -> ModuleType:
+def rule() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
-        "flung_mdlm_owt_results_run", EXPERIMENT / "run.py"
+        "flung_mdlm_owt_results_rule", EXPERIMENT / "rule.py"
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -77,6 +82,10 @@ def run() -> ModuleType:
 @pytest.fixture(scope="module")
 def judgement() -> dict[str, Any]:
     return json.loads((RESULTS / "judgement.json").read_text())
+
+
+def _config_sha256(config: Mapping[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 
 
 def _minus(text: str) -> str:
@@ -105,9 +114,9 @@ def _rows(judgement: dict[str, Any]) -> list[str]:
 
 
 def test_the_verdicts_and_the_reading_follow_from_the_rule(
-    run: ModuleType, judgement: dict[str, Any]
+    rule: ModuleType, judgement: dict[str, Any]
 ) -> None:
-    rule, settings = run.rule, run.CONFIG["rule"]
+    settings = CONFIG["rule"]
     arms = judgement["arms"]
     assert judgement["gen_ppl_ratio"] == pytest.approx(
         arms["flung"]["gen_ppl"] / arms["mdlm"]["gen_ppl"], rel=1e-12
@@ -140,9 +149,9 @@ def test_the_verdicts_and_the_reading_follow_from_the_rule(
 
 
 def test_the_judgement_was_made_under_the_registration_at_its_commit(
-    run: ModuleType, judgement: dict[str, Any]
+    judgement: dict[str, Any],
 ) -> None:
-    assert judgement["config_sha256"] == run.config_sha256(run.CONFIG)
+    assert judgement["config_sha256"] == _config_sha256(CONFIG)
     code = judgement["code"]
     clean_run = {"commit": RUN_COMMIT, "clean": True}
     assert code["train"] == {arm: clean_run for arm in ARMS}
@@ -294,20 +303,58 @@ def _json(path: Path) -> Any:
     return json.loads(path.read_text())
 
 
+def _train_sha256(arm: str, rows_sha256: str) -> str:
+    """What an arm's training was made from: its rows, the data, the arm's
+    model and the training settings."""
+    settings = CONFIG["arms"][arm]
+    return _config_sha256(
+        {
+            "rows_sha256": rows_sha256,
+            "data": CONFIG["data"],
+            "arm": {"preset": settings["preset"], "options": settings["options"]},
+            "training": CONFIG["training"],
+        }
+    )
+
+
+def _sample_sha256(arm: str, model_sha256: str) -> str:
+    """What an arm's samples were made from: its model and the sampling
+    settings."""
+    return _config_sha256(
+        {
+            "model_sha256": model_sha256,
+            "sampler": CONFIG["arms"][arm]["sampler"],
+            "sampling": CONFIG["sampling"],
+            "sequence_length": CONFIG["data"]["sequence_length"],
+        }
+    )
+
+
+def _tokens_sha256(tokens: torch.Tensor) -> str:
+    """The SHA-256 of the ids as int64 bytes, row by row."""
+    return hashlib.sha256(tokens.to(torch.int64).numpy().tobytes()).hexdigest()
+
+
+def _scores(directory: Path) -> dict[str, list[float]]:
+    """The per-sample values of the score chunks, in chunk order."""
+    values: dict[str, list[float]] = {}
+    for index in range(CHUNKS):
+        record = _json(directory / f"chunk-{index}.json")
+        for name in ("nll_sum", "scored_tokens", "dropped_tokens", "entropy"):
+            values.setdefault(name, []).extend(record[name])
+    return values
+
+
 @pytest.mark.experiment_records
-def test_each_arm_was_trained_from_the_rows_under_the_registration(
-    run: ModuleType,
-) -> None:
+def test_each_arm_was_trained_from_the_rows_under_the_registration() -> None:
     outputs = _stored() / "outputs"
     data = _json(outputs / "data" / "data.json")
-    assert data["data_sha256"] == run.config_sha256(run.CONFIG["data"])
+    assert data["data_sha256"] == _config_sha256(CONFIG["data"])
     assert data["code"] == {"commit": DATA_COMMIT, "clean": False}
     for arm in ARMS:
         trained = _json(outputs / arm / "train.json")
-        assert trained["train_sha256"] == run.train_sha256(
-            run.CONFIG, arm, data["train_sha256"]
-        )
-        assert trained["steps"] == run.CONFIG["training"]["max_steps"] == 17000
+        assert trained["train_sha256"] == _train_sha256(arm, data["train_sha256"])
+        assert trained["steps"] == CONFIG["training"]["max_steps"] == 17000
         assert trained["train_rows"] == data["train_rows"]
         assert trained["code"] == {"commit": RUN_COMMIT, "clean": True}
         environment = trained["environment"]
@@ -333,19 +380,19 @@ def test_the_rows_made_again_from_a_clean_tree_are_the_runs() -> None:
 
 
 @pytest.mark.experiment_records
-def test_every_chunk_names_what_it_was_made_from(run: ModuleType) -> None:
+def test_every_chunk_names_what_it_was_made_from() -> None:
     outputs = _stored() / "outputs"
-    scoring = {"scoring": run.CONFIG["scoring"]}
-    vocab = run.CONFIG["data"]["vocab_size"]
+    scoring = {"scoring": CONFIG["scoring"]}
+    vocab = CONFIG["data"]["vocab_size"]
 
     def score_key(tokens: torch.Tensor) -> str:
-        return run.config_sha256(
-            {**scoring, "vocab_size": vocab, "tokens_sha256": run.tokens_sha256(tokens)}
+        return _config_sha256(
+            {**scoring, "vocab_size": vocab, "tokens_sha256": _tokens_sha256(tokens)}
         )
 
     for arm in ARMS:
         model = _json(outputs / arm / "train.json")["model_sha256"]
-        key = run.sample_sha256(run.CONFIG, arm, model)
+        key = _sample_sha256(arm, model)
         for index in range(CHUNKS):
             chunk = torch.load(outputs / arm / "samples" / f"chunk-{index}.pt")
             assert chunk["sample_sha256"] == key
@@ -354,7 +401,7 @@ def test_every_chunk_names_what_it_was_made_from(run: ModuleType) -> None:
             assert score["score_sha256"] == score_key(chunk["tokens"])
     reference = torch.load(outputs / "data" / "reference.pt")
     data = _json(outputs / "data" / "data.json")
-    assert run.tokens_sha256(reference) == data["reference_sha256"]
+    assert _tokens_sha256(reference) == data["reference_sha256"]
     for index in range(CHUNKS):
         rows = reference[index * 50 : (index + 1) * 50].to(torch.int64)
         score = _json(outputs / "reference" / "scores" / f"chunk-{index}.json")
@@ -363,12 +410,12 @@ def test_every_chunk_names_what_it_was_made_from(run: ModuleType) -> None:
 
 @pytest.mark.experiment_records
 def test_the_judgement_is_the_one_recomputed_from_the_records(
-    run: ModuleType, judgement: dict[str, Any]
+    rule: ModuleType, judgement: dict[str, Any]
 ) -> None:
     outputs = _stored() / "outputs"
-    scores = {arm: run.gather(outputs / arm / "scores", CHUNKS) for arm in ARMS}
-    found = run.rule.judge(scores, run.CONFIG["rule"], num_samples=1000)
-    reference = run.rule.summarize(run.gather(outputs / "reference" / "scores", CHUNKS))
+    scores = {arm: _scores(outputs / arm / "scores") for arm in ARMS}
+    found = rule.judge(scores, CONFIG["rule"], num_samples=1000)
+    reference = rule.summarize(_scores(outputs / "reference" / "scores"))
     assert {**found, "reference": reference} == {
         key: judgement[key] for key in [*found, "reference"]
     }
