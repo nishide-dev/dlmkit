@@ -680,21 +680,44 @@ def test_every_status_of_a_published_checkpoint_has_its_evidence() -> None:
     assert tuple(re.findall(r"^\| \*\*(.+?)\*\* \| ", evidence, re.M)) == STATUSES
 
 
-def test_the_evidence_names_existing_tests() -> None:
-    """Every file under ``tests`` that an evidence section names exists, and
-    defines the test named with it. Whether the test shows what the section
-    says is not checked."""
-    named = [
-        (target, *found)
-        for target, (_, _, text) in _evidence().items()
-        for found in re.findall(r"`(tests/[^`:]+)(?:::(\w+))?`", text)
-    ]
-    assert any(test for _, _, test in named)
-    for target, file, test in named:
-        assert (ROOT / file).is_file(), f"{target}: no file {file}"
+def _named_tests(text: str) -> list[str]:
+    """The tests that a text names in backticks as ``tests/file::test``. Every
+    path under ``tests`` that it names must exist and define the test named
+    with it; a form that this check cannot verify, such as one parametrized
+    case, is refused."""
+    tests = []
+    for cited in re.findall(r"`(tests/[^`]*)`", text):
+        named = re.fullmatch(r"(tests/[^:\s]+)(?:::(\w+))?", cited)
+        assert named, f"neither a file nor file::test: {cited}"
+        file, test = named.groups()
+        assert (ROOT / file).is_file(), f"no file {file}"
         if test:
             source = (ROOT / file).read_text(encoding="utf-8")
-            assert re.search(rf"^def {test}\(", source, re.M), f"{target}: no {test}"
+            assert re.search(rf"^def {test}\(", source, re.M), f"no test {cited}"
+            tests.append(cited)
+    return tests
+
+
+def test_the_evidence_names_existing_tests() -> None:
+    """Whether a test shows what the section says is not checked."""
+    assert any([_named_tests(text) for _, _, text in _evidence().values()])
+
+
+@pytest.mark.parametrize(
+    ("cited", "message"),
+    [
+        ("tests/test_docs.py::test_x[case]", "neither a file nor file::test"),
+        ("tests/test_docs.py::TestX::test_x", "neither a file nor file::test"),
+        ("tests/test_docs.py::", "neither a file nor file::test"),
+        ("tests/test_docs.py::test_x", "no test"),
+        ("tests/no_such_file.py::test_x", "no file"),
+    ],
+)
+def test_a_citation_that_is_not_an_existing_test_is_refused(
+    cited: str, message: str
+) -> None:
+    with pytest.raises(AssertionError, match=message):
+        _named_tests(f"Shown by `{cited}`.")
 
 
 STATUS = " [s](../p.md#e) |"

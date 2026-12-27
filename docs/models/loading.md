@@ -70,9 +70,9 @@ output = sampler.sample(
 
 | Name | Repository | Pinned revision | Loaded with | Model | Method | Sampler | Status |
 |---|---|---|---|---|---|---|---|
-| `llada-8b-base` | `GSAI-ML/LLaDA-8B-Base` | `0f2787f2d87eac5eed8a087d5ecd24277e6255b2` | `AutoModel` | `LLaDAModelLM` | `llada_method()` | `llada_sampler()` | [not verified](../validation/published-ports.md#evidence-llada-8b-base-and-llada-15) |
+| `llada-8b-base` | `GSAI-ML/LLaDA-8B-Base` | `0f2787f2d87eac5eed8a087d5ecd24277e6255b2` | `AutoModel` | `LLaDAModelLM` | `llada_method()` | `llada_sampler()` | [validated](../validation/published-ports.md#evidence-llada-8b-base-and-llada-15) |
 | `llada-8b-instruct` | `GSAI-ML/LLaDA-8B-Instruct` | `08b83a6feb34df1a6011b80c3c00c7563e963b07` | `AutoModel` | `LLaDAModelLM` | `llada_method()` | `llada_sampler()` | [validated](../validation/published-ports.md#evidence-llada-8b-instruct) |
-| `llada-1.5` | `GSAI-ML/LLaDA-1.5` | `84346fd91ba60252d260022201ad6fc5a3468fb2` | `AutoModel` | `LLaDAModelLM` | `llada_method()` | `llada_sampler()` | [not verified](../validation/published-ports.md#evidence-llada-8b-base-and-llada-15) |
+| `llada-1.5` | `GSAI-ML/LLaDA-1.5` | `84346fd91ba60252d260022201ad6fc5a3468fb2` | `AutoModel` | `LLaDAModelLM` | `llada_method()` | `llada_sampler()` | [validated](../validation/published-ports.md#evidence-llada-8b-base-and-llada-15) |
 | `dream-v0-base-7b` | `Dream-org/Dream-v0-Base-7B` | `6572adb5535263e4d1a337b56942ba48b6dee2a9` | `AutoModel` | `DreamModel` | `dream_method()` | `dream_sampler()` | [validated](../validation/published-ports.md#evidence-dream-and-diffucoder-7b-cpgrpo) |
 | `dream-v0-instruct-7b` | `Dream-org/Dream-v0-Instruct-7B` | `05334cb9faaf763692dcf9d8737c642be2b2a6ae` | `AutoModel` | `DreamModel` | `dream_method()` | `dream_sampler()` | [validated](../validation/published-ports.md#evidence-dream-and-diffucoder-7b-cpgrpo) |
 | `diffucoder-7b-base` | `apple/DiffuCoder-7B-Base` | `a2c33054cbe99b9ab7af074f09b1d13943157ff1` | `AutoModel` | `DreamModel` | `dream_method()` | `diffucoder_sampler()` | [not verified](../validation/published-ports.md#evidence-checkpoints-without-a-run) |

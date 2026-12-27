@@ -12,7 +12,7 @@ Every row of the table of [known checkpoints](../models/loading.md#known-checkpo
 | **loading checked** | The published files were read into the class with nothing missing, unexpected or mismatched, or converted with every tensor kept. The status says nothing about the outputs; the evidence states what else was compared |
 | **not verified** | DLMKit claims nothing about the checkpoint with these classes |
 
-None of the comparisons on published weights runs in CI, which has no published weights and no GPU. The tests named here skip there, so a passing CI is no evidence for any status. A maintainer ran them on local copies. The tests on the LLaDA, Dream, DiffuCoder and Nemotron-Labs-Diffusion files do not hash them: that the logits equal the recorded ones is what shows that the files are those of the references.
+The comparisons that need the published weights do not run in CI, which has neither the weights nor a GPU, so a passing CI is no evidence for any status. A maintainer ran these comparisons on local copies. The tests on the LLaDA, Dream, DiffuCoder and Nemotron-Labs-Diffusion files do not hash them: that the logits equal the recorded ones is what shows that the files are those of the references.
 
 A comparison with recorded outputs of DLMKit's earlier implementation, or with the composed model, is not a comparison with the publisher and gives no row the status `validated`.
 
@@ -23,24 +23,27 @@ A comparison with recorded outputs of DLMKit's earlier implementation, or with t
 Checkpoints: `llada-8b-instruct`. Status: **validated**.
 
 - **Compared with the publisher's network and routine**, by `LLaDAModelLM` with `llada_method()`: the logits of seven recorded inputs in bfloat16 on one GPU and of three of them in float32 on the CPU, bit for bit; the tokens of the eight recorded generation runs on that GPU, in the loop and the step form; the token ids of the recorded chat questions.
-- **Runs.** `tests/models/ports/plain_gate.py` at commit `daa0964` (GPU: 59 comparisons, CPU: 15, all passed) and at `56bff70` (GPU again: 59). These counts include comparisons with the composed model in the same process. The same references were compared again on the GPU at `e66d991`, and on the CPU in the latest run.
+- **Runs.** `tests/models/ports/plain_gate.py` at commit `daa0964` (GPU: 59 comparisons, CPU: 15, all passed) and at `56bff70` (GPU again: 59). These counts include comparisons with the composed model in the same process. The same references were compared again: on the GPU at `e66d991` (logits and generation), and on the CPU in the latest run (logits and tokenizer).
 - **Tests**, with local weights: `tests/models/ports/test_published_ports.py::test_bf16_logits_on_the_gpu_match_the_publishers` (GPU), `tests/models/ports/test_published_ports.py::test_float32_logits_on_the_cpu_match_the_publishers`, `tests/models/ports/test_published_ports.py::test_the_tokenizer_class_and_chat_template_give_the_publishers_ids`, `tests/models/ports/test_published_generation.py::test_the_samplers_give_the_routines_tokens` (GPU).
 - **Not verified:** generation on the CPU, other generation options, other GPU models and releases, a training loss of the publisher's.
 
 ### Evidence: LLaDA-8B-Base and LLaDA 1.5
 
-Checkpoints: `llada-8b-base`, `llada-1.5`. Status: **not verified**.
+Checkpoints: `llada-8b-base`, `llada-1.5`. Status: **validated**.
 
-- The status was set when no run of these two checkpoints with `LLaDAModelLM` was on record, and it has not been reviewed since.
-- A later run is on record. At commit `e66d991` on one GPU in bfloat16, and in the latest run on the CPU in float32, the four tests named for [LLaDA-8B-Instruct](#evidence-llada-8b-instruct) passed for both checkpoints, on their own recorded references: seven inputs on the GPU, three on the CPU, eight generation runs in both forms, and the chat questions.
-- Before that, the same references had been compared with the composed model only ([record](#the-comparisons-made-with-the-composed-model)).
+- **Compared with the publishers' networks and routine**, by `LLaDAModelLM` with `llada_method()`, for each checkpoint on its own recorded references:
+  - on one GPU in bfloat16: the logits of seven recorded inputs, bit for bit, and the tokens of the eight recorded generation runs, in the loop and the step form;
+  - on the CPU: the logits of three of these inputs in float32, bit for bit, and the token ids of the recorded chat questions.
+- **Runs.** The GPU comparisons at commit `e66d991`, once; the CPU comparisons in the latest run. Before these, the references had been compared with the composed model only ([record](#the-comparisons-made-with-the-composed-model)).
+- **Tests**, with local weights: the four named for [LLaDA-8B-Instruct](#evidence-llada-8b-instruct). The two marked GPU skip without one.
+- **Not verified:** as for LLaDA-8B-Instruct.
 
 ### Evidence: Dream and DiffuCoder-7B-cpGRPO
 
 Checkpoints: `dream-v0-base-7b`, `dream-v0-instruct-7b`, `diffucoder-7b-cpgrpo`. Status: **validated**.
 
 - **Compared with the publishers' networks and routines**, by `DreamModel` with `dream_method()`: the logits of seven recorded inputs in bfloat16 on one GPU and of three of them in float32 on the CPU, bit for bit; the tokens of the recorded generation runs on that GPU (eight, and nine for DiffuCoder), in the loop and the step form; the token ids of the recorded chat questions.
-- **Runs.** `tests/models/ports/plain_gate_families.py` at commit `dc2215a` (CPU) and `ce5f714` (GPU), all passed ([the counts and conditions](#the-publisher-named-models-on-the-published-weights)). The same references were compared again on the GPU at `e66d991`, and on the CPU in the latest run.
+- **Runs.** `tests/models/ports/plain_gate_families.py` at commit `dc2215a` (CPU) and `ce5f714` (GPU), all passed ([the counts and conditions](#the-publisher-named-models-on-the-published-weights)). The same references were compared again: on the GPU at `e66d991` (logits and generation), and on the CPU in the latest run (logits and tokenizer).
 - **Tests**, with local weights: the four named for [LLaDA-8B-Instruct](#evidence-llada-8b-instruct).
 - **Not verified:** as for LLaDA-8B-Instruct.
 
@@ -50,7 +53,7 @@ Checkpoints: `bd3lm-owt-block-size4`, `bd3lm-owt-block-size8`, `bd3lm-owt-block-
 
 - **Compared with the publishers' network**, by `BD3LM` with `bd3lm_method(...)`: the logits of three recorded inputs for each checkpoint, in float32 on the CPU with one thread. The registered criterion (the same argmax everywhere, a largest difference of at most `1e-4`) was met, and the logits were equal bit for bit. This is the only comparison registered for these checkpoints as networks: nothing was compared on a GPU or in bfloat16.
 - **Runs.** At commit `cb8a656` ([record](#the-publisher-named-mdlm-and-bd3-lm-models-on-the-published-files)) and in the latest run.
-- **Tests**, with local weights: `tests/models/ports/test_plain_published_ddit.py::test_bd3lms_argmax_and_recorded_subset_are_the_publishers`, and `tests/models/ports/test_plain_published_ddit.py::test_bd3lm_meets_the_registered_criterion_over_the_full_logits`, which also needs the publishers' full logits.
+- **Tests**, with local weights: `tests/models/ports/test_plain_published_ddit.py::test_bd3lms_argmax_and_recorded_subset_are_the_publishers`, and `tests/models/ports/test_plain_published_ddit.py::test_bd3lm_meets_the_registered_criterion_over_the_full_logits`, which also needs the publishers' full logits. Those are not in the repository, so the bit-for-bit outcome rests on files kept outside it; the repository holds their SHA-256, the argmax and a recorded subset.
 - **With the composed model only:** the perplexities against the paper's Table 4, whose verdict was inconclusive ([BD3-LMs](bd3lm.md#bd3-lms-against-the-papers-table-4-a-subset-of-the-validation-split)). They were not repeated with `BD3LM`.
 - **Not verified:** the sampler against the publishers', the loss, a GPU, bfloat16.
 
@@ -59,7 +62,7 @@ Checkpoints: `bd3lm-owt-block-size4`, `bd3lm-owt-block-size8`, `bd3lm-owt-block-
 Checkpoints: `flung-8b`, `nemotron-labs-sigma-8b-instruct`, `nemotron-labs-sigma-distill-8b-nfe4`. Status: **validated**.
 
 - **Compared with the publishers' code**, run beside DLMKit on the published weights in bfloat16 on one GPU: `FlungModel` with `flung_8b_method()` on the 189 registered items, and `NemotronLabsSigmaModel` with `nemotron_sigma_method()` on the 39 registered items of the two Sigma checkpoints. The items are network calls, caches, generation runs, tokenizers and settings, judged by equality. All passed.
-- **Run.** `tests/models/ports/compare_plain_8b.py`, once, at commit `0dd9abe` ([record](#the-publisher-named-flung-8b-and-nemotron-labs-sigma-8b-models-against-the-publishers-code)). It has not been repeated since. The summaries and the SHA-256 of the records are in `tests/models/ports/references/plain-flung-8b.records-manifest.json` and `tests/models/ports/references/plain-nemotron-labs-sigma-8b.records-manifest.json`.
+- **Run.** `tests/models/ports/compare_plain_8b.py`, once, at commit `0dd9abe` ([record](#the-publisher-named-flung-8b-and-nemotron-labs-sigma-8b-models-against-the-publishers-code)). It has not been repeated since. The outcomes rest on records kept outside the repository; their summaries and SHA-256 are in `tests/models/ports/references/plain-flung-8b.records-manifest.json` and `tests/models/ports/references/plain-nemotron-labs-sigma-8b.records-manifest.json`.
 - **In CI**, on small seeded weights only: records that the publishers' code made of tiny checkpoints (`tests/models/ports/test_plain_8b_validation.py`).
 - **Not verified:** what [the FLUNG comparison](#flung-8b-against-the-publishers-code-on-the-published-weights) and [the Sigma comparison](#nemotron-labs-sigma-8b-against-the-publishers-code-on-the-published-weights) list, among it other GPU models, the CPU with the published weights, and training.
 
@@ -79,7 +82,7 @@ Checkpoints: `diffusiongemma-26b-a4b-it`. Status: **loading checked**.
 
 - **Why not validated.** The comparison registered for this checkpoint placed 15 and 15 layers on the two GPUs. The run with `DiffusionGemmaWrapper` had 11 and 19, so it is not a run of the registered comparison.
 - **Loading.** transformers' `DiffusionGemmaForBlockDiffusion` read the files with no missing or mismatched key, and the record lists no unexpected one (commit `ce5f714`).
-- **What was compared and passed:** all 255 planned comparisons, 240 of them of logits and 12 of generation runs, of the wrapped model with transformers' own calls and `generate` on the same loaded object, in bfloat16 on two GPUs, by `tests/models/ports/plain_gate_diffusion_gemma.py` at commit `ce5f714` ([record](#the-publisher-named-models-on-the-published-weights)). Not repeated since.
+- **What was compared and passed:** all 255 planned comparisons, 240 of them of logits and 12 of generation runs, of the wrapped model with transformers' own calls and `generate` on the same loaded object, in bfloat16 on two GPUs, by `tests/models/ports/plain_gate_diffusion_gemma.py` at commit `ce5f714` ([record](#the-publisher-named-models-on-the-published-weights)). Not repeated since. The outcome rests on a result file kept outside the repository; the record gives its SHA-256.
 - **In CI**, on small random weights only: transformers' own calls and `generate` (`tests/models/ports/test_diffusion_gemma.py`, `tests/plain/test_diffusion_gemma_method.py`).
 
 ### Evidence: MDLM, SEDD, UDLM, Duo and ELF
