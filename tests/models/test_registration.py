@@ -97,26 +97,19 @@ def test_registering_again_and_reloading_the_package_change_nothing() -> None:
     assert _tables() == before
 
 
-def test_classes_defined_again_by_a_new_import_replace_the_earlier_ones() -> None:
-    """A process that drops DLMKit's modules and imports them again holds new
-    class objects under the same names: these are DLMKit's own, not another
-    library's."""
-    code = (
-        "import sys\n"
-        "from transformers.models.auto.configuration_auto import CONFIG_MAPPING\n"
-        "import dlmkit.models\n"
-        "first = CONFIG_MAPPING['llada']\n"
-        "for name in [n for n in sys.modules if n.split('.')[0] == 'dlmkit']:\n"
-        "    del sys.modules[name]\n"
-        "import dlmkit.models\n"
-        "from dlmkit.models.llada._plain_configuration import LLaDAConfig\n"
-        "print(first is LLaDAConfig, CONFIG_MAPPING['llada'] is LLaDAConfig)\n"
+def test_another_class_of_the_same_name_is_not_taken_for_dlmkits(
+    empty_tables: None,
+) -> None:
+    same_name = type(
+        LLaDAConfig.__name__,
+        (PreTrainedConfig,),
+        {"model_type": "llada", "__module__": LLaDAConfig.__module__},
     )
-    result = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=False
-    )
-    assert result.returncode == 0, result.stderr
-    assert result.stdout.split() == ["False", "True"]
+    AutoConfig.register("llada", same_name)
+    before = _tables()
+    with pytest.raises(ValueError, match="'llada' is already registered"):
+        dlmkit.models._register()
+    assert _tables() == before
 
 
 def test_the_import_fails_when_a_model_type_is_taken() -> None:

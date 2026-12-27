@@ -228,18 +228,15 @@ _PUBLISHED_FORMATS = (
 )
 
 
-def _name(cls: type) -> str:
-    return f"{cls.__module__}.{cls.__qualname__}"
-
-
 def _register() -> None:
     """Register :data:`_MODELS` with ``AutoConfig`` and ``AutoModel``.
 
     transformers' ``register`` refuses only the types of transformers itself; a
     type that another library registered it replaces without a word. So both
-    are looked up first, and nothing is registered when one is taken. A class
-    of the same name from the same module is DLMKit's own, defined again by a
-    second import of its module.
+    are looked up first, and nothing is registered when one is taken.
+    Registering the same classes again, as reloading this package does, is
+    allowed. Classes that a second execution of their module defines are others,
+    and are refused: importing DLMKit anew needs a new process.
 
     Raises:
         ValueError: If a ``model_type`` is registered with another
@@ -248,18 +245,18 @@ def _register() -> None:
     for config, model in _MODELS:
         if config.model_type in CONFIG_MAPPING:
             found = CONFIG_MAPPING[config.model_type]
-            if _name(found) != _name(config):
+            if found is not config:
                 raise ValueError(
-                    f"dlmkit.models cannot register {_name(config)}: the model_type "
-                    f"{config.model_type!r} is already registered with {_name(found)}"
+                    f"dlmkit.models cannot register {config}: the model_type "
+                    f"{config.model_type!r} is already registered with {found}"
                 )
         # What was registered, not transformers' own models: those are looked up
         # by the name of the configuration, which one of DLMKit's shares.
         other = AutoModel._model_mapping._extra_content.get(config, model)
-        if _name(other) != _name(model):
+        if other is not model:
             raise ValueError(
-                f"dlmkit.models cannot register {_name(model)}: the configuration "
-                f"{_name(config)} is already registered with {_name(other)}"
+                f"dlmkit.models cannot register {model}: the configuration "
+                f"{config} is already registered with {other}"
             )
     for config, model in _MODELS:
         AutoConfig.register(config.model_type, config, exist_ok=True)
