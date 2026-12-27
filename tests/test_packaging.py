@@ -129,6 +129,28 @@ NOT_AT_THE_LOWER_BOUNDS = {
 # are listed so that a new file of these directories is decided on: it is named
 # in the script, in NOT_AT_THE_LOWER_BOUNDS with its reason, or here.
 NOT_CHOSEN_FOR_THE_LOWER_BOUNDS = {
+    "tests/evaluation/test_block_likelihood.py",
+    "tests/evaluation/test_comparison.py",
+    "tests/evaluation/test_conditioned_likelihood.py",
+    "tests/evaluation/test_countdown.py",
+    "tests/evaluation/test_discrete_time_likelihood.py",
+    "tests/evaluation/test_entropy.py",
+    "tests/evaluation/test_golden_metrics.py",
+    "tests/evaluation/test_held_out_loss.py",
+    "tests/evaluation/test_infilling.py",
+    "tests/evaluation/test_likelihood.py",
+    "tests/evaluation/test_mauve_arguments.py",
+    "tests/evaluation/test_output_lengths.py",
+    "tests/evaluation/test_perplexity.py",
+    "tests/evaluation/test_records.py",
+    "tests/evaluation/test_score_entropy_likelihood.py",
+    "tests/evaluation/test_scorer.py",
+    "tests/evaluation/test_sequence_entropy.py",
+    "tests/evaluation/test_sudoku4x4.py",
+    "tests/evaluation/test_sweep.py",
+    "tests/evaluation/test_tasks.py",
+    "tests/evaluation/test_text_features.py",
+    "tests/evaluation/test_words.py",
     "tests/extras/accelerate/test_block_diffusion.py",
     "tests/extras/accelerate/test_conditioning.py",
     "tests/extras/accelerate/test_evaluation_trainer_callback.py",
@@ -199,8 +221,38 @@ NOT_CHOSEN_FOR_THE_LOWER_BOUNDS = {
     "tests/models/test_training_inputs.py",
     "tests/models/test_udlm_duo.py",
     "tests/models/test_user_network.py",
+    "tests/samplers/test_block_diffusion_cache.py",
+    "tests/samplers/test_block_diffusion_eos.py",
+    "tests/samplers/test_block_diffusion_sampler.py",
+    "tests/samplers/test_check_canvas.py",
+    "tests/samplers/test_diffusion_gemma_sampler.py",
+    "tests/samplers/test_flung_block_sampler.py",
+    "tests/samplers/test_flung_sampler.py",
+    "tests/samplers/test_golden_published_samples.py",
+    "tests/samplers/test_golden_samples.py",
+    "tests/samplers/test_interpolating_options.py",
+    "tests/samplers/test_llada_eos_confidence.py",
+    "tests/samplers/test_llada_recorded.py",
+    "tests/samplers/test_masked_ancestral_top_p.py",
+    "tests/samplers/test_nemotron_diffusion_cache.py",
+    "tests/samplers/test_nemotron_diffusion_routine.py",
+    "tests/samplers/test_nemotron_diffusion_sampler.py",
+    "tests/samplers/test_nemotron_sigma_sampler.py",
+    "tests/samplers/test_nucleus_masked_rows.py",
+    "tests/samplers/test_output_lengths.py",
+    "tests/samplers/test_padding.py",
+    "tests/samplers/test_prompt.py",
+    "tests/samplers/test_published_samplers.py",
+    "tests/samplers/test_remdm_sampler.py",
+    "tests/samplers/test_samplers.py",
+    "tests/samplers/test_steps.py",
 }
-LISTED_BY_FILE = ("tests/extras", "tests/models")
+LISTED_BY_FILE = (
+    "tests/evaluation",
+    "tests/extras",
+    "tests/models",
+    "tests/samplers",
+)
 """The directories whose test files the script names one by one."""
 LISTED_WHOLE = ("tests/baseline", "tests/methods")
 """The directories that the script names, with every test file in them."""
@@ -218,6 +270,15 @@ def _undecided(files: set[str], named: set[str]) -> set[str]:
     }
 
 
+def _test_files(root: Path) -> set[str]:
+    """The test files under ``root`` that the lower-bounds run must be decided on."""
+    return {
+        path.relative_to(root).as_posix()
+        for directory in (*LISTED_BY_FILE, *LISTED_WHOLE)
+        for path in (root / directory).rglob("test_*.py")
+    }
+
+
 def _named_at_the_lower_bounds() -> set[str]:
     script = (ROOT / "scripts" / "check_wheel.sh").read_text()
     match = re.search(r"^TESTS=\(\n(.*?)^\)$", script, re.MULTILINE | re.DOTALL)
@@ -227,11 +288,7 @@ def _named_at_the_lower_bounds() -> set[str]:
 
 def test_the_tests_at_the_lower_bounds_name_every_plain_test_file() -> None:
     named = _named_at_the_lower_bounds()
-    files = {
-        path.relative_to(ROOT).as_posix()
-        for directory in (*LISTED_BY_FILE, *LISTED_WHOLE)
-        for path in (ROOT / directory).rglob("test_*.py")
-    }
+    files = _test_files(ROOT)
     # An exception names a file that exists and that the run leaves out.
     left_out = NOT_AT_THE_LOWER_BOUNDS | NOT_CHOSEN_FOR_THE_LOWER_BOUNDS
     assert files >= left_out
@@ -262,14 +319,21 @@ def test_the_tests_at_the_lower_bounds_name_every_plain_test_file() -> None:
         ("tests/models/test_new_family_loading.py", True),
         ("tests/models/ports/test_new_family.py", True),
         ("tests/extras/peft/test_new_adapters.py", True),
+        ("tests/evaluation/test_new_task.py", True),
+        ("tests/samplers/test_new_sampler.py", True),
         ("tests/baseline/test_new_records.py", False),
         ("tests/methods/test_new_method.py", False),
     ],
 )
 def test_a_new_test_file_is_decided_on_or_in_a_directory_that_runs_whole(
-    name: str, undecided: bool
+    tmp_path: Path, name: str, undecided: bool
 ) -> None:
-    assert _undecided({name}, _named_at_the_lower_bounds()) == (
+    file = tmp_path / name
+    file.parent.mkdir(parents=True)
+    file.touch()
+    files = _test_files(tmp_path)
+    assert files == {name}
+    assert _undecided(files, _named_at_the_lower_bounds()) == (
         {name} if undecided else set()
     )
 
