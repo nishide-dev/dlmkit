@@ -407,15 +407,17 @@ class _ELFRepresentation(nn.Module):
 
 def _block_objective_values(objective: Objective) -> list[Tensor]:
     """The block objective needs a network that takes structured attention:
-    a tiny composed BD3-LM."""
-    from dlmkit.models import DiffusionLanguageModel, bd3lm_config
+    a tiny BD3-LM."""
+    from dlmkit.methods import bd3lm_method
+    from dlmkit.models import BD3LM, BD3LMConfig
 
     torch.manual_seed(0)
-    config = bd3lm_config(
-        vocab_size=VOCAB, hidden_size=8, num_layers=1, num_heads=2, cond_dim=4,
-        dropout=0.0, objective=objective,
+    config = BD3LMConfig(
+        vocab_size=VOCAB, hidden_dim=8, n_blocks=1, n_heads=2, cond_dim=4,
+        dropout=0.0, block_size=8,
     )  # fmt: skip
-    model = DiffusionLanguageModel(config)
+    method = bd3lm_method(mask_token_id=MASK, block_size=8, time_range=None)
+    model = method.swap(objective=objective).bind(BD3LM(config))
     ids = torch.randint(0, MASK, (3, 8), generator=torch.Generator().manual_seed(2))
     out = model(input_ids=ids, generator=torch.Generator().manual_seed(3))
     assert out.loss is not None and out.metrics is not None
@@ -992,18 +994,6 @@ def test_an_old_sampler_name_is_refused_with_the_new_one(old: str, new: str) -> 
     for build in (Sampler.from_config, from_config):
         with pytest.raises(ComponentConfigError, match=f"renamed {new!r}"):
             build({"type": old, "num_steps": 4})
-
-
-def test_a_saved_configuration_with_an_old_sampler_name_fails_clearly() -> None:
-    from types import SimpleNamespace
-
-    from dlmkit.samplers import default_sampler
-
-    model = SimpleNamespace(
-        config=SimpleNamespace(sampler={"type": "llada_sampler", "num_steps": 8})
-    )
-    with pytest.raises(ComponentConfigError, match="renamed 'llada'"):
-        default_sampler(model)
 
 
 def test_a_kind_is_the_direct_subclass_of_component(isolated_registry: None) -> None:

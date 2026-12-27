@@ -6,7 +6,10 @@ them; torch multiplies by a placeholder on the CPU without an error. So it
 refuses to read one that is offloaded, and takes the other modules offloaded.
 ``NemotronSigmaSampler``, which reads the table and the ends through the
 network's own methods, does the same. Placing modules on several devices is
-not covered here."""
+not covered here.
+
+The first tests read a file with the published mix of dtypes; the last ones
+use a smaller model in float32, saved with ``save_pretrained``."""
 
 import copy
 from collections.abc import Collection
@@ -20,6 +23,7 @@ from transformers import DynamicCache
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.presets import nemotron_sigma_method
+from dlmkit.models.nemotron_sigma._plain_configuration import NemotronLabsSigmaConfig
 from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
 from dlmkit.samplers import NemotronSigmaSampler, SamplerOutput
 from tests.models.ports.test_nemotron_sigma_published import write_published
@@ -107,6 +111,16 @@ def test_the_called_modules_can_be_offloaded(tmp_path: Path) -> None:
     assert model.gamma_endpoints() == whole.gamma_endpoints()
 
 
+def test_a_cached_call_makes_its_mask_where_the_states_are(tmp_path: Path) -> None:
+    """A cached call without a mask, with only the token embedding offloaded,
+    whose placeholder is the first parameter."""
+    whole = _whole(tmp_path)
+    model = copy.deepcopy(whole)
+    cpu_offload(model.encoder.embed_tokens, execution_device=torch.device("cpu"))
+    assert model.device.type == "meta"
+    assert torch.equal(_call(model, DynamicCache()), _call(whole, DynamicCache()))
+
+
 def test_weights_that_a_hook_loads_for_the_whole_call_are_taken(tmp_path: Path) -> None:
     """Accelerate's ``preload_module_classes`` loads every weight before the
     network's call: a placeholder outside the call is there when it is read."""
@@ -171,3 +185,119 @@ def test_the_sampler_runs_with_the_called_modules_offloaded(tmp_path: Path) -> N
         mine, expected = _sample(placed, bounds), _sample(whole, bounds)
         assert torch.equal(mine.tokens, expected.tokens)
         assert mine.nfe == expected.nfe == 1 + 2 * 3 * 2 + 1
+
+
+# --- a smaller model in float32 -------------------------------------------------------
+
+
+def _float32_model() -> NemotronLabsSigmaModel:
+    torch.manual_seed(0)
+    config = NemotronLabsSigmaConfig(
+        vocab_size=50,
+        hidden_size=32,
+        intermediate_size=64,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        head_dim=16,
+    )
+    model = NemotronLabsSigmaModel(config).eval()
+    assert {p.dtype for p in model.parameters()} == {torch.float32}
+    return model
+
+
+def _float32_on_disk(
+    path: Path, disk: Collection[str]
+) -> tuple[NemotronLabsSigmaModel, NemotronLabsSigmaModel]:
+    """The model read with the modules ``disk`` on the disk, and in memory."""
+    whole = _float32_model()
+    whole.save_pretrained(path)
+    model = _on_disk(path, disk)
+    assert {p.dtype for p in model.parameters()} == {torch.float32}
+    return model, whole
+
+
+def _tokens(
+    model: NemotronLabsSigmaModel,
+    bounds: tuple[float, float] | None,
+    device: str | None = None,
+) -> torch.Tensor:
+    """Two blocks without guidance."""
+    sampler = NemotronSigmaSampler(
+        2, block_length=4, max_new_tokens=6, sampling_gamma_bounds=bounds
+    )
+    return sampler.sample(
+        nemotron_sigma_method().bind(model),
+        prompt_ids=torch.arange(1, 6)[None],
+        seq_len=11,
+        generator=torch.Generator().manual_seed(0),
+        device=device,
+    ).tokens
+
+
+@pytest.mark.parametrize("device", [None, "cpu"], ids=["default", "explicit"])
+@pytest.mark.parametrize("name", [*READ_BY_THE_CALL, "gamma_bounds"])
+def test_the_sampler_refuses_an_offloaded_float32_weight(
+    name: str, device: str | None, tmp_path: Path
+) -> None:
+    model, _ = _float32_on_disk(tmp_path, ("encoder.embed_tokens", name))
+    assert model.device.type == "meta"
+    # The learned ends are read only when no bounds are given.
+    bounds = None if name == "gamma_bounds" else (-5.0, 5.0)
+    with pytest.raises(IncompatibleComponentsError, match=f"{name}.*offloaded"):
+        _tokens(model, bounds, device)
+
+
+def test_the_sampler_runs_with_the_called_float32_modules_offloaded(
+    tmp_path: Path,
+) -> None:
+    """And with the learned ends, which are not read when bounds are given."""
+    model, whole = _float32_on_disk(
+        tmp_path,
+        ("encoder.embed_tokens", "encoder.layers", "diffusion_head", "gamma_bounds"),
+    )
+    bounds = (-5.0, 5.0)
+    assert torch.equal(_tokens(model, bounds), _tokens(whole, bounds))
+
+
+@pytest.mark.parametrize("name", READ_BY_THE_CALL)
+def test_the_refusal_of_a_float32_weight_leaves_the_cache_unchanged(name: str) -> None:
+    model = _float32_model()
+    cpu_offload(model.get_submodule(name), execution_device=torch.device("cpu"))
+    cache = DynamicCache(config=model.encoder.config)
+    with pytest.raises(IncompatibleComponentsError, match=f"{name}.*offloaded"):
+        _call(model, cache)
+    assert cache.get_seq_length() == 0
+
+
+def test_a_cached_float32_call_makes_its_mask_where_the_states_are() -> None:
+    """A cached call without a mask, with only the token embedding offloaded,
+    whose placeholder is the first parameter."""
+    whole = _float32_model()
+    model = copy.deepcopy(whole)
+    cpu_offload(model.encoder.embed_tokens, execution_device=torch.device("cpu"))
+    assert model.device.type == "meta"
+    states = torch.zeros(1, 5, model.embedding_dim)
+    with torch.no_grad():
+        actual, expected = (
+            network(
+                latents=states,
+                timestep=torch.zeros(1, 5),
+                clean_tokens=torch.arange(1, 6)[None],
+                cache=DynamicCache(config=whole.encoder.config),
+            ).logits
+            for network in (model, whole)
+        )
+    assert torch.equal(actual, expected)
+
+
+def test_float32_weights_that_a_hook_loads_for_the_whole_call_are_taken() -> None:
+    whole = _float32_model()
+    model = copy.deepcopy(whole)
+    cpu_offload(
+        model,
+        execution_device=torch.device("cpu"),
+        preload_module_classes=["NemotronLabsSigmaModel"],
+    )
+    assert {p.device.type for p in model.parameters()} == {"meta"}
+    assert torch.equal(_call(model), _call(whole))

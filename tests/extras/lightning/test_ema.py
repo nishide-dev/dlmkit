@@ -3,51 +3,64 @@ in checkpoints, and saving it as a transformers model."""
 
 from collections.abc import Callable
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import lightning as L
 import pytest
 import torch
-import torch.nn.functional as F
 from torch import Tensor, nn
+from transformers import PreTrainedConfig
 
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
-from dlmkit.training import DiffusionLanguageModule, EMACallback
+from dlmkit.methods import mdlm_method
+from dlmkit.models import MDLM, DiffusionNetwork, MDLMConfig, NetworkOutput
+from dlmkit.training import DiffusionModule, EMACallback
 from dlmkit.training._lightning import EMA_CHECKPOINT_KEY
 
 State = dict[str, Tensor]
 VOCAB = 5
+MASK = VOCAB
 DECAY = 0.5
 
 
-class _Toy(nn.Module):
-    """A deterministic model with a trainable layer and a buffer it overwrites
-    (each training call increments ``running``, so an average of buffers
-    would not reproduce it)."""
+class _ToyConfig(PreTrainedConfig):
+    model_type = "test_ema_toy"
+
+
+class _Toy(DiffusionNetwork):
+    """A network with a trainable layer and a buffer it overwrites (each
+    training call increments ``running``, so an average of buffers would not
+    reproduce it)."""
+
+    config_class = _ToyConfig
+    reads_time = False
+    capabilities = ()
 
     def __init__(self) -> None:
-        super().__init__()
+        super().__init__(_ToyConfig())
         torch.manual_seed(0)
-        self.embed = nn.Embedding(VOCAB, 3)
-        self.head = nn.Linear(3, VOCAB)
+        self.vocab_size = VOCAB + 1
+        self.embed = nn.Embedding(VOCAB + 1, 3)
+        self.head = nn.Linear(3, VOCAB + 1)
         self.running: Tensor
         self.register_buffer("running", torch.zeros(()))
         self.seen_in_validation: list[State] = []
         self.fail_validation = False
 
     def forward(
-        self, input_ids: Tensor, generator: torch.Generator | None = None
-    ) -> SimpleNamespace:
+        self, input_ids: Tensor | None = None, **kwargs: object
+    ) -> NetworkOutput:
+        assert input_ids is not None
         if self.training:
             self.running += 1
         else:
             self.seen_in_validation.append(_clone(self))
             if self.fail_validation:
                 raise RuntimeError("validation failed")
-        logits = self.head(self.embed(input_ids))
-        loss = F.cross_entropy(logits.flatten(0, 1), input_ids.flatten())
-        return SimpleNamespace(loss=loss, metrics={})
+        return NetworkOutput(logits=self.head(self.embed(input_ids)))
+
+
+def _module(model: nn.Module, **options: Any) -> DiffusionModule:
+    return DiffusionModule(model, mdlm_method(mask_token_id=MASK), **options)
 
 
 def _batches(n: int) -> list[dict[str, Tensor]]:
@@ -62,7 +75,7 @@ def _clone(module: nn.Module) -> State:
     return {name: value.detach().clone() for name, value in module.state_dict().items()}
 
 
-def _ema_state(ema: EMACallback, module: DiffusionLanguageModule) -> State:
+def _ema_state(ema: EMACallback, module: DiffusionModule) -> State:
     with ema.ema_weights(module):
         return _clone(module.model)
 
@@ -104,7 +117,7 @@ def test_the_average_follows_each_optimizer_step(
     make_loader: Callable[..., Any],
     accumulate: int,
 ) -> None:
-    module = DiffusionLanguageModule(_Toy(), learning_rate=0.1)
+    module = _module(_Toy(), learning_rate=0.1)
     ema = EMACallback(decay=DECAY)
     recorder = _RecordWeights()
     make_trainer(
@@ -130,7 +143,7 @@ def test_validation_runs_on_the_average_and_restores_the_weights(
     make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
 ) -> None:
     model = _Toy()
-    module = DiffusionLanguageModule(model, learning_rate=0.1)
+    module = _module(model, learning_rate=0.1)
     ema = EMACallback(decay=DECAY)
     recorder = _RecordWeights()
     make_trainer(max_epochs=1, callbacks=[ema, recorder]).fit(
@@ -153,7 +166,7 @@ def test_the_weights_are_restored_when_validation_raises(
     trainer = make_trainer(max_epochs=1, callbacks=[EMACallback(DECAY), recorder])
     with pytest.raises(RuntimeError, match="validation failed"):
         trainer.fit(
-            DiffusionLanguageModule(model, learning_rate=0.1),
+            _module(model, learning_rate=0.1),
             make_loader(_batches(3)),
             make_loader(_batches(1)),
         )
@@ -165,7 +178,7 @@ def test_a_checkpoint_holds_the_training_weights_and_the_average(
     make_trainer: Callable[..., L.Trainer],
     make_loader: Callable[..., Any],
 ) -> None:
-    module = DiffusionLanguageModule(_Toy(), learning_rate=0.1)
+    module = _module(_Toy(), learning_rate=0.1)
     ema = EMACallback(decay=DECAY)
     trainer = make_trainer(max_epochs=1, callbacks=[ema])
     trainer.fit(module, make_loader(_batches(3)), make_loader(_batches(1)))
@@ -181,7 +194,7 @@ def test_a_checkpoint_holds_the_training_weights_and_the_average(
 
     resumed = EMACallback(decay=DECAY)
     make_trainer(max_epochs=1, callbacks=[resumed]).validate(
-        DiffusionLanguageModule(_Toy()), make_loader(_batches(1)), ckpt_path=path,
+        _module(_Toy()), make_loader(_batches(1)), ckpt_path=path,
         verbose=False,
     )  # fmt: skip
     assert resumed._ema is not None
@@ -194,11 +207,11 @@ def test_the_average_saves_as_a_transformers_model(
     make_loader: Callable[..., Any],
 ) -> None:
     torch.manual_seed(0)
-    model = DiffusionLanguageModel(
-        mdlm_config(vocab_size=8, hidden_size=16, num_layers=1, num_heads=2,
-                    cond_dim=8, dropout=0.0)
+    model = MDLM(
+        MDLMConfig(vocab_size=8, hidden_dim=16, n_blocks=1, n_heads=2,
+                   cond_dim=8, dropout=0.0)
     )  # fmt: skip
-    module = DiffusionLanguageModule(model, learning_rate=1e-2)
+    module = DiffusionModule(model, mdlm_method(mask_token_id=7), learning_rate=1e-2)
     ema = EMACallback(decay=DECAY)
     batches = [{"input_ids": torch.randint(0, 7, (2, 6))} for _ in range(3)]
     make_trainer(max_steps=3, callbacks=[ema], limit_val_batches=0).fit(
@@ -207,7 +220,7 @@ def test_the_average_saves_as_a_transformers_model(
     with ema.ema_weights(module):
         model.save_pretrained(tmp_path / "ema")
         average = _clone(model)
-    reloaded = DiffusionLanguageModel.from_pretrained(tmp_path / "ema")
+    reloaded = MDLM.from_pretrained(tmp_path / "ema")
     assert _equal(_clone(reloaded), average)
     assert not _equal(average, _clone(model))
 
@@ -233,7 +246,7 @@ def test_a_bf16_average_is_kept_in_float32_and_moves(
     # With bf16 accumulators, 0.9999 * ema + 0.0001 * theta rounds back to ema
     # and the average never moves.
     model = _Toy()
-    module = DiffusionLanguageModule(model, learning_rate=0.1)
+    module = _module(model, learning_rate=0.1)
     ema = EMACallback()  # the default decay, 0.9999
     recorder = _RecordWeights()
     make_trainer(max_epochs=1, precision="bf16-true", callbacks=[ema, recorder]).fit(
@@ -272,7 +285,7 @@ def test_a_checkpoint_resumes_under_another_precision(
     ema = EMACallback(decay=DECAY)
     trainer = make_trainer(max_steps=2, precision=first, callbacks=[ema])
     trainer.fit(
-        DiffusionLanguageModule(_Toy(), learning_rate=0.1),
+        _module(_Toy(), learning_rate=0.1),
         make_loader(_batches(2)),
         make_loader(_batches(1)),
     )
@@ -280,7 +293,7 @@ def test_a_checkpoint_resumes_under_another_precision(
     trainer.save_checkpoint(path)
 
     resumed = EMACallback(decay=DECAY)
-    module = DiffusionLanguageModule(_Toy(), learning_rate=0.1)
+    module = _module(_Toy(), learning_rate=0.1)
     make_trainer(max_steps=4, precision=second, callbacks=[resumed]).fit(
         module, make_loader(_batches(2)), make_loader(_batches(1)), ckpt_path=path
     )

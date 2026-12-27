@@ -21,7 +21,8 @@ from dlmkit.models.ddit._plain_configuration import SEDDConfig
 from dlmkit.models.ddit._plain_conversion import convert_sedd_checkpoint
 from dlmkit.models.ddit._plain_modeling import SEDD
 from dlmkit.models.ddit._plain_udlm_duo import UDLM, UDLMConfig
-from tests.plain.ddit_layouts import checks, files, sedd, udlm_duo
+from tests.plain.ddit_layouts import checks, files, sedd
+from tests.support import udlm_duo_checkpoint as udlm_duo
 from tests.support.auto_registry import restored_auto_registry
 from tests.support.bits import assert_same_bits
 from tests.support.copies import on_copies

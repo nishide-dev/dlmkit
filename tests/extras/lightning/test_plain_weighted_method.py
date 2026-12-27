@@ -36,7 +36,7 @@ from dlmkit.training import (
 )
 from dlmkit.training._lightning import DiffusionModule, _SeededModule
 from dlmkit.training._seeds import seeded_step
-from tests.plain.baseline import cases
+from tests.plain.baseline import inputs
 from tests.support.bits import assert_same_bits, same_values
 from tests.support.bound_methods import network
 from tests.support.sessions import run_sessions
@@ -63,7 +63,7 @@ def method_weights(method: DiffusionMethod) -> dict[str, Tensor]:
 
 def prediction(model: nn.Module, method: DiffusionMethod) -> Tensor:
     """The log-probabilities of a fixed masked state, in eval mode."""
-    state = cases.masked_state(cases.tokens(2, 6, seed=1), seed=2)
+    state = inputs.masked_state(inputs.tokens(2, 6, seed=1), seed=2)
     bound = method.bind(model.eval()).eval()
     with torch.no_grad():
         log_probs = bound.predict(state).log_probs
@@ -101,7 +101,7 @@ def test_a_method_without_weights_leaves_the_optimizers_the_models_alone() -> No
         return [{**g, "params": [id(p) for p in g["params"]]} for g in groups]
 
     settings: dict[str, Any] = {"learning_rate": 0.02, "betas": (0.8, 0.95)}
-    model, method = network(), mdlm_method(mask_token_id=cases.MASK)
+    model, method = network(), mdlm_method(mask_token_id=inputs.MASK)
     own = DiffusionModule(model, method, **settings).configure_optimizers()
     alone = torch.optim.AdamW(
         list(model.parameters()), lr=0.02, betas=(0.8, 0.95), weight_decay=0.0
@@ -166,8 +166,8 @@ def test_a_resumed_run_equals_the_uninterrupted_one(
         # checkpoint: step two is in the middle of the epoch.
         trainer.fit(
             module,
-            ShuffledBatches(cases.examples(), 2, seed=5, collate_fn=cases.collator()),
-            make_loader(cases.batches()[:1]),
+            ShuffledBatches(inputs.examples(), 2, seed=5, collate_fn=inputs.collator()),
+            make_loader(inputs.batches()[:1]),
             ckpt_path=path,
         )
         return module, trainer, losses.losses
@@ -298,7 +298,7 @@ def _trained(
     callbacks: list[L.Callback],
 ) -> tuple[DiffusionModule, L.Trainer]:
     module = DiffusionModule(network(), weighted_method(1), seed=3, learning_rate=1e-2)
-    batches = cases.batches()
+    batches = inputs.batches()
     trainer = make_trainer(max_steps=2, limit_val_batches=0, callbacks=callbacks)
     trainer.fit(module, make_loader(batches), make_loader(batches[:1]))
     return module, trainer
@@ -359,16 +359,16 @@ def test_the_average_is_validated_and_evaluated_with_the_training_method(
 ) -> None:
     ema = EMACallback(decay=0.5)
     evaluation = EvaluationCallback(
-        cases.training_tasks(),
+        inputs.training_tasks(),
         name="weighted",
         every_n_steps=2,
         seed=60,
-        sampler=cases.ancestral_sampler(),
+        sampler=inputs.ancestral_sampler(),
         ema=ema,
     )
     seen = ValidationState()
     module = DiffusionModule(network(), weighted_method(1), seed=3, learning_rate=1e-2)
-    batches = cases.batches()
+    batches = inputs.batches()
     # Two steps, evaluated and then validated after the second.
     make_trainer(max_steps=2, callbacks=[ema, evaluation, seen]).fit(
         module, make_loader(batches), make_loader(batches[:1])
@@ -401,9 +401,9 @@ def test_the_average_is_validated_and_evaluated_with_the_training_method(
 
     assert evaluation.latest_step == 2
     bound: Any = module.method.bind(model)
-    for label, task in cases.training_tasks().items():
+    for label, task in inputs.training_tasks().items():
         generator = torch.Generator().manual_seed(derive_seed("evaluation", 60, label))
-        sampler = cases.ancestral_sampler() if label == "uncond" else None
+        sampler = inputs.ancestral_sampler() if label == "uncond" else None
         expected = evaluate(bound, task, generator=generator, sampler=sampler)
         assert same_values(evaluation.latest[label].metrics, expected.metrics), label
 
@@ -451,7 +451,7 @@ def test_a_shared_parameter_is_trained_saved_and_averaged_as_the_models(
     assert isinstance(model, TransformerModel)
     ema = EMACallback(decay=0.5)
     trainer = make_trainer(max_steps=2, limit_val_batches=0, callbacks=[ema])
-    batches = cases.batches()
+    batches = inputs.batches()
     trainer.fit(module, make_loader(batches), make_loader(batches[:1]))
     # Still one tensor, trained.
     assert method.get_parameter(SHARED) is table
@@ -490,7 +490,7 @@ def test_a_checkpoint_saved_during_the_swap_has_the_shared_training_weight(
     module, table = tied_module()
     ema = EMACallback(decay=0.5)
     trainer = make_trainer(max_steps=2, limit_val_batches=0, callbacks=[ema])
-    batches = cases.batches()
+    batches = inputs.batches()
     trainer.fit(module, make_loader(batches), make_loader(batches[:1]))
     expected = {name: value.clone() for name, value in module.state_dict().items()}
     path = tmp_path / "swapped.ckpt"
@@ -523,7 +523,7 @@ def _checkpoint_during_the_swap(
     must have the same bytes."""
     ema = EMACallback(decay=0.5)
     trainer = make_trainer(max_steps=2, limit_val_batches=0, callbacks=[ema])
-    batches = cases.batches()
+    batches = inputs.batches()
     trainer.fit(module, make_loader(batches), make_loader(batches[:1]))
     before()
     with ema.ema_weights(module):
@@ -553,7 +553,7 @@ def test_the_hook_leaves_a_checkpoint_without_sharing_as_it_was(
     make_trainer: Callable[..., L.Trainer],
     make_loader: Callable[..., Any],
 ) -> None:
-    method = weighted_method(1) if weighted else mdlm_method(mask_token_id=cases.MASK)
+    method = weighted_method(1) if weighted else mdlm_method(mask_token_id=inputs.MASK)
     assert bool(list(method.parameters())) is weighted
     module = DiffusionModule(network(), method, seed=3, learning_rate=1e-2)
     saved = _checkpoint_during_the_swap(module, tmp_path, make_trainer, make_loader)
@@ -569,7 +569,7 @@ def test_the_hook_leaves_an_equal_parameter_that_is_not_shared_as_it_was(
     model = network()
     table = model.get_input_embeddings().get_parameter("weight")
     own = nn.Parameter(table.detach().clone())
-    preset = mdlm_method(mask_token_id=cases.MASK)
+    preset = mdlm_method(mask_token_id=inputs.MASK)
     method = DiffusionMethod(preset.process, TiedSUBS(own), preset.objective)
     module = DiffusionModule(model, method, seed=3, learning_rate=1e-2)
 

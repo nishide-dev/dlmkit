@@ -60,7 +60,9 @@ another code path with a case's records; those of the required cases are
 required too. The second record set, whose initial weights need no composed
 model, has its own manifest there, ``weighted.json``, and its own tests,
 ``tests/plain/test_weighted_baseline.py``: every one that its manifest implies
-is required as well (it cannot list ``comparisons``). A missing or unreadable
+is required as well. That manifest cannot list ``comparisons``: the few tests
+elsewhere that compare with its records are named in ``WEIGHTED_COMPARISONS``
+below, and those of its required cases are required too. A missing or unreadable
 manifest of either set stops the run. Like
 the extras' variable, it is removed from the environment once read.
 
@@ -147,6 +149,17 @@ BASELINE_DIRECTORY = Path(__file__).resolve().parent / "tests" / "plain" / "base
 BASELINE_TESTS = "tests/plain/test_baseline.py::"
 WEIGHTED_TESTS = "tests/plain/test_weighted_baseline.py::"
 
+WEIGHTED_COMPARISONS = {
+    "collator": [
+        "tests/extras/accelerate/test_plain_trainer.py"
+        f"::test_the_batches_reach_the_method_as_recorded[{model}-{form}]"
+        for model in ("llada", "transformer")
+        for form in ("dataset", "list")
+    ],
+}
+"""The tests elsewhere that compare with the second record set, by its case.
+They are named here because its manifest describes the records only."""
+
 
 def _required_cases(manifest: dict[str, Any]) -> list[str]:
     retired = {entry.get("case") for entry in manifest["retired"]}
@@ -169,20 +182,20 @@ def _manifest(path: Path) -> dict[str, Any]:
 
 def required_weighted_tests(directory: Path) -> set[str]:
     """The node ids of the tests of the second record set that a strict run
-    requires, from its manifest: the integrity checks, and the comparison of
-    each required case. That manifest cannot list other comparisons."""
+    requires, from its manifest: the integrity checks, the comparison of each
+    required case, and the tests that ``WEIGHTED_COMPARISONS`` names for those
+    cases. That manifest cannot list other comparisons."""
     manifest = _manifest(directory / "weighted.json")
     if "comparisons" in manifest:
         raise pytest.UsageError("weighted.json cannot list comparisons")
+    cases = _required_cases(manifest)
     names = [
         "test_the_weighted_records_match_their_manifest",
         "test_every_case_has_a_weighted_record",
     ]
-    names += [
-        f"test_the_outputs_match_the_weighted_baseline[{case}]"
-        for case in _required_cases(manifest)
-    ]
-    return {WEIGHTED_TESTS + name for name in names}
+    names += [f"test_the_outputs_match_the_weighted_baseline[{case}]" for case in cases]
+    elsewhere = [id for case in cases for id in WEIGHTED_COMPARISONS.get(case, [])]
+    return {WEIGHTED_TESTS + name for name in names} | set(elsewhere)
 
 
 def required_baseline_tests(directory: Path) -> set[str]:

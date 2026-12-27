@@ -1,7 +1,8 @@
-"""transformers' ``Trainer`` trains a composed model without a subclass: the
-collator, the per-step seeds, saving and reloading, prompt-completion data,
-and the moving average of the weights."""
+"""What the callbacks and the collator do in a run of ``DiffusionTrainer`` on a
+tiny MDLM: the per-step seeds, saving and reloading, prompt-completion data,
+the moving average of the weights, resuming, and gradient checkpointing."""
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -9,27 +10,43 @@ import pytest
 import torch
 from torch import Tensor
 from torch.utils.data import Dataset
-from transformers import Trainer, TrainerCallback, TrainingArguments
+from transformers import TrainerCallback, TrainingArguments
 from transformers.modeling_layers import GradientCheckpointingLayer
 
-from dlmkit.models import DiffusionLanguageModel, LLaDAConfig, llada_config, mdlm_config
+from dlmkit.methods import DiffusionMethod, llada_method, mdlm_method
+from dlmkit.models import MDLM, LLaDAModelLM, MDLMConfig
+from dlmkit.models.llada._plain_configuration import LLaDAConfig
+from dlmkit.objectives import MDLMObjective
 from dlmkit.training import (
     DiffusionCollator,
+    DiffusionTrainer,
     EMATrainerCallback,
     StepSeedCallback,
     derive_seed,
 )
+from dlmkit.types import LossOutput
 
 VOCAB = 32  # the mask token is 31
 
 
-def model(dropout: float = 0.0) -> DiffusionLanguageModel:
+def model(dropout: float = 0.0) -> MDLM:
     torch.manual_seed(0)
-    config = mdlm_config(
-        vocab_size=VOCAB, hidden_size=32, num_layers=2, num_heads=2, cond_dim=16,
+    config = MDLMConfig(
+        vocab_size=VOCAB, hidden_dim=32, n_blocks=2, n_heads=2, cond_dim=16,
         dropout=dropout,
     )  # fmt: skip
-    return DiffusionLanguageModel(config)
+    return MDLM(config)
+
+
+def trainer_of(
+    trained: torch.nn.Module, method: DiffusionMethod | None = None, **options: Any
+) -> DiffusionTrainer:
+    """``DiffusionTrainer`` with the collator; the method of :func:`model`
+    unless another is given."""
+    options.setdefault("data_collator", DiffusionCollator(pad_token_id=0))
+    return DiffusionTrainer(
+        trained, method or mdlm_method(mask_token_id=VOCAB - 1), **options
+    )
 
 
 class Examples(Dataset[dict[str, list[int]]]):
@@ -81,13 +98,12 @@ def same(a: dict[str, Tensor], b: dict[str, Tensor]) -> bool:
     return a.keys() == b.keys() and all(torch.equal(a[k], b[k]) for k in a)
 
 
-def train(path: Path, *, seed: int = 0, **options: Any) -> DiffusionLanguageModel:
+def train(path: Path, *, seed: int = 0, **options: Any) -> MDLM:
     trained = model(dropout=0.1)
-    Trainer(
-        model=trained,
+    trainer_of(
+        trained,
         args=arguments(path, seed=seed, **options),
         train_dataset=dataset(),
-        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[StepSeedCallback()],
     ).train()
     return trained
@@ -96,20 +112,18 @@ def train(path: Path, *, seed: int = 0, **options: Any) -> DiffusionLanguageMode
 def test_trainer_trains_and_save_model_reloads(tmp_path: Path) -> None:
     initial = state(model())
     trained = model()
-    trainer = Trainer(
-        model=trained,
+    trainer = trainer_of(
+        trained,
         args=arguments(tmp_path),
         train_dataset=dataset(),
-        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[StepSeedCallback()],
     )
     trainer.train()
     assert trainer.state.global_step == 4
     assert not same(state(trained), initial)
     trainer.save_model(str(tmp_path / "saved"))
-    reloaded = DiffusionLanguageModel.from_pretrained(tmp_path / "saved")
+    reloaded = MDLM.from_pretrained(tmp_path / "saved")
     assert same(state(reloaded), state(trained))
-    assert reloaded.config.objective == trained.config.objective
 
 
 def test_two_runs_with_one_seed_give_identical_weights(tmp_path: Path) -> None:
@@ -121,28 +135,17 @@ def test_two_runs_with_one_seed_give_identical_weights(tmp_path: Path) -> None:
 
 
 def test_each_step_starts_from_the_seed_of_its_step(tmp_path: Path) -> None:
-    draws: list[float] = []
-
-    class Spy(DiffusionLanguageModel):
-        def forward(self, *args: Any, **kwargs: Any) -> Any:
+    class Spy(MDLMObjective):
+        def forward(self, *args: Any, **kwargs: Any) -> LossOutput:
             draws.append(float(torch.rand(())))
             return super().forward(*args, **kwargs)
 
-    torch.manual_seed(0)
-    spy = Spy(model().config)
-    Trainer(
-        model=spy,
-        args=arguments(
-            tmp_path,
-            max_steps=3,
-            seed=5,
-            gradient_accumulation_steps=2,
-            # The spy's forward takes *args and **kwargs; Trainer would drop
-            # every column it does not name.
-            remove_unused_columns=False,
-        ),
+    draws: list[float] = []
+    trainer_of(
+        model(),
+        mdlm_method(mask_token_id=VOCAB - 1, objective=Spy()),
+        args=arguments(tmp_path, max_steps=3, seed=5, gradient_accumulation_steps=2),
         train_dataset=dataset(),
-        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[StepSeedCallback()],
     ).train()
     expected = []
@@ -158,11 +161,10 @@ def test_the_callback_seed_overrides_the_arguments(tmp_path: Path) -> None:
     assert StepSeedCallback(3).seed == 3
     first = state(train(tmp_path / "a"))
     trained = model(dropout=0.1)
-    Trainer(
-        model=trained,
+    trainer_of(
+        trained,
         args=arguments(tmp_path / "b", seed=0),
         train_dataset=dataset(),
-        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[StepSeedCallback(seed=9)],
     ).train()
     assert not same(first, state(trained))
@@ -173,20 +175,24 @@ def test_prompt_completion_fine_tuning(tmp_path: Path) -> None:
         {"prompt_ids": [1, 2, 3, i % 30], "completion_ids": [4, 5, (i + 6) % 30]}
         for i in range(12)
     ]
-    trained = model()
+    method = mdlm_method(mask_token_id=VOCAB - 1)
     seen: list[tuple[Tensor, Tensor | None]] = []
-    forward = trained.forward
+    loss = method.loss
 
-    def recording(*args: Any, **kwargs: Any) -> Any:
-        seen.append((kwargs["input_ids"], kwargs.get("labels")))
-        return forward(*args, **kwargs)
+    def recording(
+        model: torch.nn.Module,
+        batch: Mapping[str, Tensor],
+        generator: torch.Generator | None = None,
+    ) -> LossOutput:
+        seen.append((batch["input_ids"], batch.get("labels")))
+        return loss(model, batch, generator)
 
-    trained.forward = recording
-    Trainer(
-        model=trained,
+    method.loss = recording
+    trainer_of(
+        model(),
+        method,
         args=arguments(tmp_path, max_steps=2, remove_unused_columns=False),
         train_dataset=Examples(examples),
-        data_collator=DiffusionCollator(pad_token_id=0),
     ).train()
     assert len(seen) == 2
     for input_ids, labels in seen:
@@ -211,11 +217,10 @@ def test_the_average_follows_every_optimizer_step(tmp_path: Path) -> None:
     initial = state(trained)
     ema = EMATrainerCallback(decay=0.9)
     recorder = _StepWeights()
-    Trainer(
-        model=trained,
+    trainer_of(
+        trained,
         args=arguments(tmp_path, max_steps=3, gradient_accumulation_steps=2),
         train_dataset=dataset(),
-        data_collator=DiffusionCollator(pad_token_id=0),
         # The recorder runs after the average's update: both see the same weights.
         callbacks=[StepSeedCallback(), ema, recorder],
     ).train()
@@ -232,11 +237,10 @@ def test_the_average_follows_every_optimizer_step(tmp_path: Path) -> None:
 def test_ema_weights_swaps_the_average_in_and_back(tmp_path: Path) -> None:
     trained = model()
     ema = EMATrainerCallback(decay=0.5)
-    Trainer(
-        model=trained,
+    trainer_of(
+        trained,
         args=arguments(tmp_path, max_steps=2),
         train_dataset=dataset(),
-        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[ema],
     ).train()
     training = state(trained)
@@ -255,11 +259,10 @@ def test_ema_weights_restores_a_model_moved_inside_the_block(tmp_path: Path) -> 
     # replaces the parameters' tensors; the training weights must still return.
     trained = model()
     ema = EMATrainerCallback(decay=0.5)
-    Trainer(
-        model=trained,
+    trainer_of(
+        trained,
         args=arguments(tmp_path, max_steps=2),
         train_dataset=dataset(),
-        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[ema],
     ).train()
     training = state(trained)
@@ -272,11 +275,10 @@ def test_ema_weights_restores_a_model_moved_inside_the_block(tmp_path: Path) -> 
 def test_a_failed_swap_leaves_every_weight_unchanged(tmp_path: Path) -> None:
     trained = model()
     ema = EMATrainerCallback(decay=0.5)
-    Trainer(
-        model=trained,
+    trainer_of(
+        trained,
         args=arguments(tmp_path, max_steps=2),
         train_dataset=dataset(),
-        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[ema],
     ).train()
     assert ema.average is not None
@@ -294,11 +296,10 @@ def test_the_average_of_bf16_weights_is_kept_in_float32(tmp_path: Path) -> None:
     trained = model().to(torch.bfloat16)
     initial = state(trained)
     ema = EMATrainerCallback()  # decay 0.9999: a bf16 average would not move
-    Trainer(
-        model=trained,
+    trainer_of(
+        trained,
         args=arguments(tmp_path, max_steps=3, learning_rate=0.1),
         train_dataset=dataset(),
-        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[ema],
     ).train()
     assert ema.average is not None
@@ -317,12 +318,11 @@ def test_the_average_of_bf16_weights_is_kept_in_float32(tmp_path: Path) -> None:
 
 
 def test_a_resumed_run_without_its_average_is_refused(tmp_path: Path) -> None:
-    def trainer(callbacks: list[TrainerCallback]) -> Trainer:
-        return Trainer(
-            model=model(),
+    def trainer(callbacks: list[TrainerCallback]) -> DiffusionTrainer:
+        return trainer_of(
+            model(),
             args=arguments(tmp_path, max_steps=2, save_strategy="steps", save_steps=1),
             train_dataset=dataset(),
-            data_collator=DiffusionCollator(pad_token_id=0),
             callbacks=callbacks,
         )
 
@@ -339,13 +339,10 @@ def test_the_decay_must_be_in_the_unit_interval() -> None:
 
 
 def test_evaluate_reports_the_loss_of_plain_sequences(tmp_path: Path) -> None:
-    # Trainer computes an evaluation loss only for a batch that holds every
-    # name of its label_names (``labels``, read from forward's signature).
-    trainer = Trainer(
-        model=model(),
+    trainer = trainer_of(
+        model(),
         args=arguments(tmp_path),
         eval_dataset=dataset(8),
-        data_collator=DiffusionCollator(pad_token_id=0),
     )
     assert trainer.label_names == ["labels"]
     metrics = trainer.evaluate()
@@ -364,8 +361,8 @@ def test_labels_of_plain_sequences_leave_training_unchanged(tmp_path: Path) -> N
     weights = []
     for name, collator in (("labels", collate), ("plain", without_labels)):
         trained = model(dropout=0.1)
-        Trainer(
-            model=trained,
+        trainer_of(
+            trained,
             args=arguments(tmp_path / name),
             train_dataset=dataset(),
             data_collator=collator,
@@ -407,8 +404,8 @@ def test_a_resumed_run_reads_the_batches_and_gives_the_weights_of_an_uninterrupt
     def run(max_steps: int, checkpoint: str | None = None) -> tuple[Any, _Recording]:
         trained = model(dropout=0.1)
         collator = _Recording()
-        Trainer(
-            model=trained,
+        trainer_of(
+            trained,
             args=arguments(
                 tmp_path / "out",
                 max_steps=max_steps,
@@ -428,28 +425,29 @@ def test_a_resumed_run_reads_the_batches_and_gives_the_weights_of_an_uninterrupt
     assert same(state(resumed), state(uninterrupted))
 
 
-def test_trainer_enables_gradient_checkpointing_through_the_composed_model(
+def test_trainer_enables_gradient_checkpointing_of_the_network(
     tmp_path: Path,
 ) -> None:
     torch.manual_seed(0)
-    network = LLaDAConfig(
-        vocab_size=VOCAB, hidden_size=32, intermediate_size=48, num_hidden_layers=2,
-        num_attention_heads=4, mask_token_id=VOCAB - 1, pad_token_id=None,
-        eos_token_id=None,
+    trained = LLaDAModelLM(
+        LLaDAConfig(
+            d_model=32, n_layers=2, n_heads=4, n_kv_heads=4, mlp_hidden_size=48,
+            embedding_size=VOCAB, vocab_size=VOCAB, max_sequence_length=64,
+            mask_token_id=VOCAB - 1, pad_token_id=None, eos_token_id=None,
+        )
     )  # fmt: skip
-    trained = DiffusionLanguageModel(llada_config(network=network))
     initial = state(trained)
-    trainer = Trainer(
-        model=trained,
+    trainer = trainer_of(
+        trained,
+        llada_method(mask_token_id=VOCAB - 1),
         args=arguments(tmp_path, activation_checkpointing=True),
         train_dataset=dataset(),
-        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[StepSeedCallback()],
     )
     trainer.train()
     layers = [
         module
-        for module in trained.network.modules()
+        for module in trained.modules()
         if isinstance(module, GradientCheckpointingLayer)
     ]
     assert layers and all(layer.gradient_checkpointing for layer in layers)

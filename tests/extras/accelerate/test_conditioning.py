@@ -1,10 +1,9 @@
-"""transformers' ``Trainer`` trains a class-conditional model: a batch key
-that the objective takes reaches it through the model's ``forward``.
+"""``DiffusionTrainer`` trains a class-conditional model: a batch key that the
+objective takes reaches it, and through its states the network.
 
-``Trainer`` keeps the dataset columns that the model's ``forward`` names, plus
-``label``, ``label_ids`` and ``TrainingArguments.label_names``; the model's
-``forward`` names its extra inputs only as ``**kwargs``, so a key with another
-name is dropped unless ``remove_unused_columns=False``. The collator keeps
+With the default ``remove_unused_columns``, the trainer keeps the dataset
+columns that the objective's ``forward`` names, beside the token inputs,
+``label``, ``label_ids`` and ``TrainingArguments.label_names``. The collator keeps
 only the token inputs, so a wrapper adds the key to the batch.
 """
 
@@ -16,15 +15,15 @@ import pytest
 import torch
 from torch import Tensor
 from torch.utils.data import Dataset
-from transformers import Trainer, TrainingArguments
+from transformers import TrainingArguments
 
 from dlmkit.objectives import DenoisingModel
 from dlmkit.registry import register
-from dlmkit.training import DiffusionCollator, StepSeedCallback
+from dlmkit.training import DiffusionCollator, DiffusionTrainer, StepSeedCallback
 from dlmkit.types import LossOutput
-from tests.support.conditioning import (
+from tests.support.class_conditional import (
     LabeledMDLM,
-    conditional_model,
+    conditional_method,
     letters,
     second_letter_accuracy,
 )
@@ -89,14 +88,15 @@ def arguments(path: Path, **options: Any) -> TrainingArguments:
 def test_trainer_passes_the_label_column_and_the_model_learns_it(
     tmp_path: Path,
 ) -> None:
-    model = conditional_model()
+    model = conditional_method()
     received: list[Tensor | None] = []
-    model.register_forward_pre_hook(
-        lambda module, args, kwargs: received.append(kwargs.get("label")),
+    model.network.register_forward_pre_hook(
+        lambda module, args, kwargs: received.append(kwargs.get("class_labels")),
         with_kwargs=True,
     )
-    trainer = Trainer(
-        model=model,
+    trainer = DiffusionTrainer(
+        model.network,
+        model.method,
         # The default remove_unused_columns: Trainer keeps a column named label.
         args=arguments(tmp_path),
         train_dataset=examples(512),
@@ -137,27 +137,25 @@ class _ClassIdMDLM(LabeledMDLM):
 
 
 @pytest.mark.parametrize("keep", [False, True])
-def test_another_column_name_needs_remove_unused_columns_false(
+def test_a_column_that_the_objective_names_reaches_the_network(
     tmp_path: Path, keep: bool
 ) -> None:
-    model = conditional_model().swap(objective=_ClassIdMDLM())
+    model = conditional_method()
+    model = model.method.swap(objective=_ClassIdMDLM()).bind(model.network)
     received: list[Tensor | None] = []
-    model.register_forward_pre_hook(
-        lambda module, args, kwargs: received.append(kwargs.get("class_id")),
+    model.network.register_forward_pre_hook(
+        lambda module, args, kwargs: received.append(kwargs.get("class_labels")),
         with_kwargs=True,
     )
     options: dict[str, Any] = {"max_steps": 2}
     if keep:
         options["remove_unused_columns"] = False
-    trainer = Trainer(
-        model=model,
+    trainer = DiffusionTrainer(
+        model.network,
+        model.method,
         args=arguments(tmp_path, **options),
         train_dataset=examples(64, key="class_id"),
         data_collator=collate_with("class_id"),
     )
     trainer.train()
-    if keep:
-        assert len(received) == 2 and all(r is not None for r in received)
-    else:
-        # Dropped before the collator: the objective trains unconditioned.
-        assert received == [None, None]
+    assert len(received) == 2 and all(r is not None for r in received)
