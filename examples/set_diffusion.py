@@ -61,7 +61,7 @@ a built-in sampler that does not build the set-causal structure refuses the
 model. The reduction to block diffusion holds under conditions: a network
 that does not read the time (the state's time is 1 here, block diffusion's
 is 1 on the noisy copy and 0 on the clean one), the linear schedule
-``alpha_t = 1 - t`` of ``bd3lm_config`` (every scored position masked at
+``alpha_t = 1 - t`` of the model's process (every scored position masked at
 ``t = 1``, weight 1), and no context positions (set diffusion gives them to
 every set, block diffusion keeps them in their block); the predictions are
 then equal bit for bit and the losses within float32 rounding (the tests of
@@ -87,7 +87,8 @@ from torch import Tensor
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional import sample_categorical
 from dlmkit.functional.block import two_stream_position_ids, two_stream_structure
-from dlmkit.models import DiffusionLanguageModel, bd3lm_config
+from dlmkit.methods import DiffusionMethod
+from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.objectives import (
     BlockDiffusionObjective,
     DenoisingModel,
@@ -95,6 +96,8 @@ from dlmkit.objectives import (
     check_target_mask,
     scored_positions,
 )
+from dlmkit.parameterizations import SUBSParameterization
+from dlmkit.processes import MaskedDiffusion
 from dlmkit.protocols import (
     HasMaskingSchedule,
     declared_guarantees,
@@ -108,7 +111,11 @@ from dlmkit.samplers import (
     SamplerOutput,
     SamplingModel,
 )
-from dlmkit.schedules import ClippedUniformTimeSampler, LinearTimeGrid
+from dlmkit.schedules import (
+    ClippedUniformTimeSampler,
+    LinearTimeGrid,
+    LogLinearInterpolatingSchedule,
+)
 from dlmkit.types import DiffusionState, LossOutput
 
 # --- The order distribution ----------------------------------------------------------
@@ -462,8 +469,8 @@ class SetDiffusionSampler(Sampler):
     declaration, which is neither a proof of the training history nor of this
     set factorization: a block-diffusion model passes it, and sampling it
     with set orders is an experiment, not the factorization it was trained
-    on. ``model.swap(objective=...)`` with a structured objective opts a
-    model in.
+    on. Binding ``method.swap(objective=...)``, with a structured objective,
+    to the network opts it in.
 
     The predictions of a call equal those of training (``training_state``)
     only under assumptions: the state's time is 1 everywhere, so with a
@@ -500,8 +507,8 @@ class SetDiffusionSampler(Sampler):
             raise IncompatibleComponentsError(
                 "SetDiffusionSampler calls the model on set-causal states, but "
                 f"the model's objective {objective} requires no attention "
-                "structure, so its predictions were not trained under one; swap "
-                "in an objective that requires the structure (model.swap("
+                "structure, so its predictions were not trained under one; bind "
+                "a method whose objective requires the structure (method.swap("
                 "objective=...)) if the network was trained that way"
             )
         if "zero_mask_probability" not in declared_guarantees(model.parameterization):
@@ -576,18 +583,23 @@ def main() -> None:
     objective = SetDiffusionObjective(window, shape)
     sampler = SetDiffusionSampler(window, shape)
     torch.manual_seed(0)  # the network's initial weights
-    model = DiffusionLanguageModel(
-        bd3lm_config(
+    network = DDiTModel(
+        DDiTConfig(
             vocab_size=LETTERS + 1,
             hidden_size=64,
             num_layers=2,
             num_heads=4,
             cond_dim=32,
             dropout=0.0,
-            objective=objective,
-            sampler=sampler,
         )
     )
+    # The last id is the mask token.
+    method = DiffusionMethod(
+        MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), LETTERS),
+        SUBSParameterization(),
+        objective,
+    )
+    model = method.bind(network)
     print("objective config:", to_config(model.objective))
 
     data = torch.Generator().manual_seed(0)
@@ -611,7 +623,7 @@ def main() -> None:
     print(f"sampled with NFE {out.nfe}: pairs following the cycle {rate:.3f}")
 
     # Contiguous sets of 4, left to right, are the blocks of block diffusion at
-    # t = 1 under the preset's linear schedule (every position of a block
+    # t = 1 under the process's linear schedule (every position of a block
     # masked, weight 1), for this network, which does not read the time, and
     # without context positions.
     batch = cyclic_letters(8, data)
