@@ -15,7 +15,7 @@ By hand on one GPU, not in CI:
 
 - bitsandbytes on a small random-weight MDLM: float32 loss 6.0953, 8-bit 6.0977, 4-bit (nf4, bfloat16 compute) 6.0924, and finite gradients through a LoRA over the 4-bit layers (`experiments/bitsandbytes_check.py`; [record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/bitsandbytes-check.json)).
 - One 4-bit LoRA training step (forward, backward, AdamW) on each Instruct port: LLaDA-8B-Instruct (loss 14.2448, peak GPU memory 6.45 GiB) and Dream-v0-Instruct-7B (loss 12.7133, 6.31 GiB), all gradients finite.
-- The effect of computing ELF's projection and head in bfloat16 on the tokens chosen by the unembedding (`experiments/elf_bf16_unembedding.py`; [record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/elf-bf16-unembedding.json); summary in [Dtypes](../concepts/rules.md#dtypes)).
+- The effect of computing ELF's projection and head in bfloat16 on the tokens chosen by the unembedding ([`experiments/elf_bf16_unembedding.py` as of `v0.1.2`](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/experiments/elf_bf16_unembedding.py), no longer in the tree; the commit of the run is not recorded; [record](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/elf-bf16-unembedding.json); summary in [Dtypes](../concepts/rules.md#dtypes)).
 
 ## Evaluation during training with Lightning
 
@@ -50,7 +50,7 @@ Not verified: GPUs (the restore of the CUDA generator, determinism and speed), `
 
 ## ELF's projections and heads in bfloat16
 
-The effect that computing ELF's projections and heads in bf16 with bf16 parameters has on the tokens the unembedding selects was measured on the decoding path (`decode=True` at time 0; the clean `x_0`, and inputs shaped like the objective's decoding rows) (`experiments/elf_bf16_unembedding.py`; the record is [the file as of v0.1.2](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/elf-bf16-unembedding.json)). The share of positions where each model chose the same token as the float32 model:
+The effect that computing ELF's projections and heads in bf16 with bf16 parameters has on the tokens the unembedding selects was measured on the decoding path (`decode=True` at time 0; the clean `x_0`, and inputs shaped like the objective's decoding rows) ([`experiments/elf_bf16_unembedding.py` as of `v0.1.2`](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/experiments/elf_bf16_unembedding.py), no longer in the tree; the commit of the run is not recorded; the record is [the file as of v0.1.2](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/elf-bf16-unembedding.json)). The share of positions where each model chose the same token as the float32 model:
 
 | Model | ELF-B (published weights, 4 sentences, 115 positions) | Small random ELF (256 positions) |
 |---|---|---|

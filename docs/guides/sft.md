@@ -129,7 +129,8 @@ end of the answer. There are two ways to prepare responses:
   fine-tuning does (the padding EOS counts in the response length `L'`;
   [LLaDA's SFT normalisation](../models/llada-and-dream.md#presets-and-the-training-objective)),
   and what the script of DLMKit's QLoRA run on LLaDA-8B-Instruct does
-  (`experiments/llada_qlora/`).
+  ([`experiments/llada_qlora/` as of `v0.1.2`](https://github.com/nishide-dev/dlmkit/tree/v0.1.2/experiments/llada_qlora),
+  no longer in the tree).
   The model learns to end an answer and fill the rest of the canvas with
   EOS, which is then cut off after generation. The EOS tokens are part of
   `completion_ids`, so they are attended to and noised; they are not the

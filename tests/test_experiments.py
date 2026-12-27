@@ -8,7 +8,6 @@ are the constants named in LOCATION_NAMES.
 """
 
 import ast
-import json
 import shutil
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -20,19 +19,15 @@ EXPERIMENTS = ROOT / "experiments"
 LOCATION_NAMES = {"OUT", "RECORDS", "RESULT"}
 # The scripts that write records (and so must define where).
 WRITERS = [
-    "experiments/bd3lm_finetune/run.py",
     "experiments/bd3lm_table4/run.py",
     "experiments/duo_gen_ppl/run.py",
     "experiments/duo_owt_bound/run.py",
-    "experiments/flung_mdlm_owt/run.py",
     "experiments/udlm_lm1b_bound/run.py",
     "experiments/mdlm_owt_bound/run.py",
     "experiments/sedd_zero_shot/run.py",
     "experiments/zero_shot/run.py",
     "experiments/remdm_mauve/run.py",
-    "experiments/llada_qlora/run.py",
     "experiments/sudoku_validation/run.py",
-    "experiments/validation_training/summarize.py",
 ]
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
@@ -131,17 +126,3 @@ def test_model_comparison_writes_to_ignored_outputs_by_default() -> None:
     output = _comparison_output_default()
     assert output == PurePosixPath("outputs/comparison")
     assert _ignored(output)
-
-
-def test_qlora_baseline_is_what_model_comparison_writes() -> None:
-    # The QLoRA summary compares with the zero-shot record that the plan
-    # d1-llada-128 of model_comparison.py writes, as <output>/<plan>.json.
-    source = (EXPERIMENTS / "model_comparison.py").read_text(encoding="utf-8")
-    assert 'output / f"{name}.json"' in source
-    assert 'r"d1-llada-(128|256|512)"' in source
-    config = json.loads(
-        (EXPERIMENTS / "llada_qlora" / "config.json").read_text(encoding="utf-8")
-    )
-    record = PurePosixPath(config["baseline"]["record"])
-    assert record == _comparison_output_default() / "d1-llada-128.json"
-    assert _ignored(record)
