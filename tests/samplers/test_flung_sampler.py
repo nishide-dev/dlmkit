@@ -21,10 +21,11 @@ from torch import Tensor, nn
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.gaussian import expected_embedding
+from dlmkit.methods import BoundMethod, DiffusionMethod
 from dlmkit.models import (
     DDiTConfig,
-    DiffusionLanguageModel,
-    DiffusionLanguageModelConfig,
+    EmbeddingDiffusionConfig,
+    EmbeddingDiffusionModel,
     EmbeddingRepresentation,
     EmbeddingRepresentationConfig,
 )
@@ -46,8 +47,8 @@ B, L = 2, 5
 ATOL = 1e-5
 
 
-def _model(self_condition: bool = True) -> DiffusionLanguageModel:
-    config = DiffusionLanguageModelConfig(
+def _model(self_condition: bool = True) -> BoundMethod:
+    config = EmbeddingDiffusionConfig(
         network=DDiTConfig(
             vocab_size=VOCAB,
             embedding_dim=DIM,
@@ -61,13 +62,15 @@ def _model(self_condition: bool = True) -> DiffusionLanguageModel:
             time_conditioning=True,
         ),
         representation=EmbeddingRepresentationConfig(VOCAB, DIM, row_norm=1.2),
-        process=GaussianDiffusion(LinearGaussianSchedule()),
-        parameterization=SoftmaxParameterization(),
-        objective=GaussianCrossEntropyObjective(
+    )
+    method = DiffusionMethod(
+        GaussianDiffusion(LinearGaussianSchedule()),
+        SoftmaxParameterization(),
+        GaussianCrossEntropyObjective(
             self_condition_probability=0.5 if self_condition else 0.0
         ),
     )
-    model = DiffusionLanguageModel(config)
+    model = method.bind(EmbeddingDiffusionModel(config))
     generator = torch.Generator().manual_seed(0)
     with torch.no_grad():
         for parameter in model.parameters():
