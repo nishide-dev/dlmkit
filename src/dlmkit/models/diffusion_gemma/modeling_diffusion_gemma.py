@@ -148,11 +148,11 @@ from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
 from dlmkit.models._network import DiffusionNetwork
 from dlmkit.models.diffusion_gemma._network_call import (
     DiffusionGemmaNetworkCall,
+    _refuse_a_non_causal_encoder,
     _text,
 )
 from dlmkit.models.diffusion_gemma.configuration_diffusion_gemma import (
     DiffusionGemmaConfig,
-    _refuse_a_non_causal_encoder,
 )
 
 # A layer parameter of the encoder or decoder, as transformers' regular

@@ -33,8 +33,7 @@ from dlmkit.models._prefix_cache import (
     refuse_checkpointed_cache,
 )
 from dlmkit.models.llada._plain_configuration import LLaDAConfig
-from dlmkit.models.llada._rotary import LLaDARotary
-from dlmkit.models.llada.modeling_llada import _rotate_half
+from dlmkit.models.llada._rotary import LLaDARotary, _rotate_half
 
 
 class LLaDABlock(GradientCheckpointingLayer):

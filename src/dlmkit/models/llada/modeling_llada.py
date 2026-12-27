@@ -80,14 +80,8 @@ from dlmkit.models._prefix_cache import (
     network_prefix_length,
     refuse_checkpointed_cache,
 )
-from dlmkit.models.llada._rotary import LLaDARotary
+from dlmkit.models.llada._rotary import LLaDARotary, _rotate_half
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
-
-
-def _rotate_half(x: Tensor) -> Tensor:
-    """``(-x2, x1)`` for the halves ``x1, x2`` of the last dimension."""
-    first, second = x.chunk(2, dim=-1)
-    return torch.cat((-second, first), dim=-1)
 
 
 class LLaDAAttention(nn.Module):

@@ -27,6 +27,7 @@ from dlmkit.models import (
     DiffusionLanguageModelConfig,
     TransformerConfig,
     TransformerModel,
+    _prediction,
     llada_config,
     mdlm_config,
 )
@@ -161,13 +162,13 @@ def test_bind_and_loss_check_the_network_on_every_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[dict[str, Any]] = []
-    original = composed_module.check_network
+    original = _prediction.check_network
 
     def counting(**arguments: Any) -> None:
         calls.append(arguments)
         original(**arguments)
 
-    monkeypatch.setattr(composed_module, "check_network", counting)
+    monkeypatch.setattr(_prediction, "check_network", counting)
     method = mdlm_method(mask_token_id=MASK)
     model = network()
     method.bind(model)
@@ -638,13 +639,13 @@ def test_the_composed_check_is_the_parts_check_then_the_network_check(
 ) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
     for name in ("check_parts", "check_network"):
-        original = getattr(composed_module, name)
+        original = getattr(_prediction, name)
 
         def recording(_name: str = name, _original: Any = original, **arguments: Any):
             calls.append((_name, arguments))
             _original(**arguments)
 
-        monkeypatch.setattr(composed_module, name, recording)
+        monkeypatch.setattr(_prediction, name, recording)
     method = total_noise_method()
     assert [name for name, _ in calls] == ["check_parts"]  # its construction
     calls.clear()

@@ -25,9 +25,9 @@ from dlmkit.models.flung._plain_configuration import (
     _REFUSED,
     TRANSFORMERS_FIELDS,
     FlungConfig,
-    flung_config_from_published,
 )
 from dlmkit.models.flung._plain_modeling import FlungModel
+from dlmkit.models.flung.published import flung_config_from_published
 from tests.models.ports import flung_cases as cases
 from tests.models.ports.test_flung_published import (
     PUBLISHED,

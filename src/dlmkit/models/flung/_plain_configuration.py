@@ -6,8 +6,8 @@ from typing import Any
 
 from transformers import PreTrainedConfig
 
-from dlmkit.models._config import check_published
-from dlmkit.models.flung.configuration_flung import FLUNGConfig
+from dlmkit._validation import check_vocab_size, positive_int
+from dlmkit.models._config import check_heads, check_published
 from dlmkit.models.llada._plain_configuration import (
     _ATTACHED_WHILE_LOADING,
     _LOADING_ARGUMENTS,
@@ -142,9 +142,10 @@ def _intermediate_size(multiple: float, hidden_size: int) -> int:
     return int((multiple * hidden_size + 63) // 64) * 64
 
 
-def flung_config_from_published(config: Mapping[str, Any]) -> FLUNGConfig:
-    """The :class:`~dlmkit.models.FLUNGConfig` of a published FLUNG 8B
-    ``config.json`` (read as a dict).
+def network_sizes(config: Mapping[str, Any]) -> dict[str, int]:
+    """The sizes of the network of a published FLUNG 8B ``config.json`` (read
+    as a dict), checked: ``vocab_size``, ``hidden_size``, ``num_layers``,
+    ``num_heads`` and ``intermediate_size``.
 
     Every field is accounted for:
 
@@ -187,8 +188,11 @@ def flung_config_from_published(config: Mapping[str, Any]) -> FLUNGConfig:
     Any other field is refused, since it may change the network.
 
     Raises:
+        TypeError: If a size is not an integer.
         ValueError: If a checked field has another value, a field is
-            unknown, or ``embed_rep_dim`` differs from ``d_model``.
+            unknown, ``embed_rep_dim`` differs from ``d_model``, a size is
+            out of range, or ``d_model`` is not ``n_heads`` times an even
+            per-head dimension.
     """
     # The publisher's configuration takes null for these two as their
     # published values.
@@ -198,26 +202,34 @@ def flung_config_from_published(config: Mapping[str, Any]) -> FLUNGConfig:
         if not (key in ("sampler_fixed", "generation_defaults") and value is None)
     }
     check_published(config, _READ | {"embed_rep_dim"}, _REFUSED, _IGNORED)
-    defaults = FLUNGConfig()
-    hidden = config.get("d_model", defaults.hidden_size)
+    hidden = config.get("d_model", _DEFAULTS["d_model"])
     # The publisher's configuration defaults the embedding width to 3584 on
     # its own, not to d_model.
-    width = config.get("embed_rep_dim", defaults.hidden_size)
+    width = config.get("embed_rep_dim", _DEFAULTS["embed_rep_dim"])
     if width != hidden:
         raise ValueError(
             f"the published configuration has embed_rep_dim = {width!r} and "
             f"d_model = {hidden!r}; the port implements only a state as wide as "
             "the hidden states (no input projection)"
         )
-    return FLUNGConfig(
-        vocab_size=config.get("vocab_size", defaults.vocab_size),
-        hidden_size=hidden,
-        num_layers=config.get("depth", defaults.num_layers),
-        num_heads=config.get("n_heads", defaults.num_heads),
-        intermediate_size=_intermediate_size(
-            config.get("swiglu_mult", 8.0 / 3.0), hidden
-        ),
+    intermediate = _intermediate_size(
+        config.get("swiglu_mult", _DEFAULTS["swiglu_mult"]), hidden
     )
+    sizes = {
+        "vocab_size": check_vocab_size(
+            config.get("vocab_size", _DEFAULTS["vocab_size"])
+        ),
+        "hidden_size": positive_int("hidden_size", hidden),
+        "num_layers": positive_int(
+            "num_layers", config.get("depth", _DEFAULTS["depth"])
+        ),
+        "num_heads": positive_int(
+            "num_heads", config.get("n_heads", _DEFAULTS["n_heads"])
+        ),
+    }
+    check_heads(sizes["hidden_size"], sizes["num_heads"])
+    sizes["intermediate_size"] = positive_int("intermediate_size", intermediate)
+    return sizes
 
 
 class FlungConfig(PreTrainedConfig):
@@ -235,20 +247,19 @@ class FlungConfig(PreTrainedConfig):
     field given together with different values are refused.
     ``intermediate_size`` is a property that is not saved.
 
-    A field that is absent takes the published value, as in the conversion of
-    a published configuration (``flung_config_from_published``), with one
-    exception: built in code (no
+    A field that is absent takes the published value, as :func:`network_sizes`
+    takes it in a published configuration, with one exception: built in code (no
     ``model_type`` among the arguments), ``embed_rep_dim`` takes the value of
     ``d_model``. In a serialised form (a ``config.json`` or a ``to_dict()``,
     which have a ``model_type``) it is 3584 whatever ``d_model`` is, the
     publisher's default.
 
-    The arguments are accounted for as that conversion accounts for the
-    fields of a published ``config.json``:
+    The arguments are accounted for as that function accounts for the fields
+    of a published ``config.json``:
 
     - the publisher's fields are read, checked (and refused unless at the
       published value, which the network implements), or ignored as irrelevant
-      to the network, by that conversion itself, with its errors; the
+      to the network, by that function itself, with its errors; the
       checked and ignored ones are kept as given, but for those transformers
       handles itself (``torch_dtype`` is read as ``dtype`` and saved under
       that name);
@@ -306,7 +317,7 @@ class FlungConfig(PreTrainedConfig):
         passed = {
             key: values.pop(key) for key in _HANDLED_BY_TRANSFORMERS & set(values)
         }
-        flung_config_from_published(
+        network_sizes(
             {**values, **{k: v for k, v in passed.items() if k in _PUBLISHER_FIELDS}}
         )
         for key, value in values.items():
@@ -324,7 +335,7 @@ class FlungConfig(PreTrainedConfig):
             TypeError: If a size is not an integer.
             ValueError: As the configuration's arguments.
         """
-        flung_config_from_published(
+        network_sizes(
             {
                 key: value
                 for key, value in self.to_dict().items()

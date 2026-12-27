@@ -202,6 +202,20 @@ def test_setting_another_implementation_is_logged_and_not_recorded(
     assert network.config._attn_implementation == "sdpa"
 
 
+def test_setting_the_elf_representations_implementation_is_logged_and_not_recorded(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    representation = _build(MODELS["elf_representation"]())
+    assert representation.config._attn_implementation == "eager"
+    with _transformers_warnings(caplog, monkeypatch) as records:
+        representation.set_attn_implementation("sdpa")
+    assert [
+        "does not support setting its attention implementation" in r.getMessage()
+        for r in records
+    ] == [True]
+    assert representation.config._attn_implementation == "eager"
+
+
 @pytest.mark.parametrize("name", sorted(MODELS))
 def test_save_pretrained_takes_transformers_positional_arguments(
     name: str, tmp_path: Path

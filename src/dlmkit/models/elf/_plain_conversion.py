@@ -21,13 +21,13 @@ from torch import Tensor
 
 from dlmkit.models._config import check_published
 from dlmkit.models._loading import _read
-from dlmkit.models.elf._plain_configuration import ELFConfig
-from dlmkit.models.elf._plain_modeling import ELF
-from dlmkit.models.elf.configuration_elf import (
+from dlmkit.models.elf._frozen_encoder import (
     T5_SMALL_ENCODER,
     T5_SMALL_REVISION,
     T5_SMALL_SOURCE,
 )
+from dlmkit.models.elf._plain_configuration import ELFConfig
+from dlmkit.models.elf._plain_modeling import ELF
 
 CHECKPOINT = "checkpoint_95085"
 """The name of the published checkpoint's file."""

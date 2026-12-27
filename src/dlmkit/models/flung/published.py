@@ -10,9 +10,13 @@ model's ``network``; the embedding table, renamed into its
 result of the publisher's generation with its fixed settings, ignored
 (``FLUNG_IGNORED_KEYS``)."""
 
+from collections.abc import Mapping
+from typing import Any
+
 from dlmkit.models._published import KnownCheckpoint, PublishedFormat
-from dlmkit.models.flung._plain_configuration import flung_config_from_published
+from dlmkit.models.flung._plain_configuration import network_sizes
 from dlmkit.models.flung._plain_modeling import FLUNG_IGNORED_KEYS
+from dlmkit.models.flung.configuration_flung import FLUNGConfig
 from dlmkit.models.presets import flung_8b_config
 
 FLUNG_KEY_MAPPING: dict[str, str] = {
@@ -46,6 +50,19 @@ the weight), output projection and MLP layers, and the output head's linear
 layer (``output_head.proj``) move to the network. The velocity head
 (``flow_velocity_head.*``) is not renamed; it is ignored
 (``FLUNG_IGNORED_KEYS``)."""
+
+
+def flung_config_from_published(config: Mapping[str, Any]) -> FLUNGConfig:
+    """The :class:`~dlmkit.models.FLUNGConfig` of a published FLUNG 8B
+    ``config.json`` (read as a dict): the sizes that
+    :func:`~dlmkit.models.flung._plain_configuration.network_sizes` gives,
+    which lists how every field is accounted for.
+
+    Raises:
+        TypeError, ValueError: As that function.
+    """
+    return FLUNGConfig(**network_sizes(config))
+
 
 FORMAT = PublishedFormat(
     name="flung",

@@ -50,42 +50,6 @@ COMPOSED = "dlmkit.models.diffusion_language_model"
 
 STILL_IMPORTED: set[tuple[str, str]] = {
     (
-        "dlmkit._methods.method",
-        "dlmkit.models.diffusion_language_model",
-    ),
-    (
-        "dlmkit._methods.method",
-        "dlmkit.models.diffusion_language_model.configuration_diffusion_language_model",
-    ),
-    (
-        "dlmkit._methods.method",
-        "dlmkit.models.diffusion_language_model.modeling_diffusion_language_model",
-    ),
-    (
-        "dlmkit.models.diffusion_gemma._plain_modeling",
-        "dlmkit.models.diffusion_gemma.configuration_diffusion_gemma",
-    ),
-    (
-        "dlmkit.models.elf._plain_configuration",
-        "dlmkit.models.elf.configuration_elf",
-    ),
-    (
-        "dlmkit.models.elf._plain_conversion",
-        "dlmkit.models.elf.configuration_elf",
-    ),
-    (
-        "dlmkit.models.elf._plain_modeling",
-        "dlmkit.models.elf.modeling_elf",
-    ),
-    (
-        "dlmkit.models.flung._plain_configuration",
-        "dlmkit.models.flung.configuration_flung",
-    ),
-    (
-        "dlmkit.models.llada._plain_modeling",
-        "dlmkit.models.llada.modeling_llada",
-    ),
-    (
         "dlmkit.models.nemotron_sigma._network_call",
         "dlmkit.models.nemotron_sigma.configuration_nemotron_sigma",
     ),

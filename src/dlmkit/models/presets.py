@@ -43,13 +43,12 @@ from dlmkit.models.diffusion_language_model import (
     DiffusionLanguageModelConfig,
 )
 from dlmkit.models.dream.configuration_dream import DreamConfig
-from dlmkit.models.elf.configuration_elf import (
+from dlmkit.models.elf._frozen_encoder import (
     T5_SMALL_ENCODER,
     T5_SMALL_REVISION,
     T5_SMALL_SOURCE,
-    ELFConfig,
-    ELFRepresentationConfig,
 )
+from dlmkit.models.elf.configuration_elf import ELFConfig, ELFRepresentationConfig
 from dlmkit.models.embedding.configuration_embedding import (
     EmbeddingRepresentationConfig,
 )

@@ -22,7 +22,7 @@ from dlmkit.models import (
     sedd_config,
 )
 from dlmkit.models.conversion import _convert_ddit, _convert_elf
-from dlmkit.models.elf.configuration_elf import T5_SMALL_REVISION, T5_SMALL_SOURCE
+from dlmkit.models.elf._frozen_encoder import T5_SMALL_REVISION, T5_SMALL_SOURCE
 
 MODEL_PAGE = Path(__file__).resolve().parents[2] / "docs" / "concepts" / "model.md"
 KEYWORD_TABLE_HEADER = "| Preset | Keyword | Default | Selects |"
