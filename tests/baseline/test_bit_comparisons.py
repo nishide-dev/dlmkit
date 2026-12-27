@@ -1,4 +1,4 @@
-"""The comparison behind the plain-model tests' "bit for bit"
+"""The comparison behind the model and method tests' "bit for bit"
 (``tests/support/bits.py``) compares bit patterns, not values:
 ``torch.equal`` takes ``+0.0`` and ``-0.0`` for equal and never matches a
 NaN, while this comparison tells the zeros apart and matches two NaNs exactly

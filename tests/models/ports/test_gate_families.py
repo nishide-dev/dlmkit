@@ -472,17 +472,17 @@ def test_the_planned_comparisons_are_complete() -> None:
     planned = gate.planned_comparisons(gate.DREAM)
     for kind in ("logits", "shift"):
         assert [k[2] for k in planned if k[1] == kind] == ["s16", "m16", "pad"]
-    assert ("plain", "tokenizer", "chat", None) in planned
-    assert ("plain", "loading", "checkpoint", None) in planned
+    assert ("publisher_named", "tokenizer", "chat", None) in planned
+    assert ("publisher_named", "loading", "checkpoint", None) in planned
     assert len(planned) == len(set(planned)) == 3 + 3 + 1 + 1
     planned = gate.planned_comparisons(gate.NEMOTRON)
     runs = [run.name for run in cases.SETS["cpu-2"].runs]
     assert len(runs) == 16
-    assert {k[0] for k in planned} == {"plain"}
+    assert {k[0] for k in planned} == {"publisher_named"}
     assert [k[2] for k in planned if k[1] == "logits"] == ["s16", "m16", "causal_s16"]
-    assert ("plain", "loading", "checkpoint", None) in planned
-    assert ("plain", "block_cached", "block_short", None) in planned
-    assert ("plain", "block_one_pass", "block_short", None) in planned
+    assert ("publisher_named", "loading", "checkpoint", None) in planned
+    assert ("publisher_named", "block_cached", "block_short", None) in planned
+    assert ("publisher_named", "block_one_pass", "block_short", None) in planned
     assert [k[2] for k in planned if k[1] == "tokenizer"] == ["chat", "prompts"]
     assert [k[2:] for k in planned if k[1] == "generation"] == [
         (run, form) for run in runs for form in ("cached", "uncached")
@@ -519,7 +519,9 @@ def test_the_registered_references_and_published_files_are_the_expected_ones() -
 # --- the entrance on the tiny checkpoints -------------------------------------------
 
 
-def test_it_passes_when_the_plain_dream_reproduces_the_references(dream: Path) -> None:
+def test_it_passes_when_the_publisher_named_dream_reproduces_the_references(
+    dream: Path,
+) -> None:
     result = _run(DREAM, dream)
     assert _not_passed(result) == []
     assert [published_gate._key(item) for item in result["comparisons"]] == (
@@ -538,7 +540,7 @@ def test_it_passes_when_the_plain_dream_reproduces_the_references(dream: Path) -
     }
 
 
-def test_it_passes_when_the_plain_nemotron_reproduces_the_references(
+def test_it_passes_when_the_publisher_named_nemotron_reproduces_the_references(
     nemotron: Path,
 ) -> None:
     result = _run(NEMOTRON, nemotron)
@@ -546,7 +548,7 @@ def test_it_passes_when_the_plain_nemotron_reproduces_the_references(
     assert [published_gate._key(item) for item in result["comparisons"]] == (
         gate.planned_comparisons(gate.NEMOTRON)
     )
-    assert result["generation_set"]["verdict"] == {"plain": PASSED}
+    assert result["generation_set"]["verdict"] == {"publisher_named": PASSED}
     observed = result["observations"]["auto_tokenizer"]
     assert observed["auto_reads"] and observed["backend_equal"]
 
@@ -665,7 +667,7 @@ def test_the_instrumented_calls_request_no_name_outside_the_checked_names(
     monkeypatch.setattr("builtins.open", recorded(open))
     result = _run(name, root)
     monkeypatch.undo()
-    assert result["execution_errors"] == {"plain": None}
+    assert result["execution_errors"] == {"publisher_named": None}
     assert {"config.json", "adapter_config.json", CHAT_TEMPLATES} <= asked
     assert [found for found in sorted(asked) if not read_by_the_loaders(found)] == []
 
@@ -730,30 +732,30 @@ def _perturb(monkeypatch: pytest.MonkeyPatch, model: Any) -> None:
     monkeypatch.setattr(model, "forward", moved)
 
 
-def test_a_plain_dream_that_computes_otherwise_fails(
+def test_a_publisher_named_dream_that_computes_otherwise_fails(
     dream: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _perturb(monkeypatch, DreamModel)
     result = _run(DREAM, dream)
     assert result["verdict"] == "fail"
     assert _verdicts(result, kind="logits") == {"fail"}
-    assert _verdicts(result, entrance="plain", kind="tokenizer") == {"pass"}
+    assert _verdicts(result, entrance="publisher_named", kind="tokenizer") == {"pass"}
 
 
-def test_a_plain_dream_that_does_not_shift_fails_the_shift(
+def test_a_publisher_named_dream_that_does_not_shift_fails_the_shift(
     dream: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    load = gate._load_plain
+    load = gate._load_publisher_named
 
     def unshifted(*args: Any) -> Any:
         network, item = load(*args)
         network.config.shift_logits = False
         return network, item
 
-    monkeypatch.setattr(gate, "_load_plain", unshifted)
+    monkeypatch.setattr(gate, "_load_publisher_named", unshifted)
     result = _run(DREAM, dream)
-    assert _verdicts(result, entrance="plain", kind="logits") == {"pass"}
-    assert _verdicts(result, entrance="plain", kind="shift") == {"fail"}
+    assert _verdicts(result, entrance="publisher_named", kind="logits") == {"pass"}
+    assert _verdicts(result, entrance="publisher_named", kind="shift") == {"fail"}
 
 
 def test_the_shift_is_checked_from_each_rows_first_valid_position() -> None:
@@ -768,16 +770,18 @@ def test_the_shift_is_checked_from_each_rows_first_valid_position() -> None:
     assert not gate.shifted_as_published(raw, shifted, valid)
 
 
-def test_a_plain_nemotron_that_computes_otherwise_fails_the_strict_criterion(
+def test_a_publisher_named_nemotron_that_computes_otherwise_fails_the_strict_criterion(
     nemotron: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _perturb(monkeypatch, NemotronLabsDiffusionModel)
     result = _run(NEMOTRON, nemotron)
-    assert result["generation_set"]["verdict"] == {"plain": "fail"}
+    assert result["generation_set"]["verdict"] == {"publisher_named": "fail"}
     for kind in ("logits", "strict", "teacher_forced"):
-        assert _verdicts(result, entrance="plain", kind=kind) == {"fail"}
+        assert _verdicts(result, entrance="publisher_named", kind=kind) == {"fail"}
     # Within the registered bound of the one-pass block.
-    assert _verdicts(result, entrance="plain", kind="block_one_pass") == {"pass"}
+    assert _verdicts(result, entrance="publisher_named", kind="block_one_pass") == {
+        "pass"
+    }
 
 
 @pytest.mark.parametrize("wrong", ["count", "ids"])
@@ -806,7 +810,7 @@ def test_a_reference_the_model_does_not_reproduce_fails_its_case_alone(
     path.write_text(json.dumps(reference))
     result = _run(DREAM, root)
     assert _not_passed(result) == [
-        ("plain", "logits", "m16", None, "fail"),
+        ("publisher_named", "logits", "m16", None, "fail"),
     ]
     assert result["verdict"] == "fail"
 
@@ -821,7 +825,7 @@ def _passing(monkeypatch: pytest.MonkeyPatch) -> None:
         record = published_gate._new_record()
         for key in gate.planned_comparisons(gate.CHECKPOINTS[name]):
             record["items"].append(gate._item(key, "pass"))
-        return {"plain": record}
+        return {"publisher_named": record}
 
     monkeypatch.setattr(gate, "_run", run)
     monkeypatch.setattr(gate, "_checks", lambda *_: None)
@@ -880,7 +884,7 @@ def test_a_consistent_substituted_reference_gives_no_unqualified_pass(
         in (result["not_authoritative_because"])
     )
     if name == NEMOTRON:
-        assert result["generation_set"]["verdict"] == {"plain": PASSED}
+        assert result["generation_set"]["verdict"] == {"publisher_named": PASSED}
 
 
 @pytest.mark.parametrize("wrong", ["edited", "listing", "code", "elsewhere"])
@@ -1061,9 +1065,9 @@ def test_only_a_pass_is_qualified() -> None:
 def _generation_items(endings: dict[str, str], strict: str = "pass") -> list[Any]:
     items = []
     for name, ending in endings.items():
-        key = ("plain", "generation", name, "cached")
+        key = ("publisher_named", "generation", name, "cached")
         items.append(gate._item(key, "pass", ending=ending))
-        items.append(gate._item(("plain", "strict", name, "cached"), strict))
+        items.append(gate._item(("publisher_named", "strict", name, "cached"), strict))
     return items
 
 
@@ -1074,7 +1078,7 @@ def _recorded_endings() -> dict[str, str]:
 
 def test_each_required_case_is_reported_with_the_runs_it_arose_in() -> None:
     found = gate.required_case_reports(_generation_items(_recorded_endings()))
-    assert set(found) == {"plain"}
+    assert set(found) == {"publisher_named"}
     for report in found.values():
         assert list(report) == list(cases.REQUIRED_CPU_2)
         assert {case["status"] for case in report.values()} == {"observed"}
@@ -1095,7 +1099,7 @@ def test_a_required_case_that_does_not_arise_is_reported_as_not_run() -> None:
         assert report["eos_seed_block_length_above_1"]["status"] == "not run"
         assert report["eos_seed_block_length_above_1"]["runs"] == []
         assert report["ends_by_eos"]["status"] == "observed"
-    assert gate.set_verdicts(items, []) == {"plain": "pass"}
+    assert gate.set_verdicts(items, []) == {"publisher_named": "pass"}
 
 
 def test_a_run_whose_strict_check_did_not_run_shows_no_case() -> None:

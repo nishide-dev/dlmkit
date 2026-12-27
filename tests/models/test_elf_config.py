@@ -1,4 +1,4 @@
-"""The configuration of the plain ELF model (``model_type`` ``"elf"``), and how
+"""The configuration of the ELF model (``model_type`` ``"elf"``), and how
 it is built from the publisher's training settings."""
 
 import json

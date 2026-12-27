@@ -278,7 +278,7 @@ def _tasks(tmp_path: Path, max_gen_toks: int = 6) -> dict[str, dict[str, Any]]:
         "doc_to_text": "{{question}}",
     }
     generation = {
-        "task": "dlmkit_test_plain_sums_generation",
+        "task": "dlmkit_test_sums_generation",
         **data,
         "output_type": "generate_until",
         "doc_to_target": " {{answer}}",
@@ -288,7 +288,7 @@ def _tasks(tmp_path: Path, max_gen_toks: int = 6) -> dict[str, dict[str, Any]]:
         ],
     }
     choice = {
-        "task": "dlmkit_test_plain_sums_choice",
+        "task": "dlmkit_test_sums_choice",
         **data,
         "output_type": "multiple_choice",
         "doc_to_target": 0,
@@ -312,10 +312,10 @@ def test_the_harness_runs_tasks_and_records_the_settings(
     )
     assert results is not None
     assert set(results["results"]) == {
-        "dlmkit_test_plain_sums_generation",
-        "dlmkit_test_plain_sums_choice",
+        "dlmkit_test_sums_generation",
+        "dlmkit_test_sums_choice",
     }
-    assert 0.0 <= results["results"]["dlmkit_test_plain_sums_choice"]["acc,none"] <= 1.0
+    assert 0.0 <= results["results"]["dlmkit_test_sums_choice"]["acc,none"] <= 1.0
     recorded = results["config"]["dlmkit"]
     assert recorded["seed"] == 3
     assert recorded["sampler"]["config"]["type"] == "masked_ancestral"

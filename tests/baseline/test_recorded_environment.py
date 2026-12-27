@@ -1,4 +1,4 @@
-"""The bitwise comparisons of the plain models with outputs recorded in one
+"""The bitwise comparisons of the models with outputs recorded in one
 environment carry the marker ``recorded_environment``, so that a run in another
 environment (the lowest declared dependencies, ``scripts/check_wheel.sh --lowest
 --tests``) deselects them instead of skipping them: the comparisons of the
@@ -8,7 +8,7 @@ FLUNG 8B and Nemotron-Labs-Sigma networks, and of their samplers on the bound
 models, with the outputs recorded from their publishers' code. They skip unless
 every item of the record's environment is the same here.
 
-Twenty-two other comparisons of the plain models with records are listed here as
+Twenty-two other comparisons of the models with records are listed here as
 not carrying the marker: those with the goldens of the earlier
 implementation and with the recorded LLaDA samples. They compare in any
 environment, and the lower-bound run is meant to run them.

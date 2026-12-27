@@ -31,7 +31,7 @@ from tests.support.golden_methods import golden_method
 
 
 def _pair(directory: Path, dtype: torch.dtype) -> tuple[MDLM, DDiTModel]:
-    """The plain model and today's network, each read from a file."""
+    """The publisher-named model and today's network, each read from a file."""
     _, network = files.write(directory / "published", "mdlm")
     network.save_pretrained(directory / "today")
     return (

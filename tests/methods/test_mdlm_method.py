@@ -358,7 +358,7 @@ GOLDEN = "mdlm_ddit"
 
 
 def golden_bound(case: GoldenCase) -> BoundMethod:
-    """The plain network with the case's recorded weights, bound to
+    """The publisher-named network with the case's recorded weights, bound to
     ``mdlm_method``, in eval mode."""
     recorded = golden_method(case)
     today = recorded.network

@@ -282,13 +282,13 @@ def test_the_two_rotary_expressions_are_told_apart(tmp_path: Path, layout: str) 
     one that ``DDiTModel`` computes by default. Each gives the logits of
     ``DDiTModel`` with the same expression and not of the other."""
     directory, _ = _saved_model(tmp_path, layout)
-    plain = (SEDD if layout == "small" else BD3LM).from_pretrained(directory)
+    published = (SEDD if layout == "small" else BD3LM).from_pretrained(directory)
     other = NEGATIVE_POWER[layout].from_pretrained(directory)
     networks = [
         files.todays_network(time_conditioning=True, rotary_frequencies=expression)
         for expression in ("reciprocal", "negative_power")
     ]
-    for model, network in zip((plain, other), networks, strict=True):
+    for model, network in zip((published, other), networks, strict=True):
         checks.assert_same_predictions(
             model, network, files.VOCAB, time_conditioning=True
         )
@@ -297,7 +297,7 @@ def test_the_two_rotary_expressions_are_told_apart(tmp_path: Path, layout: str) 
         assert not torch.equal(
             *on_copies(
                 call,
-                lambda own: plain(**own).logits,
+                lambda own: published(**own).logits,
                 lambda own: other(**own).logits,
             )
         )

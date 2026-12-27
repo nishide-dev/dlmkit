@@ -7,7 +7,7 @@ For each file:
 - its identity: the SHA-256 of ``config.json`` and ``model.safetensors``, or
   nothing is read (every test below goes through this check);
 - the entrance: ``AutoModel.from_pretrained`` with
-  ``trust_remote_code=False`` gives the plain class, and no module of the
+  ``trust_remote_code=False`` gives the publisher-named class, and no module of the
   publisher's code is imported. Nothing is missing, unexpected or mismatched,
   and, because transformers leaves some names out of that report, the names
   and bits in the file are those of the model's state;
@@ -202,7 +202,7 @@ def test_a_changed_file_is_refused(
 
 
 def _bound(name: str, directory: Path) -> BoundMethod:
-    """The plain network read from the files, bound to its method; what the
+    """The publisher-named network read from the files, bound to its method; what the
     file says of the method is read from the model."""
     if name == "mdlm-owt":
         network = read_complete(name, directory)
@@ -446,7 +446,7 @@ def test_mdlms_recorded_samples(published_golden, form: str) -> None:
 
 
 def _compare(name: str) -> dict[str, tuple[Tensor, dict[str, Any]]]:
-    """Each case's logits of the plain network and the summary of the
+    """Each case's logits of the publisher-named network and the summary of the
     publishers', after the unconditional checks."""
     directory = published_directory(name)
     reference = json.loads((REFERENCES / f"{name}.cpu.json").read_text())

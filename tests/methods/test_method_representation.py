@@ -406,17 +406,17 @@ def holding(model: EmbeddingDiffusionModel) -> nn.Module:
     """The network and the table of ``model``, copied, with the table
     declared."""
     network = model.network
-    plain: TransformerModel | DDiTModel
+    copied: TransformerModel | DDiTModel
     if isinstance(network, TransformerModel):
-        plain = _TransformerWithTable(network.config)
+        copied = _TransformerWithTable(network.config)
     else:
         assert isinstance(network, DDiTModel)
-        plain = _DDiTWithTable(network.config)
-    plain.load_state_dict(network.state_dict())
+        copied = _DDiTWithTable(network.config)
+    copied.load_state_dict(network.state_dict())
     table = EmbeddingRepresentation(model.representation.config)
     table.load_state_dict(model.representation.state_dict())
-    plain.table = table
-    return plain.train(model.training)
+    copied.table = table
+    return copied.train(model.training)
 
 
 @pytest.mark.parametrize("prediction", ["x0", "velocity"])
@@ -426,13 +426,13 @@ def test_the_loss_and_its_gradients_are_those_of_the_embedding_model(
     bound = weighted.gaussian(34, prediction)
     model = cast(EmbeddingDiffusionModel, bound.network)
     method = gaussian_embedding_method(prediction=prediction)
-    plain = holding(model)
+    copied = holding(model)
     network_class = TransformerModel if prediction == "x0" else DDiTModel
-    assert isinstance(plain, network_class)
+    assert isinstance(copied, network_class)
     expected, actual = on_copies(
         inputs.whole_batches()[0],
         lambda own: bound(**own, generator=torch.Generator().manual_seed(5)),
-        lambda own: method.loss(plain, own, torch.Generator().manual_seed(5)),
+        lambda own: method.loss(copied, own, torch.Generator().manual_seed(5)),
     )
     assert_same(actual.loss, expected.loss, "loss")
     assert actual.metrics.keys() == expected.metrics.keys()
@@ -441,7 +441,7 @@ def test_the_loss_and_its_gradients_are_those_of_the_embedding_model(
     expected.loss.backward()
     actual.loss.backward()
     theirs = dict(model.named_parameters())
-    mine = dict(plain.named_parameters())
+    mine = dict(copied.named_parameters())
     names = {
         name: "representation." + name.removeprefix("table.")
         if name.startswith("table.")
@@ -449,7 +449,7 @@ def test_the_loss_and_its_gradients_are_those_of_the_embedding_model(
         for name in mine
     }
     assert sorted(names.values()) == sorted(theirs)
-    table_gradient = cast(Tensor, cast(Any, plain).table.embedding.weight.grad)
+    table_gradient = cast(Tensor, cast(Any, copied).table.embedding.weight.grad)
     assert bool(table_gradient.abs().sum() > 0)
     for name, other in names.items():
         assert_same(mine[name].grad, theirs[other].grad, name)

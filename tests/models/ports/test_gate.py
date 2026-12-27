@@ -299,7 +299,7 @@ def checkpoint(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     """The tiny checkpoint's staging files, its Hub cache, and the references
     of both modes, recorded once for the module (a directory with
     ``staging``, ``hub`` and ``references``)."""
-    root = tmp_path_factory.mktemp("plain-gate")
+    root = tmp_path_factory.mktemp("published-gate")
     staging = _staging(root / "staging")
     snapshot = _cache(staging, root / "hub")
     references = root / "references"
@@ -485,12 +485,12 @@ def test_the_gate_selection_is_complete() -> None:
     assert [k[2] for k in gpu if k[1] == "logits"] == list(GPU_CASES)
     assert [k[2] for k in cpu if k[1] == "logits"] == list(CPU_CASES)
     for planned in (gpu, cpu):
-        assert {k[0] for k in planned} == {"plain"}
+        assert {k[0] for k in planned} == {"publisher_named"}
         assert [k for k in planned if k[1] == "tokenizer"] == [
-            ("plain", "tokenizer", "chat", None)
+            ("publisher_named", "tokenizer", "chat", None)
         ]
         assert [k for k in planned if k[1] == "loading"] == [
-            ("plain", "loading", "checkpoint", None)
+            ("publisher_named", "loading", "checkpoint", None)
         ]
     assert [k[2:] for k in gpu if k[1] == "generation"] == [
         (run, form) for run in LLADA_RUNS for form in ("loop", "step")
@@ -504,7 +504,7 @@ def test_the_gate_selection_is_complete() -> None:
 
 
 @pytest.mark.parametrize("mode", ["cpu", "gpu"])
-def test_the_gate_passes_when_the_plain_model_reproduces_the_references(
+def test_the_gate_passes_when_the_publisher_named_model_reproduces_the_references(
     checkpoint: Path, mode: str
 ) -> None:
     result = _gate(checkpoint, mode)
@@ -522,7 +522,7 @@ def test_the_gate_passes_when_the_plain_model_reproduces_the_references(
     assert result["reproduction"]["references_reproduced"] is True
     assert "evidence" in result["reproduction"]["meaning"]
     assert result["reference_errors"] == []
-    assert result["execution_errors"] == {"plain": None}
+    assert result["execution_errors"] == {"publisher_named": None}
     assert result["loading"]["class"] == LLaDAModelLM.__name__
     for kind in ("missing_keys", "unexpected_keys", "mismatched_keys"):
         assert result["loading"][kind] == []
@@ -971,24 +971,24 @@ def test_a_generation_of_one_form_that_differs_fails(
     checkpoint: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     original = StepSampler.sample
-    calls = {"plain": 0}
+    calls = {"publisher_named": 0}
 
     def sample(self: StepSampler, model: Any, **kwargs: Any) -> Any:
         out = original(self, model, **kwargs)
         assert isinstance(model, BoundMethod)
-        calls["plain"] += 1
+        calls["publisher_named"] += 1
         out.tokens[0, -1] = (out.tokens[0, -1] + 1) % VOCAB
         return out
 
     monkeypatch.setattr(StepSampler, "sample", sample)
     result = _gate(checkpoint, "gpu")
-    assert calls["plain"] == len(LLADA_RUNS)
-    assert set(_verdicts(result, entrance="plain", kind="generation", form="step")) == {
-        "fail"
-    }
-    assert set(_verdicts(result, entrance="plain", kind="generation", form="loop")) == {
-        "pass"
-    }
+    assert calls["publisher_named"] == len(LLADA_RUNS)
+    assert set(
+        _verdicts(result, entrance="publisher_named", kind="generation", form="step")
+    ) == {"fail"}
+    assert set(
+        _verdicts(result, entrance="publisher_named", kind="generation", form="loop")
+    ) == {"pass"}
     assert set(_verdicts(result, kind="logits")) == {"pass"}
     assert result["verdict"] == "fail"
 
@@ -1025,7 +1025,7 @@ def test_running_out_of_memory_is_not_a_failure(
         if item["kind"] != "loading":
             _assert_execution_error(item, "OutOfMemoryError")
     assert (
-        result["execution_errors"]["plain"]["description"]
+        result["execution_errors"]["publisher_named"]["description"]
         == (published_gate.ERROR_DESCRIPTIONS["out_of_memory"])
     )
     assert result["verdict"] == "not_run"
@@ -1042,8 +1042,8 @@ def test_an_error_message_with_a_path_is_not_recorded(
     message = f"cannot read {tmp_path / 'private' / 'file.bin'}"
     monkeypatch.setattr(LLaDAModelLM, "forward", _raising(RuntimeError(message)))
     result = _gate(checkpoint)
-    assert result["execution_errors"]["plain"] == {
-        "entrance": "plain",
+    assert result["execution_errors"]["publisher_named"] == {
+        "entrance": "publisher_named",
         "type": "builtins.RuntimeError",
         "description": published_gate.ERROR_DESCRIPTIONS["exception"],
     }
@@ -1225,7 +1225,7 @@ def test_a_reference_unlike_the_recorded_lists_is_refused_before_any_comparison(
     mode = "cpu" if kind == "cpu" else "gpu"
     _edit_reference(root, kind, change)
     monkeypatch.setattr(
-        published_gate, "_load_plain", _raising(AssertionError("loaded"))
+        published_gate, "_load_publisher_named", _raising(AssertionError("loaded"))
     )
     result = _gate(root, mode)
     assert result["reference_errors"]

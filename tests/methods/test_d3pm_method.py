@@ -381,7 +381,7 @@ D3PM_SAMPLES = [
 
 
 def golden_bound(graph: str, case: GoldenCase) -> BoundMethod:
-    """The plain Transformer with the case's recorded weights, bound to D3PM
+    """The Transformer with the case's recorded weights, bound to D3PM
     on 16 steps, in eval mode."""
     return d3pm(graph, VOCAB, GOLDEN_STEPS).bind(golden_method(case).model).eval()
 

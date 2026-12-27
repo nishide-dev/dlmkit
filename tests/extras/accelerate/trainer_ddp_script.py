@@ -181,7 +181,7 @@ class Recording(DiffusionTrainer):
 
     def __init__(self, model: nn.Module, *args: Any, **kwargs: Any) -> None:
         super().__init__(model, *args, **kwargs)
-        self.plain = model
+        self.unwrapped = model
         self.steps: list[dict[str, Any]] = []
         self.wrapper_calls = 0
         self._hooked: nn.Module | None = None
@@ -199,7 +199,7 @@ class Recording(DiffusionTrainer):
                 "class": type(model).__name__,
                 "inputs": clone(inputs),
                 "rng_state": torch.get_rng_state(),
-                "weights": clone(self.plain.state_dict()),
+                "weights": clone(self.unwrapped.state_dict()),
             }
         )
         return super().compute_loss(model, inputs, *args, **kwargs)
@@ -215,7 +215,7 @@ class Gradients(TrainerCallback):
         (trainer,) = self.trainer
         trainer.steps[-1]["gradients"] = {
             name: p.grad.detach().clone()
-            for name, p in trainer.plain.named_parameters()
+            for name, p in trainer.unwrapped.named_parameters()
             if p.grad is not None
         }
 
@@ -255,7 +255,7 @@ def main(kind: str, output: Path, find_unused: bool | None) -> None:
             "world_size": arguments.world_size,
             "steps": trainer.steps,
             "wrapper_calls": trainer.wrapper_calls,
-            "final": clone(trainer.plain.state_dict()),
+            "final": clone(trainer.unwrapped.state_dict()),
         },
         output / f"rank{arguments.process_index}.pt",
     )

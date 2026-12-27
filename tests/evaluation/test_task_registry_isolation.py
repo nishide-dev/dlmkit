@@ -32,19 +32,19 @@ def test_a_registration_inside_is_gone_after_the_exit() -> None:
     before = registered_tasks()
     probe = _task_class()
     with restored_task_registry():
-        register_task("plain_registry_probe")(probe)
-        assert "plain_registry_probe" in registered_tasks()
+        register_task("registry_isolation_probe")(probe)
+        assert "registry_isolation_probe" in registered_tasks()
     assert registered_tasks() == before
     # The class can be registered again: its name was released too.
     with restored_task_registry():
-        register_task("plain_registry_probe")(probe)
+        register_task("registry_isolation_probe")(probe)
     assert registered_tasks() == before
 
 
 def test_a_registration_inside_is_gone_after_an_exception() -> None:
     before = registered_tasks()
     with pytest.raises(RuntimeError, match="inside"), restored_task_registry():
-        register_task("plain_registry_probe")(_task_class())
+        register_task("registry_isolation_probe")(_task_class())
         raise RuntimeError("inside")
     assert registered_tasks() == before
 

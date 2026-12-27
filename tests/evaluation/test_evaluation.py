@@ -814,7 +814,7 @@ def scheduled(**options: Any) -> ScheduledEvaluation:
     tasks = inputs.training_tasks()
     return ScheduledEvaluation(
         tasks,
-        name="plain",
+        name="bound",
         every_n_steps=1,
         seed=3,
         sampler=inputs.ancestral_sampler(),
@@ -860,7 +860,7 @@ def test_a_scheduled_evaluation_with_a_method_evaluates_the_bound_model() -> Non
         assert training.pop("seconds") >= 0.0
         assert training == {
             "framework": "x",
-            "name": "plain",
+            "name": "bound",
             "label": label,
             "global_step": 4,
             "every_n_steps": 1,
@@ -880,7 +880,7 @@ def test_a_scheduled_evaluation_writes_the_bound_records(tmp_path: Any) -> None:
     evaluation.start(0)
     evaluation.run(bound.model, 2, optimizers=[], training={}, method=bound.method)
     for label, result in evaluation.latest.items():
-        path = tmp_path / "plain" / label / f"step-{2:09d}.json"
+        path = tmp_path / "bound" / label / f"step-{2:09d}.json"
         assert json.loads(path.read_text()) == result.to_dict()
         assert result.conditions["model"]["class"].endswith(".TransformerModel")
 
@@ -938,7 +938,7 @@ def test_a_failing_task_restores_the_modes_of_the_model_and_the_method() -> None
     model.train()
     method.train()
     evaluation = ScheduledEvaluation(
-        {"fails": Failing()}, name="plain", every_n_steps=1, seed=0
+        {"fails": Failing()}, name="bound", every_n_steps=1, seed=0
     )
     with pytest.raises(RuntimeError, match="the task failed"):
         evaluation.run(model, 1, optimizers=[], training={}, method=method)
@@ -950,7 +950,7 @@ def test_a_write_to_a_method_buffer_trips_the_tripwire() -> None:
     bound = mdlm()
     method = table_method()
     evaluation = ScheduledEvaluation(
-        {"writes": WritesTheSchedule()}, name="plain", every_n_steps=1, seed=0
+        {"writes": WritesTheSchedule()}, name="bound", every_n_steps=1, seed=0
     )
     with pytest.raises(EvaluationContractError, match="table"):
         evaluation.run(bound.model, 1, optimizers=[], training={}, method=method)

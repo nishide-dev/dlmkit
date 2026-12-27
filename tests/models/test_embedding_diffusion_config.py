@@ -1,4 +1,4 @@
-"""The configuration of the plain model that holds an embedding table and a
+"""The configuration of the model that holds an embedding table and a
 network over continuous states: what it takes, what it refuses, when, and
 what a save keeps."""
 

@@ -78,7 +78,7 @@ DTYPES = {
 }
 
 
-def plain_of(bound: BoundMethod) -> NemotronLabsDiffusionModel:
+def network_of(bound: BoundMethod) -> NemotronLabsDiffusionModel:
     network = bound.network
     assert isinstance(network, NemotronLabsDiffusionModel)
     return network
@@ -86,8 +86,8 @@ def plain_of(bound: BoundMethod) -> NemotronLabsDiffusionModel:
 
 def test_the_presets_components() -> None:
     bound = weighted.nemotron()
-    assert plain_of(bound).dtype == torch.float32
-    assert plain_of(bound).config._attn_implementation == "sdpa"
+    assert network_of(bound).dtype == torch.float32
+    assert network_of(bound).config._attn_implementation == "sdpa"
     assert isinstance(bound.process, MaskedDiffusion)
     assert isinstance(bound.process.schedule, LogLinearInterpolatingSchedule)
     assert bound.process.schedule.eps == 0.0
@@ -113,7 +113,7 @@ def test_the_methods_defaults_and_its_objective_argument() -> None:
 
 
 def test_the_declarations() -> None:
-    network = plain_of(weighted.nemotron())
+    network = network_of(weighted.nemotron())
     assert network.capabilities == (
         "attention_structure",
         "position_ids",
@@ -136,8 +136,8 @@ def test_return_dict_changes_none_of_the_three_calls_in_run_order(dtype: str) ->
     them, each without and with the cache kept as a run keeps it, and the
     caches after every call: with ``config.return_dict`` false and true."""
     models = [weighted.nemotron().to(DTYPES[dtype]).eval() for _ in range(2)]
-    plain_of(models[0]).config.return_dict = False
-    assert plain_of(models[1]).config.return_dict is True
+    network_of(models[0]).config.return_dict = False
+    assert network_of(models[1]).config.return_dict is True
     caches = DynamicCache(), DynamicCache()
     calls = inputs.nemotron_states(
         inputs.tokens(2, 15, seed=22), prompt=3, block=4, seed=23
@@ -207,7 +207,7 @@ def test_the_cached_calls_give_the_logits_of_the_routines_own_calls(dtype: str) 
     prompt, block = inputs.tokens(2, 5, seed=40), 4
     recorded = _Recording()
     reference = routine.reference(
-        plain_of(bound), prompt, 3 * block, block, bias=recorded
+        network_of(bound), prompt, 3 * block, block, bias=recorded
     )
     assert reference.calls.count("prompt") == 1
     assert reference.calls.count("commit") == 3
@@ -237,8 +237,8 @@ def test_the_causal_structure_is_the_autoregressive_mode(dtype: str) -> None:
     (which does not go through DLMKit's network call), bit for bit; and the
     prediction is causal, which the bidirectional one is not."""
     bound = weighted.nemotron().to(DTYPES[dtype]).eval()
-    causal = _causal_lm(plain_of(bound)).to(DTYPES[dtype])
-    assert causal.dtype == plain_of(bound).dtype
+    causal = _causal_lm(network_of(bound)).to(DTYPES[dtype])
+    assert causal.dtype == network_of(bound).dtype
     assert causal.config._attn_implementation == "sdpa"
     x = inputs.tokens(2, 12, seed=41)
     changed = x.clone()
@@ -274,7 +274,7 @@ def test_a_causal_call_restores_the_configurations_is_causal() -> None:
     such a call runs, another user of the same configuration object would read
     True."""
     bound = weighted.nemotron().eval()
-    network = plain_of(bound)
+    network = network_of(bound)
     state = states()["bidirectional"]
     with torch.no_grad():
         first = bound.predict(state)
@@ -345,8 +345,8 @@ def test_the_prediction_is_that_in_float64(
     """At every position with SDPA; the two implementations agree at the
     positions that are not padding."""
     bound, exact = weighted.nemotron().to(DTYPES[dtype]), weighted.nemotron().double()
-    plain_of(bound).set_attn_implementation(attention)
-    assert plain_of(exact).config._attn_implementation == "sdpa"
+    network_of(bound).set_attn_implementation(attention)
+    assert network_of(exact).config._attn_implementation == "sdpa"
     state = states()[name]
     eager = attention == "eager"
     assert_predicts_alike(
@@ -371,7 +371,7 @@ def test_the_loss_through_the_method_and_the_parameters_without_a_gradient() -> 
     whose loss is taken through the bound object."""
     bound, whole = weighted.nemotron().train(), weighted.nemotron().train()
     frozen = {"encoder.embed_tokens.weight", "encoder.layers.0.self_attn.q_proj.weight"}
-    for name, parameter in plain_of(bound).named_parameters():
+    for name, parameter in network_of(bound).named_parameters():
         parameter.requires_grad_(name not in frozen)
     batch = inputs.batches()[0]
     actual = bound.method.loss(
@@ -423,12 +423,12 @@ def test_gradient_checkpointing_recomputes_and_gives_the_same_gradients(
     checkpointing. The normalisation's output is saved for the backward of the
     projections after it, so the recomputation reaches it."""
     checkpointed, unchanged = weighted.nemotron(), weighted.nemotron()
-    plain_of(checkpointed).activation_checkpointing_enable()
-    assert plain_of(checkpointed).is_activation_checkpointing
-    assert not plain_of(unchanged).is_activation_checkpointing
+    network_of(checkpointed).activation_checkpointing_enable()
+    assert network_of(checkpointed).is_activation_checkpointing
+    assert not network_of(unchanged).is_activation_checkpointing
     results = []
     for bound, times in ((checkpointed, 2), (unchanged, 1)):
-        layers = plain_of(bound).encoder.layers
+        layers = network_of(bound).encoder.layers
         calls = _Calls([cast(nn.Module, x.post_attention_layernorm) for x in layers])
         generator = torch.Generator().manual_seed(24)
         out = bound.train()(**inputs.batches()[index], generator=generator)
@@ -468,7 +468,7 @@ def test_a_network_without_the_cache_is_refused() -> None:
     """Under a rotary embedding that changes with the call, the network does
     not declare the cache, and the sampler with the cache refuses it."""
     given = weighted.nemotron()
-    config = cast(NemotronLabsDiffusionConfig, copy.deepcopy(plain_of(given).config))
+    config = cast(NemotronLabsDiffusionConfig, copy.deepcopy(network_of(given).config))
     config.rope_parameters = {
         "rope_type": "dynamic",
         "rope_theta": 10000.0,
@@ -497,7 +497,7 @@ def _against_the_routine(
     dtype: torch.dtype = torch.float64,
     **options: Any,
 ) -> tuple[SamplerOutput, routine.Reference]:
-    """The sampler on the bound plain model and the reference of the routine
+    """The sampler on the bound model and the reference of the routine
     on the same weights, one row and three blocks, with the same bias on both
     outputs and a generator of the same seed each. With the cache, the logits
     of the calls that both make are the same, bit for bit."""
@@ -510,7 +510,7 @@ def _against_the_routine(
     )
     theirs, mine = _Recording(rules), _Recording(rules)
     expected = routine.reference(
-        plain_of(bound),
+        network_of(bound),
         prompt,
         3 * block,
         block,
@@ -526,7 +526,7 @@ def _against_the_routine(
         use_cache=use_cache,
         **options,
     )
-    handle = routine.install(plain_of(bound), mine)
+    handle = routine.install(network_of(bound), mine)
     try:
         out, _ = _sample(bound, sampler, prompt, 3 * block, seed)
     finally:
@@ -647,7 +647,7 @@ def test_the_preset_sampler_runs() -> None:
         (Rule(causal=False, position=3 + 20, token=eos),),
         suppressed=(eos, routine.MASK),
     )
-    handle = routine.install(plain_of(bound), bias)
+    handle = routine.install(network_of(bound), bias)
     try:
         out, _ = _sample(bound, nemotron_diffusion_sampler(), prompt, 32, 61)
     finally:

@@ -882,7 +882,7 @@ def test_a_run_resumed_on_the_model_read_from_the_checkpoint_is_the_same(
 def evaluation_callback(every_n_steps: int = 3) -> EvaluationTrainerCallback:
     return EvaluationTrainerCallback(
         inputs.training_tasks(),
-        name="plain",
+        name="bound",
         every_n_steps=every_n_steps,
         seed=5,
         sampler=inputs.ancestral_sampler(),
