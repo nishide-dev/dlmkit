@@ -9,17 +9,21 @@ Two references:
   ``weights_sha256`` of ``conditions["model"]``), and every per-example
   value; compared only where the environment is the recorded one (else
   skipped as not run);
-- for the model's identity, direct computations: the class name of the model
-  inside, the SHA-256 of its configuration's JSON, the hash of its state dict
-  written here from the documented format, and the numbers of elements by
-  dtype.
+- for the model's identity, the bound object itself: the hash of its state
+  dict (written here from the documented format), the numbers of elements by
+  dtype and the class names are computed here; the configurations of the model
+  and of the components are written by the same functions as the record's, so
+  they show what the record carries and not that it is written correctly.
 
-Of the other families no evaluation record is compared with a recorded one:
-the tests here check that each of their tasks runs, that its record names the
-bound model and that another model's record differs. What the families' own
-predictions, losses, likelihood bounds and samplers compute is compared with
-records in ``tests/plain/test_weighted_baseline.py``. DiffusionGemma, FLUNG 8B
-and Nemotron-Labs-Sigma have no loss and run the prompted task only.
+Of the other families no evaluation record is compared with a reference. Their
+tests establish that the tasks run, that the results are not empty, that the
+identity fields describe the bound object and, except for the scoring tasks of
+Dream and Nemotron-Labs-Diffusion, that another weight seed gives another
+output, which is not a correctness reference. ``test_weighted_baseline.py`` in
+``tests/plain`` compares with records what each family has a case for:
+predictions and samples, and for some a loss or a likelihood bound.
+DiffusionGemma, FLUNG 8B and Nemotron-Labs-Sigma have no loss and run the
+prompted task only.
 """
 
 import copy
@@ -175,12 +179,15 @@ def assert_bound_identity(
     *,
     hashed: bool,
 ) -> None:
-    """The identity of a bound object, computed here directly: the three
-    identity fields name the model inside (``weights_sha256`` present and
-    equal to the state dict's hash when ``hashed``, ``None`` otherwise), the
-    method's field holds its ``time_input`` and state hash, the components are
-    the method's, and the parameters and buffers are counted. ``composed`` is
-    not read; callers in other modules still pass ``None`` for it."""
+    """The identity fields describe the bound object: the class, the
+    configuration and the weights (``None`` unless ``hashed``) are those of
+    the model inside, the method's field holds its ``time_input`` and state
+    hash, the components have the method's classes, and the parameters and
+    buffers are counted. The hashes of tensors and the counts are computed
+    here. The hash of the configuration is of the text that the configuration
+    itself writes, as in the record: a wrong text would not be seen.
+    ``composed`` is not read; callers in other modules still pass ``None`` for
+    it."""
     inner = bound.network
     cls = type(inner)
     assert identity["class"] == f"{cls.__module__}.{cls.__qualname__}"
@@ -205,8 +212,11 @@ def assert_bound_identity(
 
 
 def assert_recorded_model(identity: dict[str, Any], bound: BoundMethod) -> None:
-    """:func:`assert_bound_identity` with the weights hashed, and each
-    component's configuration (every one is registered)."""
+    """:func:`assert_bound_identity` with the weights hashed, and that the
+    record carries each component's serialisation (every one is registered).
+    The record writes it with ``to_config`` too, so this does not show that
+    the serialisation is right: ``tests/test_registry.py`` tests
+    ``to_config``."""
     assert_bound_identity(identity, bound, hashed=True)
     for name in ("process", "parameterization", "objective"):
         config = json.loads(json.dumps(to_config(getattr(bound.method, name))))
@@ -475,6 +485,9 @@ run. With a ``pad_token_id``, the runner puts both prompts in one left-padded
 batch, which only Dream's sampler takes. The last two samplers'
 ``max_new_tokens`` is the task's ``gen_length``."""
 
+PROMPTED_SEEDS = {"diffusion_gemma": 7}
+"""The seed of a family's weights in the prompted runs, where it is not 8."""
+
 
 def prompted_with(
     model: Any, sampler: Any, pad_token_id: int | None = None
@@ -494,7 +507,7 @@ def prompted_with(
 @pytest.mark.parametrize("name", list(PROMPTED))
 def test_the_prompted_task_records_each_familys_bound_model(name: str) -> None:
     family, sampler, pad_token_id = PROMPTED[name]
-    bound = bound_family(family, 8)
+    bound = bound_family(family, PROMPTED_SEEDS.get(family, 8))
     actual = prompted_with(bound, sampler, pad_token_id)
     assert actual["tokens"] and actual["per_example"]
     assert_recorded_model(actual["conditions"]["model"], bound)
