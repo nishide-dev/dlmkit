@@ -68,8 +68,8 @@ class DiffusionNetwork(OwnNamesOnSave):
       ``latents``).
     - ``reads_time``: whether the output depends on ``timestep``. A network
       that accepts and ignores them (LLaDA, Dream, the DDiT without time
-      conditioning) says False; a caller that has no time to give (a
-      Diffusers text pipeline) can drive only such a network.
+      conditioning) says False; a caller that has no time to give can drive
+      only such a network.
     - ``vocab_size`` (networks that return logits): the size of the
       vocabulary, compared with the process's ``vocab_size`` and
       ``mask_token_id`` and with the representation's ``vocab_size``.

@@ -471,7 +471,7 @@ The GPU kernels were not made deterministic, so a rerun on other hardware, or wi
 - transformers' static, offloaded and quantised caches, its streamer, logits processors and stopping criteria, `torch.compile`, quantised weights, and generation options other than the checkpoint's configuration and the disabled end-of-sequence rule.
 - Prefixes longer than 2048 tokens, canvases of other lengths than 256, generation beyond the 7 runs and their seeds, and batches of more than two rows.
 - Training: the preset is for inference only, and no loss of the publisher's is implemented.
-- The Diffusers bridge and the lm-evaluation-harness bridge with this model.
+- The lm-evaluation-harness bridge with this model.
 
 ## The plain models on the published weights
 

@@ -1,6 +1,6 @@
 """``from_pretrained(device_map="auto")`` with parts offloaded to the CPU and
-to the disk gives the same outputs as the model loaded whole; the scorer and
-the diffusers bridge take their inputs on the device that the hooks run on."""
+to the disk gives the same outputs as the model loaded whole; the scorer
+takes its inputs on the device that the hooks run on."""
 
 import copy
 import dataclasses
@@ -13,7 +13,6 @@ from accelerate import cpu_offload
 from torch import nn
 
 from dlmkit.evaluation import GPT2_LARGE, Scorer, score_texts
-from dlmkit.integrations.diffusers import PipelineModel
 from dlmkit.methods import BoundMethod, mdlm_method
 from dlmkit.models import MDLM, MDLMConfig
 from dlmkit.types import DiffusionState
@@ -88,19 +87,7 @@ def _in_cpu_memory(model: M) -> M:
     return model
 
 
-def test_the_scorer_and_the_pipeline_model_take_inputs_on_the_execution_device(
-    tmp_path: Path,
-) -> None:
-    whole = MDLM.from_pretrained(_saved(tmp_path / "model"))
-    pipeline = PipelineModel(_bound(_in_cpu_memory(whole)))
-    assert pipeline.device == torch.device("cpu")
-    ids = torch.randint(0, 60, (2, 8), generator=torch.Generator().manual_seed(2))
-    with torch.no_grad():
-        actual = pipeline(ids).logits
-        expected = PipelineModel(_bound(whole))(ids).logits
-    assert actual is not None and expected is not None
-    assert torch.equal(actual, expected)
-
+def test_the_scorer_takes_inputs_on_the_execution_device() -> None:
     tokenizer = build_tokenizer()
     loaded = Scorer(GPT2_LARGE, build_model(), tokenizer, EOS_ID)
     offloaded = dataclasses.replace(loaded, model=_in_cpu_memory(loaded.model))

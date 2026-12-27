@@ -112,9 +112,6 @@ class StepScheduler(Protocol):
       refuses (``ValueError``) a state whose batch and length are not the
       mask's. The loop calls it once per step, with its generator, before
       ``step``.
-    - ``model_state_fields``: the fields of ``DiffusionState`` that
-      ``model_state`` sets beyond the tokens and the time (a tuple of
-      names); the Diffusers bridge reads it.
     - ``decode(sample)``: the tokens of the final state of a continuous
       method; without it the final state is the tokens.
     - ``check(model)``: reject a model before any call. A scheduler that
@@ -157,13 +154,16 @@ class StepScheduler(Protocol):
       ``BlockDiffusionScheduler`` has the rule when its sampler has
       ``eos_token_id``.
 
-    Optional, not read by :class:`StepSampler` (read by the Diffusers bridge,
-    :class:`~dlmkit.integrations.diffusers.DLMKitScheduler`):
+    Optional, not read by :class:`StepSampler` nor by anything else in
+    DLMKit (they tell a caller with a loop of its own what the step form
+    needs of it):
 
+    - ``model_state_fields``: the fields of ``DiffusionState`` that
+      ``model_state`` sets beyond the tokens and the time (a tuple of
+      names).
     - ``edits_decoded_positions = True``: a step may change a position that
       was not a mask (``ReMDMScheduler`` with ``eta`` above 0 remasks decoded
-      tokens). The bridge refuses such a step form when it is built, since
-      its pipeline cannot tell an edit from a reveal.
+      tokens).
 
     State: a scheduler holds the state of one run (its step counter, and, for
     the built-in forms, Heun's first velocity or ELF's re-noised state), which

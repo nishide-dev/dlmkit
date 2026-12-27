@@ -38,8 +38,7 @@ language model with reproducible sampling.
   keeps the conditions that produced it, such as the sampler, the seed and
   the library versions, and the tasks include likelihood bounds.
   [Evaluation](docs/concepts/evaluation/index.md)
-- **Bridges to the ecosystem.** A DLMKit sampler can act as the scheduler of
-  Diffusers' `LLaDA2Pipeline`, and lm-evaluation-harness can evaluate a
+- **A bridge to lm-evaluation-harness.** lm-evaluation-harness can evaluate a
   DLMKit model. [Integrations](docs/concepts/integrations.md)
 - **Your own components.** A new process, objective, sampler or network is
   an ordinary class.
@@ -65,7 +64,7 @@ pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git"
 ```
 
 Optional features are extras: `accelerate`, `lightning`, `peft`, `datasets`,
-`diffusers`, `lm-eval` and `mauve`. [Installation](docs/index.md#installation)
+`lm-eval` and `mauve`. [Installation](docs/index.md#installation)
 says what each one enables. The extra `mauve` installs `mauve-text`, which is
 licensed GPL-3.0 ([Licensing](docs/licensing.md#optional-dependencies)).
 

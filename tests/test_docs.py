@@ -321,7 +321,7 @@ def test_an_extra_runs_the_earlier_blocks_of_its_document() -> None:
         (False, "second()\n"),
         (True, "merge()\n"),
     ]
-    assert extra_examples(text, "diffusers") == []
+    assert extra_examples(text, "datasets") == []
 
 
 def run_extra_examples(extra: str) -> int:

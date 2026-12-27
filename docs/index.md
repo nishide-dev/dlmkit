@@ -41,7 +41,6 @@ used; a missing one is reported with the extra to install:
 - `lightning`: the Lightning training module.
 - `peft`: LoRA and other adapters (the PEFT API, unchanged).
 - `datasets`: reading datasets from the Hub (`dlmkit.data`, Sudoku).
-- `diffusers`: the Diffusers bridge.
 - `lm-eval`: the lm-evaluation-harness exit (`eval` is an alias of it, kept
   from DLMKit 0.1.0).
 - `mauve`: the MAUVE metric (`dlmkit.evaluation.mauve_score`), computed by
@@ -71,8 +70,8 @@ print(dlmkit.__version__)
   every extra: 9,831 passed, 206 were skipped and 8 failed
   ([Validation](validation/training.md)).
 - **Extras**: accelerate 1.15.0, lightning 2.5, peft 0.22.0, datasets 5.1.0,
-  diffusers 0.43.0, lm-eval 0.4.13 and mauve-text 0.4.0 or later. Diffusers,
-  lm-eval and mauve-text are tested with these releases only.
+  lm-eval 0.4.13 and mauve-text 0.4.0 or later. lm-eval and mauve-text are
+  tested with these releases only.
 - **CI** (CPU only, no downloads): the whole test suite with every extra,
   including the comparisons with the recorded reference outputs on tiny
   models, the documentation's examples, and the wheel checks above.
@@ -166,8 +165,8 @@ More examples, each on the page that describes it:
 - [Evaluation](concepts/evaluation/index.md#running-and-records): a
   generation task and a likelihood bound with their records, and evaluation
   during training.
-- [Integrations](concepts/integrations.md): a DLMKit sampler inside
-  Diffusers' `LLaDA2Pipeline`, and lm-evaluation-harness.
+- [Integrations](concepts/integrations.md): evaluating a DLMKit
+  model with lm-evaluation-harness.
 - [Registry](concepts/registry.md): writing a component to its configuration
   and rebuilding it.
 

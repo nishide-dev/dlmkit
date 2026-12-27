@@ -68,7 +68,7 @@ Shapes, dtypes and integer outputs (tokens, numbers of model calls) must always 
 - Sharing a model that holds user components with transformers' custom-code mechanism: loading it from a Hub repository (only local directories were tried, offline), transformers versions other than 5.26.0, and a module that imports sibling files (details in [Share a model that holds your components](../guides/new-method.md#5-share-a-model-that-holds-your-components)).
 - Fine-tuning on chat data ([Fine-tune on chat data](../guides/sft.md)): the guide's steps run on a tiny random model on the CPU only; fine-tuning a published model on chat data or on conversations of several turns, and the quality of a fine-tuned chat model, are not verified.
 - `EMATrainerCallback` under distributed, sharded or multi-GPU training; resuming a `Trainer` run with `EMATrainerCallback` (refused by design); non-deterministic training reproducing the same weights.
-- The Diffusers bridge and the lm-evaluation-harness bridge on a GPU, and Diffusers and lm-eval releases other than 0.43.0 and 0.4.13.
+- The lm-evaluation-harness bridge on a GPU, and lm-eval releases other than 0.4.13.
 
 **Evaluation and data**
 

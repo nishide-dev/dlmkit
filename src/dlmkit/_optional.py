@@ -33,7 +33,6 @@ class OptionalLibrary:
 OPTIONAL_LIBRARIES = (
     OptionalLibrary("accelerate", "accelerate", "accelerate"),
     OptionalLibrary("lightning", "lightning", "lightning"),
-    OptionalLibrary("diffusers", "diffusers", "diffusers"),
     OptionalLibrary("peft", "peft", "peft"),
     OptionalLibrary("datasets", "datasets", "datasets"),
     OptionalLibrary("lm-eval", "lm_eval", "lm-eval"),
@@ -49,7 +48,6 @@ installations still resolve."""
 MODULES_WITH_EXTRAS = {
     "dlmkit.training._lightning": "lightning",
     "dlmkit.training._plain_trainer": "accelerate",
-    "dlmkit.integrations.diffusers._scheduler": "diffusers",
     "dlmkit.integrations.lm_eval._harness": "lm-eval",
 }
 """The private modules that import an optional library when they are

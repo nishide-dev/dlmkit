@@ -15,7 +15,7 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run
 
 The tests that need an extra live in `tests/extras/<name>` and are skipped when
 its libraries are missing; with
-`DLMKIT_TEST_EXTRAS=accelerate,datasets,diffusers,lightning,lm-eval,mauve,peft` (as in
+`DLMKIT_TEST_EXTRAS=accelerate,datasets,lightning,lm-eval,mauve,peft` (as in
 CI) such a skip fails the run. The torchao tests run with
 `DLMKIT_TEST_EXTRAS=torchao uv run --group torchao pytest tests/extras/torchao`.
 The DDP test starts two processes; `-m "not ddp"` deselects it.
