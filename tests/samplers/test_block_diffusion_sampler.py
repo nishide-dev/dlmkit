@@ -16,7 +16,7 @@ from torch import Tensor, nn
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.block import block_causal_structure
-from dlmkit.models import DiffusionLanguageModel, bd3lm_config, mdlm_config
+from dlmkit.methods import BoundMethod, bd3lm_sampler
 from dlmkit.objectives import BlockDiffusionObjective
 from dlmkit.parameterizations import SoftmaxParameterization, SUBSParameterization
 from dlmkit.processes import MaskedDiffusion
@@ -26,10 +26,10 @@ from dlmkit.samplers import (
     MaskedAncestralSampler,
     Sampler,
     StepSampler,
-    default_sampler,
 )
 from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState, Prediction
+from tests.samplers.networks import bd3lm, mdlm, swapped
 
 MASK, LENGTH, BLOCK = 2, 4, 2
 OUTCOMES = list(itertools.product((0, 1), repeat=LENGTH))
@@ -209,18 +209,17 @@ def test_the_calls_per_block_are_the_most_free_positions_of_a_row() -> None:
 # --- The step form, the generic loop, the randomness rules ---------------------------
 
 
-def _tiny_block_model(block_size: int = 4, **options: Any) -> DiffusionLanguageModel:
-    config = bd3lm_config(
-        block_size=block_size,
-        vocab_size=16,
+def _tiny_block_model(block_size: int = 4, **options: Any) -> BoundMethod:
+    model = bd3lm(
+        16,
+        block_size,
         hidden_size=16,
         num_layers=1,
         num_heads=2,
         cond_dim=8,
         dropout=0.0,
         **options,
-    )
-    model = DiffusionLanguageModel(config).eval()
+    ).eval()
     g = torch.Generator().manual_seed(7)
     with torch.no_grad():
         for parameter in model.parameters():
@@ -339,11 +338,9 @@ def test_one_block_ancestral_is_the_masked_ancestral_sampler_bit_for_bit(
 ) -> None:
     # An MDLM model: with one block covering the canvas the structure allows
     # every position, so the block sampler may run on it.
-    config = mdlm_config(
-        vocab_size=16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8,
-        dropout=0.0,
-    )  # fmt: skip
-    model = DiffusionLanguageModel(config).eval()
+    model = mdlm(
+        16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8, dropout=0.0
+    ).eval()
     grid = LinearTimeGrid(6)
     options: dict[str, Any] = (
         {"prompt_ids": torch.tensor([[3, 4], [5, 6], [7, 8]]), "seq_len": 8}
@@ -385,11 +382,10 @@ def test_padding_is_refused() -> None:
 
 
 def test_a_network_without_the_capabilities_is_refused() -> None:
-    config = mdlm_config(
-        vocab_size=16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8,
+    model = mdlm(
+        16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8,
         time_conditioning=True,
     )  # fmt: skip
-    model = DiffusionLanguageModel(config)
     with pytest.raises(IncompatibleComponentsError, match="positionwise_time"):
         BlockDiffusionSampler(16).check(model)
 
@@ -398,11 +394,9 @@ def test_a_model_not_trained_under_blocks_needs_one_block() -> None:
     # An MDLM network was not trained under block-causal attention: blocks
     # smaller than the canvas would sample from predictions it was not
     # trained to make, so only one block covering the canvas is accepted.
-    config = mdlm_config(
-        vocab_size=16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8,
-        dropout=0.0,
-    )  # fmt: skip
-    model = DiffusionLanguageModel(config).eval()
+    model = mdlm(
+        16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8, dropout=0.0
+    ).eval()
     with pytest.raises(IncompatibleComponentsError, match="block-causal"):
         BlockDiffusionSampler(4).sample(
             model, batch_size=1, seq_len=8, generator=torch.Generator()
@@ -425,18 +419,16 @@ def test_another_block_size_than_the_objectives_is_accepted() -> None:
 
 
 def test_a_model_without_a_structured_objective_can_be_opted_in() -> None:
-    config = mdlm_config(
-        vocab_size=16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8,
-        dropout=0.0,
-    )  # fmt: skip
-    model = DiffusionLanguageModel(config).eval()
+    model = mdlm(
+        16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8, dropout=0.0
+    ).eval()
     with pytest.raises(IncompatibleComponentsError, match="swap"):
         BlockDiffusionSampler(4).sample(
             model, batch_size=1, seq_len=8, generator=torch.Generator()
         )
     # A user who knows the network was trained under blocks declares it by
     # swapping in an objective that requires the structure.
-    model.swap(objective=BlockDiffusionObjective(4))
+    model = swapped(model, objective=BlockDiffusionObjective(4))
     out = BlockDiffusionSampler(4).sample(
         model, batch_size=1, seq_len=8, generator=torch.Generator()
     )
@@ -469,8 +461,7 @@ def test_it_is_registered_and_the_presets_default() -> None:
     assert config["type"] == "block_diffusion"
     rebuilt = from_config(config, kind=Sampler)
     assert isinstance(rebuilt, BlockDiffusionSampler) and to_config(rebuilt) == config
-    model = _tiny_block_model(block_size=4)
-    default = default_sampler(model)
+    default = bd3lm_sampler(block_size=4)
     assert isinstance(default, BlockDiffusionSampler)
     assert to_config(default) == to_config(BlockDiffusionSampler(4))
 

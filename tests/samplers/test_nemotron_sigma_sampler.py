@@ -1,6 +1,6 @@
 """``NemotronSigmaSampler``: its arguments, its checks, the arithmetic's
-helpers, and the preset and published format that name it. Its agreement
-with the publisher's generation is in
+helpers, the presets and the distilled checkpoints. Its agreement with
+the publisher's generation is in
 ``tests/models/ports/test_nemotron_sigma_generation.py``."""
 
 import json
@@ -14,40 +14,42 @@ import pytest
 import torch
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    NemotronSigmaConfig,
-    NemotronSigmaModel,
-    nemotron_sigma_config,
+from dlmkit.methods import (
+    BoundMethod,
+    nemotron_sigma_distilled_sampler,
+    nemotron_sigma_method,
+    nemotron_sigma_sampler,
 )
-from dlmkit.models.nemotron_sigma.published import nemotron_sigma_method_options
+from dlmkit.models import NemotronLabsSigmaConfig, NemotronLabsSigmaModel
+from dlmkit.models.nemotron_sigma._network_configuration import (
+    NemotronSigmaNetworkConfig,
+)
 from dlmkit.processes import GaussianDiffusion
 from dlmkit.registry import to_config
-from dlmkit.samplers import NemotronSigmaSampler, default_sampler, nemotron_sigma
+from dlmkit.samplers import NemotronSigmaSampler, nemotron_sigma
 from dlmkit.schedules import LinearGaussianSchedule
+from tests.samplers.networks import swapped
 
 VOCAB = 50
 
 
-def _model(**network: Any) -> DiffusionLanguageModel:
-    torch.manual_seed(0)
-    config = nemotron_sigma_config(
-        network=NemotronSigmaConfig(
-            vocab_size=VOCAB,
-            hidden_size=32,
-            intermediate_size=64,
-            num_hidden_layers=1,
-            num_attention_heads=2,
-            num_key_value_heads=1,
-            head_dim=16,
-            **network,
-        )
+def _model(**fields: Any) -> BoundMethod:
+    config = NemotronLabsSigmaConfig(
+        vocab_size=VOCAB,
+        hidden_size=32,
+        intermediate_size=64,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        head_dim=16,
+        **fields,
     )
-    return DiffusionLanguageModel(config).eval()
+    torch.manual_seed(0)
+    return nemotron_sigma_method().bind(NemotronLabsSigmaModel(config)).eval()
 
 
-def _sigma(model: DiffusionLanguageModel) -> NemotronSigmaModel:
-    return cast(NemotronSigmaModel, model.network)
+def _sigma(model: BoundMethod) -> NemotronLabsSigmaModel:
+    return cast(NemotronLabsSigmaModel, model.network)
 
 
 def _prompt(length: int = 5) -> torch.Tensor:
@@ -56,7 +58,7 @@ def _prompt(length: int = 5) -> torch.Tensor:
 
 def _sample(
     sampler: NemotronSigmaSampler,
-    model: DiffusionLanguageModel,
+    model: Any,
     seed: int = 0,
     **options: Any,
 ):
@@ -263,8 +265,7 @@ def test_the_given_bounds_replace_the_learned_ends() -> None:
 
 
 def test_another_network_or_process_is_refused() -> None:
-    model = _model()
-    model.swap(process=GaussianDiffusion(LinearGaussianSchedule()))
+    model = swapped(_model(), process=GaussianDiffusion(LinearGaussianSchedule()))
     with pytest.raises(IncompatibleComponentsError, match="CosineGaussianSchedule"):
         _sample(_small(), model)
 
@@ -331,12 +332,11 @@ def test_the_score_temperature_rescales_the_noise_and_remakes_the_clean_state() 
     torch.testing.assert_close(now.alpha * tempered_clean + now.sigma * tempered, z)
 
 
-# --- the preset and the published format -----------------------------------------
+# --- the presets and the distilled checkpoints ------------------------------------
 
 
 def test_the_preset_names_this_sampler_with_the_publishers_defaults() -> None:
-    model = _model()
-    sampler = default_sampler(model)
+    sampler = nemotron_sigma_sampler()
     assert isinstance(sampler, NemotronSigmaSampler)
     assert to_config(sampler) == to_config(NemotronSigmaSampler())
 
@@ -358,24 +358,18 @@ _DISTILLED = {
 }
 
 
-def test_a_distilled_configuration_sets_its_generation_as_the_default() -> None:
-    options = nemotron_sigma_method_options(
-        _published_config(**{**_DISTILLED, "native_nfe": 4}), {}
-    )
-    assert to_config(options["sampler"]) == to_config(
+def test_the_distilled_preset_is_the_generation_of_those_checkpoints() -> None:
+    assert to_config(nemotron_sigma_distilled_sampler(4)) == to_config(
         NemotronSigmaSampler(4, method="fresh_x0", block_length=32, score_temp=1.0)
     )
 
 
-def test_other_configurations_keep_the_default() -> None:
-    assert nemotron_sigma_method_options(_published_config(), {}) == {}
-    bounds = _published_config(sampling_gamma_bounds=[-3.0, 6.0])
-    assert nemotron_sigma_method_options(bounds, {}) == {}
-    with pytest.raises(ValueError, match="native_nfe"):
-        nemotron_sigma_method_options(_published_config(native_family="phased_dmd"), {})
+def _read(directory: Path) -> BoundMethod:
+    network = NemotronLabsSigmaModel.from_pretrained(directory)
+    return nemotron_sigma_method().bind(network)
 
 
-def _distilled_checkpoint(directory: Path) -> DiffusionLanguageModel:
+def _distilled_checkpoint(directory: Path) -> BoundMethod:
     from safetensors.torch import save_file
 
     from tests.models.ports import sigma_cases
@@ -385,7 +379,7 @@ def _distilled_checkpoint(directory: Path) -> DiffusionLanguageModel:
     tensors = sigma_cases.published_checkpoint(torch.float32, sigma_cases.BASE)
     tensors[sigma_cases.AR_HEAD] = sigma_cases.ar_head(sigma_cases.BASE)
     save_file(tensors, directory / "model.safetensors", metadata={"format": "pt"})
-    return DiffusionLanguageModel.from_pretrained(directory)
+    return _read(directory)
 
 
 def test_from_pretrained_of_a_distilled_checkpoint_keeps_its_generation(
@@ -395,21 +389,19 @@ def test_from_pretrained_of_a_distilled_checkpoint_keeps_its_generation(
     network = _sigma(model).config
     assert (network.native_family, network.native_nfe) == ("phased_dmd", 2)
     assert network.sampling_gamma_bounds == [-3.0, 6.0]
-    assert model.config.sampler == to_config(
+    assert to_config(nemotron_sigma_distilled_sampler(network.native_nfe)) == to_config(
         NemotronSigmaSampler(2, method="fresh_x0", block_length=32, score_temp=1.0)
     )
 
 
-def _refused(
-    model: DiffusionLanguageModel, sampler: NemotronSigmaSampler, match: str
-) -> None:
+def _refused(model: BoundMethod, sampler: NemotronSigmaSampler, match: str) -> None:
     """``sampler`` is refused on ``model`` before any call of the model."""
     with (
         mock.patch.object(model, "predict", side_effect=AssertionError("called")),
         pytest.raises(IncompatibleComponentsError, match=match),
     ):
-        model.generate(
-            sampler=sampler,
+        sampler.sample(
+            model,
             prompt_ids=_prompt(),
             seq_len=5 + sampler.max_new_tokens,
             generator=torch.Generator().manual_seed(0),
@@ -420,10 +412,9 @@ def test_a_distilled_network_refuses_another_number_of_steps(tmp_path: Path) -> 
     """As the publisher's generation, whatever sampler is given, and after
     the model is saved and read back."""
     model = _distilled_checkpoint(tmp_path / "published")
-    model.save_pretrained(tmp_path / "saved")
-    again = DiffusionLanguageModel.from_pretrained(tmp_path / "saved")
+    _sigma(model).save_pretrained(tmp_path / "saved")
+    again = _read(tmp_path / "saved")
     assert _sigma(again).config.native_nfe == 2
-    assert again.config.sampler == model.config.sampler
     for each in (model, again):
         for steps in (1, 3, 32):
             for method in nemotron_sigma.METHODS:
@@ -434,8 +425,8 @@ def test_a_distilled_network_refuses_another_number_of_steps(tmp_path: Path) -> 
             sampler = NemotronSigmaSampler(
                 2, method=method, block_length=4, max_new_tokens=4
             )
-            output = each.generate(
-                sampler=sampler,
+            output = sampler.sample(
+                each,
                 prompt_ids=_prompt(),
                 seq_len=9,
                 generator=torch.Generator().manual_seed(0),
@@ -446,23 +437,15 @@ def test_a_distilled_network_refuses_another_number_of_steps(tmp_path: Path) -> 
 def test_another_network_refuses_fresh_x0(tmp_path: Path) -> None:
     model = _model()
     _refused(model, _small(method="fresh_x0"), "fresh_x0")
-    model.save_pretrained(tmp_path)
-    _refused(
-        DiffusionLanguageModel.from_pretrained(tmp_path),
-        _small(method="fresh_x0"),
-        "fresh_x0",
-    )
-    # A default sampler set to it does not bypass the refusal.
-    model.config.sampler = to_config(_small(method="fresh_x0"))
-    with pytest.raises(IncompatibleComponentsError, match="fresh_x0"):
-        model.generate(
-            prompt_ids=_prompt(), seq_len=11, generator=torch.Generator().manual_seed(0)
-        )
+    _sigma(model).save_pretrained(tmp_path)
+    _refused(_read(tmp_path), _small(method="fresh_x0"), "fresh_x0")
 
 
 def test_the_network_configuration_sets_the_ends_a_sampler_does_not_give() -> None:
     """The sampler's ends, else the configuration's, else the learned ones."""
-    model = _model(sampling_gamma_bounds=[-2.0, 5.0])
+    model = _model()
+    # Set on the built network: the configuration takes the published ends only.
+    _sigma(model).config.sampling_gamma_bounds = [-2.0, 5.0]
     sampler = _small()
     network = nemotron_sigma._network(model)
     ends = [end.item() for end in sampler._ends(network, torch.device("cpu"))]
@@ -497,4 +480,4 @@ def test_the_network_configuration_refuses_other_generation_settings(
     fields: dict[str, Any], error: type[Exception]
 ) -> None:
     with pytest.raises(error):
-        NemotronSigmaConfig(**fields)
+        NemotronSigmaNetworkConfig(**fields)

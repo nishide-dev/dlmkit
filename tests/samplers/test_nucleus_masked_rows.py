@@ -20,7 +20,7 @@ import pytest
 import torch
 from torch import Tensor
 
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import BoundMethod
 from dlmkit.parameterizations import SoftmaxParameterization, SUBSParameterization
 from dlmkit.processes import MaskedDiffusion
 from dlmkit.samplers import (
@@ -33,24 +33,23 @@ from dlmkit.samplers import remdm as remdm_module
 from dlmkit.samplers._options import nucleus
 from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState, Prediction
+from tests.samplers.networks import mdlm
 
 LOOP: dict[str, Any] = {"t_on": 0.55, "t_off": 0.05, "alpha_on": 0.9}
 
 
-def _tiny_model() -> DiffusionLanguageModel:
-    config = mdlm_config(
-        vocab_size=16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8,
-        dropout=0.0,
-    )  # fmt: skip
+def _tiny_model() -> BoundMethod:
     torch.manual_seed(3)
-    return DiffusionLanguageModel(config).eval()
+    return mdlm(
+        16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8, dropout=0.0
+    ).eval()
 
 
 class CastPrediction:
     """The tiny model's prediction in another dtype; records the number of
     masked positions of every state it is called on."""
 
-    def __init__(self, model: DiffusionLanguageModel, dtype: torch.dtype) -> None:
+    def __init__(self, model: BoundMethod, dtype: torch.dtype) -> None:
         self.model = model
         self.process = model.process
         self.representation = model.representation

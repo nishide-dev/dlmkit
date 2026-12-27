@@ -7,6 +7,7 @@ The comparisons with a reference of the publisher's routine are in
 ``test_nemotron_diffusion_routine.py``.
 """
 
+import json
 import math
 from collections.abc import Callable
 from typing import Any
@@ -18,7 +19,8 @@ from torch import Tensor, nn
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional import eos_end
-from dlmkit.models import DiffusionLanguageModel
+from dlmkit.methods import nemotron_diffusion_method
+from dlmkit.models import NemotronLabsDiffusionModel
 from dlmkit.objectives import MDLMObjective
 from dlmkit.parameterizations import SoftmaxParameterization, SUBSParameterization
 from dlmkit.processes import MaskedDiffusion
@@ -27,11 +29,11 @@ from dlmkit.samplers import (
     NemotronDiffusionSampler,
     Sampler,
     SamplerOutput,
-    default_sampler,
 )
 from dlmkit.schedules import LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState, Prediction
-from tests.support.nemotron_routine import (
+from tests.samplers.networks import swapped
+from tests.support.nemotron_reference import (
     EOS,
     MASK,
     PAD,
@@ -39,17 +41,17 @@ from tests.support.nemotron_routine import (
     Bias,
     Rule,
     install,
-    model,
     network_of,
     reference,
 )
+from tests.support.nemotron_reference import bound as model
 
 PROMPTS = torch.tensor([[5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16]])
 
 
 def _sample(
     sampler: Sampler,
-    composed: Any,
+    bound: Any,
     *,
     prompt: Tensor = PROMPTS,
     new: int = 12,
@@ -58,10 +60,10 @@ def _sample(
     **options: Any,
 ) -> SamplerOutput:
     generator = None if seed is None else torch.Generator().manual_seed(seed)
-    handle = None if bias is None else install(network_of(composed), bias)
+    handle = None if bias is None else install(network_of(bound), bias)
     try:
         return sampler.sample(
-            composed,
+            bound,
             prompt_ids=prompt,
             seq_len=prompt.shape[1] + new,
             generator=generator,
@@ -110,7 +112,7 @@ def test_the_rule_gives_the_run_without_it_cut_afterwards(
     same rule; the rule makes no more calls. With ``drawn_eos`` the EOS and
     mask tokens are not kept away, so they come where the network puts
     them."""
-    composed = model()
+    bound = model()
     bias = _eos_rows(block_length) if placed else Bias(suppressed=())
     eos = EOS if placed else [EOS, 3, 4]
     ruled = _sample(
@@ -121,7 +123,7 @@ def test_the_rule_gives_the_run_without_it_cut_afterwards(
             eos_token_id=eos,
             pad_token_id=PAD,
         ),
-        composed,
+        bound,
         seed=seed,
         bias=bias,
     )
@@ -129,7 +131,7 @@ def test_the_rule_gives_the_run_without_it_cut_afterwards(
         NemotronDiffusionSampler(
             block_length, threshold=threshold, temperature=temperature
         ),
-        composed,
+        bound,
         seed=seed,
         bias=bias,
     )
@@ -157,11 +159,11 @@ def test_the_rule_gives_the_run_without_it_cut_afterwards(
 def test_the_loop_ends_once_every_row_has_ended() -> None:
     """The rows end in the first block, the second and the seed of the
     second: the run stops after the call that ends the last of them."""
-    composed = model()
+    bound = model()
     block_length = 3
     out = _sample(
         NemotronDiffusionSampler(block_length, eos_token_id=EOS, pad_token_id=PAD),
-        composed,
+        bound,
         bias=_eos_rows(block_length),
     )
     start = PROMPTS.shape[1]
@@ -183,7 +185,7 @@ def test_each_row_is_the_row_run_alone_at_temperature_zero(
     """In float64 at temperature 0 (no draw), a row's tokens do not depend on
     the other rows, with or without EOS, though the rows fill their blocks
     in other numbers of calls."""
-    composed = model()
+    bound = model()
     bias = _eos_rows(block_length)
     for eos in (None, EOS):
         sampler = NemotronDiffusionSampler(
@@ -192,9 +194,9 @@ def test_each_row_is_the_row_run_alone_at_temperature_zero(
             eos_token_id=eos,
             pad_token_id=None if eos is None else PAD,
         )
-        batch = _sample(sampler, composed, bias=bias)
+        batch = _sample(sampler, bound, bias=bias)
         for row in range(PROMPTS.shape[0]):
-            alone = _sample(sampler, composed, prompt=PROMPTS[row : row + 1], bias=bias)
+            alone = _sample(sampler, bound, prompt=PROMPTS[row : row + 1], bias=bias)
             if eos is None:
                 assert torch.equal(batch.tokens[row], alone.tokens[0])
             else:
@@ -209,20 +211,20 @@ def test_a_row_that_ends_does_not_end_the_other_rows_block() -> None:
     block as they are: the other row fills its block, as it does alone. (The
     publisher's routine ends the block of every row there; its reference
     leaves masks in the other row.)"""
-    composed = model()
+    bound = model()
     prompt = PROMPTS[:2]
     start, block_length = prompt.shape[1], 4
     bias = Bias([Rule(causal=False, position=start + 1, token=EOS, row=5)])
     sampler = NemotronDiffusionSampler(block_length, eos_token_id=EOS, pad_token_id=PAD)
-    batch = _sample(sampler, composed, prompt=prompt, bias=bias)
-    alone = _sample(sampler, composed, prompt=prompt[1:], bias=bias)
+    batch = _sample(sampler, bound, prompt=prompt, bias=bias)
+    alone = _sample(sampler, bound, prompt=prompt[1:], bias=bias)
     assert batch.lengths is not None and int(batch.lengths[0]) == start + 2
     assert torch.equal(batch.tokens[1], alone.tokens[0])
     assert batch.num_masked is not None and batch.num_masked.tolist() == [0, 0]
     block = slice(start, start + block_length)
     assert not bool((batch.tokens[1, block] == MASK).any())
     expected = reference(
-        network_of(composed), prompt, 12, block_length, eos_token_id=EOS, bias=bias
+        network_of(bound), prompt, 12, block_length, eos_token_id=EOS, bias=bias
     )
     assert bool((expected.tokens[1, block] == MASK).any())
 
@@ -233,19 +235,19 @@ def test_a_row_that_ends_does_not_end_the_other_rows_block() -> None:
 class _Counted:
     """Counts the model's predictions."""
 
-    def __init__(self, composed: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(self, bound: Any, monkeypatch: pytest.MonkeyPatch) -> None:
         self.calls = 0
-        predict = composed.predict
+        predict = bound.predict
 
         def counted(state: DiffusionState, **options: Any) -> Prediction:
             self.calls += 1
             return predict(state, **options)
 
-        monkeypatch.setattr(composed, "predict", counted)
+        monkeypatch.setattr(bound, "predict", counted)
 
 
 def _refused(
-    composed: Any,
+    bound: Any,
     monkeypatch: pytest.MonkeyPatch,
     run: Callable[[torch.Generator], object],
     error: type[Exception],
@@ -253,7 +255,7 @@ def _refused(
 ) -> None:
     """``run`` raises before any draw from its generator or the global one,
     and before any prediction."""
-    counted = _Counted(composed, monkeypatch)
+    counted = _Counted(bound, monkeypatch)
     generator = torch.Generator().manual_seed(3)
     before, global_before = generator.get_state(), torch.get_rng_state()
     with pytest.raises(error, match=match):
@@ -309,14 +311,14 @@ CANVASES = {
 def test_a_canvas_it_cannot_fill_is_refused_before_any_draw_or_call(
     name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    composed = model()
+    bound = model()
     error, match = CANVASES[name]
     sampler = NemotronDiffusionSampler(3, temperature=1.0)
     _refused(
-        composed,
+        bound,
         monkeypatch,
         lambda generator: sampler.sample(
-            composed, generator=generator, **_canvas_case(name)
+            bound, generator=generator, **_canvas_case(name)
         ),
         error,
         match,
@@ -326,13 +328,13 @@ def test_a_canvas_it_cannot_fill_is_refused_before_any_draw_or_call(
 def test_a_fixed_position_after_a_generated_one_is_refused_with_the_rule(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    composed = model()
+    bound = model()
     sampler = NemotronDiffusionSampler(3, eos_token_id=EOS, pad_token_id=PAD)
     _refused(
-        composed,
+        bound,
         monkeypatch,
         lambda generator: sampler.sample(
-            composed, generator=generator, **_canvas_case("not_a_prefix")
+            bound, generator=generator, **_canvas_case("not_a_prefix")
         ),
         ValueError,
         "after a generated one",
@@ -340,9 +342,7 @@ def test_a_fixed_position_after_a_generated_one_is_refused_with_the_rule(
 
 
 def _without_logits() -> Any:
-    composed = model()
-    composed.swap(parameterization=SUBSParameterization())
-    return composed
+    return swapped(model(), parameterization=SUBSParameterization())
 
 
 def _without_structure() -> Any:
@@ -365,8 +365,8 @@ class _StructureOnly(TokenDenoiser):
 
 
 class _WithNetwork(ComposedModel):
-    """The stand-in model, with its network under the composed model's
-    name."""
+    """The stand-in model, with its network under the name the samplers
+    read."""
 
     @property
     def network(self) -> nn.Module:
@@ -406,13 +406,13 @@ def test_a_model_it_cannot_sample_is_refused_before_any_draw_or_call(
     name: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     build, error, match = MODELS[name]
-    composed = build()
+    bound = build()
     sampler = NemotronDiffusionSampler(3, temperature=1.0)
     _refused(
-        composed,
+        bound,
         monkeypatch,
         lambda generator: sampler.sample(
-            composed, prompt_ids=PROMPTS, seq_len=10, generator=generator
+            bound, prompt_ids=PROMPTS, seq_len=10, generator=generator
         ),
         error,
         match,
@@ -430,13 +430,13 @@ def test_a_model_it_cannot_sample_is_refused_before_any_draw_or_call(
 def test_an_end_of_sequence_id_that_is_the_mask_is_refused_before_any_draw_or_call(
     options: dict[str, Any], match: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    composed = model()
+    bound = model()
     sampler = NemotronDiffusionSampler(3, temperature=1.0, **options)
     _refused(
-        composed,
+        bound,
         monkeypatch,
         lambda generator: sampler.sample(
-            composed, prompt_ids=PROMPTS, seq_len=10, generator=generator
+            bound, prompt_ids=PROMPTS, seq_len=10, generator=generator
         ),
         ValueError,
         match,
@@ -448,7 +448,7 @@ def test_logits_declared_but_not_returned_fail_at_the_first_call_before_a_draw(
 ) -> None:
     """The declaration cannot be checked before a call: the first prediction
     (the call on the prompt) refuses, before the seed is drawn."""
-    composed = model()
+    bound = model()
 
     def without_logits(
         raw: Tensor, state: DiffusionState, *, process: Any
@@ -456,13 +456,13 @@ def test_logits_declared_but_not_returned_fail_at_the_first_call_before_a_draw(
         return Prediction(log_probs=raw.float().log_softmax(-1))
 
     # The parameterization still declares logits in provides.
-    monkeypatch.setattr(composed.parameterization, "forward", without_logits)
-    counted = _Counted(composed, monkeypatch)
+    monkeypatch.setattr(bound.parameterization, "forward", without_logits)
+    counted = _Counted(bound, monkeypatch)
     generator = torch.Generator().manual_seed(3)
     before = generator.get_state()
     with pytest.raises(IncompatibleComponentsError, match="logits"):
         NemotronDiffusionSampler(3, temperature=1.0).sample(
-            composed, prompt_ids=PROMPTS, seq_len=10, generator=generator
+            bound, prompt_ids=PROMPTS, seq_len=10, generator=generator
         )
     assert counted.calls == 1
     assert torch.equal(generator.get_state(), before)
@@ -528,10 +528,10 @@ def test_the_constructor_checks_its_arguments(
 
 
 def test_there_is_no_step_form(monkeypatch: pytest.MonkeyPatch) -> None:
-    composed = model()
-    counted = _Counted(composed, monkeypatch)
+    bound = model()
+    counted = _Counted(bound, monkeypatch)
     with pytest.raises(ValueError, match="step form"):
-        NemotronDiffusionSampler(3).scheduler(composed)
+        NemotronDiffusionSampler(3).scheduler(bound)
     assert counted.calls == 0
 
 
@@ -542,34 +542,34 @@ def test_there_is_no_step_form(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_every_draw_comes_from_the_generator(threshold: float | None) -> None:
     """The global generator is not used and disturbing it changes nothing;
     another seed changes the sample."""
-    composed = model(torch.float32)
+    bound = model(torch.float32)
     sampler = NemotronDiffusionSampler(3, threshold=threshold, temperature=1.0)
     torch.manual_seed(1)
     before = torch.get_rng_state()
-    first = _sample(sampler, composed, seed=7)
+    first = _sample(sampler, bound, seed=7)
     assert torch.equal(torch.get_rng_state(), before)
     torch.manual_seed(12345)
     torch.rand(1000)
-    assert torch.equal(_sample(sampler, composed, seed=7).tokens, first.tokens)
-    others = [_sample(sampler, composed, seed=seed).tokens for seed in (8, 9)]
+    assert torch.equal(_sample(sampler, bound, seed=7).tokens, first.tokens)
+    others = [_sample(sampler, bound, seed=seed).tokens for seed in (8, 9)]
     assert any(not torch.equal(first.tokens, other) for other in others)
 
 
 def test_without_a_generator_the_default_generator_is_used() -> None:
-    composed = model(torch.float32)
+    bound = model(torch.float32)
     sampler = NemotronDiffusionSampler(3, temperature=1.0)
     torch.manual_seed(3)
-    first = _sample(sampler, composed, seed=None)
+    first = _sample(sampler, bound, seed=None)
     torch.manual_seed(3)
-    assert torch.equal(_sample(sampler, composed, seed=None).tokens, first.tokens)
+    assert torch.equal(_sample(sampler, bound, seed=None).tokens, first.tokens)
 
 
 def test_at_temperature_zero_nothing_is_drawn() -> None:
-    composed = model()
+    bound = model()
     generator = torch.Generator().manual_seed(4)
     before = generator.get_state()
     NemotronDiffusionSampler(2, threshold=0.5).sample(
-        composed, prompt_ids=PROMPTS, seq_len=10, generator=generator
+        bound, prompt_ids=PROMPTS, seq_len=10, generator=generator
     )
     assert torch.equal(generator.get_state(), before)
 
@@ -578,10 +578,10 @@ def test_at_temperature_zero_nothing_is_drawn() -> None:
 
 
 def test_the_output_without_the_rule() -> None:
-    composed = model()
+    bound = model()
     sampler = NemotronDiffusionSampler(3)
     assert not sampler.variable_length
-    out = _sample(sampler, composed)
+    out = _sample(sampler, bound)
     assert out.lengths is None
     assert torch.equal(out.tokens[:, :4], PROMPTS)
     assert out.num_masked is not None and out.num_masked.tolist() == [0, 0, 0]
@@ -619,17 +619,17 @@ def test_the_configuration_writes_every_argument() -> None:
     assert to_config(short) == to_config(NemotronDiffusionSampler(4))
 
 
-def test_the_sampler_is_saved_with_the_model(tmp_path: Any) -> None:
-    composed = model()
+def test_a_saved_model_and_configuration_sample_the_same(tmp_path: Any) -> None:
+    bound = model()
     sampler = NemotronDiffusionSampler(
         4, threshold=0.9, eos_token_id=EOS, pad_token_id=PAD
     )
-    composed.config.sampler = to_config(sampler)
-    composed.save_pretrained(tmp_path)
-    loaded = DiffusionLanguageModel.from_pretrained(tmp_path)
-    rebuilt = default_sampler(loaded)
+    network_of(bound).save_pretrained(tmp_path)
+    network = NemotronLabsDiffusionModel.from_pretrained(tmp_path)
+    loaded = nemotron_diffusion_method(mask_token_id=MASK).bind(network)
+    rebuilt = from_config(json.loads(json.dumps(to_config(sampler))), kind=Sampler)
     assert isinstance(rebuilt, NemotronDiffusionSampler)
     assert to_config(rebuilt) == to_config(sampler)
     first = _sample(rebuilt, loaded.to(torch.float64))
-    second = _sample(sampler, composed)
+    second = _sample(sampler, bound)
     assert torch.equal(first.tokens, second.tokens)
