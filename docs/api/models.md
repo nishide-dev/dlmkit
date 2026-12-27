@@ -36,7 +36,13 @@
 
 ::: dlmkit.models.ELF
 
+<!-- Its fields are taken through **kwargs, so they are not in the signature. -->
+
 ::: dlmkit.models.elf._plain_configuration.ELFConfig
+    options:
+      docstring_options:
+        warn_unknown_params: false
+        warn_missing_types: false
 
 ::: dlmkit.models.FlungModel
 
