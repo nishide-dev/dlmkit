@@ -93,13 +93,13 @@ from dlmkit._methods.presets import (  # noqa: E402
     nemotron_sigma_sampler,
 )
 from dlmkit.models._plain_registry import register_plain_models  # noqa: E402
-from dlmkit.models.flung._plain_modeling import FlungModel  # noqa: E402
-from dlmkit.models.flung.published import FLUNG_IGNORED_KEYS  # noqa: E402
-from dlmkit.models.nemotron_sigma._plain_modeling import (  # noqa: E402
-    NemotronLabsSigmaModel,
+from dlmkit.models.flung._plain_modeling import (  # noqa: E402
+    FLUNG_IGNORED_KEYS,
+    FlungModel,
 )
-from dlmkit.models.nemotron_sigma.published import (  # noqa: E402
+from dlmkit.models.nemotron_sigma._plain_modeling import (  # noqa: E402
     NEMOTRON_SIGMA_IGNORED_KEYS,
+    NemotronLabsSigmaModel,
 )
 from dlmkit.registry import to_config  # noqa: E402
 from dlmkit.samplers import NemotronSigmaSampler  # noqa: E402

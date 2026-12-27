@@ -838,9 +838,6 @@ def _flung_objective(
     return GaussianCrossEntropyObjective(0.5, LogitNormalMixtureTimeSampler(time_mean))
 
 
-_FLUNG_8B_ROW_NORM = 1.2
-"""The norm of the embedding rows of the published FLUNG 8B checkpoint (its
-``config.json``'s ``embed_scale``)."""
 _FLUNG_8B_END_OF_TURN = 151645
 """``<|im_end|>`` of the published tokenizer, the end token of the
 publisher's generation routine (its default)."""
@@ -907,6 +904,8 @@ def flung_8b_config(
         ValueError: If ``network`` is given with network options, or a value
             is rejected by its component.
     """
+    from dlmkit.models.flung._plain_configuration import _FLUNG_8B_ROW_NORM
+
     net = cast(FLUNGConfig, _network(network, network_options, FLUNGConfig))
     return DiffusionLanguageModelConfig(
         network=net,

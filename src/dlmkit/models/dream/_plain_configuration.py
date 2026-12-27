@@ -8,12 +8,54 @@ from typing import Any
 from transformers import PreTrainedConfig
 from transformers.models.qwen2.configuration_qwen2 import Qwen2Config
 
-from dlmkit.models._config import refuse_causal
-from dlmkit.models._published import check_published
-from dlmkit.models.dream.published import _DREAM_IGNORED, _DREAM_READ, _DREAM_REFUSED
+from dlmkit.models._config import check_published, refuse_causal
 from dlmkit.models.llada._plain_configuration import (
     _ATTACHED_WHILE_LOADING,
     _LOADING_ARGUMENTS,
+)
+
+_DREAM_READ = frozenset(
+    {
+        "vocab_size",
+        "hidden_size",
+        "intermediate_size",
+        "num_hidden_layers",
+        "num_attention_heads",
+        "num_key_value_heads",
+        "hidden_act",
+        "max_position_embeddings",
+        "max_window_layers",
+        "rms_norm_eps",
+        "rope_theta",
+        "attention_dropout",
+        "initializer_range",
+        "mask_token_id",
+        "pad_token_id",
+        "bos_token_id",
+        "eos_token_id",
+    }
+)
+_DREAM_REFUSED: dict[str, object] = {
+    "use_sliding_window": False,
+    "rope_scaling": None,
+    "use_mrope": False,
+    "tie_word_embeddings": False,
+}
+_DREAM_IGNORED = frozenset(
+    {
+        # Not part of the network.
+        "_name_or_path",
+        "architectures",
+        "auto_map",
+        "model_type",
+        "transformers_version",
+        # The distributed precision; the dtype is chosen at loading.
+        "torch_dtype",
+        # The port runs without a cache (a training and denoising network).
+        "use_cache",
+        # Without effect when use_sliding_window is off, which is required.
+        "sliding_window",
+    }
 )
 
 _PUBLISHER_FIELDS = _DREAM_READ | set(_DREAM_REFUSED) | _DREAM_IGNORED

@@ -53,8 +53,8 @@ from transformers.models.t5.modeling_t5 import T5EncoderModel
 from dlmkit._methods.method import BoundMethod
 from dlmkit._methods.presets import elf_method, elf_sampler
 from dlmkit.models import DiffusionLanguageModel, convert_checkpoint
+from dlmkit.models._loading import _read
 from dlmkit.models._plain_registry import register_plain_models
-from dlmkit.models.conversion import _read
 from dlmkit.models.elf._plain_conversion import convert_elf_checkpoint
 from dlmkit.models.elf._plain_modeling import ELF
 from dlmkit.models.elf.configuration_elf import T5_SMALL_REVISION, T5_SMALL_SOURCE

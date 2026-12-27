@@ -8,16 +8,64 @@ from typing import Any
 from transformers import PreTrainedConfig
 from transformers.models.ministral3.configuration_ministral3 import Ministral3Config
 
-from dlmkit.models._config import refuse_causal
-from dlmkit.models._published import check_published
+from dlmkit.models._config import check_published, refuse_causal
 from dlmkit.models.llada._plain_configuration import (
     _ATTACHED_WHILE_LOADING,
     _LOADING_ARGUMENTS,
 )
-from dlmkit.models.nemotron_diffusion.published import (
-    _NEMOTRON_DIFFUSION_IGNORED,
-    _NEMOTRON_DIFFUSION_READ,
-    _NEMOTRON_DIFFUSION_REFUSED,
+
+_NEMOTRON_DIFFUSION_READ = frozenset(
+    {
+        "vocab_size",
+        "hidden_size",
+        "intermediate_size",
+        "num_hidden_layers",
+        "num_attention_heads",
+        "num_key_value_heads",
+        "head_dim",
+        "hidden_act",
+        "max_position_embeddings",
+        "rms_norm_eps",
+        "rope_parameters",
+        "attention_dropout",
+        "initializer_range",
+        "mask_token_id",
+        "pad_token_id",
+        "bos_token_id",
+        "eos_token_id",
+    }
+)
+_NEMOTRON_DIFFUSION_REFUSED: dict[str, object] = {
+    # The other paradigms change the network call: "block_diff" attends with
+    # the two-stream block mask of training, "autoregressive" causally.
+    "dlm_paradigm": "bidirectional",
+    "attention_bias": False,
+    "mlp_bias": False,
+    "sliding_window": None,
+    "tie_word_embeddings": False,
+}
+_NEMOTRON_DIFFUSION_IGNORED = frozenset(
+    {
+        # Not part of the network.
+        "_name_or_path",
+        "architectures",
+        "auto_map",
+        "model_type",
+        "transformers_version",
+        # The distributed precision; the dtype is chosen at loading.
+        "torch_dtype",
+        # The attention implementation is chosen at loading.
+        "attn_implementation",
+        # The port runs without a cache (a training and denoising network).
+        "use_cache",
+        # The publishers' training (loss weights, the block length of the
+        # block-diffusion training, per-rank mask ratios); the block length
+        # of their decoding is an argument of their routine.
+        "ar_loss_weight",
+        "dlm_loss_weight",
+        "block_size",
+        "dp_varying_mask_ratio",
+    }
 )
 
 # The conversion's rules, but for tie_word_embeddings: the conversion refuses

@@ -271,29 +271,6 @@ def known_checkpoint(name: str) -> tuple[PublishedFormat, KnownCheckpoint]:
     raise KeyError(name)
 
 
-def check_published(
-    config: Mapping[str, Any],
-    read: frozenset[str],
-    refused: Mapping[str, object],
-    ignored: frozenset[str],
-) -> None:
-    """Refuse a publisher's configuration with a field that is neither read,
-    nor at the value the port implements, nor known to be irrelevant."""
-    for key, expected in refused.items():
-        value = config.get(key, expected)
-        if value != expected:
-            raise ValueError(
-                f"the published configuration has {key} = {value!r}; the port "
-                f"implements only {expected!r}"
-            )
-    unknown = sorted(set(config) - read - set(refused) - ignored)
-    if unknown:
-        raise ValueError(
-            f"the published configuration has fields the port does not know: "
-            f"{unknown}; they may change the network"
-        )
-
-
 def check_loading_info(
     source: str,
     name: str,

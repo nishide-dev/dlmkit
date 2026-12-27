@@ -7,8 +7,7 @@ from transformers import PreTrainedConfig
 from transformers.models.t5.configuration_t5 import T5Config
 
 from dlmkit._validation import check_vocab_size, positive_int
-from dlmkit.models._config import check_heads
-from dlmkit.models._published import check_published
+from dlmkit.models._config import check_heads, check_published
 from dlmkit.models.ddit._plain_configuration import TRANSFORMERS_FIELDS
 from dlmkit.models.elf.configuration_elf import (
     check_encoder_revision,

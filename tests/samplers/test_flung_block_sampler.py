@@ -21,7 +21,7 @@ from dlmkit.models import (
     flung_8b_config,
     flung_config,
 )
-from dlmkit.models.flung import published
+from dlmkit.models.flung._plain_configuration import _GENERATION_DEFAULTS
 from dlmkit.registry import from_config, to_config
 from dlmkit.samplers import FLUNGBlockSampler, Sampler, flung_block
 from dlmkit.types import DiffusionState
@@ -244,7 +244,7 @@ def test_the_autocast_follows_the_embedding_tables_dtype_on_the_cpu() -> None:
 
 def test_the_defaults_are_the_published_generation_settings() -> None:
     sampler = FLUNGBlockSampler(eos_token_id=151645, pad_token_id=151643)
-    defaults = published._GENERATION_DEFAULTS
+    defaults = _GENERATION_DEFAULTS
     for name in ("steps", "stable_stop", "temperature", "top_p", "max_new_tokens"):
         assert getattr(sampler, name) == defaults[name], name
     assert sampler.variable_length

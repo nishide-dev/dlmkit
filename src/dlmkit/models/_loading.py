@@ -1,7 +1,12 @@
-"""What the overridden ``from_pretrained`` methods share (private)."""
+"""What the overridden ``from_pretrained`` methods and the conversions of
+published checkpoints share (private)."""
 
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
+
+import torch
+from safetensors.torch import load_file
 
 HUB_OPTIONS = ("cache_dir", "token", "local_files_only", "proxies")
 """Options of ``from_pretrained`` passed on to the reading of a referenced
@@ -22,3 +27,12 @@ def load_with_info(
     caller returns the info only when its own caller asked for it."""
     model, info = load(*args, **{**kwargs, "output_loading_info": True})
     return model, info
+
+
+def _read(path: Path) -> dict[str, Any]:
+    if path.suffix == ".safetensors":
+        return dict(load_file(path))
+    loaded = torch.load(path, map_location="cpu", weights_only=True)
+    if not isinstance(loaded, Mapping):
+        raise ValueError(f"{path} does not hold a mapping of tensors")
+    return dict(loaded)
