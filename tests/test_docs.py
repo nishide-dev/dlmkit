@@ -16,6 +16,7 @@ so that the guard of the extras' tests covers them.
 """
 
 import importlib
+import inspect
 import os
 import re
 import shutil
@@ -25,6 +26,7 @@ from pathlib import Path
 
 import pytest
 
+import dlmkit.methods
 from tests.support.auto_registry import restored_auto_registry
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -479,6 +481,28 @@ def _slug(heading: str) -> str:
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading)
     text = text.replace("`", "").strip().lower()
     return re.sub(r"[^\w\- ]", "", text).replace(" ", "-")
+
+
+def test_the_tables_of_the_presets_are_the_code() -> None:
+    """Every function of ``dlmkit.methods`` is in a table of its page once,
+    with the names, the kinds and the defaults of its parameters."""
+    text = (ROOT / "docs/concepts/methods.md").read_text(encoding="utf-8")
+    rows = re.findall(r"^\| `(\w+)(\(.*?\))` \|", text, re.MULTILINE)
+    coded = []
+    for name in dlmkit.methods.__all__:
+        function = getattr(dlmkit.methods, name)
+        if not inspect.isfunction(function):
+            continue
+        signature = inspect.signature(function)
+        parameters = [
+            parameter.replace(annotation=inspect.Parameter.empty)
+            for parameter in signature.parameters.values()
+        ]
+        bare = signature.replace(
+            parameters=parameters, return_annotation=inspect.Signature.empty
+        )
+        coded.append((name, str(bare).replace("'", '"')))
+    assert sorted(rows) == sorted(coded)
 
 
 def _anchors(path: Path) -> set[str]:

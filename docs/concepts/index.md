@@ -36,7 +36,7 @@ A method is expressed as a combination of the following components. The emphasis
 | Objective | The loss (MDLM, D3PM, score entropy, Gaussian `x_0`, ELF, block diffusion (since 0.2.0)) | `dlmkit.objectives` | Implemented |
 | Representation (optional) | A map between discrete tokens and a continuous space. A `PreTrainedModel` (the learnable embedding `EmbeddingRepresentation`; `ELFRepresentation`, with a frozen T5 encoder and a learnable unembedding) | `dlmkit.models` | Implemented |
 
-`dlmkit.methods` holds a process, a parameterization and an objective together outside the model (`DiffusionMethod`), with functions that return the method or the sampler of a model family ([Plain models and methods](plain-models.md)).
+`dlmkit.methods` holds a process, a parameterization and an objective together outside the model (`DiffusionMethod`), with functions that return the method or the sampler of a model family ([Models and methods](methods.md)).
 
 The mathematics is in pure functions of `dlmkit.functional` (`masked`, `interpolating`, `uniform`, `gaussian`, and family-independent categorical sampling). The derivation of the discrete-diffusion formulas and their cross-check against the papers are in [discrete-diffusion.md](../discrete-diffusion.md), whose sections the code's docstrings cite; those of the continuous (Gaussian and ELF) components are in [continuous-diffusion.md](../continuous-diffusion.md).
 

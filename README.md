@@ -5,12 +5,12 @@
 **Diffusion language models from swappable components, on the Hugging Face ecosystem.**
 
 DLMKit is a PyTorch library for discrete (masked, uniform) and continuous
-(Gaussian, embedding-space) diffusion language models. A method is a
-composition of components, such as a forward process, a network and an
-objective, and one component can be swapped in one line while the rest stays
-fixed. The composed model is a transformers `PreTrainedModel` and uses its
-saving and loading APIs and integrations, including PEFT, quantization and
-`device_map` where supported. See [Validation](docs/validation/overview.md) for what
+(Gaussian, embedding-space) diffusion language models. The network is a
+transformers `PreTrainedModel`, and the diffusion method is an object outside
+it, composed of a forward process, a parameterization and an objective, so
+that one component can be swapped in one line while the rest stays fixed. The
+model uses transformers' saving and loading APIs and integrations, including
+PEFT, quantization and `device_map` where supported. See [Validation](docs/validation/overview.md) for what
 has been tested.
 DLMKit is for researchers who want to try a new method from training, and
 for anyone who wants to run, fine-tune or evaluate a published diffusion
@@ -18,21 +18,22 @@ language model with reproducible sampling.
 
 ## Highlights
 
-- **One model, swappable components.** One `config.json` describes the whole
-  method, and `model.swap(...)` replaces one component while the saved
-  configuration follows. [Model structure](docs/concepts/model.md)
+- **A model and a method, with swappable components.** The method is held
+  outside the model, `method.swap(...)` replaces one component, and
+  `method.bind(model)` checks that the two fit.
+  [Models and methods](docs/concepts/methods.md)
 - **Published models without remote code.** LLaDA, Dream, DiffuCoder,
   Nemotron-Labs-Diffusion, DiffusionGemma (text only), FLUNG 8B, BD3-LMs,
-  MDLM, SEDD, ELF, UDLM and Duo weights are read into DLMKit's own networks,
-  without running the publisher's remote code. Nemotron-Labs-Sigma is read
-  too, with its generation as the default sampler.
+  Nemotron-Labs-Sigma, MDLM, SEDD, ELF, UDLM and Duo weights are read without
+  running the publisher's remote code, most of them with transformers'
+  `AutoModel.from_pretrained` as they are published.
   [Ports of published models](docs/models/index.md)
 - **Samplers outside the model.** Each sampler owns its loop and draws every
   random number from the generator it is given.
   [Samplers](docs/concepts/samplers.md)
-- **Training with the tools you already use.** The loss is computed inside
-  `forward`, so a plain loop, transformers' `Trainer` or the Lightning module
-  trains the same model. [Data and training](docs/concepts/data-and-training.md)
+- **Training with the tools you already use.** `method.loss(model, batch)`
+  is the loss of a plain loop, and transformers' `Trainer` and Lightning train
+  the same model and method through `DiffusionTrainer` and `DiffusionModule`. [Data and training](docs/concepts/data-and-training.md)
 - **Evaluation that records how each number was produced.** Each result
   keeps the conditions that produced it, such as the sampler, the seed and
   the library versions, and the tasks include likelihood bounds.
@@ -41,7 +42,7 @@ language model with reproducible sampling.
   Diffusers' `LLaDA2Pipeline`, and lm-evaluation-harness can evaluate a
   DLMKit model. [Integrations](docs/concepts/integrations.md)
 - **Your own components.** A new process, objective, sampler or network is
-  an ordinary class, and a model that holds it can be shared with its code.
+  an ordinary class.
   [Try a new method from training](docs/guides/new-method.md)
 
 ## Installation
@@ -54,6 +55,15 @@ pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.3.0"
 pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.3.0"
 ```
 
+The examples on this page and in the documentation describe the development
+version, which is not released yet. They do not run with `v0.3.0`, which has no
+`dlmkit.methods`. To run them, install the development version, the
+repository's default branch:
+
+```bash
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git"
+```
+
 Optional features are extras: `accelerate`, `lightning`, `peft`, `datasets`,
 `diffusers`, `lm-eval` and `mauve`. [Installation](docs/index.md#installation)
 says what each one enables. The extra `mauve` installs `mauve-text`, which is
@@ -61,37 +71,43 @@ licensed GPL-3.0 ([Licensing](docs/licensing.md#optional-dependencies)).
 
 ## Quick start
 
-A tiny MDLM model: built from a preset, one component swapped, one training
-step, one sample. It runs on the CPU in seconds and downloads nothing.
+A tiny MDLM model and its method: one component swapped, one training step,
+one sample. It runs on the CPU in seconds and downloads nothing.
 
 ```python
 import torch
 
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import mdlm_method
+from dlmkit.models import MDLM, MDLMConfig
 from dlmkit.objectives import MDLMObjective
 from dlmkit.samplers import ConfidenceUnmaskingSampler
 from dlmkit.schedules import UniformTimeSampler
 
-# MDLM at a tiny size: a DDiT network, masked diffusion, the SUBS
-# parameterization and the MDLM objective, in one transformers model.
-model = DiffusionLanguageModel(
-    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+# The network of MDLM at a tiny size: a transformers model.
+config = MDLMConfig(
+    vocab_size=64, hidden_dim=32, n_blocks=2, n_heads=2, cond_dim=16, model_length=16
 )
+model = MDLM(config)
 
-# A variant: swap exactly one component (here the objective's time sampler);
-# the configuration that save_pretrained writes follows.
-model.swap(objective=MDLMObjective(UniformTimeSampler(low_discrepancy=False)))
+# The method, outside the model: masked diffusion, the SUBS parameterization
+# and the MDLM objective.
+method = mdlm_method(mask_token_id=63)
 
-# One training step: the loss is computed inside forward.
+# A variant: a new method with exactly one component changed (here the
+# objective's time sampler).
+method = method.swap(objective=MDLMObjective(UniformTimeSampler(low_discrepancy=False)))
+
+# One training step.
 optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
-batch = torch.randint(0, 63, (4, 16))
-model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss.backward()
+batch = {"input_ids": torch.randint(0, 63, (4, 16))}
+method.loss(model, batch, generator=torch.Generator().manual_seed(0)).loss.backward()
 optimizer.step()
 
-# Sample outside the model, with an explicit generator; the prompt stays fixed.
-out = model.generate(
-    sampler=ConfidenceUnmaskingSampler(num_steps=8),
-    prompt_ids=batch[:2, :4],
+# Sample with an explicit generator; the prompt stays fixed.
+prompt = batch["input_ids"][:2, :4]
+out = ConfidenceUnmaskingSampler(num_steps=8).sample(
+    method.bind(model.eval()),
+    prompt_ids=prompt,
     seq_len=16,
     generator=torch.Generator().manual_seed(0),
 )
@@ -104,20 +120,22 @@ weights for LLaDA-8B-Instruct in bfloat16:
 
 ```python downloads
 import torch
+from transformers import AutoModel
 
-from dlmkit.models import DiffusionLanguageModel
+import dlmkit.models  # registers DLMKit's classes with AutoModel
+from dlmkit.methods import llada_method
 
-# DLMKit's port of LLaDA's network reads the published safetensors; the
-# publisher's code is not run.
-model = DiffusionLanguageModel.from_pretrained(
+# DLMKit's own LLaDAModelLM reads the published safetensors; the publisher's
+# code is not run.
+model = AutoModel.from_pretrained(
     "GSAI-ML/LLaDA-8B-Instruct",
     revision="08b83a6feb34df1a6011b80c3c00c7563e963b07",
     dtype=torch.bfloat16,
 )
-print(model.checkpoint_origin)  # the commit read, and whether it is verified
+bound = llada_method().bind(model)  # what a sampler and the evaluation take
 ```
 
-[LLaDA and Dream](docs/models/llada-and-dream.md#generation) continues it up to generation.
+[Loading weights](docs/models/loading.md#loading) continues it up to generation.
 
 ## Documentation
 
@@ -128,7 +146,8 @@ and the same pages are under [docs/](docs/index.md).
 |---|---|
 | Installation, supported versions and a first example | [Get started](docs/index.md) |
 | Guides: a new method from training, conditioning, swapping one component | [New method](docs/guides/new-method.md), [Conditioning](docs/guides/conditioning.md), [Swap one component](docs/guides/swap-a-component.md) |
-| The design and its reasons | [Concepts](docs/concepts/index.md) |
+| A guide through training, saving, sampling and evaluation, family by family | [Train and sample a model](docs/guides/train-and-sample.md) |
+| The design and its reasons | [Concepts](docs/concepts/index.md), [Models and methods](docs/concepts/methods.md) |
 | Published models and loading their weights | [Models](docs/models/index.md), [Loading weights](docs/models/loading.md) |
 | Tasks, likelihood bounds and records | [Evaluation](docs/concepts/evaluation/index.md) |
 | What was compared with what, and what is not verified | [Validation](docs/validation/overview.md) |

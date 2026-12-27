@@ -6,6 +6,15 @@ Status: implemented (unreleased): the network `FLUNGModel`, the inference-only p
 
 FLUNG is continuous diffusion over the rows of a learned embedding: a state of width 3584 is denoised along a straight path from Gaussian noise to the clean state, and a flow map jumps from a time to a target time. The published model is distilled for generation in 64 or 32 steps per block of 128 tokens. The publisher's code, under a non-commercial licence, is neither run nor contained by DLMKit; the network is written from a description of the computation ([Licensing](../licensing.md#reference-implementations)).
 
+## The model
+
+`FlungConfig` (`model_type` `"flung"`) and `FlungModel`, in `dlmkit.models`, read a file in the layout of the published FLUNG 8B checkpoint as it is. The method is `flung_8b_method()` and the sampler `flung_8b_sampler()`, the publisher's generation routine. [The guide](../guides/train-and-sample.md#14-flung-8b) has an example.
+
+- **Inference only.** `flung_8b_method()` refuses the loss with `ValueError` before anything is computed. The publisher's distillation and reinforcement learning are not implemented. The configuration accepts `gradient_checkpointing: true`, as the published format allows, and ignores it.
+- **The embedding table.** The network reads a continuous state, whose clean values are rows of a table that the model also holds (`embed_table`). A method holds no representation, so the model declares how its table is read, in the property `token_representation`, and `BoundMethod.representation` returns that declaration: a view of the table with the rows rescaled to the published norm 1.2, not a copy. `FLUNGBlockSampler` reads the table there, and refuses a model without the declaration. An objective that needs a representation is checked against this declaration when the method is bound: `GaussianCrossEntropyObjective` is refused, because the declaration does not round (it has no `decode_logits`).
+- **The velocity head.** The published layout's `flow_velocity_head.{weight, bias}` are not part of the model. Loading ignores the two without looking at their values, and a save has neither.
+- **LoRA.** Adapters on the linear layers work for inference. An adapter on `embed_table` itself is refused by the sampler with `IncompatibleComponentsError`.
+
 ## Loading
 
 `DiffusionLanguageModel.from_pretrained` reads the checkpoint at its pinned revision with the preset `flung_8b_config` ([Known checkpoints](loading.md#known-checkpoints)). The weights are saved in bf16 (16.8 GiB) and the publisher's routine runs them in bf16 under the bf16 autocast on CUDA; `dtype=torch.bfloat16` reads them as saved.

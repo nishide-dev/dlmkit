@@ -4,7 +4,60 @@ This page covers reading the published BD3-LM checkpoints: the repositories, the
 
 Status: implemented (0.2.0): reading the four published OWT checkpoints. Compared with the publishers' network, they first missed the comparison's pre-registered criterion; after the port was corrected to compute the rotary frequencies with the publishers' float32 expression, the same comparison met it in every case, and the four are marked output-validated (`docs/validation/bd3lm.md`).
 
+## The model
+
+`BD3LM` and `BD3LMConfig` (`model_type` `"bd3lm"`), in `dlmkit.models`, read the published files with `from_pretrained` as they are, under the rules of [the DDiT classes](mdlm-and-sedd.md#the-shared-configuration-and-loading-rules), [the length bound](mdlm-and-sedd.md#the-length-bound) included. The method is `bd3lm_method(...)` and the sampler `bd3lm_sampler(block_size=...)`; [The guide](../guides/train-and-sample.md#13-bd3-lm) has a longer example than the one below.
+
+Each of the four published BD3-LM checkpoints holds two values of its method. The network computes with neither, and the method and the sampler do not look for them: the caller reads them from the model and passes them to the presets.
+
+- **The block length** is `model.config.block_size`.
+- **The range of training times** is `model.time_range()`, the two stored float32 scalars `sampling_eps_min` and `sampling_eps_max`, each as the shortest decimal that rounds to it. It is `None` when `config.var_min` is `False`: the model then has no such scalars, and a file that holds them all the same is read with the two reported in `unexpected_keys`. The configuration's fields of the same names are not the range of a file that stores its own: they give the range of a new model.
+
+```python
+import torch
+
+from dlmkit.methods import bd3lm_method, bd3lm_sampler
+from dlmkit.models import BD3LM, BD3LMConfig
+
+bd3lm = BD3LM(
+    BD3LMConfig(
+        vocab_size=64,
+        hidden_dim=32,
+        n_blocks=2,
+        n_heads=4,
+        cond_dim=16,
+        model_length=16,
+        block_size=8,
+        sampling_eps_min=0.35,
+        sampling_eps_max=0.85,
+    )
+)
+time_range = bd3lm.time_range()  # before any cast
+assert time_range == (0.35, 0.85)
+method = bd3lm_method(
+    mask_token_id=63, block_size=bd3lm.config.block_size, time_range=time_range
+)
+sampler = bd3lm_sampler(block_size=bd3lm.config.block_size)
+
+# A known limit: a cast down and back rounds this range, unnoticed.
+bd3lm.to(torch.bfloat16).to(torch.float32)
+assert bd3lm.time_range() != time_range
+```
+
+Read the range before casting the model:
+
+- `from_pretrained(..., dtype=torch.bfloat16)` keeps the two scalars in float32 with their stored values. `model.to(torch.bfloat16)` casts them with the weights, which can round them, so `time_range()` refuses with `ValueError` while they have any dtype but float32.
+- A cast to a lower precision and back to float32 can round the scalars, and this is not detected: `time_range()` returns the values as they then are, and a save writes them.
+- A file that lacks the scalars although its `var_min` is `True` still loads. `from_pretrained` reports them in `missing_keys` and initialises them from the configuration (0.001 and 0.999 by default; with one of them missing, the range mixes the stored bound and the configuration's), and `time_range()` returns that. For a checkpoint known to store the range, check that `missing_keys` is empty in the loading information (`from_pretrained(..., output_loading_info=True)`).
+- Reading the range while Accelerate offloads the two scalars (to the disk or to CPU memory) is not verified.
+
+The two scalars (present when `config.var_min` is `True`) belong to the model itself and not to a module, so a `device_map` over modules does not cover them. In tests on a small model, a written-out map over the CPU and the disk that leaves both out is refused by `from_pretrained` with `ValueError`; with both named, Accelerate warns that these names match no submodule, and the predictions are, bit for bit, those of the model read whole. With `var_min=False`, the map without the two names loads.
+
+## The checkpoints
+
 The publishers' repositories `kuleshov-group/bd3lm-owt-block_size4`, `_size8`, `_size16` and `_size1024-pretrain` hold a `config.json` with `model_type` `"bd3lm"` and `architectures` `["BD3LM"]`, the network code (not run by DLMKit) and one `model.safetensors` in float32 (about 170 million parameters). Their network is the DiT of MDLM without time conditioning, so the format lives with DDiT (`dlmkit/models/ddit/published.py`) and reads it into `DDiTModel`; the method is `bd3lm_config` (["Block diffusion (BD3-LMs)"](../concepts/block-diffusion.md)).
+
+**This section describes the reading of `DiffusionLanguageModel.from_pretrained`**, the model of 0.3.0, which is being removed: the names of `checkpoint_origin`, the renaming, the ignored tensors, the checks and the options of the preset below are its own. `BD3LM.from_pretrained` is another path ([The model](#the-model), [the loading rules](mdlm-and-sedd.md#the-shared-configuration-and-loading-rules)): it keeps the published names, the rotary buffer and the two scalars, does not compare the stored frequencies with the formula, and reports a missing bound in `missing_keys` instead of refusing the file. The repositories, the revisions, the values the files hold and the tokenizer are the same for both.
 
 | Name (`checkpoint_origin.checkpoint`) | Repository | Pinned revision | Block size | Stored time range |
 |---|---|---|---|---|

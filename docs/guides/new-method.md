@@ -593,9 +593,7 @@ has that consumers ask for (`"zero_mask_probability"`: no probability on the
 mask token, which `ConfidenceUnmaskingSampler` requires; `"positionwise"`:
 each position predicted from itself alone, which the cache of a clean prefix
 requires, and which a subclass that overrides `forward` must declare again). Put it in with
-`model.swap(parameterization=...)`; a preset has no keyword for it
-([Preset keywords](../concepts/model.md#preset-keywords) lists the keywords
-each preset takes).
+`model.swap(parameterization=...)`; a preset has no keyword for it.
 [Model structure](../concepts/model.md#prediction-and-loss) says how
 `predict` applies it.
 

@@ -2,15 +2,59 @@
 
 This page covers the presets `udlm_config` and `duo_config` and the published UDLM and Duo checkpoints: the repositories, what the presets fix and where each value comes from, the tokenizers, and what has not been checked. It is for anyone who loads these checkpoints or trains a model of the same kind.
 
-Status: implemented (since 0.3.0). The checkpoints are read as they are into the publisher-named classes `UDLM` and `DUO` ([their section](../concepts/plain-models.md#udlm-and-duo)). The comparisons below were made with the composed models of the presets, into which `convert_checkpoint` of 0.3.0 renamed the same tensors; `UDLM` and `DUO` were compared with those composed models on the published files, on the CPU in float32 ([the runs](../validation/published-ports.md#the-plain-sedd-udlm-duo-and-elf-models-on-the-published-files)), not with the publishers' code or numbers. Those converted `duo` and `udlm-lm1b` networks were compared with the publishers' networks on the CPU in float32, with flash-attn's GPU kernels replaced by PyTorch computations, and the presets' sampler was compared with the publishers' sampling loops on a stand-in network ([Agreement with the publishers' code](#agreement-with-the-publishers-code)). Numbers published for Duo have been compared with DLMKit's by two rules, each registered before its run. The `duo` checkpoint's likelihood bound on OpenWebText against Duo's Table 1 (25.2) is **consistent** under its rule, with `P` = 25.239 and `d` = +0.153% within the registered band of 1.238% (["OpenWebText likelihood bound of Duo"](../concepts/evaluation/benchmarks.md#openwebtext-likelihood-bound-of-duo)). Ancestral sampling with 128 steps against Duo's Table 5 (Gen PPL 80.02, entropy 5.55): the entropy is **consistent** under its rule: the main run's estimate (the publisher's precision path) is 5.5482, with `d` = -0.033% within the registered band of 0.5%, and the independently sampled float32 run also fell within the band (5.5365, `d` = -0.243%); the qualifications are on the benchmarks page. The generative perplexity has **no verdict**, because its relative standard error (1.511%) missed the registered gate of 1.5%; its estimate was 79.70 (["Unconditional generation of Duo with 128 steps"](../concepts/evaluation/benchmarks.md#unconditional-generation-of-duo-with-128-steps)). Each is one run per precision with one seed; neither shows that the Hub file is the paper's checkpoint. One number published for UDLM has been compared by a rule registered before its run: the `udlm-lm1b` checkpoint's likelihood bound on the LM1B test split, in the padded convention of UDLM's evaluation script, against UDLM's Table 1 (≤31.28) is **consistent** under its rule, with `P` = 31.373 and `d` = +0.299% within the registered band of 1.087% (one run with one seed; ["LM1B likelihood bound of UDLM"](../concepts/evaluation/benchmarks.md#lm1b-likelihood-bound-of-udlm), where the unverified points are listed: which rows produced the published value, and whether the Hub file is the paper's checkpoint). Nothing here says that DLMKit reproduces the papers' other results.
+Status: implemented (since 0.3.0). The checkpoints are read as they are into the publisher-named classes `UDLM` and `DUO` ([The model](#the-model)). The comparisons below were made with the composed models of the presets, into which `convert_checkpoint` of 0.3.0 renamed the same tensors; `UDLM` and `DUO` were compared with those composed models on the published files, on the CPU in float32 ([the runs](../validation/published-ports.md#the-plain-sedd-udlm-duo-and-elf-models-on-the-published-files)), not with the publishers' code or numbers. Those converted `duo` and `udlm-lm1b` networks were compared with the publishers' networks on the CPU in float32, with flash-attn's GPU kernels replaced by PyTorch computations, and the presets' sampler was compared with the publishers' sampling loops on a stand-in network ([Agreement with the publishers' code](#agreement-with-the-publishers-code)). Numbers published for Duo have been compared with DLMKit's by two rules, each registered before its run. The `duo` checkpoint's likelihood bound on OpenWebText against Duo's Table 1 (25.2) is **consistent** under its rule, with `P` = 25.239 and `d` = +0.153% within the registered band of 1.238% (["OpenWebText likelihood bound of Duo"](../concepts/evaluation/benchmarks.md#openwebtext-likelihood-bound-of-duo)). Ancestral sampling with 128 steps against Duo's Table 5 (Gen PPL 80.02, entropy 5.55): the entropy is **consistent** under its rule: the main run's estimate (the publisher's precision path) is 5.5482, with `d` = -0.033% within the registered band of 0.5%, and the independently sampled float32 run also fell within the band (5.5365, `d` = -0.243%); the qualifications are on the benchmarks page. The generative perplexity has **no verdict**, because its relative standard error (1.511%) missed the registered gate of 1.5%; its estimate was 79.70 (["Unconditional generation of Duo with 128 steps"](../concepts/evaluation/benchmarks.md#unconditional-generation-of-duo-with-128-steps)). Each is one run per precision with one seed; neither shows that the Hub file is the paper's checkpoint. One number published for UDLM has been compared by a rule registered before its run: the `udlm-lm1b` checkpoint's likelihood bound on the LM1B test split, in the padded convention of UDLM's evaluation script, against UDLM's Table 1 (≤31.28) is **consistent** under its rule, with `P` = 31.373 and `d` = +0.299% within the registered band of 1.087% (one run with one seed; ["LM1B likelihood bound of UDLM"](../concepts/evaluation/benchmarks.md#lm1b-likelihood-bound-of-udlm), where the unverified points are listed: which rows produced the published value, and whether the Hub file is the paper's checkpoint). Nothing here says that DLMKit reproduces the papers' other results.
 
-What was run on the published files: the three files were downloaded at the pinned revisions, and on the CPU each was checked for its size and SHA-256, converted into the presets' models, and run forward once (finite log-probabilities that sum to one). That test compares no output; the comparison with the publishers' networks was run separately ([below](#agreement-with-the-publishers-code)). Other tests read the same files, with the `config.json` beside each, into the plain `UDLM` and `DUO` classes and compare them with the converted models ([the runs](../validation/published-ports.md#the-plain-sedd-udlm-duo-and-elf-models-on-the-published-files)). All are marked `published_files` and are skipped unless `DLMKIT_PUBLISHED_FILES` names a directory that holds the files in the Hugging Face cache layout (`model.safetensors` and `config.json` in `pretrained/models--<owner>--<name>/snapshots/<revision>/`); with it set, a missing file fails:
+What was run on the published files: the three files were downloaded at the pinned revisions, and on the CPU each was checked for its size and SHA-256, converted into the presets' models, and run forward once (finite log-probabilities that sum to one). That test compares no output; the comparison with the publishers' networks was run separately ([below](#agreement-with-the-publishers-code)). Other tests read the same files, with the `config.json` beside each, into the `UDLM` and `DUO` classes and compare them with the converted models ([the runs](../validation/published-ports.md#the-plain-sedd-udlm-duo-and-elf-models-on-the-published-files)). All are marked `published_files` and are skipped unless `DLMKIT_PUBLISHED_FILES` names a directory that holds the files in the Hugging Face cache layout (`model.safetensors` and `config.json` in `pretrained/models--<owner>--<name>/snapshots/<revision>/`); with it set, a missing file fails:
 
 ```bash
 DLMKIT_PUBLISHED_FILES=<directory> uv run pytest -m published_files
 ```
 
 The two methods are UDLM (Schiff et al., "Simple Guidance Mechanisms for Discrete Diffusion Models", arXiv:2412.10193) and Duo (Sahoo et al., "The Diffusion Duality", arXiv:2506.10892). Both use uniform diffusion and read the network's output with the plug-in reverse step (["The plug-in reading of UDLM and Duo"](../discrete-diffusion.md#37-the-plug-in-reading-of-udlm-and-duo)).
+
+## The model
+
+`UDLM` reads files in the layout of `kuleshov-group/udlm-lm1b`, and `DUO` those of `s-sahoo/duo` and `s-sahoo/duo-distilled`, which have the same fields and layout and differ in the weights. Both follow the rules of [the DDiT classes](mdlm-and-sedd.md#the-shared-configuration-and-loading-rules), [the length bound](mdlm-and-sedd.md#the-length-bound) included.
+
+- **The configuration.** For UDLM, `time_conditioning` must be `True`, `cfg` `False` and `cfg_num_classes` `-1`: a network trained for classifier-free guidance has a label embedding, which the class does not have. For Duo, `causal` must be `False`, and `var_min` is kept and not read. Duo's file has no `time_conditioning` field; the network always reads the time, and giving the field is refused.
+- **The publishers' code.** The files' `auto_map` names it. After `import dlmkit.models`, `AutoConfig` and `AutoModel` use the classes here, also with `trust_remote_code=True`: transformers prefers a registered class that is not its own. The classes are not registered with `AutoModelForMaskedLM`, which the `auto_map` also names.
+- **The call.** `timestep` is required: the total noise, one value per row. The logits are the raw output of the last layer.
+- **The rotary frequencies** are computed as `1 / 10000^(2j / d)` in float32.
+- **A Duo file read with `BD3LM`.** After `import dlmkit.models`, `AutoConfig` and `AutoModel` give Duo's classes. `BD3LM.from_pretrained` on the same file is not refused, because `BD3LMConfig` accepts every field the file has: transformers warns that the model types differ, the resulting network does not read the time, and the two scalars of the range of training times, which the file does not hold, are reported in `missing_keys`. Use `DUO` or `AutoModel`.
+- **The method.** `udlm_method(vocab_size=30522)` and `duo_method(vocab_size=50258)` for the published files: `model.config.vocab_size`. The two have the same components; the families differ in the sampler. The files hold no value of the method. Binding a network of another vocabulary raises `IncompatibleComponentsError`.
+- **The sampler.** `udlm_sampler()` takes 128 steps in the model's precision and stops at `t = 1e-5`. `duo_sampler()` takes 1,024 steps in float64 and one more call at `1e-5`, from which it draws. `duo_distilled_sampler()` is the few-step setting of `duo-distilled`: 8 steps in float64 and one more call, whose most likely token is taken at every position (`"greedy"`, which has no step form). The files do not say which of the two a checkpoint needs, and neither sampler refuses the other's checkpoint.
+
+```python
+import torch
+
+from dlmkit.methods import duo_distilled_sampler, duo_method, duo_sampler
+from dlmkit.models import DUO, DUOConfig
+
+torch.manual_seed(0)
+duo = DUO(
+    DUOConfig(
+        vocab_size=64,
+        hidden_dim=32,
+        n_blocks=2,
+        n_heads=4,
+        cond_dim=16,
+        model_length=16,
+    )
+)
+method = duo_method(vocab_size=duo.config.vocab_size)
+batch = {"input_ids": torch.randint(0, 64, (2, 16))}
+loss = method.loss(duo, batch, generator=torch.Generator().manual_seed(0)).loss
+assert loss.ndim == 0 and torch.isfinite(loss)
+
+assert duo_sampler().time_grid.num_steps == 1024
+output = duo_distilled_sampler().sample(
+    method.bind(duo),
+    batch_size=2,
+    seq_len=16,
+    generator=torch.Generator().manual_seed(0),
+)
+assert output.nfe == 9
+```
 
 ## The checkpoints
 

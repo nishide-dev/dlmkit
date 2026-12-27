@@ -36,14 +36,15 @@ for the lower bounds of the required dependencies).
 `accelerate`, `datasets`, `lightning`, `lm-eval` and `peft` instead, every requirement at
 its lowest declared bound (the transitive dependencies are the resolver's
 choice; pytest and pytest-xdist at their locked versions), checks that each
-pinned version is the installed one, and runs the tests of the plain models
-against it from the repository's root: `tests/plain`, their evaluation and
-extras tests (`test_plain_*.py`, the DDP tests and the plain-model pages'
-blocks of the extras included), the examples of the two plain-model pages,
+pinned version is the installed one, and runs the tests of the models and
+methods against it from the repository's root: `tests/plain`, their evaluation and
+extras tests (`test_plain_*.py`, the DDP tests and the blocks of the extras
+on the pages `concepts/methods.md` and `guides/train-and-sample.md` included), the
+examples of these two pages and of the model pages that show a small model,
 `tests/test_shortest_decimal.py` (the reading of a stored float32 scalar that
-the plain BD3-LM model uses), `tests/test_copies.py` (the helper that gives each
+`BD3LM` uses), `tests/test_copies.py` (the helper that gives each
 side of a comparison its own inputs), `tests/models/test_elf_configuration.py`
-(checks that the composed ELF's configuration shares with the plain one's),
+(checks that the two ELF configuration classes share),
 `tests/models/test_published_checkpoints.py` (the class, the method and the
 sampler of every published checkpoint of the documented table), and
 the tests of the training collator (`tests/data/test_collator.py` and, with rows
@@ -55,10 +56,10 @@ test, none selected, or a listed test file or directory none of whose tests
 ran fails the check (read from pytest's JUnit report). CI runs it after the
 import checks.
 
-The marker `recorded_environment` is carried by the plain models' comparisons
+The marker `recorded_environment` is carried by the models' comparisons
 with the baseline of `tests/plain/baseline`: the evaluations' comparisons that
 the baseline's manifest lists, the comparison of the current classes with it,
-and the comparison of the plain models with the second record set there
+and the comparison of the models with the second record set there
 (`weighted.json`), whose initial weights are drawn from a recorded recipe and
 need no composed model (in any other environment, only the integrity of that
 record set is checked, and none of its computations). Three more tests compare
@@ -83,15 +84,14 @@ CPU capability and the default dtype), which were not tried under other
 versions. The comparisons with the composed ports in the same
 process run in the lower-bound check.
 
-The lower-bound check runs the plain models' other comparisons with records:
+The lower-bound check runs the models' other comparisons with records:
 those with the goldens of `tests/golden` (bit for bit under the recorded torch
 release, and within the tolerance measured across torch releases under
 another, see `tests/golden/README.md`) and with the recorded LLaDA samples
 (integer tokens, numbers of model calls and generator draws, compared
 exactly). They pass at the declared lower bounds and at the locked versions;
 that is not a promise for the versions in between. Other comparisons with
-goldens in the repository carry no marker and are not among the tests of the
-plain models. `tests/plain/test_recorded_environment.py` checks explicit
+goldens in the repository carry no marker and are not among these tests. `tests/plain/test_recorded_environment.py` checks explicit
 lists: the manifest's comparisons, the current-class comparison, those with
 the second record set and the FLUNG and Nemotron-Labs-Sigma comparisons carry
 the marker, and the twenty-two functions of the goldens and the LLaDA samples do
@@ -112,7 +112,7 @@ datasets 5.1.0, lightning 2.5.0, lm-eval 0.4.13 and peft 0.22.0. Not run at the 
 - The comparisons marked `recorded_environment`: 197 tests of the listed files,
   deselected by the marker, so they appear in the report neither as passed nor
   as skipped.
-- The plain-model test files that `NOT_AT_THE_LOWER_BOUNDS` in
+- The test files that `NOT_AT_THE_LOWER_BOUNDS` in
   `tests/test_packaging.py` names, with the reasons: the torchao tests, the
   tests of the `plain_gate*.py` harnesses, and
   `tests/models/ports/test_plain_published_ddit.py`,

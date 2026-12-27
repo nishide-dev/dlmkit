@@ -1,12 +1,12 @@
-# Train and sample a plain model
+# Train and sample a model
 
-This guide uses the plain form of a model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, with the diffusion method held outside it. You build and save a small network, bind it to LLaDA's method, predict, compute the loss, sample, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. The later sections do the same, where they differ, with Dream, Nemotron-Labs-Diffusion, transformers' DiffusionGemma, MDLM, BD3-LM, FLUNG 8B and Nemotron-Labs-Sigma. SEDD, UDLM, Duo, ELF and the diffusion over an embedding table have no section here: [their sections of the concept page](../concepts/plain-models.md#sedd) have an example each. The test-suite runs the code blocks of this page on the CPU and without downloads: the blocks of sections 1 to 6 and 9 to 15 in order, like the cells of a notebook, and each training block (sections 7 and 8, which need an extra) in a separate run after the blocks of sections 1 to 6.
+This guide goes through DLMKit's main steps with one model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, and the diffusion method held outside it. You build and save a small network, bind it to LLaDA's method, predict, compute the loss, sample, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. The later sections do the same, where they differ, with Dream, Nemotron-Labs-Diffusion, transformers' DiffusionGemma, MDLM, BD3-LM, FLUNG 8B and Nemotron-Labs-Sigma. SEDD, UDLM, Duo, ELF and the diffusion over an embedding table have no section here: their pages ([SEDD](../models/mdlm-and-sedd.md#sedd), [UDLM and Duo](../models/udlm-and-duo.md#the-model), [ELF](../models/elf.md#the-model), [Diffusion over an embedding table](../models/embedding-diffusion.md)) have an example each. The test-suite runs the code blocks of this page on the CPU and without downloads: the blocks of sections 1 to 6 and 9 to 15 in order, like the cells of a notebook, and each training block (sections 7 and 8, which need an extra) in a separate run after the blocks of sections 1 to 6.
 
-Status: implemented; not yet in a released version. The method and its presets are imported from `dlmkit.methods`, the models and the wrapper of DiffusionGemma from `dlmkit.models`, and the two training entry points from `dlmkit.training`. The classes `LLaDAConfig`, `DreamConfig` and `DreamModel` are imported from private modules (names starting with an underscore), because `dlmkit.models` still gives those three names to the classes of the composed models; those places will change. [Plain models and methods](../concepts/plain-models.md) describes the design and what was checked.
+Status: implemented; not yet in a released version. The method and its presets are imported from `dlmkit.methods`, the models and the wrapper of DiffusionGemma from `dlmkit.models`, and the two training entry points from `dlmkit.training`. The classes `LLaDAConfig`, `DreamConfig` and `DreamModel` are imported from private modules (names starting with an underscore), because `dlmkit.models` still gives those three names to other classes; they will be public names before the next release. [Models and methods](../concepts/methods.md) describes the design, and [What the tests compare](../validation/models-and-methods.md) what was checked.
 
 ## 1. Build a network
 
-`import dlmkit.models` registers the publisher-named configurations and networks of LLaDA (`model_type` `"llada"`), and of [the other families](../concepts/plain-models.md#the-families), all but DiffusionGemma, with `AutoConfig` and `AutoModel` for this process. LLaDA's configuration takes the publishers' field names; transformers' standard names read the same fields.
+`import dlmkit.models` registers the publisher-named configurations and networks of LLaDA (`model_type` `"llada"`), and of [the other families](../concepts/methods.md#the-families), all but DiffusionGemma, with `AutoConfig` and `AutoModel` for this process. LLaDA's configuration takes the publishers' field names; transformers' standard names read the same fields.
 
 ```python
 import tempfile
@@ -49,7 +49,7 @@ A published LLaDA-8B checkpoint is read the same way, with `AutoModel.from_pretr
 
 ## 2. Bind the network to a method and predict
 
-The method is built in code: nothing about it was saved with the network. `llada_method` has the components of the composed preset `llada_config`; here its mask token is the small vocabulary's. `bind` checks the network against the method and returns the bound object, which predicts as a composed model does.
+The method is built in code: nothing about it was saved with the network. `llada_method` returns the components of LLaDA's training ([The presets](../concepts/methods.md#the-presets)); here its mask token is the small vocabulary's. `bind` checks the network against the method and returns the bound object, which predicts.
 
 ```python
 from dlmkit.methods import llada_method
@@ -72,7 +72,7 @@ assert prediction.logits.shape == (4, 12, 64)
 
 ## 3. Compute the training loss
 
-`method.loss(model, batch, generator=...)` binds the model (checking it again) and returns the objective's output, as the composed model's training `forward` does. The batch is the composed model's dict of training inputs.
+`method.loss(model, batch, generator=...)` binds the model (checking it again) and returns the objective's output. The batch is a dict of the training inputs: `input_ids`, and optionally `attention_mask`, `labels` and what the objective takes besides ([Prediction and loss](../concepts/model.md#prediction-and-loss)).
 
 ```python
 model.train()
@@ -86,7 +86,7 @@ model.zero_grad()
 
 ## 4. Sample
 
-Samplers take the bound object. `llada_sampler()` returns the sampler the composed preset stores (`LLaDASampler()`, 128 steps); a shorter one is enough here. LLaDA's network has no `generate`.
+Samplers take the bound object. `llada_sampler()` returns the publisher's generation routine with its defaults (`LLaDASampler()`, 128 steps); a shorter one is enough here. LLaDA's network has no `generate`.
 
 ```python
 from dlmkit.methods import llada_sampler
@@ -132,7 +132,7 @@ else:
     raise AssertionError("setting a component should have been refused")
 ```
 
-A network that does not fit a method is refused when it is bound, with the composed model's error. The binding check reads declarations only: it cannot tell which method the weights were trained with.
+A network that does not fit a method is refused when it is bound. The binding check reads declarations only: it cannot tell which method the weights were trained with.
 
 ```python
 from dlmkit.exceptions import IncompatibleComponentsError
@@ -169,7 +169,7 @@ print(result.metrics)
 
 ## 7. Train with Lightning (extra `lightning`)
 
-`DiffusionModule(model, method, ...)` takes the arguments of `DiffusionLanguageModule` after the model and the method. A checkpoint holds the model's tensors and the method's own tensors (none here), and no hyperparameters: loading it needs the model and the method again, and the settings are passed again too.
+`DiffusionModule(model, method, ...)` takes the seeds and the optimizer's settings after the model and the method ([Lightning](../concepts/data-and-training.md#lightning-extra-lightning)). A checkpoint holds the model's tensors and the method's own tensors (none here), and no hyperparameters: loading it needs the model and the method again, and the settings are passed again too.
 
 ```python extra=lightning
 from pathlib import Path
@@ -210,7 +210,7 @@ for name, value in module.model.state_dict().items():
 
 ## 8. Train with transformers' `Trainer` (extra `accelerate`)
 
-`DiffusionTrainer(model=..., method=..., ...)` is a `Trainer` whose loss is the method's. It keeps the batch's `labels` column, which the plain network's `forward` does not name, and `trainer.evaluate()` gives the method's loss. `StepSeedCallback` seeds the objective's draws at each step.
+`DiffusionTrainer(model=..., method=..., ...)` is a `Trainer` whose loss is the method's. It keeps the batch's `labels` column, which the network's `forward` does not name, and `trainer.evaluate()` gives the method's loss. `StepSeedCallback` seeds the objective's draws at each step.
 
 ```python extra=accelerate
 from transformers import TrainingArguments
@@ -242,11 +242,11 @@ with tempfile.TemporaryDirectory() as directory:
 assert "eval_loss" in metrics
 ```
 
-The trainer refuses, when it is built, `compute_metrics`, `TrainingArguments.torch_compile`, and more than one visible GPU in one process without distributed training. It does not move the method to the model's device: for training on a GPU, call `method.to(device)` before training. Training on a GPU was checked with tiny models under mixed precision only ([What was checked](../concepts/plain-models.md#what-was-checked)). Under mixed precision the loss and the gradients equalled the composed model's in the measured configurations, and can differ with an objective that uses the network's raw output more than once ([Training](../concepts/plain-models.md#training)).
+The trainer refuses, when it is built, `compute_metrics`, `TrainingArguments.torch_compile`, and more than one visible GPU in one process without distributed training. It does not move the method to the model's device: for training on a GPU, call `method.to(device)` before training. Training on a GPU was checked with tiny models under mixed precision only ([`DiffusionTrainer` under mixed precision](../validation/models-and-methods.md#diffusiontrainer-under-mixed-precision)). Mixed precision can change the gradients of an objective that uses the network's raw output more than once ([Training](../concepts/methods.md#training)).
 
 ## 9. Dream and DiffuCoder
 
-`DreamConfig` takes transformers' Qwen2 field names, which the publishers use. The classes have the same names as the port's in `dlmkit.models`, so import them from their own modules. The steps of sections 2 to 8 are the same, with `dream_method` and `dream_sampler` (`diffucoder_sampler` for DiffuCoder); training the class on a GPU or under mixed precision was not checked.
+`DreamConfig` takes transformers' Qwen2 field names, which the publishers use. For now the two classes are imported from their own modules. The steps of sections 2 to 8 are the same, with `dream_method` and `dream_sampler` (`diffucoder_sampler` for DiffuCoder); training the class on a GPU or under mixed precision was not checked.
 
 ```python
 from dlmkit.methods import dream_method, dream_sampler
@@ -323,7 +323,7 @@ out = sampler.sample(
 )
 ```
 
-This model also has a trial `generate`, with the publisher's arguments and return value. It takes one row, reads the end-of-sequence id from the configuration, and cuts the output one past the first generated one (one in the prompt does not count; without a generated one, the full output is returned). At temperature 0, with the same settings, it gives the sampler's tokens:
+This model also has a `generate`, with the publisher's arguments and return value. It takes one row, reads the end-of-sequence id from the configuration, and cuts the output one past the first generated one (one in the prompt does not count; without a generated one, the full output is returned). At temperature 0, with the same settings, it gives the sampler's tokens:
 
 ```python
 ids, nfe = nemotron.generate(prompt, max_new_tokens=8, block_length=4, threshold=0.9)
@@ -337,7 +337,7 @@ else:
     raise AssertionError("two rows should have been refused")
 ```
 
-The form of `generate` is not decided and may change or go. [The trial `generate`](../concepts/plain-models.md#the-trial-generate) says what was compared and what was not. The published tokenizer is read with `AutoTokenizer`.
+No other model has a `generate` from DLMKit. [`generate`](../models/nemotron-labs-diffusion.md#generate) says what was compared and what was not. The published tokenizer is read with `AutoTokenizer`.
 
 ## 11. DiffusionGemma
 
@@ -407,12 +407,12 @@ else:
 assert wrapper.upstream is upstream and not hasattr(wrapper, "save_pretrained")
 ```
 
-For the published model, `diffusion_gemma_method()` and `diffusion_gemma_sampler()` have its vocabulary and generation settings. Two things differ from the composed model:
+For the published model, `diffusion_gemma_method()` and `diffusion_gemma_sampler()` have its vocabulary and generation settings. Two things to know:
 
 - The vision tower is loaded with the text network, although DLMKit does not use it.
-- Bind the wrapper, not transformers' model: `bind` does not refuse the bare model ([why](../concepts/plain-models.md#a-bare-transformers-model-is-not-refused-everywhere)).
+- Bind the wrapper, not transformers' model: `bind` does not refuse the bare model ([why](../models/diffusiongemma.md#a-bare-transformers-model-is-not-refused-everywhere)).
 
-With `device_map`, put the token embeddings and `lm_head` on the device the model runs on, not on `"disk"`, nor on `"cpu"` when other modules are on a GPU: predictions with a self-conditioning estimate, which the sampler makes, are otherwise refused with an `IncompatibleComponentsError` ([Known limitations](../concepts/plain-models.md#known-limitations)). The other plain models can have their token embeddings offloaded: a sampler without `device=` then takes the device from Accelerate's hooks (checked on small models on the CPU, not on a GPU or on several devices; [the rule and its limits](../concepts/plain-models.md#known-limitations)).
+With `device_map`, put the token embeddings and `lm_head` on the device the model runs on, not on `"disk"`, nor on `"cpu"` when other modules are on a GPU: predictions with a self-conditioning estimate, which the sampler makes, are otherwise refused with an `IncompatibleComponentsError` ([Known limitations](../concepts/methods.md#known-limitations)). The other models can have their token embeddings offloaded: a sampler without `device=` then takes the device from Accelerate's hooks (checked on small models on the CPU, not on a GPU or on several devices; [the rule and its limits](../concepts/methods.md#known-limitations)).
 
 ## 12. MDLM
 
@@ -455,9 +455,9 @@ out = short.sample(
 assert out.tokens.shape == (2, 16)
 ```
 
-Two things differ from the composed model of `mdlm_config`:
+Two things to know:
 
-- The configuration states the length the network was trained on, `model_length` (1024 in the published file), and samplers refuse a longer canvas. The network itself has no such limit. [The length bound](../concepts/plain-models.md#the-length-bound) says where else it applies.
+- The configuration states the length the network was trained on, `model_length` (1024 in the published file), and samplers refuse a longer canvas. The network itself has no such limit. [The length bound](../models/mdlm-and-sedd.md#the-length-bound) says where else it applies.
 - The stored rotary frequencies are read, kept and saved, but the network computes its own, so a file with other values loads without a message.
 
 ```python
@@ -605,6 +605,6 @@ else:
     raise AssertionError("another number of steps should have been refused")
 ```
 
-The published files are in bfloat16 but for a few float32 tensors. `from_pretrained` without `dtype=` reads a file of this layout in bfloat16 throughout, which rounds two of them; saving that model writes them rounded. Pass `dtype=torch.float32` to keep the file's values. With `device_map`, keep the `replaid_*` modules and `gamma_bounds` on the device the model runs on ([Known limitations](../concepts/plain-models.md#known-limitations)).
+The published files are in bfloat16 but for a few float32 tensors. `from_pretrained` without `dtype=` reads a file of this layout in bfloat16 throughout, which rounds two of them; saving that model writes them rounded. Pass `dtype=torch.float32` to keep the file's values. With `device_map`, keep the `replaid_*` modules and `gamma_bounds` on the device the model runs on ([Known limitations](../concepts/methods.md#known-limitations)).
 
-What was compared for these four models, and what was not, is in [What was checked](../concepts/plain-models.md#what-was-checked); their published weights are treated apart, in [The published weights](../concepts/plain-models.md#the-published-weights).
+What was compared for these four models, and what was not, is in [What the tests compare](../validation/models-and-methods.md); their published weights are treated apart, in [The published weights](../validation/models-and-methods.md#the-published-weights).
