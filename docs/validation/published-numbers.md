@@ -1,6 +1,6 @@
 # Comparisons with published numbers
 
-**Which model the results are about.** The runs on this page were made with the `DiffusionLanguageModel` of the release or commit they name, a class that is being removed. They were not repeated with the models under the publishers' names; what was compared with those is in [What the tests compare](models-and-methods.md).
+**Which model the results are about.** DLMKit's runs on this page were made with the `DiffusionLanguageModel` of the release or commit they name, a class that is being removed. They were not repeated with the models under the publishers' names. With those, only predictions and, for some, a short sample and one loss were compared on the same checkpoints ([What the tests compare](models-and-methods.md#the-published-weights)), not the numbers of this page.
 
 ## MDLM against the BD3-LMs paper's Table 4 (the whole OpenWebText validation split)
 
