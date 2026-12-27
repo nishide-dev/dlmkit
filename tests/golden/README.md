@@ -167,6 +167,8 @@ def test_something(golden_case):
 The state dict's names are the earlier implementation's;
 `convert_recorded_state_dict` in `tests/support/golden_models.py` maps them to
 the names of `DiffusionLanguageModel`.
+`golden_method` in `tests/support/golden_methods.py` gives the same case as a
+model bound to its method, with the recorded weights under that model's names.
 
 ## Matching
 

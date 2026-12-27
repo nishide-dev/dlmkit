@@ -1,6 +1,7 @@
 """The published checkpoints of the table in ``docs/models/loading.md``, in
-machine-readable form (``tests/models/published_checkpoints.json``), and the
-calls of the table: how they are written there, and what they return.
+machine-readable form (``tests/models/published_checkpoints.json``), the calls
+of the table (how they are written there, and what they return), and reading a
+local copy of a checkpoint as the table says.
 
 ``loaded_with`` is ``"AutoModel"`` (``from_pretrained`` after ``import
 dlmkit.models``), ``"convert_checkpoint"`` (with the row's name) or
@@ -10,10 +11,16 @@ a checkpoint that ``DiffusionLanguageModel.from_pretrained`` does not read. An
 argument that is a string is read from the loaded model."""
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
+from transformers import AutoModel, DiffusionGemmaForBlockDiffusion
+
 import dlmkit.methods
+from dlmkit.methods.method import DiffusionMethod
+from dlmkit.models._convert_checkpoint import convert_checkpoint
+from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 
 DATA = Path(__file__).resolve().parents[1] / "models" / "published_checkpoints.json"
 CHECKPOINTS: list[dict[str, Any]] = json.loads(DATA.read_text(encoding="utf-8"))
@@ -37,3 +44,26 @@ def made(call: dict[str, Any], model: Any) -> Any:
         for key, value in call["arguments"].items()
     }
     return getattr(dlmkit.methods, call["function"])(**arguments)
+
+
+def _row(name: str) -> dict[str, Any]:
+    (row,) = [row for row in CHECKPOINTS if row["name"] == name]
+    return row
+
+
+def read(name: str, path: str | os.PathLike[str], **options: Any) -> Any:
+    """The model of a local copy of the checkpoint ``name``, read by the entry
+    that its row names, to which ``options`` go."""
+    entry = _row(name)["loaded_with"]
+    if entry == "convert_checkpoint":
+        return convert_checkpoint(name, path, **options)
+    if entry == "DiffusionGemmaWrapper":
+        return DiffusionGemmaWrapper(
+            DiffusionGemmaForBlockDiffusion.from_pretrained(path, **options)
+        )
+    return AutoModel.from_pretrained(path, **options)
+
+
+def method_of(name: str, model: Any) -> DiffusionMethod:
+    """The method of the checkpoint's row, for ``model``."""
+    return made(_row(name)["method"], model)

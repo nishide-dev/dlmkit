@@ -65,6 +65,8 @@ from tests.support.copies import on_copies
 from tests.support.golden_models import VOCAB, golden_model
 from tests.support.golden_samplers import CALL_OPTIONS, SAMPLERS, run
 from tests.support.likelihood_bounds import assert_same_bounds
+from tests.support.states import D3PM_STATES as STATES
+from tests.support.states import d3pm_state as state_of
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -137,35 +139,6 @@ def test_the_method_has_the_composed_models_components(graph: str) -> None:
 
 
 # --- predictions -----------------------------------------------------------------
-
-STATES = ("plain", "padded", "column_time", "structure")
-
-
-def noisy(graph: str, batch: int, length: int, seed: int) -> DiffusionState:
-    clean = cases.tokens(batch, length, seed=seed)
-    draw = cases.masked_state if graph == "absorbing" else cases.uniform_state
-    return draw(clean, seed + 1)
-
-
-def state_of(graph: str, name: str) -> DiffusionState:
-    length = 10
-    plain = noisy(graph, 3, length, seed=40)
-    if name == "padded":
-        mask = torch.ones(3, length, dtype=torch.bool)
-        mask[0, :2] = False
-        mask[1, 7:] = False
-        return DiffusionState(x=plain.x, t=plain.t, attention_mask=mask)
-    if name == "column_time":
-        return DiffusionState(x=plain.x, t=plain.t[:, None])
-    if name == "structure":
-        causal = torch.ones(length, length, dtype=torch.bool).tril()
-        return DiffusionState(
-            x=plain.x,
-            t=plain.t,
-            attention_structure=causal[None, None],
-            position_ids=torch.arange(length)[None] + 2,
-        )
-    return plain
 
 
 @pytest.mark.parametrize("dtype", list(DTYPES))

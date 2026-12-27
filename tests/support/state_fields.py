@@ -33,15 +33,15 @@ change of the sign of a zero, or of a NaN's payload, also counts.
 
 import dataclasses
 from collections.abc import Callable, Collection
-from typing import Any
+from typing import Any, Protocol
 
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 from transformers import DynamicCache
 from transformers.cache_utils import DynamicLayer
 
-from dlmkit.models import DiffusionLanguageModel
 from dlmkit.protocols import _effective_capabilities
+from dlmkit.samplers import SamplingModel
 from dlmkit.types import DiffusionState
 from tests.support.bits import assert_same_bits
 
@@ -53,6 +53,15 @@ POSITIVE = "positive"
 """The field has a meaning at the positions whose time is positive."""
 ZERO = "zero"
 """The field has a meaning at the positions whose time is 0."""
+
+
+class HasNetwork(SamplingModel, Protocol):
+    """What the checks take: an object that predicts with a network, such as a
+    model bound to its method."""
+
+    @property
+    def network(self) -> nn.Module: ...
+
 
 Replacements = Callable[[Tensor, torch.Generator], dict[str, Tensor]]
 """Given the field as ``[B, L]`` and a generator, the values to put at the
@@ -116,7 +125,7 @@ class _Call:
 
 
 def check_field_rule(
-    model: DiffusionLanguageModel,
+    model: HasNetwork,
     state: DiffusionState,
     field: str,
     *,
@@ -472,7 +481,7 @@ def _cut(state: DiffusionState, end: int) -> DiffusionState:
     )
 
 
-def _calls(model: DiffusionLanguageModel, state: DiffusionState, cached: bool) -> _Call:
+def _calls(model: HasNetwork, state: DiffusionState, cached: bool) -> _Call:
     """The raw outputs of an uncached call and, with ``cached``, those of a
     call that writes every position to an empty cache, with the keys and
     values it wrote."""
@@ -486,7 +495,7 @@ def _calls(model: DiffusionLanguageModel, state: DiffusionState, cached: bool) -
 
 
 def _write_then_read(
-    model: DiffusionLanguageModel,
+    model: HasNetwork,
     state: DiffusionState,
     field: str,
     prefix: int,
@@ -523,7 +532,7 @@ def _written(cache: DynamicCache) -> tuple[list[Tensor], list[Tensor]]:
 
 
 def _raw(
-    model: DiffusionLanguageModel, state: DiffusionState, **options: Any
+    model: HasNetwork, state: DiffusionState, **options: Any
 ) -> tuple[Tensor, Any]:
     """The network's raw output in ``model.predict(state, **options)``, and
     the prediction."""
@@ -558,7 +567,7 @@ def _same(actual: _Call, expected: _Call, what: str) -> None:
 
 
 def check_log_snr_rule(
-    model: DiffusionLanguageModel,
+    model: HasNetwork,
     state: DiffusionState,
     *,
     prefix: int,
@@ -585,7 +594,7 @@ def check_log_snr_rule(
 
 
 def check_clean_tokens_rule(
-    model: DiffusionLanguageModel,
+    model: HasNetwork,
     state: DiffusionState,
     *,
     prefix: int,

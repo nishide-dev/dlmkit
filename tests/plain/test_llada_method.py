@@ -63,11 +63,16 @@ from tests.plain.baseline import cases, record
 from tests.plain.test_transformer_mdlm import _compare_with_baseline
 from tests.samplers import test_published_samplers as published_samplers
 from tests.samplers.test_llada_recorded import SAMPLES
-from tests.support.bits import assert_same_bits
+from tests.support.comparisons import (  # noqa: F401
+    FIELDS,
+    assert_same,
+    assert_same_prediction,
+    layer_tensors,
+)
+from tests.support.comparisons import assert_same_caches as _assert_same_caches
+from tests.support.states import llada_states as states
 
 pytestmark = pytest.mark.filterwarnings("error")
-
-FIELDS = ("log_probs", "x0", "log_score", "logits")
 
 
 # --- the pair: the composed model and the bound plain model ---------------------
@@ -143,24 +148,6 @@ def pair(seed: int = 1) -> tuple[DiffusionLanguageModel, BoundMethod]:
     model with the same weights."""
     composed = cases.llada(seed=seed)
     return composed, bound_of(composed)
-
-
-def assert_same(actual: Tensor | None, expected: Tensor | None, what: str) -> None:
-    if expected is None:
-        assert actual is None, what
-        return
-    assert actual is not None, what
-    assert_same_bits(actual, expected, what)
-    # Equal bits let a NaN match a NaN with the same payload; none of these
-    # comparisons expects a NaN, and the composed and the plain path share
-    # the prediction and loss code, so a NaN on both sides must still fail.
-    if expected.is_floating_point() or expected.is_complex():
-        assert not bool(expected.isnan().any()), f"{what}: NaN"
-
-
-def assert_same_prediction(actual: Prediction, expected: Prediction) -> None:
-    for field in FIELDS:
-        assert_same(getattr(actual, field), getattr(expected, field), field)
 
 
 def test_the_pair_holds_the_same_weights_and_the_presets_components() -> None:
@@ -292,50 +279,6 @@ def test_the_cached_block_sampler_accepts_both_through_the_cache_declaration() -
 # --- predictions without a cache -------------------------------------------------
 
 
-def states(length: int = 12) -> dict[str, DiffusionState]:
-    plain = cases.masked_state(cases.tokens(3, length, seed=20), seed=21)
-    padding = torch.ones(3, length, dtype=torch.bool)
-    padding[0, :3] = False  # left padding
-    padding[1, -4:] = False  # right padding
-    structure = block_causal_structure(length, 4)
-    return {
-        "plain": plain,
-        "padded": DiffusionState(x=plain.x, t=plain.t, attention_mask=padding),
-        "padded_positions": DiffusionState(
-            x=plain.x,
-            t=plain.t,
-            attention_mask=padding,
-            position_ids=(padding.long().cumsum(-1) - 1).clamp(min=0),
-        ),
-        "positionwise_time": DiffusionState(
-            x=plain.x, t=plain.t[:, None].expand(3, length).contiguous()
-        ),
-        "structure": DiffusionState(
-            x=plain.x,
-            t=plain.t,
-            attention_structure=structure,
-            position_ids=torch.arange(length)[None],
-        ),
-        "structure_and_padding": DiffusionState(
-            x=plain.x,
-            t=plain.t,
-            attention_mask=padding,
-            attention_structure=structure,
-        ),
-        "positions_past_the_table": DiffusionState(
-            x=plain.x,
-            t=plain.t,
-            position_ids=torch.stack(
-                [
-                    torch.arange(length) - 5,
-                    torch.arange(length) + 155,
-                    torch.arange(length) * 20,
-                ]
-            ),
-        ),
-    }
-
-
 DTYPES = {
     "float64": torch.float64,
     "float32": torch.float32,
@@ -394,23 +337,6 @@ def test_the_exact_attention_kernel_option_gives_the_ports_result(
 # The cases of tests/models/test_prefix_cache_llada.py, each run on the
 # composed model and on the bound plain model with their own caches: every
 # prediction and the cache's keys and values after every call are the same.
-
-
-def _layer_tensors(cache: DynamicCache) -> list[tuple[Tensor, Tensor]]:
-    layers = [cast(DynamicLayer, layer) for layer in cache.layers]
-    return [
-        (layer.keys.clone(), cast(Tensor, layer.values).clone())
-        for layer in layers
-        if layer.keys is not None
-    ]
-
-
-def _assert_same_caches(actual: DynamicCache, expected: DynamicCache) -> None:
-    mine, theirs = _layer_tensors(actual), _layer_tensors(expected)
-    assert len(mine) == len(theirs) == len(expected.layers)
-    for index, ((k1, v1), (k2, v2)) in enumerate(zip(mine, theirs, strict=True)):
-        assert_same(k1, k2, f"keys of layer {index}")
-        assert_same(v1, v2, f"values of layer {index}")
 
 
 Call = tuple[DiffusionState, bool, int | None]
@@ -580,13 +506,13 @@ Snapshot = tuple[list[int], list[tuple[Tensor, Tensor]]]
 
 
 def _snapshot(cache: DynamicCache) -> Snapshot:
-    return _lengths(cache), _layer_tensors(cache)
+    return _lengths(cache), layer_tensors(cache)
 
 
 def _assert_unchanged(cache: DynamicCache, before: Snapshot) -> None:
     lengths, tensors = before
     assert _lengths(cache) == lengths
-    after = _layer_tensors(cache)
+    after = layer_tensors(cache)
     assert len(after) == len(tensors)
     for index, ((k1, v1), (k2, v2)) in enumerate(zip(after, tensors, strict=True)):
         assert_same(k1, k2, f"keys of layer {index}")

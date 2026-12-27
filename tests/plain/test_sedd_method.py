@@ -80,6 +80,7 @@ from tests.support.copies import on_copies
 from tests.support.golden_models import golden_model
 from tests.support.golden_samplers import SAMPLERS, run
 from tests.support.likelihood_bounds import assert_same_bounds
+from tests.support.states import sedd_states as states
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -259,27 +260,6 @@ def test_bd3lms_own_method_is_refused_for_the_network_that_reads_the_time() -> N
 
 
 # --- predictions -----------------------------------------------------------------
-
-
-def states(graph: str) -> dict[str, DiffusionState]:
-    clean, noisy = cases.tokens(2, 12, seed=40), cases.tokens(2, 12, seed=42)
-    if graph == "absorbing":
-        plain = cases.masked_state(clean, seed=41)
-        padded = cases.padded_state(noisy, [3, 0], seed=43)
-    else:
-        plain = cases.uniform_state(clean, seed=41)
-        padded = cases.with_right_padding(cases.uniform_state(noisy, seed=43), [3, 0])
-    return {
-        "plain": plain,
-        "padded": padded,
-        "column_time": DiffusionState(x=plain.x, t=plain.t[:, None]),
-        "structure": DiffusionState(
-            x=plain.x,
-            t=plain.t,
-            attention_structure=torch.ones(12, 12, dtype=torch.bool).tril()[None, None],
-            position_ids=torch.arange(12)[None] + 2,
-        ),
-    }
 
 
 @pytest.mark.parametrize("dtype", list(DTYPES))

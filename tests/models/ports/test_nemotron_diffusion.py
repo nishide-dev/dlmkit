@@ -36,79 +36,15 @@ from dlmkit.schedules import (
 )
 from tests.support.causal_lm import ministral3_causal_lm
 from tests.support.published import checkpoints, from_directory
+from tests.support.published_layouts import (
+    NEMOTRON_8B_PUBLISHED,
+)
+from tests.support.published_layouts import tiny_nemotron_published as _tiny_published
 
 PORTS = checkpoints()
 
 VOCAB = 64
 MASK = 60
-
-# The published config.json of nvidia/Nemotron-Labs-Diffusion-8B (Instruct).
-NEMOTRON_8B_PUBLISHED: dict[str, Any] = {
-    "ar_loss_weight": 1.0,
-    "architectures": ["NemotronLabsDiffusionModel"],
-    "attention_bias": False,
-    "attention_dropout": 0.0,
-    "attn_implementation": "sdpa",
-    "auto_map": {
-        "AutoConfig": (
-            "configuration_nemotron_labs_diffusion.NemotronLabsDiffusionConfig"
-        ),
-        "AutoModel": "modeling_nemotron_labs_diffusion.NemotronLabsDiffusionModel",
-    },
-    "block_size": 32,
-    "bos_token_id": 1,
-    "dlm_loss_weight": None,
-    "dlm_paradigm": "bidirectional",
-    "dp_varying_mask_ratio": False,
-    "eos_token_id": 11,
-    "head_dim": 128,
-    "hidden_act": "silu",
-    "hidden_size": 4096,
-    "initializer_range": 0.02,
-    "intermediate_size": 14336,
-    "mask_token_id": 100,
-    "max_position_embeddings": 262144,
-    "mlp_bias": False,
-    "model_type": "nemotron_labs_diffusion",
-    "num_attention_heads": 32,
-    "num_hidden_layers": 34,
-    "num_key_value_heads": 8,
-    "rms_norm_eps": 1e-05,
-    "rope_parameters": {
-        "beta_fast": 32.0,
-        "beta_slow": 1.0,
-        "factor": 16.0,
-        "llama_4_scaling_beta": 0.1,
-        "mscale": 1.0,
-        "mscale_all_dim": 1.0,
-        "original_max_position_embeddings": 16384,
-        "rope_theta": 1000000.0,
-        "rope_type": "yarn",
-    },
-    "sliding_window": None,
-    "tie_word_embeddings": False,
-    "torch_dtype": "bfloat16",
-    "transformers_version": "5.0.0",
-    "use_cache": False,
-    "vocab_size": 131072,
-}
-
-
-def _tiny_published(**fields: Any) -> dict[str, Any]:
-    return {
-        **NEMOTRON_8B_PUBLISHED,
-        "hidden_size": 32,
-        "intermediate_size": 48,
-        "head_dim": 8,
-        "num_attention_heads": 4,
-        "num_key_value_heads": 2,
-        "num_hidden_layers": 2,
-        "vocab_size": VOCAB,
-        "mask_token_id": MASK,
-        "bos_token_id": 1,
-        "eos_token_id": 2,
-        **fields,
-    }
 
 
 def _config(**options: Any) -> NemotronDiffusionConfig:

@@ -43,6 +43,7 @@ from tests.plain import test_embedding_flow_method as flow
 from tests.plain import test_sedd_method as sedd
 from tests.plain import test_udlm_duo_method as udlm_duo
 from tests.plain.baseline import cases, inputs
+from tests.support.bound_families import whole_examples
 from tests.support.published_families import Pair, ddit_network_name
 
 # --- the tensors' names, the states and the tasks -------------------------------
@@ -321,21 +322,6 @@ class is ``gaussian``'s, and its network ``embedding_flow``'s."""
 
 
 # --- the examples and the callbacks' tasks ------------------------------------------
-
-
-def whole_examples() -> list[dict[str, list[int]]]:
-    """Training examples without context, which only absorbing diffusion
-    takes, of different lengths."""
-    return [
-        {"input_ids": [3, 4, 5, 6, 7, 8, 9, 10]},
-        {"input_ids": [11, 12, 13, 14, 15]},
-        {"input_ids": [2, 9, 4, 20, 21, 22]},
-        {"input_ids": [27, 26, 25, 24, 23, 22, 21]},
-        {"input_ids": [16, 17, 18, 19, 20, 21, 22, 23, 24]},
-        {"input_ids": [7, 7, 8, 8, 9, 9]},
-        {"input_ids": [1, 2, 3]},
-        {"input_ids": [30, 29, 28, 27, 26, 25, 24, 23]},
-    ]
 
 
 def family_of(name: str) -> str | None:

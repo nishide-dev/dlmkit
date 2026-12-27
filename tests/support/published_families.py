@@ -23,12 +23,17 @@ from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD
 from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM
 from dlmkit.models.flung._plain_configuration import FlungConfig
 from dlmkit.models.flung._plain_modeling import FlungModel
-from dlmkit.types import DiffusionState
 from tests.models.ports import sigma_cases
 from tests.plain import test_bd3lm_method as bd3lm
 from tests.plain import test_flung_method as flung
 from tests.plain import test_sigma_method as sigma
 from tests.plain.baseline import cases, inputs
+from tests.support.bound_families import block_examples
+from tests.support.states import (  # noqa: F401
+    FLUNG_WIDTH,
+    flung_states,
+    sigma_states,
+)
 
 Pair = tuple[DiffusionLanguageModel, BoundMethod]
 
@@ -94,26 +99,6 @@ def bd3lm_pair(
     return composed, bound
 
 
-def block_examples() -> list[dict[str, list[int]]]:
-    """Training examples of every form the collator takes, each a whole
-    number of BD3-LM's blocks long (8 or 12): so is every batch of them,
-    whichever rows it holds. The lengths of ``cases.examples`` are not, and
-    the block-diffusion objective refuses such a batch."""
-    return [
-        {"input_ids": [3, 4, 5, 6, 7, 8, 9, 10]},
-        {"input_ids": [11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]},
-        {
-            "input_ids": [2, 9, 4, 20, 21, 22, 23, 24],
-            "labels": [-100, -100, 4, 20, 21, 22, 23, 24],
-        },
-        {"prompt_ids": [5, 6, 7], "completion_ids": [8, 9, 10, 11, 12, 13, 14, 15, 16]},
-        {"input_ids": [30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19]},
-        {"prompt_ids": [1, 2], "completion_ids": [3, 4, 5, 6, 7, 8]},
-        {"input_ids": [16, 17, 18, 19, 20, 21, 22, 23]},
-        {"input_ids": [7, 7, 8, 8, 9, 9, 10, 10]},
-    ]
-
-
 def give_bd3lm_whole_blocks(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -127,8 +112,6 @@ def give_bd3lm_whole_blocks(
 
 
 # --- FLUNG 8B -----------------------------------------------------------------------
-
-FLUNG_WIDTH = 16
 
 
 def flung_pair(seed: int = 1) -> Pair:
@@ -152,18 +135,6 @@ def flung_pair(seed: int = 1) -> Pair:
     return composed, flung_8b_method().bind(model.train(composed.training))
 
 
-def flung_states() -> dict[str, DiffusionState]:
-    """The calls of a block generation (without a cache) and calls with one
-    time per row."""
-    generator = torch.Generator().manual_seed(30)
-    clean = torch.randn(2, 12, FLUNG_WIDTH, generator=generator)
-    calls = cases.flung_states(clean, cases.BLOCK, seed=31)
-    return {
-        **{name: state for name, state, _ in calls},
-        **cases.flung_row_states(2, 6, FLUNG_WIDTH, seed=32),
-    }
-
-
 # --- Nemotron-Labs-Sigma ------------------------------------------------------------
 
 
@@ -184,14 +155,3 @@ def sigma_network_name(name: str) -> str:
     """The name in the composed model's network of a tensor of the plain
     model."""
     return _sigma_network_names()[name]
-
-
-def sigma_states() -> dict[str, DiffusionState]:
-    """The calls of a block generation (without a cache) and the
-    unconditional call of the guidance."""
-    clean = cases.tokens(2, 11, seed=250)
-    calls = cases.sigma_states(clean, prompt=3, block=cases.BLOCK, seed=251)
-    return {
-        **{name: state for name, state, _ in calls},
-        "alone": cases.sigma_block_state(2, 3, cases.BLOCK, seed=252),
-    }

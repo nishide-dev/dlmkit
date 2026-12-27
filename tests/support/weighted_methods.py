@@ -10,7 +10,7 @@ from dlmkit.models import TransformerModel
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.types import DiffusionState, Prediction
-from tests.plain.baseline import cases
+from tests.plain.baseline import inputs
 
 ADAPTER = "parameterization.adapter"
 """The name in the method of its one module with weights."""
@@ -24,7 +24,7 @@ class AdaptedSUBS(SUBSParameterization):
 
     def __init__(self, seed: int) -> None:
         super().__init__()
-        self.adapter = nn.Linear(cases.VOCAB, cases.VOCAB)
+        self.adapter = nn.Linear(inputs.VOCAB, inputs.VOCAB)
         generator = torch.Generator().manual_seed(seed)
         with torch.no_grad():
             for parameter in self.adapter.parameters():
@@ -44,7 +44,7 @@ class TiedSUBS(SUBSParameterization):
     def __init__(self, table: nn.Parameter) -> None:
         super().__init__()
         self.table = table
-        self.bias = nn.Parameter(torch.zeros(cases.VOCAB))
+        self.bias = nn.Parameter(torch.zeros(inputs.VOCAB))
 
     def forward(
         self, raw: Tensor, state: DiffusionState, *, process: GenerativeProcess
@@ -56,13 +56,13 @@ class TiedSUBS(SUBSParameterization):
 def tied_method(model: TransformerModel) -> DiffusionMethod:
     """MDLM with :class:`TiedSUBS` on the model's input embedding table. Not
     built with ``swap``, which copies the components, the table included."""
-    preset = mdlm_method(mask_token_id=cases.MASK)
+    preset = mdlm_method(mask_token_id=inputs.MASK)
     table = model.get_input_embeddings().get_parameter("weight")
     return DiffusionMethod(preset.process, TiedSUBS(table), preset.objective)
 
 
 def weighted_method(seed: int) -> DiffusionMethod:
     """MDLM with :class:`AdaptedSUBS`, whose weights are drawn from ``seed``."""
-    return mdlm_method(mask_token_id=cases.MASK).swap(
+    return mdlm_method(mask_token_id=inputs.MASK).swap(
         parameterization=AdaptedSUBS(seed)
     )

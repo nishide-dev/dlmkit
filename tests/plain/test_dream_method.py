@@ -55,6 +55,7 @@ from tests.plain.test_llada_method import (
     assert_same_prediction,
 )
 from tests.plain.test_transformer_mdlm import _compare_with_baseline
+from tests.support.states import shifted_states, valid_positions
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -199,32 +200,10 @@ def test_the_samplers_are_the_composed_presets() -> None:
 # --- predictions without a cache --------------------------------------------------
 
 
-def _valid(length: int) -> Tensor:
-    """Three rows: padded on the left, padded on the right, full."""
-    valid = torch.ones(3, length, dtype=torch.bool)
-    valid[0, :3] = False
-    valid[1, -4:] = False
-    return valid
-
-
-def shifted_states(length: int = 12) -> dict[str, DiffusionState]:
-    plain = cases.masked_state(cases.tokens(3, length, seed=20), seed=21)
-    return {
-        "plain": plain,
-        "left_padded": cases.padded_state(
-            cases.tokens(3, length, seed=20), [3, 0, 5], seed=21
-        ),
-        "padded": DiffusionState(x=plain.x, t=plain.t, attention_mask=_valid(length)),
-        "positionwise_time": DiffusionState(
-            x=plain.x, t=plain.t[:, None].expand(3, length).contiguous()
-        ),
-    }
-
-
 def structured_states(length: int = 12) -> dict[str, DiffusionState]:
     """The states only the network without the shift takes."""
     plain = cases.masked_state(cases.tokens(3, length, seed=20), seed=21)
-    valid = _valid(length)
+    valid = valid_positions(length)
     block = block_causal_structure(length, 4)
     common: dict[str, Any] = {"x": plain.x, "t": plain.t}
     arange = torch.arange(length)

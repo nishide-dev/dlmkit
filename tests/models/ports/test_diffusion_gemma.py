@@ -43,7 +43,7 @@ from typing import Any
 
 import pytest
 import torch
-from torch import Tensor, nn
+from torch import Tensor
 from transformers import AutoConfig, AutoModel, DynamicCache
 from transformers.cache_utils import DynamicLayer, DynamicSlidingWindowLayer
 from transformers.models.diffusion_gemma import (
@@ -70,49 +70,23 @@ from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import UniformDiffusion
 from dlmkit.schedules import LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState
+from tests.support.small_diffusion_gemma import (
+    LAYER_TYPES,
+    TEXT,
+    VISION,
+    C,
+    V,
+    W,
+)
+from tests.support.small_diffusion_gemma import perturb as _perturb
+from tests.support.small_diffusion_gemma import state as _state
+from tests.support.small_diffusion_gemma import structure as _structure
+from tests.support.small_diffusion_gemma import time as _time
+from tests.support.small_diffusion_gemma import tokens as _tokens
 
 # Every warning fails these tests.
 pytestmark = pytest.mark.filterwarnings("error")
 
-V = 97
-W = 8
-C = 6
-LAYER_TYPES = [
-    "sliding_attention",
-    "sliding_attention",
-    "sliding_attention",
-    "full_attention",
-]
-TEXT: dict[str, Any] = {
-    "vocab_size": V,
-    "hidden_size": 32,
-    "intermediate_size": 48,
-    "num_hidden_layers": 4,
-    "num_attention_heads": 4,
-    "num_key_value_heads": 2,
-    "head_dim": 8,
-    "global_head_dim": 16,
-    "num_global_key_value_heads": 1,
-    "sliding_window": W,
-    "layer_types": LAYER_TYPES,
-    "num_experts": 4,
-    "top_k_experts": 2,
-    "moe_intermediate_size": 16,
-    "use_bidirectional_attention": "vision",
-    "max_position_embeddings": 512,
-}
-# transformers' model holds a vision tower, which the port drops; its size
-# does not enter any text computation.
-VISION: dict[str, Any] = {
-    "model_type": "gemma4_vision",
-    "hidden_size": 16,
-    "intermediate_size": 32,
-    "num_hidden_layers": 1,
-    "num_attention_heads": 2,
-    "num_key_value_heads": 2,
-    "head_dim": 8,
-    "global_head_dim": 8,
-}
 SOFTCAP = 30.0
 
 
@@ -135,14 +109,6 @@ def _text(config: object) -> DiffusionGemmaTextConfig:
 
 def _config(**text: Any) -> DiffusionGemmaConfig:
     return DiffusionGemmaConfig(text_config={**TEXT, **text}, canvas_length=C)
-
-
-def _perturb(module: nn.Module, seed: int) -> None:
-    generator = torch.Generator().manual_seed(seed)
-    with torch.no_grad():
-        for _, parameter in sorted(module.named_parameters()):
-            noise = torch.randn(parameter.shape, generator=generator)
-            parameter.add_(0.05 * noise.to(parameter.dtype))
 
 
 def _network(
@@ -189,25 +155,6 @@ def _publisher(network: DiffusionGemmaModel) -> DiffusionGemmaForBlockDiffusion:
 
 def _softcap(logits: Tensor) -> Tensor:
     return torch.tanh(logits.to(torch.float32) / SOFTCAP) * SOFTCAP
-
-
-def _structure(clean: int, length: int) -> Tensor:
-    """Causal over the clean prefix, every key for the canvas rows."""
-    rows = torch.arange(length)[:, None]
-    columns = torch.arange(length)[None, :]
-    return ((columns <= rows) | (rows >= clean))[None, None]
-
-
-def _time(clean: int, length: int, batch: int = 2, value: float = 0.5) -> Tensor:
-    t = torch.full((batch, length), value, dtype=torch.float64)
-    t[:, :clean] = 0.0
-    return t
-
-
-def _tokens(batch: int, length: int, seed: int) -> Tensor:
-    return torch.randint(
-        0, V, (batch, length), generator=torch.Generator().manual_seed(seed)
-    )
 
 
 def _call(
@@ -654,19 +601,6 @@ def test_the_composed_model_has_the_same_weights_in_every_test() -> None:
     second = _model().state_dict()
     assert first.keys() == second.keys()
     assert [name for name in first if not torch.equal(first[name], second[name])] == []
-
-
-def _state(
-    tokens: Tensor, clean: int, self_condition: Tensor | None = None
-) -> DiffusionState:
-    batch, length = tokens.shape
-    return DiffusionState(
-        x=tokens,
-        t=_time(clean, length, batch, value=0.4),
-        attention_structure=_structure(clean, length),
-        position_ids=torch.arange(length)[None],
-        self_condition=self_condition,
-    )
 
 
 DEFAULT_ROPE: dict[str, Any] = {
