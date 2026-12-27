@@ -11,12 +11,10 @@ the tests are skipped.
 
 import pytest
 
-from dlmkit.samplers import (
-    StepSampler,
-    default_sampler,
-)
+from dlmkit.samplers import StepSampler
 from tests.golden import golden
-from tests.support.golden_models import WEIGHTS, published_model
+from tests.support import published_checkpoints
+from tests.support.golden_methods import WEIGHTS, published_method
 from tests.support.golden_samplers import PUBLISHED_SAMPLERS, run
 
 pytestmark = pytest.mark.golden_published
@@ -26,10 +24,11 @@ pytestmark = pytest.mark.golden_published
 @pytest.mark.parametrize("name", list(WEIGHTS))
 def test_published_samples_match(published_golden, name: str, form: str) -> None:
     recorded = published_golden(name)
-    model = published_model(name)
+    model = published_method(name)
     sampler = PUBLISHED_SAMPLERS[name]()
-    # The preset's default sampler is the same method at its full step count.
-    preset = default_sampler(model)
+    # The checkpoint's sampler is the same method at its full step count.
+    (row,) = [r for r in published_checkpoints.CHECKPOINTS if r["name"] == name]
+    preset = published_checkpoints.made(row["sampler"], model)
     assert type(preset) is type(sampler)
     sample = (
         sampler.sample

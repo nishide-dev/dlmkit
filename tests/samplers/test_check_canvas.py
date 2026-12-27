@@ -3,13 +3,13 @@ every canvas that ``sample`` refuses because of the canvas, without drawing a
 random number or calling the model, for the samplers that own their loop and
 for the generic loop (which asks its scheduler)."""
 
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import torch
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import DiffusionLanguageModel, llada_config, mdlm_config
+from dlmkit.methods import BoundMethod
 from dlmkit.samplers import (
     ConfidenceUnmaskingSampler,
     GaussianAncestralSampler,
@@ -19,42 +19,16 @@ from dlmkit.samplers import (
 )
 from dlmkit.samplers.base import Canvas, make_canvas
 from dlmkit.schedules import LinearTimeGrid
+from tests.samplers.networks import mdlm
+from tests.samplers.test_published_samplers import _llada
+from tests.support.golden_samplers import recording_predict
 
 MASK = 63
 
 
-class _Counted(DiffusionLanguageModel):
-    """Counts its predictions."""
-
-    calls = 0
-
-    def predict(self, state: Any, **options: Any) -> Any:
-        type(self).calls += 1
-        return super().predict(state, **options)
-
-
-def _llada() -> _Counted:
+def _mdlm() -> BoundMethod:
     torch.manual_seed(0)
-    return _Counted(
-        llada_config(
-            vocab_size=64,
-            hidden_size=32,
-            intermediate_size=48,
-            num_hidden_layers=2,
-            num_attention_heads=4,
-            max_position_embeddings=64,
-            mask_token_id=MASK,
-            pad_token_id=0,
-            eos_token_id=0,
-        )
-    )
-
-
-def _mdlm() -> _Counted:
-    torch.manual_seed(0)
-    return _Counted(
-        mdlm_config(vocab_size=64, hidden_size=16, num_layers=1, num_heads=2)
-    )
+    return mdlm(64, hidden_size=16, num_layers=1, num_heads=2)
 
 
 def _prefix(free: int, prompt: int = 2) -> Canvas:
@@ -80,13 +54,12 @@ def _unequal() -> Canvas:
 
 
 def _refused(
-    runner: Any, model: _Counted, canvas: Canvas, error: type[Exception], match: str
+    runner: Any, model: BoundMethod, canvas: Canvas, error: type[Exception], match: str
 ) -> None:
-    _Counted.calls = 0
     state = torch.random.get_rng_state()
-    with pytest.raises(error, match=match):
+    with recording_predict(model) as states, pytest.raises(error, match=match):
         runner.check_canvas(model, canvas)
-    assert _Counted.calls == 0
+    assert not states
     assert torch.equal(torch.random.get_rng_state(), state)
 
 
@@ -126,7 +99,7 @@ def test_unequal_free_positions_are_checked_before_sampling() -> None:
 
 def test_length_and_prompt_support_are_checked_before_sampling() -> None:
     model = _mdlm()
-    model.network.config.max_position_embeddings = 4
+    cast(Any, model.network).config.max_position_embeddings = 4
     sampler = MaskedAncestralSampler(LinearTimeGrid(2))
     for runner in (sampler, StepSampler(sampler.scheduler(model))):
         _refused(runner, model, _prefix(4), ValueError, "max_position_embeddings")
@@ -168,10 +141,12 @@ def test_sample_refuses_through_the_same_check() -> None:
             raise ValueError("refused by the subclass")
 
     model = _mdlm()
-    _Counted.calls = 0
-    with pytest.raises(ValueError, match="refused by the subclass"):
+    with (
+        recording_predict(model) as states,
+        pytest.raises(ValueError, match="refused by the subclass"),
+    ):
         Refusing(LinearTimeGrid(2)).sample(model, batch_size=1, seq_len=4)
-    assert _Counted.calls == 0
+    assert not states
 
 
 def test_padding_needs_the_declared_capability() -> None:

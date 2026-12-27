@@ -1,7 +1,7 @@
 """``DiffusionGemmaSampler`` against transformers' own generation routine
 (``DiffusionGemmaForBlockDiffusion.generate``) on the tiny random
-DiffusionGemma of the port's tests (vocabulary 97, a window of 8, canvases
-of 6), with the same weights.
+DiffusionGemma of ``tests/support/small_diffusion_gemma.py`` (vocabulary 97,
+a window of 8, canvases of 6), with the same weights.
 
 The routine draws from torch's global generator and the sampler from the
 generator it is given, in the same order, shapes and operations (the first
@@ -12,15 +12,17 @@ for equality.
 
 Precision: what is asserted holds for this fixed tiny configuration and
 these seeds. In float64 the network's logits are the routine's bit for bit
-for every call shape compared here (the port's tests), so the tokens are
-the routine's. In bfloat16 the cached calls are also the routine's bit for
-bit (the port's tests), so the tokens of one canvas and of three canvases,
-with the prompt inside and beyond the window, are compared too. Without the
+for every call shape compared here
+(``tests/plain/test_diffusion_gemma_upstream.py``), so the tokens are the
+routine's. In bfloat16 the cached calls are also the routine's bit for bit
+(the same file), so the tokens of one canvas and of three canvases, with
+the prompt inside and beyond the window, are compared too. Without the
 cache every call computes the whole state, with matrices of other shapes
 than the routine's: those tokens are compared in float64, where they were
 observed to be equal on this configuration.
 """
 
+import copy
 from collections.abc import Callable, Iterator
 from typing import Any, cast
 
@@ -28,19 +30,18 @@ import pytest
 import torch
 from doubles import Backbone, ComposedModel, TokenDenoiser
 from torch import Tensor, nn
-from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
+from transformers.models.diffusion_gemma import (
+    DiffusionGemmaConfig,
+    DiffusionGemmaForBlockDiffusion,
+)
 from transformers.models.diffusion_gemma.generation_diffusion_gemma import (
     DiffusionGemmaGenerationConfig,
     EntropyBoundSamplerConfig,
 )
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import (
-    DiffusionGemmaModel,
-    DiffusionLanguageModel,
-    DiffusionLanguageModelConfig,
-    diffusion_gemma_config,
-)
+from dlmkit.methods import BoundMethod, DiffusionMethod
+from dlmkit.models import DiffusionGemmaWrapper
 from dlmkit.objectives import D3PMObjective, MDLMObjective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import MaskedDiffusion, UniformDiffusion
@@ -48,17 +49,10 @@ from dlmkit.registry import from_config, register, to_config
 from dlmkit.samplers import Canvas, DiffusionGemmaSampler, Sampler, SamplerOutput
 from dlmkit.schedules import LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState, Prediction
-from tests.models.ports.test_diffusion_gemma import (
-    C,
-    V,
-    W,
-    _config,
-    _publisher,
-    _tokens,
-)
-from tests.models.ports.test_diffusion_gemma import (
-    _model as _unseeded_model,
-)
+from tests.samplers.networks import swapped
+from tests.support import small_diffusion_gemma
+from tests.support.small_diffusion_gemma import C, V, W
+from tests.support.small_diffusion_gemma import tokens as _tokens
 
 # Every warning fails these tests.
 pytestmark = pytest.mark.filterwarnings("error")
@@ -77,11 +71,17 @@ def _one_thread() -> Iterator[None]:
     torch.set_num_threads(threads)
 
 
-def _model(dtype: torch.dtype = torch.float64) -> DiffusionLanguageModel:
-    """The port's tiny composed model, its initial weights from a fixed
-    seed (the cases below depend on them)."""
-    torch.manual_seed(0)
-    return _unseeded_model(dtype)
+def _model(dtype: torch.dtype = torch.float64) -> BoundMethod:
+    """The tiny model, its weights from a fixed seed (the cases below depend
+    on them)."""
+    return small_diffusion_gemma.bound(dtype)
+
+
+def _routines_model(model: BoundMethod) -> DiffusionGemmaForBlockDiffusion:
+    """transformers' model that ``model`` runs, apart from it."""
+    network = model.network
+    assert isinstance(network, DiffusionGemmaWrapper)
+    return copy.deepcopy(network.upstream)
 
 
 def _options(steps: int, **options: Any) -> dict[str, Any]:
@@ -142,7 +142,7 @@ def _routine(
 
 
 def _sample(
-    model: DiffusionLanguageModel,
+    model: BoundMethod,
     prompt: Tensor,
     canvases: int,
     seed: int,
@@ -157,7 +157,7 @@ def _sample(
 
 
 def _compare(
-    model: DiffusionLanguageModel,
+    model: BoundMethod,
     prompt: Tensor,
     canvases: int,
     seed: int,
@@ -167,10 +167,10 @@ def _compare(
     """The sampler's output, after asserting that its tokens and its number
     of calls are the routine's, both running the experts implementation
     ``experts``; also the routine's tokens per decoder call of each row."""
-    network = cast(DiffusionGemmaModel, model.network)
-    publisher = _publisher(network)
-    network.set_experts_implementation(experts)
-    publisher.set_experts_implementation(experts)
+    publisher = _routines_model(model)
+    network = cast(DiffusionGemmaWrapper, model.network)
+    for each in (network.upstream, publisher):
+        each.set_experts_implementation(experts)
     expected, calls, per_call = _routine(publisher, prompt, canvases, seed, options)
     output = _sample(model, prompt, canvases, seed, options)
     assert torch.equal(output.tokens, expected)
@@ -339,8 +339,7 @@ def test_the_defaults_are_the_published_generation_configuration() -> None:
     assert defaults["sampler_config"].entropy_bound == sampler.entropy_bound
     assert defaults["stability_threshold"] == sampler.stability_threshold
     assert defaults["confidence_threshold"] == sampler.confidence_threshold
-    network = diffusion_gemma_config().network
-    assert getattr(network, "canvas_length") == sampler.canvas_length  # noqa: B009
+    assert DiffusionGemmaConfig().canvas_length == sampler.canvas_length
 
 
 def test_the_configuration_round_trips() -> None:
@@ -478,14 +477,13 @@ def test_a_canvas_it_cannot_fill_is_refused_before_any_draw_or_call(
     )
 
 
-def _masked() -> DiffusionLanguageModel:
-    config = DiffusionLanguageModelConfig(
-        network=_config(),
-        process=MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), V - 1),
-        parameterization=SoftmaxParameterization(),
-        objective=MDLMObjective(),
+def _masked() -> BoundMethod:
+    method = DiffusionMethod(
+        MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), V - 1),
+        SoftmaxParameterization(),
+        MDLMObjective(),
     )
-    return DiffusionLanguageModel(config).eval()
+    return method.bind(_model(torch.float32).model)
 
 
 def _without_structure() -> Any:
@@ -513,17 +511,15 @@ class _RegisteredMean(_Mean):
     pass
 
 
-def _not_positionwise() -> DiffusionLanguageModel:
-    model = _model(torch.float32)
-    model.swap(parameterization=_RegisteredMean())
-    return model
+def _not_positionwise() -> BoundMethod:
+    return swapped(_model(torch.float32), parameterization=_RegisteredMean())
 
 
 class _NoEmbedding(nn.Module):
     weight = None
 
 
-def _without_an_embedding() -> DiffusionLanguageModel:
+def _without_an_embedding() -> BoundMethod:
     model = _model(torch.float32)
     # The input embedding the estimates' dtype is read from.
     model.get_input_embeddings = lambda: _NoEmbedding()
@@ -531,11 +527,10 @@ def _without_an_embedding() -> DiffusionLanguageModel:
 
 
 class _OtherProcess:
-    """A model whose process has another vocabulary than its network: the
-    composed model refuses that combination, so this stands in for a model
-    that does not."""
+    """A model whose process has another vocabulary than its network: ``bind``
+    refuses that combination, so this stands in for a model that does not."""
 
-    def __init__(self, model: DiffusionLanguageModel, vocab_size: int) -> None:
+    def __init__(self, model: BoundMethod, vocab_size: int) -> None:
         self.model = model
         self.process = UniformDiffusion(
             LogLinearInterpolatingSchedule(eps=0.0), vocab_size

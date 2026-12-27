@@ -1,7 +1,7 @@
 """Specification tests of ``NemotronDiffusionSampler``: its tokens, number of
 calls and calls against a reference of the publisher's routine written in
 the tests from a description of that routine (``tests/support/
-nemotron_routine.py``), on a small random Nemotron-Labs-Diffusion port.
+nemotron_reference.py``), on a small random Nemotron-Labs-Diffusion port.
 
 These are not comparisons with the publisher's code or outputs: the
 reference is a specification, run on DLMKit's port of the network in the
@@ -35,7 +35,7 @@ from transformers import DynamicCache
 from dlmkit.protocols import HasMaskingSchedule
 from dlmkit.samplers import NemotronDiffusionSampler, SamplerOutput
 from dlmkit.types import DiffusionState
-from tests.support.nemotron_routine import (
+from tests.support.nemotron_reference import (
     EOS,
     MASK,
     PAD,
@@ -43,11 +43,11 @@ from tests.support.nemotron_routine import (
     Reference,
     Rule,
     install,
-    model,
     network_of,
     record_calls,
     reference,
 )
+from tests.support.nemotron_reference import bound as model
 
 BLOCKS = 3
 
@@ -70,11 +70,11 @@ def _run(
 ) -> tuple[SamplerOutput, Reference]:
     """The sampler's output (with the cache or not) and the reference's, with
     the same bias and a generator of the same seed each."""
-    composed = model()
+    bound = model()
     bias = bias or Bias()
     new = block_length * blocks
     expected = reference(
-        network_of(composed),
+        network_of(bound),
         prompt,
         new,
         block_length,
@@ -90,10 +90,10 @@ def _run(
         use_cache=use_cache,
         **options,
     )
-    handle = install(network_of(composed), bias)
+    handle = install(network_of(bound), bias)
     try:
         out = sampler.sample(
-            composed,
+            bound,
             prompt_ids=prompt,
             seq_len=prompt.shape[1] + new,
             generator=torch.Generator().manual_seed(seed),
@@ -151,15 +151,15 @@ def test_the_calls_are_the_routines_without_the_last_causal_call(
     triangular; a block call is not, unless the block has one position (it
     then sees the prefix and itself, as a causal call does)."""
     prompt = _prompt(4, 3)
-    composed = model()
+    bound = model()
     new = block_length * BLOCKS
     expected = reference(
-        network_of(composed), prompt, new, block_length, threshold=threshold
+        network_of(bound), prompt, new, block_length, threshold=threshold
     )
-    kinds, handle = record_calls(composed)
+    kinds, handle = record_calls(network_of(bound))
     try:
         out = NemotronDiffusionSampler(block_length, threshold=threshold).sample(
-            composed, prompt_ids=prompt, seq_len=4 + new
+            bound, prompt_ids=prompt, seq_len=4 + new
         )
     finally:
         handle.remove()
@@ -195,26 +195,26 @@ def test_every_call_state_is_the_description(
     test pins them."""
     prompt_length, blocks, batch = 4, 3, 2
     prompt = torch.cat([_prompt(prompt_length, 21), _prompt(prompt_length, 22)])
-    composed = model()
+    bound = model()
     new = block_length * blocks
     length = prompt_length + new
     expected = reference(
-        network_of(composed), prompt, new, block_length, threshold=threshold
+        network_of(bound), prompt, new, block_length, threshold=threshold
     )
     states: list[DiffusionState] = []
-    predict = composed.predict
+    predict = bound.predict
 
     def recording(state: DiffusionState, **options: Any) -> Any:
         states.append(state)
         return predict(state, **options)
 
-    monkeypatch.setattr(composed, "predict", recording)
+    monkeypatch.setattr(bound, "predict", recording)
     NemotronDiffusionSampler(block_length, threshold=threshold).sample(
-        composed, prompt_ids=prompt, seq_len=length
+        bound, prompt_ids=prompt, seq_len=length
     )
     calls, inputs = expected.calls[:-1], expected.inputs[:-1]
     assert len(states) == len(calls)
-    schedule = cast(HasMaskingSchedule, composed.process).schedule
+    schedule = cast(HasMaskingSchedule, bound.process).schedule
     for state, kind, tokens in zip(states, calls, inputs, strict=True):
         n = tokens.shape[1]
         lo = n - block_length if kind == "block" else n
@@ -589,14 +589,14 @@ def test_every_cached_call_is_the_description(
     the cache's length before the call on."""
     prompt_length, blocks, batch = 4, 3, 2
     prompt = torch.cat([_prompt(prompt_length, 21), _prompt(prompt_length, 22)])
-    composed = model()
+    bound = model()
     new = block_length * blocks
     length = prompt_length + new
     expected = reference(
-        network_of(composed), prompt, new, block_length, threshold=threshold
+        network_of(bound), prompt, new, block_length, threshold=threshold
     )
     records: list[dict[str, Any]] = []
-    predict = composed.predict
+    predict = bound.predict
 
     def recording(state: DiffusionState, **options: Any) -> Any:
         cache = options.get("cache")
@@ -613,16 +613,16 @@ def test_every_cached_call_is_the_description(
         )
         return prediction
 
-    monkeypatch.setattr(composed, "predict", recording)
+    monkeypatch.setattr(bound, "predict", recording)
     NemotronDiffusionSampler(block_length, threshold=threshold, use_cache=True).sample(
-        composed, prompt_ids=prompt, seq_len=length
+        bound, prompt_ids=prompt, seq_len=length
     )
     calls, inputs = expected.calls[:-1], expected.inputs[:-1]
     assert len(records) == len(calls)
     cache = records[0]["options"]["cache"]
     assert type(cache) is DynamicCache
     assert records[0]["before"] == 0
-    schedule = cast(HasMaskingSchedule, composed.process).schedule
+    schedule = cast(HasMaskingSchedule, bound.process).schedule
     for record, kind, tokens in zip(records, calls, inputs, strict=True):
         state, n = record["state"], tokens.shape[1]
         if kind == "prompt":
