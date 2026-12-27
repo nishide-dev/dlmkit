@@ -225,9 +225,11 @@ def test_an_override_of_check_refuses_that_swap_at_assembly() -> None:
     method = _planner_model(CheckedPlannerMDLM()).method
     parts = ("process", "parameterization", "objective")
     before = [to_config(getattr(method, name)) for name in parts]
+    time_input = method.time_input
     with pytest.raises(IncompatibleComponentsError, match="PlannerSUBS"):
         method.swap(parameterization=SUBSParameterization())
     assert [to_config(getattr(method, name)) for name in parts] == before
+    assert method.time_input == time_input
     assert isinstance(method.parameterization, PlannerSUBS)
 
 
