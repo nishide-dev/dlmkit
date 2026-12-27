@@ -388,7 +388,9 @@ def duo_distilled_sampler() -> InterpolatingAncestralSampler:
     at ``1e-5`` (9 model calls).
 
     The number of steps and the last step (Greedy-Tail) are those of the paper
-    (Section 5.2, Fig. 4). No composed preset stores this sampler. A model
+    (Section 5.2, Fig. 4), and float64 is that of the configuration of Duo's
+    code (``use_float64: True``), as ``docs/models/udlm-and-duo.md`` records
+    them. No composed preset stores this sampler. A model
     does not say whether it was distilled, so nothing refuses it with the
     ``duo`` checkpoint, nor :func:`duo_sampler` with ``duo-distilled``. The
     sampler has no step form (``"greedy"`` has none)."""

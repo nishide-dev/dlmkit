@@ -548,20 +548,40 @@ def test_detailed_records_are_not_cited_as_repository_files() -> None:
 LOADING_PAGE = ROOT / "docs" / "models" / "loading.md"
 
 
-def _checkpoint_rows() -> list[tuple[str, ...]]:
-    """The rows of the table under "Known checkpoints" in the loading page,
-    with the code quotes removed."""
-    text = LOADING_PAGE.read_text(encoding="utf-8")
+CHECKPOINT_COLUMNS = (
+    "Name",
+    "Repository",
+    "Pinned revision",
+    "Loaded with",
+    "Model",
+    "Method",
+    "Sampler",
+    "Composed model output-validated",
+)
+
+
+def _checkpoint_rows(text: str) -> list[tuple[str, ...]]:
+    """The rows of the table under "Known checkpoints" in the text of the
+    loading page, with the code quotes removed. A cell holds no escaped pipe
+    and no link: a line with one is refused, not split wrongly."""
     section = text.split("### Known checkpoints", 1)[1].split("\n#", 1)[0]
     lines = [line for line in section.splitlines() if line.startswith("|")]
-    assert lines[0] == (
-        "| Name | Repository | Pinned revision | Loaded with | Model | Method "
-        "| Sampler | Composed model output-validated |"
+    header, separator, *rows = lines
+    assert header == f"| {' | '.join(CHECKPOINT_COLUMNS)} |"
+    columns = len(CHECKPOINT_COLUMNS)
+    assert re.fullmatch(rf"\|(?: *:?-+:? *\|){{{columns}}}", separator), (
+        f"not the separator of {columns} columns: {separator}"
     )
-    return [
-        tuple(cell.strip().strip("`") for cell in line.strip("|").split("|"))
-        for line in lines[2:]
-    ]
+    parsed = []
+    for line in rows:
+        assert "\\|" not in line and "](" not in line, (
+            f"an escaped pipe or a link is not read in this table: {line}"
+        )
+        assert line.endswith("|"), f"the row does not end with a pipe: {line}"
+        cells = line[1:-1].split("|")
+        assert len(cells) == columns, f"{len(cells)} cells, not {columns}: {line}"
+        parsed.append(tuple(cell.strip().strip("`") for cell in cells))
+    return parsed
 
 
 def test_the_table_of_published_checkpoints_is_the_data() -> None:
@@ -581,4 +601,31 @@ def test_the_table_of_published_checkpoints_is_the_data() -> None:
         )
         for row in CHECKPOINTS
     ]
-    assert _checkpoint_rows() == expected
+    assert _checkpoint_rows(LOADING_PAGE.read_text(encoding="utf-8")) == expected
+
+
+@pytest.mark.parametrize(
+    ("separator", "row", "message"),
+    [
+        ("| a |" + " b |" * 7, None, "not the separator"),
+        ("|" + "---|" * 7, None, "not the separator"),
+        (None, "| a |" + " b |" * 6, "7 cells, not 8"),
+        (None, "| a |" + " b |" * 8, "9 cells, not 8"),
+        (None, "| a |" + " b |" * 6 + " b", "does not end with a pipe"),
+        (None, "| a \\| a |" + " b |" * 6, "an escaped pipe or a link"),
+        (None, "| [a](b) |" + " b |" * 7, "an escaped pipe or a link"),
+    ],
+)
+def test_a_malformed_table_of_checkpoints_is_refused_with_its_line(
+    separator: str | None, row: str | None, message: str
+) -> None:
+    good = "| a |" + " b |" * 7
+    lines = [
+        f"| {' | '.join(CHECKPOINT_COLUMNS)} |",
+        separator or "|" + "---|" * 8,
+        row or good,
+    ]
+    text = "### Known checkpoints\n\n" + "\n".join(lines)
+    with pytest.raises(AssertionError, match=message) as raised:
+        _checkpoint_rows(text)
+    assert str(separator or row) in str(raised.value)
