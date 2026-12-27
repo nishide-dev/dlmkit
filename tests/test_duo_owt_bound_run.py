@@ -18,7 +18,8 @@ import pytest
 import torch
 
 from dlmkit.evaluation import score_entropy_nelbo
-from dlmkit.models import DiffusionLanguageModel, duo_config
+from dlmkit.methods import BoundMethod, duo_method
+from dlmkit.models import DDiTConfig, DDiTModel
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SCRIPT = REPOSITORY / "experiments" / "duo_owt_bound" / "run.py"
@@ -39,18 +40,24 @@ def run() -> ModuleType:
     return module
 
 
-def _tiny() -> DiffusionLanguageModel:
+def _tiny() -> BoundMethod:
     """A tiny Duo model with every parameter perturbed (the output layer
     starts at zero, which would make every prediction uniform)."""
     torch.manual_seed(0)
-    config = duo_config(
-        vocab_size=VOCAB, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
+    config = DDiTConfig(
+        vocab_size=VOCAB,
+        hidden_size=16,
+        num_layers=1,
+        num_heads=2,
+        cond_dim=8,
+        time_conditioning=True,
+        rotary_frequencies="reciprocal",
     )
-    model = DiffusionLanguageModel(config)
+    network = DDiTModel(config)
     with torch.no_grad():
-        for parameter in model.parameters():
+        for parameter in network.parameters():
             parameter.add_(0.3 * torch.randn_like(parameter))
-    return model
+    return duo_method(vocab_size=VOCAB).bind(network)
 
 
 def _rows() -> torch.Tensor:
