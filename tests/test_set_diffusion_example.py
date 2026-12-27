@@ -20,6 +20,7 @@ computations on tiny cases.
 """
 
 import itertools
+import json
 import math
 from pathlib import Path
 from typing import Any
@@ -34,16 +35,12 @@ from dlmkit.functional.block import (
     two_stream_position_ids,
     two_stream_structure,
 )
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    bd3lm_config,
-    dream_config,
-    llada_config,
-)
-from dlmkit.objectives import BlockDiffusionObjective, MDLMObjective
+from dlmkit.methods import DiffusionMethod, dream_method, llada_method
+from dlmkit.models import DDiTConfig, DDiTModel
+from dlmkit.objectives import BlockDiffusionObjective, MDLMObjective, Objective
 from dlmkit.parameterizations import SoftmaxParameterization, SUBSParameterization
 from dlmkit.processes import MaskedDiffusion
-from dlmkit.registry import to_config
+from dlmkit.registry import from_config, to_config
 from dlmkit.samplers import Sampler
 from dlmkit.schedules import ClippedUniformTimeSampler, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState, Prediction
@@ -59,7 +56,7 @@ from examples.set_diffusion import (
     set_ranks,
     training_state,
 )
-from tests.models.ports.test_ports import _dream, _llada
+from tests.support import published_layouts
 
 # --- A small exact distribution, and a model that predicts its conditionals -----------
 
@@ -447,26 +444,34 @@ def test_ranks_that_do_not_fit_the_scored_positions_are_refused() -> None:
 LETTERS, SEQ = 8, 8
 
 
+def method_with(objective: Objective) -> DiffusionMethod:
+    return DiffusionMethod(
+        MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), LETTERS),
+        SUBSParameterization(),
+        objective,
+    )
+
+
 def tiny_model(objective: Any = None) -> Any:
     """A small DDiT model in eval mode whose parameters are all drawn from
     N(0, 0.3^2): DDiT initialises its output layer at zero (adaLN-Zero), which
     would make every prediction uniform and every comparison trivial."""
-    model = DiffusionLanguageModel(
-        bd3lm_config(
+    network = DDiTModel(
+        DDiTConfig(
             vocab_size=LETTERS + 1,
             hidden_size=32,
             num_layers=2,
             num_heads=2,
             cond_dim=16,
             dropout=0.0,
-            objective=objective or SetDiffusionObjective(0.5),
         )
     )
     generator = torch.Generator().manual_seed(0)
     with torch.no_grad():
-        for parameter in model.parameters():
+        for parameter in network.parameters():
             parameter.copy_(0.3 * torch.randn(parameter.shape, generator=generator))
-    return model.eval()
+    method = method_with(objective or SetDiffusionObjective(0.5))
+    return method.bind(network).eval()
 
 
 def letters(batch: int, seed: int, length: int = SEQ) -> Tensor:
@@ -482,7 +487,7 @@ def test_contiguous_left_to_right_sets_are_block_diffusion_at_t_1(
 ) -> None:
     # Suppl. C with every set fully masked: sets of block_size contiguous
     # positions, left to right, are the blocks of BlockDiffusionObjective at
-    # t = 1 under the preset's linear schedule (alpha(1) = 0: every scored
+    # t = 1 under the process's linear schedule (alpha(1) = 0: every scored
     # position masked, weight 1). The two states are the same up to their
     # time, which DDiT without time conditioning does not read, and up to the
     # rows of padded queries, which no valid query attends to: the
@@ -596,17 +601,22 @@ def test_the_loss_estimates_its_exact_expectation_over_orders(
 def test_a_network_without_a_structure_is_refused_at_assembly() -> None:
     # Dream with its published shift of the output declares no structure;
     # LLaDA and Dream without the shift do.
-    model = DiffusionLanguageModel(dream_config(network=_dream()))
+    objective = SetDiffusionObjective(0.5)
+    mask = published_layouts.MASK
+    dream = published_layouts.tiny_model("dream")
+    method = dream_method(mask_token_id=mask).swap(objective=objective)
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
-        model.swap(objective=SetDiffusionObjective(0.5))
-    model.network.config.shift_logits = False
-    model.swap(objective=SetDiffusionObjective(0.5))
-    DiffusionLanguageModel(llada_config(network=_llada())).swap(
-        objective=SetDiffusionObjective(0.5)
+        method.bind(dream)
+    dream.config.shift_logits = False
+    method.bind(dream)
+    llada_method(mask_token_id=mask).swap(objective=objective).bind(
+        published_layouts.tiny_model("llada")
     )
 
 
-def test_the_objective_is_saved_and_read_with_the_model(tmp_path: Path) -> None:
+def test_the_objective_and_the_network_are_saved_and_read_back(
+    tmp_path: Path,
+) -> None:
     objective = SetDiffusionObjective(0.25, 0.6, grid=4)
     assert to_config(objective) == {
         "type": "set_diffusion",
@@ -615,10 +625,13 @@ def test_the_objective_is_saved_and_read_with_the_model(tmp_path: Path) -> None:
         "grid": 4,
     }
     model = tiny_model(objective)
-    model.save_pretrained(tmp_path)
-    again = DiffusionLanguageModel.from_pretrained(tmp_path).eval()
-    assert isinstance(again.objective, SetDiffusionObjective)
-    assert to_config(again.objective) == to_config(objective)
+    # The model holds the network alone; the objective is its configuration.
+    model.network.save_pretrained(tmp_path)
+    written = json.dumps(to_config(objective))
+    read = from_config(json.loads(written), kind=Objective)
+    assert isinstance(read, SetDiffusionObjective)
+    assert to_config(read) == to_config(objective)
+    again = method_with(read).bind(DDiTModel.from_pretrained(tmp_path)).eval()
     x = letters(2, seed=3)
     with torch.no_grad():
         first = model(input_ids=x, generator=torch.Generator().manual_seed(1)).loss
@@ -816,7 +829,8 @@ def test_a_model_whose_objective_needs_no_structure_is_refused() -> None:
     assert torch.equal(generator.get_state(), before)
     # A model whose objective requires the structure passes (block diffusion
     # here: an experiment with set orders, not its trained factorization).
-    model.swap(objective=BlockDiffusionObjective(4))
+    method = model.method.swap(objective=BlockDiffusionObjective(4))
+    model = method.bind(model.network).eval()
     out = SetDiffusionSampler(0.5).sample(
         model, batch_size=2, seq_len=SEQ, generator=generator
     )
