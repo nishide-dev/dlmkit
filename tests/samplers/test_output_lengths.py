@@ -25,6 +25,7 @@ from dlmkit.samplers import (
     StepSampler,
 )
 from dlmkit.schedules import LinearTimeGrid
+from tests.samplers.networks import mdlm
 from tests.support.golden_samplers import recording_predict
 
 EOS = 5
@@ -32,12 +33,8 @@ PAD = 6
 
 
 def _model() -> Any:
-    from dlmkit.models import DiffusionLanguageModel, mdlm_config
-
     torch.manual_seed(0)
-    return DiffusionLanguageModel(
-        mdlm_config(vocab_size=8, hidden_size=8, num_layers=1, num_heads=1, cond_dim=8)
-    )
+    return mdlm(8, hidden_size=8, num_layers=1, num_heads=1, cond_dim=8)
 
 
 MASK = 7  # the mask token of _model()

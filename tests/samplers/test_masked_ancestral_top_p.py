@@ -16,7 +16,7 @@ from typing import Any, cast
 import pytest
 import torch
 
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import BoundMethod
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.processes import MaskedDiffusion
 from dlmkit.registry import from_config, to_config
@@ -28,6 +28,7 @@ from dlmkit.samplers import (
 from dlmkit.samplers._options import nucleus
 from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState, Prediction
+from tests.samplers.networks import mdlm
 
 MASK = 4
 F64 = torch.float64
@@ -63,13 +64,11 @@ class ConstantPrediction:
         return Prediction(log_probs=log_probs)
 
 
-def _tiny_model() -> DiffusionLanguageModel:
-    config = mdlm_config(
-        vocab_size=16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8,
-        dropout=0.0,
-    )  # fmt: skip
+def _tiny_model() -> BoundMethod:
     torch.manual_seed(3)
-    return DiffusionLanguageModel(config).eval()
+    return mdlm(
+        16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8, dropout=0.0
+    ).eval()
 
 
 def _kept(log_probs: torch.Tensor) -> list[int]:

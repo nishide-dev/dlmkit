@@ -10,46 +10,61 @@ import pytest
 import torch
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    dream_config,
-    llada_config,
-    mdlm_config,
+from dlmkit.methods import (
+    BoundMethod,
+    dream_method,
+    dream_sampler,
+    llada_method,
+    llada_sampler,
 )
+from dlmkit.models import LLaDAModelLM
+from dlmkit.models.dream._plain_configuration import DreamConfig
+from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models.llada._plain_configuration import LLaDAConfig
 from dlmkit.registry import to_config
 from dlmkit.samplers import (
     DreamSampler,
     LLaDASampler,
     Sampler,
     StepSampler,
-    default_sampler,
 )
 from dlmkit.types import DiffusionState
+from tests.samplers.networks import mdlm
 
 VOCAB = 64
 MASK = 63
-SIZES: dict[str, Any] = {
-    "vocab_size": VOCAB,
-    "hidden_size": 32,
-    "intermediate_size": 48,
-    "num_hidden_layers": 2,
-    "num_attention_heads": 4,
-    "mask_token_id": MASK,
-    "pad_token_id": 0,
-    "eos_token_id": 0,
-}
+TOKENS = {"mask_token_id": MASK, "pad_token_id": 0, "eos_token_id": 0}
 
 
-def _llada() -> DiffusionLanguageModel:
-    torch.manual_seed(0)
-    return DiffusionLanguageModel(llada_config(max_position_embeddings=64, **SIZES))
-
-
-def _dream() -> DiffusionLanguageModel:
-    torch.manual_seed(0)
-    return DiffusionLanguageModel(
-        dream_config(num_key_value_heads=2, bos_token_id=0, **SIZES)
+def _llada() -> BoundMethod:
+    config = LLaDAConfig(
+        vocab_size=VOCAB,
+        embedding_size=VOCAB,
+        d_model=32,
+        mlp_hidden_size=48,
+        n_layers=2,
+        n_heads=4,
+        n_kv_heads=4,
+        max_sequence_length=64,
+        **TOKENS,
     )
+    torch.manual_seed(0)
+    return llada_method(mask_token_id=MASK).bind(LLaDAModelLM(config))
+
+
+def _dream() -> BoundMethod:
+    config = DreamConfig(
+        vocab_size=VOCAB,
+        hidden_size=32,
+        intermediate_size=48,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        bos_token_id=0,
+        **TOKENS,
+    )
+    torch.manual_seed(0)
+    return dream_method(mask_token_id=MASK).bind(DreamModel(config))
 
 
 MODELS = {"llada": _llada, "dream": _dream}
@@ -126,7 +141,7 @@ def test_random_options_depend_on_the_seed() -> None:
     assert any(not torch.equal(outputs[0], other) for other in outputs[1:])
 
 
-def _recording(model: DiffusionLanguageModel) -> list[DiffusionState]:
+def _recording(model: BoundMethod) -> list[DiffusionState]:
     states: list[DiffusionState] = []
     predict = model.predict
 
@@ -206,7 +221,7 @@ def test_dream_reveals_the_routines_counts() -> None:
 class _MaskEverywhere:
     """A model whose logits put all mass on the mask token."""
 
-    def __init__(self, model: DiffusionLanguageModel) -> None:
+    def __init__(self, model: BoundMethod) -> None:
         self.inner = model
         self.process = model.process
         self.representation = None
@@ -235,9 +250,7 @@ def test_a_predicted_mask_leaves_the_position_masked(sampler: Sampler) -> None:
 
 
 def test_the_samplers_need_the_logits() -> None:
-    model = DiffusionLanguageModel(
-        mdlm_config(vocab_size=VOCAB, hidden_size=32, num_layers=1, num_heads=2)
-    )
+    model = mdlm(VOCAB, hidden_size=32, num_layers=1, num_heads=2)
     for sampler in (LLaDASampler(4), DreamSampler(4)):
         with pytest.raises(IncompatibleComponentsError, match="logits"):
             sampler.sample(model, batch_size=1, seq_len=4)
@@ -281,9 +294,8 @@ def test_constructors_check_their_options(build: Any, message: str) -> None:
 
 
 def test_the_presets_default_to_the_routines_defaults() -> None:
-    llada, dream = _llada(), _dream()
-    assert to_config(default_sampler(llada)) == to_config(LLaDASampler())
-    assert to_config(default_sampler(dream)) == to_config(DreamSampler())
+    assert to_config(llada_sampler()) == to_config(LLaDASampler())
+    assert to_config(dream_sampler()) == to_config(DreamSampler())
     assert to_config(DreamSampler()) == {
         "type": "dream",
         "num_steps": 512,
