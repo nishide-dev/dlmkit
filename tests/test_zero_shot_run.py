@@ -15,7 +15,8 @@ from typing import Any
 import pytest
 import torch
 
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import BoundMethod, mdlm_method
+from dlmkit.models import DDiTConfig, DDiTModel
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 SCRIPT = REPOSITORY / "experiments" / "zero_shot" / "run.py"
@@ -34,12 +35,12 @@ def run() -> ModuleType:
     return module
 
 
-def _tiny() -> DiffusionLanguageModel:
+def _tiny() -> BoundMethod:
     torch.manual_seed(0)
-    config = mdlm_config(
+    config = DDiTConfig(
         vocab_size=9, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
     )
-    return DiffusionLanguageModel(config)
+    return mdlm_method(mask_token_id=8).bind(DDiTModel(config))
 
 
 def _rows(count: int = 5, length: int = 6) -> dict[str, Any]:

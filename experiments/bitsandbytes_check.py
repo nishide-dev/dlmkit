@@ -1,4 +1,4 @@
-"""Load a small composed model with bitsandbytes (8-bit and 4-bit) on one GPU
+"""Load a small model with bitsandbytes (8-bit and 4-bit) on one GPU
 and take a QLoRA step: a check by hand, not part of the tests (bitsandbytes
 needs a GPU, which CI does not have).
 
@@ -21,7 +21,8 @@ import torch
 import transformers
 from transformers import BitsAndBytesConfig
 
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import mdlm_method
+from dlmkit.models import DDiTConfig, DDiTModel
 
 
 def main() -> None:
@@ -38,11 +39,12 @@ def main() -> None:
         "gpu": torch.cuda.get_device_name(0),
     }
     torch.manual_seed(0)
-    config = mdlm_config(
+    config = DDiTConfig(
         vocab_size=512, hidden_size=256, num_layers=4, num_heads=4, cond_dim=64,
         dropout=0.0,
     )  # fmt: skip
-    model = DiffusionLanguageModel(config)
+    model = DDiTModel(config)
+    method = mdlm_method(mask_token_id=511)
     generator = torch.Generator().manual_seed(1)
     with torch.no_grad():
         for parameter in model.parameters():
@@ -55,9 +57,9 @@ def main() -> None:
     def loss(m: Any) -> float:
         with torch.no_grad():
             g = torch.Generator("cuda").manual_seed(3)
-            return float(m(input_ids=ids, generator=g).loss)
+            return float(method.loss(m, {"input_ids": ids}, generator=g).loss)
 
-    full = DiffusionLanguageModel.from_pretrained(directory, device_map="cuda:0")
+    full = DDiTModel.from_pretrained(directory, device_map="cuda:0")
     out["loss_float32"] = loss(full)
     configs = {
         "8bit": BitsAndBytesConfig(load_in_8bit=True),
@@ -69,10 +71,10 @@ def main() -> None:
     }
     for name, quantization in configs.items():
         try:
-            quantized = DiffusionLanguageModel.from_pretrained(
+            quantized = DDiTModel.from_pretrained(
                 directory, quantization_config=quantization, device_map="cuda:0"
             )
-            layer = quantized.network.get_submodule("backbone.blocks.0.attn_qkv")
+            layer = quantized.get_submodule("backbone.blocks.0.attn_qkv")
             out[f"{name}_layer"] = type(layer).__name__
             out[f"loss_{name}"] = loss(quantized)
             if name == "4bit_nf4":
@@ -84,7 +86,7 @@ def main() -> None:
                 )
                 lora.train()
                 g = torch.Generator("cuda").manual_seed(3)
-                value = lora(input_ids=ids, generator=g).loss
+                value = method.loss(lora, {"input_ids": ids}, generator=g).loss
                 value.backward()
                 grads = [p.grad for p in lora.parameters() if p.requires_grad]
                 out["qlora_loss"] = float(value.detach())

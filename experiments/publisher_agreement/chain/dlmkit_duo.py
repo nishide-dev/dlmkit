@@ -1,4 +1,4 @@
-"""DLMKit's side of the Duo chain comparison: duo_config's sampler on the
+"""DLMKit's side of the Duo chain comparison: Duo's method and sampler on the
 stand-in network, compared with the publisher's recorded loop
 (pub_duo.py's output).
 
@@ -15,7 +15,7 @@ import torch
 from dlmkit_net import StubConfig, StubNet
 
 import dlmkit.samplers.interpolating as interpolating
-from dlmkit.models import DiffusionLanguageModel, duo_config
+from dlmkit.methods import BoundMethod, duo_method
 from dlmkit.protocols import HasInterpolatingMarginal
 from dlmkit.samplers import InterpolatingAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
@@ -40,13 +40,13 @@ def _recording(function: F) -> F:
     return cast(F, wrapped)
 
 
-def _calls(m: DiffusionLanguageModel) -> list[tuple[torch.Tensor, torch.Tensor]]:
+def _calls(m: BoundMethod) -> list[tuple[torch.Tensor, torch.Tensor]]:
     network = m.network
     assert isinstance(network, StubNet)
     return network.calls
 
 
-def _process(m: DiffusionLanguageModel) -> HasInterpolatingMarginal:
+def _process(m: BoundMethod) -> HasInterpolatingMarginal:
     return cast(HasInterpolatingMarginal, m.process)
 
 
@@ -54,15 +54,9 @@ interpolating.sample_exponential_race = _recording(_race)
 interpolating.sample_categorical = _recording(_categorical)
 
 
-def model(vocab_size: int, final_step: FinalStep, steps: int) -> DiffusionLanguageModel:
-    sampler = InterpolatingAncestralSampler(
-        LinearTimeGrid(steps, t_end=1e-5),
-        sampling_dtype="float64",
-        final_step=final_step,
-    )
-    return DiffusionLanguageModel(
-        duo_config(network=StubConfig(vocab_size=vocab_size), sampler=sampler)
-    ).eval()
+def model(vocab_size: int) -> BoundMethod:
+    network = StubNet(StubConfig(vocab_size=vocab_size))
+    return duo_method(vocab_size=vocab_size).bind(network).eval()
 
 
 def trace(path: str) -> dict:
@@ -74,7 +68,7 @@ def trace(path: str) -> dict:
     )
     for removal, final_step in cases:
         pub = published[removal]
-        m = model(11, final_step, 8)
+        m = model(11)
         sampler = InterpolatingAncestralSampler(
             LinearTimeGrid(8, t_end=1e-5),
             sampling_dtype="float64",
@@ -169,7 +163,7 @@ def trace(path: str) -> dict:
 
 def dist(path: str) -> dict:
     published = torch.load(path)["counts"].flatten().double()
-    m = model(5, "denoise", 4)
+    m = model(5)
     s = InterpolatingAncestralSampler(
         LinearTimeGrid(4, t_end=1e-5), sampling_dtype="float64", final_step="denoise"
     )
