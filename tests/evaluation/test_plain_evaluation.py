@@ -616,7 +616,11 @@ def scored_evaluations(family: str, model: BoundMethod) -> dict[str, Any]:
     generation), a user's loss task, and generation with prompts where the
     sampler takes them."""
     given = FAMILIES[family]
-    tasks = given.tasks()
+    held = given.tasks()
+    # A task's place gives its generator's seed.
+    order = ("discrete_bound", "bound", "heldout", "uncond")
+    assert set(held) <= set(order)
+    tasks = {label: held[label] for label in order if label in held}
     tasks["user_loss"] = inputs.TokenLoss(inputs.evaluation_sequences()[:3])
     if given.takes_a_prompt:
         tasks["prompted"] = inputs.evaluation_tasks()["prompted"]
