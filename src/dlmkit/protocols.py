@@ -990,8 +990,8 @@ def check_required_structure(consumer: object, model: object) -> None:
     that does) builds states that carry a structure and reads the network's
     predictions under it, so those are the model's predictions only under
     such a structure. A consumer that predicts on states without one (the
-    masked-diffusion likelihood bound, the built-in samplers, the Diffusers
-    bridge) would compute from other predictions, so it is refused. A
+    masked-diffusion likelihood bound, the built-in samplers) would compute
+    from other predictions, so it is refused. A
     consumer that declares ``"attention_structure"`` in its own
     ``requires_network`` builds the structure itself and is accepted. A
     model without an ``objective`` attribute, or whose objective requires no

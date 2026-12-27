@@ -465,11 +465,11 @@ class ReMDMScheduler(BoundScheduler):
     ``set_timesteps(n)`` replaces the number of steps of a ``LinearTimeGrid``
     (with the loop, the new grid must still satisfy the loop's rules). It
     takes the fixed positions (``fixed_positions``), which are never
-    remasked; the generic loop and the Diffusers bridge pass them, and
-    without them every decoded position may be remasked. With ``eta`` above
-    0 it declares ``edits_decoded_positions = True`` (a step may remask a
-    decoded token), which the Diffusers bridge refuses when it is built: its
-    pipeline cannot tell an edit from a reveal. ``step`` takes
+    remasked; the generic loop passes them, and without them every decoded
+    position may be remasked. With ``eta`` above 0 it declares
+    ``edits_decoded_positions = True`` (a step may remask a decoded token),
+    for a caller with a loop of its own that takes a decoded token as final;
+    the generic loop does not read it. ``step`` takes
     ``log_probs`` and counts its calls: the ``k``-th call after
     ``set_timesteps`` is step ``k``.
     """

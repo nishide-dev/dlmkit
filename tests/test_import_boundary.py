@@ -13,7 +13,7 @@ import pytest
 import dlmkit
 from dlmkit._optional import MODULES_WITH_EXTRAS, OPTIONAL_LIBRARIES
 
-OPTIONAL = ("lightning", "diffusers", "peft", "datasets", "lm_eval")
+OPTIONAL = ("lightning", "peft", "datasets", "lm_eval")
 HEAVY = ("torch", "transformers", "safetensors", "huggingface_hub")
 
 

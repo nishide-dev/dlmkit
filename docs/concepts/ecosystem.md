@@ -29,7 +29,7 @@ The type and the meaning of Diffusers' timestep are decided per scheduler. In th
 | `DiscreteDDIMScheduler` | An index increasing from 0 to `num_inference_steps − 1`. Index `i` is read as `alpha = i/n` (a linear schedule) | In DLMKit's direction, `t = 1 − i/n` |
 | `EntropyBoundScheduler` | An index increasing from 0 to `num_inference_steps − 1` | Has no schedule of times |
 
-The `timesteps` of DLMKit's step forms are DLMKit's times themselves (float `t`, in decreasing order). How the time is decided when a DLMKit model is driven by a Diffusers scheduler is described in ["The Diffusers bridge"](integrations.md#the-diffusers-bridge-extra-diffusers).
+The `timesteps` of DLMKit's step forms are DLMKit's times themselves (float `t`, in decreasing order).
 
 ## Parameterizations and `prediction_type`
 

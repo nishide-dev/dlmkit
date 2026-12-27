@@ -53,7 +53,7 @@ With `self_condition=True` in `DDiTConfig` or `TransformerConfig` (only with `em
 A network exposes, as attributes, the settings that `bind` and the samplers check:
 
 - `reads_tokens`.
-- `reads_time`: whether the output depends on `timestep`. False for LLaDA, Dream, Nemotron-Labs-Diffusion and the DDiT networks without time conditioning, True for the others. A caller that passes no time (Diffusers' text pipelines, [The Diffusers bridge (extra `diffusers`)](integrations.md#the-diffusers-bridge-extra-diffusers)) can drive only a network for which it is False.
+- `reads_time`: whether the output depends on `timestep`. False for LLaDA, Dream, Nemotron-Labs-Diffusion and the DDiT networks without time conditioning, True for the others. A caller that passes no time can drive only a network for which it is False.
 - `vocab_size` (networks that return logits), `embedding_dim` (networks that read continuous states).
 - `token_representation` (a model that holds an embedding table or an encoder): how it is read, which `bind` checks and the bound object gives as `representation`.
 - `state_type`, and `state_inputs` (which fields of the state are passed under which keywords).

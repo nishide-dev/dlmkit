@@ -97,7 +97,7 @@ jobs:
       - name: Pytest
         env:
           BASETEMP: ${{ steps.temp-dir.outputs.dir }}/pytest
-          DLMKIT_TEST_EXTRAS: accelerate,datasets,diffusers,lightning,lm-eval,mauve,peft
+          DLMKIT_TEST_EXTRAS: accelerate,datasets,lightning,lm-eval,mauve,peft
           DLMKIT_BASELINE_STRICT: "1"
         run: uv run --locked --all-extras pytest -n "${TEST_WORKERS}" --basetemp="${BASETEMP}"
 

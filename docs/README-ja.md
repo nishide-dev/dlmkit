@@ -14,7 +14,7 @@ DLMKit は、離散拡散(マスク型、一様型)と連続拡散(ガウス型�
 - **サンプラーはモデルの外に置く。** 各サンプラーは自分のループを持ち、乱数はすべて渡された乱数生成器から引く。[Samplers](concepts/samplers.md)
 - **使い慣れたツールで学習できる。** 素の学習ループでは `method.loss(model, batch)` が損失になる。transformers の `Trainer` と Lightning では、`DiffusionTrainer` と `DiffusionModule` が同じモデルと手法を学習する。[Data and training](concepts/data-and-training.md)
 - **評価では数値の出どころを記録する。** 評価結果には、サンプラー、シード、ライブラリのバージョンなど、その結果を出したときの条件が残る。評価タスクには尤度のバウンドも含まれる。[Evaluation](concepts/evaluation/index.md)
-- **エコシステムと連携できる。** DLMKit のサンプラーは Diffusers の `LLaDA2Pipeline` のスケジューラーとして使える。また、lm-evaluation-harness で DLMKit のモデルを評価できる。[Integrations](concepts/integrations.md)
+- **lm-evaluation-harness と連携できる。** lm-evaluation-harness で DLMKit のモデルを評価できる。[Integrations](concepts/integrations.md)
 - **自作の部品を組み込める。** 過程、目的関数、サンプラー、ネットワークは、どれも普通のクラスとして新しく書ける。[Try a new method from training](guides/new-method.md)
 
 ## インストール
@@ -32,7 +32,7 @@ pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit
 pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git"
 ```
 
-オプションの機能は extra で追加する。extra には `accelerate`、`lightning`、`peft`、`datasets`、`diffusers`、`lm-eval`、`mauve` があり、それぞれで使えるようになる機能は [Installation](index.md#installation) に書いてある。extra `mauve` が入れる `mauve-text` のライセンスは GPL-3.0 である([Licensing](licensing.md#optional-dependencies))。
+オプションの機能は extra で追加する。extra には `accelerate`、`lightning`、`peft`、`datasets`、`lm-eval`、`mauve` があり、それぞれで使えるようになる機能は [Installation](index.md#installation) に書いてある。extra `mauve` が入れる `mauve-text` のライセンスは GPL-3.0 である([Licensing](licensing.md#optional-dependencies))。
 
 ## クイックスタート
 
