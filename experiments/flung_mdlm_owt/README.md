@@ -1,6 +1,6 @@
 # FLUNG against MDLM on OpenWebText
 
-Status: registered, then run once and judged; the result is in [Result of the registered run](#result-of-the-registered-run), added after the run. The script the commands below name, `run.py`, and its test are no longer in the tree: they are those of commit `6d50f8a` ([`run.py`](https://github.com/nishide-dev/dlmkit/blob/6d50f8ae2b58fabd4bee1991791b076f3d0d4bd3/experiments/flung_mdlm_owt/run.py)). Apart from this status line and that section, this file is the registration as committed at `6d50f8a`, the commit the run trained, sampled, scored and judged at. This file, `config.json` and `rule.py` are the registration. They were committed before the timing probe and before any training run. After the probe, two values were set, both before any training run: the budget, `training.budget_hours` = 8, and the step count, `training.max_steps` = 17,000. The batch, the rule, the arms and every other setting are unchanged. Nothing changes once a training run has started.
+Status: registered, then run once and judged; the result is in [Result of the registered run](#result-of-the-registered-run), added after the run. The script the commands below name, `run.py`, and its test are no longer in the tree: they are those of commit `6d50f8a` ([`run.py`](https://github.com/nishide-dev/dlmkit/blob/6d50f8ae2b58fabd4bee1991791b076f3d0d4bd3/experiments/flung_mdlm_owt/run.py)). Apart from this status line, that section and the notes that the script was removed (in [Commands](#commands)), this file is the registration as committed at `6d50f8a`, the commit the run trained, sampled, scored and judged at. This file, `config.json` and `rule.py` are the registration. They were committed before the timing probe and before any training run. After the probe, two values were set, both before any training run: the budget, `training.budget_hours` = 8, and the step count, `training.max_steps` = 17,000. The batch, the rule, the arms and every other setting are unchanged. Nothing changes once a training run has started.
 
 ## What this is and what it is not
 
@@ -135,7 +135,9 @@ The judgement also gives each arm's values, the reference rows' values (descript
 
 ## Commands
 
-From the repository root. The device comes only from the environment: the GPU commands use the one device that `CUDA_VISIBLE_DEVICES` exposes. `data` reads the parquet shards with pyarrow, which comes with the extra `datasets`, so its command installs that extra; the other commands need no extra.
+These are the registered commands, for the script as of commit `6d50f8a` ([`run.py`](https://github.com/nishide-dev/dlmkit/blob/6d50f8ae2b58fabd4bee1991791b076f3d0d4bd3/experiments/flung_mdlm_owt/run.py)). The script was removed afterwards, so they do not run in the current tree; whether they still run at that commit was not checked. This section describes the script of that commit.
+
+They were given for the repository root. The device comes only from the environment: the GPU commands use the one device that `CUDA_VISIBLE_DEVICES` exposes. `data` reads the parquet shards with pyarrow, which comes with the extra `datasets`, so its command installs that extra; the other commands need no extra.
 
 ```bash
 RUN="uv run --locked python experiments/flung_mdlm_owt/run.py"
@@ -155,7 +157,7 @@ CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 $RUN judge
 **Resuming and failing.**
 
 - `train` saves a checkpoint (model, optimiser, moving average and the position in the batches) every 1,000 steps and at the end. Run again, it continues from the checkpoint. It stops on a loss or a gradient norm that is not finite, before that step changes the weights and without writing a checkpoint.
-- Resumption: on the CPU, a run interrupted and continued from its checkpoint gives the same weights, bit for bit, as an uninterrupted one (a test checks it on a tiny model). On a GPU this is not established: deterministic algorithms are not enforced, and it was not tested.
+- Resumption: on the CPU, a run interrupted and continued from its checkpoint gives the same weights, bit for bit, as an uninterrupted one (a test checked it on a tiny model; [the test](https://github.com/nishide-dev/dlmkit/blob/6d50f8ae2b58fabd4bee1991791b076f3d0d4bd3/tests/test_flung_mdlm_owt_run.py) existed at commit `6d50f8a` and was removed with the script). On a GPU this is not established: deterministic algorithms are not enforced, and it was not tested.
 - `sample` and `score` write one record per chunk and skip chunks already written, so a failed command is simply run again.
 - Every output records what it was made from, and is reused only if that matches:
   - the rows hold the hash of the data configuration;
