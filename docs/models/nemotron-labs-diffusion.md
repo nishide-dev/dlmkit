@@ -2,7 +2,7 @@
 
 This page covers the port of Nemotron-Labs-Diffusion's network in its diffusion and autoregressive modes, how the port differs from the publisher's code, and the sampler that follows the publisher's generation routine.
 
-Status: implemented (0.1.1): the network, the composed model, loading, the autoregressive mode (since 0.3.0: the port under a causal attention structure; in the released versions, a separate reader into `Ministral3ForCausalLM`), and logits that match the publisher's network for 8B Instruct. Implemented since 0.3.0: `NemotronDiffusionSampler`, which follows the publisher's generation routine, with an optional cache of the clean prefix. GPU, confirmation set: fail. Under the GPU criterion fixed after the exploratory set, 3 of the 18 forms of its 9 primary runs (11 single-row runs of 8B Instruct in bfloat16 on one GPU model) were not accepted: `countdown-card-256` in both forms and `countdown-count-256` uncached, each with a decision that differs under teacher forcing at a top-k order respect outside the near-tie bounds. An investigation after the verdict, which leaves it unchanged, showed for the replayed calls that the cached form's differences come from the attention kernel, a bfloat16 rounding of equivalent computations; in the uncached form the cause was not isolated, and the differences are consistent with bfloat16 rounding ([Validation](../validation/published-ports.md)). Tokens were equal in 10 cached and 9 uncached of its 11 runs, and no teacher-forced or paired call's logits were bit for bit equal. GPU, second confirmation set (fixed after the port was changed to pass its attention structure through transformers' own mechanisms): pass in the cached form. In its 12 fixed primary runs (single-row runs of 8B Instruct in bfloat16 on one GPU model, on three prompts not run before), every paired call of the cached form was bit for bit equal to the routine's, and the tokens and corrected call counts were equal. The uncached form was not judged: its tokens were equal, but 4 of its 12 primary runs are not classed as matching, and the earlier two-sided GPU criterion, applied to this set, does not accept the uncached form of one run ([Validation](../validation/published-ports.md)). Two fixed CPU sets, each of 16 single-row runs of the 8B Instruct checkpoint on CPU in float32. CPU, first set: fail: tokens and corrected call counts matched the publisher's routine in both sampler forms, but the strict bitwise criterion set before the runs was not met in two runs. CPU, second set (fixed after the port's change for one-position cached calls): pass: every paired call of the cached form was bit for bit equal to the routine's, and tokens and corrected call counts matched in both sampler forms. Two of the 16 runs had been replayed in development before the set was fixed and are not independent evidence; the other 14 runs use four prompts not previously run. GPU, exploratory set (run before the criterion, no verdict): in 11 single-row runs, behaviour matched in 7 cached and 9 uncached runs; one cached run was numerically explained, 3 cached and 2 uncached runs were unexplained, tokens differed in one run, and no teacher-forced or paired call's logits were bit for bit equal ([below](#generation)).
+Status: implemented (since 0.1.1; the class `NemotronLabsDiffusionModel` is not yet in a released version): the network, loading, the autoregressive mode (since 0.3.0: the port under a causal attention structure), and logits that match the publisher's network for 8B Instruct. The comparisons in this paragraph and under [Generation](#generation) were made with the `DiffusionLanguageModel` of the time; what was repeated with `NemotronLabsDiffusionModel` is in [The published weights](../validation/models-and-methods.md#the-published-weights) and under [`generate`](#generate). Implemented since 0.3.0: `NemotronDiffusionSampler`, which follows the publisher's generation routine, with an optional cache of the clean prefix. GPU, confirmation set: fail. Under the GPU criterion fixed after the exploratory set, 3 of the 18 forms of its 9 primary runs (11 single-row runs of 8B Instruct in bfloat16 on one GPU model) were not accepted: `countdown-card-256` in both forms and `countdown-count-256` uncached, each with a decision that differs under teacher forcing at a top-k order respect outside the near-tie bounds. An investigation after the verdict, which leaves it unchanged, showed for the replayed calls that the cached form's differences come from the attention kernel, a bfloat16 rounding of equivalent computations; in the uncached form the cause was not isolated, and the differences are consistent with bfloat16 rounding ([Validation](../validation/published-ports.md)). Tokens were equal in 10 cached and 9 uncached of its 11 runs, and no teacher-forced or paired call's logits were bit for bit equal. GPU, second confirmation set (fixed after the port was changed to pass its attention structure through transformers' own mechanisms): pass in the cached form. In its 12 fixed primary runs (single-row runs of 8B Instruct in bfloat16 on one GPU model, on three prompts not run before), every paired call of the cached form was bit for bit equal to the routine's, and the tokens and corrected call counts were equal. The uncached form was not judged: its tokens were equal, but 4 of its 12 primary runs are not classed as matching, and the earlier two-sided GPU criterion, applied to this set, does not accept the uncached form of one run ([Validation](../validation/published-ports.md)). Two fixed CPU sets, each of 16 single-row runs of the 8B Instruct checkpoint on CPU in float32. CPU, first set: fail: tokens and corrected call counts matched the publisher's routine in both sampler forms, but the strict bitwise criterion set before the runs was not met in two runs. CPU, second set (fixed after the port's change for one-position cached calls): pass: every paired call of the cached form was bit for bit equal to the routine's, and tokens and corrected call counts matched in both sampler forms. Two of the 16 runs had been replayed in development before the set was fixed and are not independent evidence; the other 14 runs use four prompts not previously run. GPU, exploratory set (run before the criterion, no verdict): in 11 single-row runs, behaviour matched in 7 cached and 9 uncached runs; one cached run was numerically explained, 3 cached and 2 uncached runs were unexplained, tokens differed in one run, and no teacher-forced or paired call's logits were bit for bit equal ([below](#generation)).
 
 Nemotron-Labs-Diffusion (NVIDIA, 2026; technical report "Nemotron-Labs-Diffusion: A Tri-Mode Language Model Unifying Autoregressive, Diffusion, and Self-Speculation Decoding") is a Ministral 3 network trained further with an autoregressive (AR) loss and a blockwise diffusion loss. The same weights run both as AR (causal attention) and as diffusion (bidirectional attention), only by changing the direction of attention. The publisher's code switches the direction with an attribute of each attention layer.
 
@@ -16,7 +16,7 @@ Nemotron-Labs-Diffusion (NVIDIA, 2026; technical report "Nemotron-Labs-Diffusion
 
 ### The end-of-sequence id of the Base models
 
-`nemotron_diffusion_sampler()` has the values of the example call on the 8B model's card, with the end-of-sequence id 11 of the **Instruct** models. The published Base models' id is 2. The default sampler does not use a Base model's own end-of-sequence token as its stopping rule: a generated 2 does not end the output. It stops instead at a generated 11, if one occurs with no mask token left at an earlier generated position. Nothing reports this, because a sampler does not read the model's configuration. Pass the configuration's id:
+`nemotron_diffusion_sampler()` has the values of the example call on the 8B model's card, with the end-of-sequence id 11 of the **Instruct** models. The published Base models' id is 2. That sampler does not use a Base model's own end-of-sequence token as its stopping rule: a generated 2 does not end the output. It stops instead at a generated 11, if one occurs with no mask token left at an earlier generated position. Nothing reports this, because a sampler does not read the model's configuration. Pass the configuration's id:
 
 ```python
 from dlmkit.methods import nemotron_diffusion_sampler
@@ -53,62 +53,64 @@ A structured mask is passed to attention as an additive bias (0 where attention 
 
 Every query row of a structured mask must allow attention to at least one key (its own, for example). The output of a row that attends to no key is undefined, as with transformers' additive masks (all keys get the same minimum and are attended to uniformly, and in eager float16 it can be NaN); it is not rejected.
 
-One call of the publisher's block decoding (the prefix is run with causal attention and stored in the cache, and the block attends bidirectionally to the cache and to itself) is mathematically the same as one pass over the whole sequence with a mask that is causal on the prefix and all True on the rows of the block. But the shapes of the matrices differ, so it does not match bit for bit (the agreement paragraph below records the difference). To reproduce the same call bit for bit, call the port's backbone `network.model` twice with transformers' cache (`DynamicCache`) and the forward argument `is_causal` (`is_causal=True` for the prefix, `is_causal=False` for the block). This is transformers' mechanism as it is.
+One call of the publisher's block decoding (the prefix is run with causal attention and stored in the cache, and the block attends bidirectionally to the cache and to itself) is mathematically the same as one pass over the whole sequence with a mask that is causal on the prefix and all True on the rows of the block. But the shapes of the matrices differ, so it does not match bit for bit (the agreement paragraph below records the difference). To reproduce the same call bit for bit, call the port's backbone `model.encoder` twice with transformers' cache (`DynamicCache`) and the forward argument `is_causal` (`is_causal=True` for the prefix, `is_causal=False` for the block). This is transformers' mechanism as it is.
 
-**The cache of a clean prefix** (since 0.2.9). The port declares `"prefix_cache"` under the rotary embeddings `"default"` and `"yarn"` (the six published models use `"yarn"`, with the factor fixed by the configuration), so `model.predict(state, cache=..., commit_until=...)` and `BlockDiffusionSampler(use_cache=True)` take it ([The cache of a clean prefix](../concepts/attention-structure.md#the-cache-of-a-clean-prefix)). Its call takes `cache`, a `DynamicCache` holding `p` positions, with a `[B, 1, q, p + q]` boolean mask (made the same additive bias as a square one) or a `[B, p + q]` padding mask; the positions default to `p .. p + q − 1`. The port passes the cache to `Ministral3Model` as `cache`. The query scaling of Ministral 3 depends only on each query's own position, so it does not change cached keys. Under another rotary embedding the port does not declare it and a call with a `cache` raises `ValueError`, as does a cache with `p > 0` whose number of layers is not `num_hidden_layers`. On small random networks on the CPU, the publisher's form (a causal prefix, then a block that attends to it and to itself) through `predict` agrees with the uncached prediction of the same state, and the port's two calls with the rectangular mask give the bits of the `is_causal` form above ([Validation](../validation/mechanisms.md#the-cache-of-a-clean-prefix)). The cached path was subsequently compared with the publisher's generation calls on the 8B Instruct checkpoint in CPU float32; the strict CPU criterion failed in two of 16 runs ([Validation](../validation/published-ports.md)). The sampler that follows the publisher's decoding ([below](#generation)) takes it with `use_cache=True` (since 0.3.0).
+**The cache of a clean prefix** (since 0.2.9). The port declares `"prefix_cache"` under the rotary embeddings `"default"` and `"yarn"` (the six published models use `"yarn"`, with the factor fixed by the configuration), so `method.bind(model).predict(state, cache=..., commit_until=...)` and `BlockDiffusionSampler(use_cache=True)` take it ([The cache of a clean prefix](../concepts/attention-structure.md#the-cache-of-a-clean-prefix)). Its call takes `cache`, a `DynamicCache` holding `p` positions, with a `[B, 1, q, p + q]` boolean mask (made the same additive bias as a square one) or a `[B, p + q]` padding mask; the positions default to `p .. p + q − 1`. The port passes the cache to `Ministral3Model` as `cache`. The query scaling of Ministral 3 depends only on each query's own position, so it does not change cached keys. Under another rotary embedding the port does not declare it and a call with a `cache` raises `ValueError`, as does a cache with `p > 0` whose number of layers is not `num_hidden_layers`. On small random networks on the CPU, the publisher's form (a causal prefix, then a block that attends to it and to itself) through `predict` agrees with the uncached prediction of the same state, and the port's two calls with the rectangular mask give the bits of the `is_causal` form above ([Validation](../validation/mechanisms.md#the-cache-of-a-clean-prefix)). The cached path was subsequently compared with the publisher's generation calls on the 8B Instruct checkpoint in CPU float32; the strict CPU criterion failed in two of 16 runs ([Validation](../validation/published-ports.md)). The sampler that follows the publisher's decoding ([below](#generation)) takes it with `use_cache=True` (since 0.3.0).
 
 **Autoregressive mode.** The publisher's code keeps one model and switches the direction of its attention for the autoregressive mode (a per-layer attribute, with its own generation loop); it has no causal-language-model entry. The port does the same: the autoregressive mode of the same weights is the port's network under a causal attention structure, a `[B, 1, L, L]` mask where row `i` allows the positions up to `i` (or `DiffusionState.attention_structure` through `predict`). The port gives such a structure to transformers as its own causal call (`is_causal=True` without a mask). On the 8B Instruct checkpoint in float32 on the CPU, this call gives the publisher's AR-mode logits bit for bit on the recorded input ([Validation](../validation/published-ports.md)).
 
-For transformers' `generate` (with its cache) or a model shaped like `AutoModelForCausalLM`, build transformers' `Ministral3ForCausalLM` from the network's configuration and load the network's weights into it: the names of a `NemotronDiffusionModel` (`model.*`, `lm_head.*`) are those of `Ministral3ForCausalLM`. The configuration drops `model_type` and `architectures` (the port's), `is_causal` (False in the port, which would make the causal model attend bidirectionally) and `mask_token_id` (not a field of Ministral 3), and `use_cache` (False in the port, so that `generate` uses the cache by default). The new model is built in float32 on the default device, and `load_state_dict(..., strict=True)` checks the names and shapes but not the dtype or the device, so move it to the network's dtype and device before loading. The weights are copied: until the port is deleted, two sets of weights are in memory (for the 8B models in bfloat16, about 16 GB each). The example runs on a tiny random network in bfloat16, and its logits are those of the port's causal call; it has not been run on the published weights.
+For transformers' autoregressive `generate` (with its cache) or a model shaped like `AutoModelForCausalLM`, build transformers' `Ministral3ForCausalLM` from the model's configuration and load the model's weights into it, with two prefixes renamed: `encoder.` to `model.`, and `diffusion_head.` to `lm_head.`. The configuration drops `model_type` and `architectures` (the port's), `is_causal` (False in the port, which would make the causal model attend bidirectionally) and `mask_token_id` (not a field of Ministral 3), and `use_cache` (False in the port, so that `generate` uses the cache by default). The new model is built in float32 on the default device, and `load_state_dict(..., strict=True)` checks the names and shapes but not the dtype or the device, so move it to the model's dtype and device before loading. The weights are copied: until the port is deleted, two sets of weights are in memory (for the 8B models in bfloat16, about 16 GB each). The example runs on a tiny random network in bfloat16, and its logits are those of the port's causal call; it has not been run on the published weights.
 
 ```python
 import torch
 from transformers import Ministral3Config, Ministral3ForCausalLM
 
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    NemotronDiffusionConfig,
-    nemotron_diffusion_config,
-)
+from dlmkit.models import NemotronLabsDiffusionConfig, NemotronLabsDiffusionModel
 
 # A tiny random network stands in for a published one.
-network_config = NemotronDiffusionConfig(
-    vocab_size=128,
-    hidden_size=32,
-    intermediate_size=64,
-    num_hidden_layers=2,
-    num_attention_heads=4,
-    num_key_value_heads=2,
-    head_dim=8,
-)
 torch.manual_seed(0)
-model = DiffusionLanguageModel(nemotron_diffusion_config(network=network_config))
-network = model.network.to(torch.bfloat16).eval()
+model = NemotronLabsDiffusionModel(
+    NemotronLabsDiffusionConfig(
+        vocab_size=128,
+        hidden_size=32,
+        intermediate_size=64,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        head_dim=8,
+    )
+)
+model = model.to(torch.bfloat16).eval()
 ids = torch.randint(0, 100, (2, 12))
 batch, length = ids.shape
 
-# The autoregressive mode: the port's network under a causal attention
-# structure (row i attends to the positions up to i).
+# The autoregressive mode: the port under a causal attention structure (row i
+# attends to the positions up to i).
 causal_structure = torch.ones(length, length, dtype=torch.bool).tril()
 with torch.no_grad():
-    logits = network(
+    logits = model(
         input_ids=ids,
         attention_mask=causal_structure.expand(batch, 1, length, length),
     ).logits
 
 # transformers' causal language model on the same weights, for its generate:
-# the network's configuration without the fields Ministral3Config does not
-# have or that would make it bidirectional, and the weights (the same names).
-fields = network.config.to_dict()
+# the configuration without the fields Ministral3Config does not have or that
+# would make it bidirectional, and the weights under Ministral 3's names.
+fields = model.config.to_dict()
 for key in ("model_type", "architectures", "is_causal", "mask_token_id", "use_cache"):
     del fields[key]
-# The new model is built in float32 on the default device: give it the
-# network's dtype and device before loading (load_state_dict copies values
-# into the existing parameters and checks neither).
-parameter = next(network.parameters())
+weights = {
+    name.replace("encoder.", "model.", 1).replace(
+        "diffusion_head.", "lm_head.", 1
+    ): value
+    for name, value in model.state_dict().items()
+}
+# The new model is built in float32 on the default device: give it the port's
+# dtype and device before loading (load_state_dict copies values into the
+# existing parameters and checks neither).
 causal = Ministral3ForCausalLM(Ministral3Config(**fields))
-causal = causal.to(device=parameter.device, dtype=parameter.dtype)
-causal.load_state_dict(network.state_dict(), strict=True)
+causal = causal.to(device=model.device, dtype=model.dtype)
+causal.load_state_dict(weights, strict=True)
 causal.eval()
 assert next(causal.parameters()).dtype == torch.bfloat16
 with torch.no_grad():
@@ -120,17 +122,16 @@ The diffusion mode, the block decoding and the autoregressive mode on the publis
 
 ```python downloads
 import torch
-from transformers import PreTrainedTokenizerFast
+from transformers import AutoModel, AutoTokenizer
 
-from dlmkit.models import DiffusionLanguageModel
+import dlmkit.models  # registers NemotronLabsDiffusionModel with AutoModel
 
 repository = "nvidia/Nemotron-Labs-Diffusion-8B"
 # The pinned revision: the files that were compared with the publisher's.
 revision = "16c67f0560b912e93e0cabb6e0c4f5c3086d95fc"
-model = DiffusionLanguageModel.from_pretrained(
-    repository, revision=revision, dtype=torch.bfloat16
-).to("cuda")
-tokenizer = PreTrainedTokenizerFast.from_pretrained(repository, revision=revision)
+model = AutoModel.from_pretrained(repository, revision=revision, dtype=torch.bfloat16)
+model = model.to("cuda").eval()
+tokenizer = AutoTokenizer.from_pretrained(repository, revision=revision)
 text = tokenizer.apply_chat_template(
     [{"role": "user", "content": "What is the capital of France?"}],
     add_generation_prompt=True,
@@ -140,10 +141,10 @@ prompt = tokenizer(text, add_special_tokens=False, return_tensors="pt")["input_i
 
 # The diffusion mode: the network attends bidirectionally; the output at a
 # position is the prediction for that position.
-mask_id = model.network.config.mask_token_id
+mask_id = model.config.mask_token_id
 canvas = torch.cat([prompt, torch.full((1, 32), mask_id)], dim=1).to("cuda")
 with torch.no_grad():
-    logits = model.network(input_ids=canvas).logits
+    logits = model(input_ids=canvas).logits
 
 # A causal prefix and a block that attends to every position, as in the
 # publishers' block decoding (computed in one pass).
@@ -151,20 +152,20 @@ length, prefix = canvas.shape[1], prompt.shape[1]
 allowed = torch.ones(length, length, dtype=torch.bool, device="cuda").tril()
 allowed[prefix:] = True
 with torch.no_grad():
-    block = model.network(input_ids=canvas, attention_mask=allowed[None, None])
+    block = model(input_ids=canvas, attention_mask=allowed[None, None])
 
 # The autoregressive mode of the same weights: the network under a causal
 # attention structure; the output at a position predicts the next token.
 length = prompt.shape[1]
 causal = torch.ones(length, length, dtype=torch.bool, device="cuda").tril()
 with torch.no_grad():
-    next_logits = model.network(
+    next_logits = model(
         input_ids=prompt.to("cuda"), attention_mask=causal[None, None]
     ).logits[:, -1]
 print(tokenizer.decode(next_logits.argmax(-1)))
 ```
 
-**Configuration.** The format's conversion function (`dlmkit/models/nemotron_diffusion/published.py`) sorts every field of the published `config.json` into fields that are read, fields that are rejected unless they hold the publisher's value (`dlm_paradigm` other than `"bidirectional"`, `attention_bias`, `mlp_bias`, `tie_word_embeddings`, `sliding_window`), and fields that are ignored because they do not concern the network (the training loss weights, the training block length, `attn_implementation`, `use_cache`, `torch_dtype` and so on). `"block_diff"` of `dlm_paradigm` attends, in the publisher's code, with FlexAttention's two-stream training mask, so it is rejected. `pad_token_id` is set to None because the published configuration does not have it (the default 11 of `Ministral3Config` is Instruct's end-of-turn token, and it would become the embedding's `padding_idx` and receive no gradient).
+**Configuration.** `NemotronLabsDiffusionConfig` sorts every field of the published `config.json` into fields that are read, fields that are rejected unless they hold the publisher's value (`dlm_paradigm` other than `"bidirectional"`, `attention_bias`, `mlp_bias`, `sliding_window`), and fields that are ignored because they do not concern the network (the training loss weights, the training block length, `attn_implementation`, `use_cache`, `torch_dtype` and so on). `"block_diff"` of `dlm_paradigm` attends, in the publisher's code, with FlexAttention's two-stream training mask, so it is rejected. `pad_token_id` is set to None because the published configuration does not have it (the default 11 of `Ministral3Config` is Instruct's end-of-turn token, and it would become the embedding's `padding_idx` and receive no gradient).
 
 **Names and sizes.** The six known checkpoints are `"nemotron-labs-diffusion-{3b,8b,14b}-{base,instruct}"` ([Known checkpoints](loading.md#known-checkpoints)), and the Instruct repositories on the Hub have no suffix (`nvidia/Nemotron-Labs-Diffusion-8B`). Each is pinned to the revision that was read. The publisher's code in the six repositories has the same MD5, and the `config.json` files differ only in:
 
@@ -172,13 +173,13 @@ print(tokenizer.decode(next_logits.argmax(-1)))
 - the Base lengths (3B-Base and 8B-Base have `max_position_embeddings` 4096 and a YaRN `factor` of 0.25; 14B-Base is the same as Instruct);
 - `eos_token_id` (2 for Base, 11 for Instruct).
 
-transformers warns about a `factor` below 1, but the table has the same values in 5.0.0 and 5.26.0. Agreement with the publisher's network was checked only for 8B Instruct; the other five are not verified (their weights were not downloaded). The tokenizer is read with `PreTrainedTokenizerFast` (there is no `auto_map`, and the publisher's code is not needed). The mask token 100 is registered as `<SPECIAL_100>`.
+transformers warns about a `factor` below 1, but the table has the same values in 5.0.0 and 5.26.0. Agreement with the publisher's network was checked only for 8B Instruct; the other five are not verified (their weights were not downloaded). The tokenizer is read with `AutoTokenizer` or `PreTrainedTokenizerFast` (there is no `auto_map`, and the publisher's code is not needed). The mask token 100 is registered as `<SPECIAL_100>`.
 
 **Agreement.** For 8B Instruct on four short recorded inputs in float32 on the CPU (two for the diffusion mode, one of 16 tokens for the AR mode, one for the block call), the diffusion and AR modes and the two-call form with the cache match the publisher's logits bit for bit, and the one-pass form with the structured mask matches in the argmax, with differences of at most 5.36e-6 on 32 fixed coordinates; there is no record of a comparison in bf16 on the GPU ([Validation](../validation/published-ports.md)).
 
-**Preset.** `nemotron_diffusion_config()` combines a network of the 8B Instruct shape with `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), 100)`, `SoftmaxParameterization()` and `MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False))`. The objective expresses with existing components the training loss of `"bidirectional"` in the published code (LLaDA's form: masked fraction `p = (1 - 1e-3) t + 1e-3`, the cross-entropy at masked positions weighted by `1 / p`), and is the same as the LLaDA preset's. The preset keeps this objective. The technical report's training objective is expressed with `BlockDiffusionObjective`'s options (since 0.3.0):
+**Method.** `nemotron_diffusion_method()` is `MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), 100)`, `SoftmaxParameterization()` and `MDLMObjective(UniformTimeSampler(eps=1e-3, low_discrepancy=False))`. The objective expresses with existing components the training loss of `"bidirectional"` in the published code (LLaDA's form: masked fraction `p = (1 - 1e-3) t + 1e-3`, the cross-entropy at masked positions weighted by `1 / p`), and is the same as that of `llada_method()`. The technical report's training objective is expressed with `BlockDiffusionObjective`'s options (since 0.3.0):
 
-- The technical report's training objective `L = L_AR + α L_diff` (`α = 0.3`, equation 3). `L_diff` is the blockwise diffusion loss (equation 2), computed in one forward pass over the concatenation of the noisy sequence and the clean sequence, with a mask that is bidirectional inside a noisy block, blockwise causal towards the clean prefix and causal inside the clean sequence, and added to the AR loss of the same forward pass. It is `BlockDiffusionObjective(block_size, UniformTimeSampler(eps=1e-3, low_discrepancy=False), clean_stream="causal", time_per="row", ar_weight=1.0, diffusion_weight=0.3)` with `SoftmaxParameterization` (the preset's), passed as `objective`; [Block diffusion](../concepts/block-diffusion.md#a-causal-clean-stream-and-the-autoregressive-term) describes the options and lists the differences from the publisher's training: each term is normalised by its own counted tokens, `0.3 · D / N + A / M` (the publisher's training step, in Megatron-Bridge at commit `d88be3081f5cc3ddeb3e7c62bb28cd758641a79f`, returns `0.3 · D' + A'` with the count of masked and AR positions together, `n_masked + n_AR`; Megatron-LM's schedule at the pinned `d6679f488a4091ed5fd2622cc3aadf08bb402569` divides the sum by the count per micro-batch when `calculate_per_token_loss` is off, and otherwise passes the summed counts to a gradient finalisation that was not read, nor was which setting the publisher used; the report's equation 5 describes global token averaging. If the sum is divided by the count, the terms' relative weight is the same as here only when `M = N`, and differs by the factor `M / N` otherwise), the AR term counts only scored positions, the query scaling of Llama 4's attention is computed from each half's positions, and the masked fractions per data-parallel rank are left to the training's seeds. A model trained with it is generated from with `NemotronDiffusionSampler`, whose prefix calls are causal as this clean stream is (no sampler checks the pairing).
+- The technical report's training objective `L = L_AR + α L_diff` (`α = 0.3`, equation 3). `L_diff` is the blockwise diffusion loss (equation 2), computed in one forward pass over the concatenation of the noisy sequence and the clean sequence, with a mask that is bidirectional inside a noisy block, blockwise causal towards the clean prefix and causal inside the clean sequence, and added to the AR loss of the same forward pass. It is `BlockDiffusionObjective(block_size, UniformTimeSampler(eps=1e-3, low_discrepancy=False), clean_stream="causal", time_per="row", ar_weight=1.0, diffusion_weight=0.3)` with `SoftmaxParameterization` (the method's), passed as `objective`; [Block diffusion](../concepts/block-diffusion.md#a-causal-clean-stream-and-the-autoregressive-term) describes the options and lists the differences from the publisher's training: each term is normalised by its own counted tokens, `0.3 · D / N + A / M` (the publisher's training step, in Megatron-Bridge at commit `d88be3081f5cc3ddeb3e7c62bb28cd758641a79f`, returns `0.3 · D' + A'` with the count of masked and AR positions together, `n_masked + n_AR`; Megatron-LM's schedule at the pinned `d6679f488a4091ed5fd2622cc3aadf08bb402569` divides the sum by the count per micro-batch when `calculate_per_token_loss` is off, and otherwise passes the summed counts to a gradient finalisation that was not read, nor was which setting the publisher used; the report's equation 5 describes global token averaging. If the sum is divided by the count, the terms' relative weight is the same as here only when `M = N`, and differs by the factor `M / N` otherwise), the AR term counts only scored positions, the query scaling of Llama 4's attention is computed from each half's positions, and the masked fractions per data-parallel rank are left to the training's seeds. A model trained with it is generated from with `NemotronDiffusionSampler`, whose prefix calls are causal as this clean stream is (no sampler checks the pairing).
 - Two-stage training (AR only, then both) is not built in; each stage can be run with its own weights (`diffusion_weight=0` for AR only; the noisy half is still computed).
 
 ## Generation
@@ -187,7 +188,7 @@ Status: implemented (since 0.3.0), without and with the cache of the clean prefi
 
 The publisher's diffusion decoding (`generate` of `modeling_nemotron_labs_diffusion.py` in the weight repository, at the pinned revision, with its default `causal_context=True`, which the model card's call uses) runs the prompt causally and keeps it in a key-value cache, takes the first token of a block (its seed) from the prediction at the last position, reveals the rest of the block with bidirectional calls that read the cache, in confidence order and optionally with a threshold, then runs the block causally to keep it in the cache and to take the next block's seed, and stops at EOS. DLMKit does not copy the publisher's generation code (its licence for code is not established); the sampler is written from a description of what that code does.
 
-`NemotronDiffusionSampler(block_length, *, threshold=None, temperature=0.0, eos_token_id=None, pad_token_id=None, use_cache=False)` (`dlmkit.samplers`, registered as `nemotron_diffusion`) is that procedure as a sampler that owns its loop. The canvas is a prompt of `P ≥ 1` tokens, a prefix of the same length in every row (no padding: the routine takes none), followed by blocks of `block_length` positions aligned to the prompt's end; `L − P` must be a whole number of blocks. Every prediction comes from `model.predict` on the tokens `0 .. n − 1`, the positions `0 .. n − 1`, one time per row and an attention structure. The calls are of three kinds:
+`NemotronDiffusionSampler(block_length, *, threshold=None, temperature=0.0, eos_token_id=None, pad_token_id=None, use_cache=False)` (`dlmkit.samplers`, registered as `nemotron_diffusion`) is that procedure as a sampler that owns its loop. The canvas is a prompt of `P ≥ 1` tokens, a prefix of the same length in every row (no padding: the routine takes none), followed by blocks of `block_length` positions aligned to the prompt's end; `L − P` must be a whole number of blocks. Every prediction comes from the bound method's `predict` on the tokens `0 .. n − 1`, the positions `0 .. n − 1`, one time per row and an attention structure. The calls are of three kinds:
 
 | Call | State | Structure | Output read |
 |---|---|---|---|
@@ -205,19 +206,17 @@ Each call computes in one pass what the routine computes with the cache (the sam
 - **The prediction field.** The sampler reads `logits` (`SoftmaxParameterization` provides them). It assumes, without being able to check it, that under the causal structure the network's output at position `i` is the raw logits of the token at `i + 1`, and that `logits` is that output unchanged. That holds for the published weights (trained by the publisher with an autoregressive loss too) with `SoftmaxParameterization`; another network that takes the structures, or the port with random weights, runs without an error and gives meaningless seeds.
 - **No step form.** `scheduler(model)` raises `ValueError`: the number of calls depends on the data, and the generic loop cannot skip planned entries ([The step-form protocol](../concepts/samplers.md#the-step-form-protocol)).
 - **The cache.** Off by default: every call recomputes the prefix. `use_cache=True` keeps the clean prefix's keys and values between calls ("The cached form" below).
-- The preset's default sampler is still `None`. The model card calls the routine with `block_length=32`, `threshold=0.9`, 512 new tokens and the tokenizer's EOS; the corresponding sampler is `NemotronDiffusionSampler(32, threshold=0.9, eos_token_id=tokenizer.eos_token_id, pad_token_id=...)` (any padding id other than the mask token; it may be the EOS id), with `seq_len` the prompt's length plus 512.
+- The model card calls the routine with `block_length=32`, `threshold=0.9`, 512 new tokens and the tokenizer's EOS; the corresponding sampler is `nemotron_diffusion_sampler()` for the Instruct models, with the cache, and `seq_len` the prompt's length plus 512. The padding id may be any id other than the mask token; the preset uses the EOS id.
 
 ```python
 import torch
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    NemotronDiffusionConfig,
-    nemotron_diffusion_config,
-)
+
+from dlmkit.methods import nemotron_diffusion_method
+from dlmkit.models import NemotronLabsDiffusionConfig, NemotronLabsDiffusionModel
 from dlmkit.samplers import NemotronDiffusionSampler
 
 # A tiny network with random weights: the calls run, the tokens mean nothing.
-network = NemotronDiffusionConfig(
+config = NemotronLabsDiffusionConfig(
     vocab_size=128,
     hidden_size=32,
     intermediate_size=64,
@@ -227,17 +226,17 @@ network = NemotronDiffusionConfig(
     head_dim=8,
     mask_token_id=100,
 )
-model = DiffusionLanguageModel(nemotron_diffusion_config(network=network))
+bound = nemotron_diffusion_method().bind(NemotronLabsDiffusionModel(config).eval())
 sampler = NemotronDiffusionSampler(4, threshold=0.9, eos_token_id=11, pad_token_id=11)
 prompt = torch.tensor([[1, 5, 6], [1, 7, 8]])
 out = sampler.sample(
-    model, prompt_ids=prompt, seq_len=3 + 12, generator=torch.Generator().manual_seed(0)
+    bound, prompt_ids=prompt, seq_len=3 + 12, generator=torch.Generator().manual_seed(0)
 )
 assert out.lengths is not None and out.nfe <= 1 + 3 * 4 + 2
 texts = [row[:end].tolist() for row, end in zip(out.tokens, out.lengths)]
 ```
 
-**The cached form.** With `use_cache=True`, every call keeps the state of the table above and passes a transformers `DynamicCache`, which the sampler creates for the run and drops at its end, to `model.predict(state, cache=..., commit_until=...)` ([The cache of a clean prefix](../concepts/attention-structure.md#the-cache-of-a-clean-prefix)). Writing `p` for the number of positions the cache holds before a call:
+**The cached form.** With `use_cache=True`, every call keeps the state of the table above and passes a transformers `DynamicCache`, which the sampler creates for the run and drops at its end, to `predict(state, cache=..., commit_until=...)` ([The cache of a clean prefix](../concepts/attention-structure.md#the-cache-of-a-clean-prefix)). Writing `p` for the number of positions the cache holds before a call:
 
 | Call | Keywords | `p` | Positions computed and returned | Positions the cache holds after |
 |---|---|---|---|---|
@@ -253,7 +252,7 @@ The network must declare `"prefix_cache"` (the port does under `"default"` and `
 
 - *Batches.* The routine ends the block of every row as soon as one row's block holds an EOS with no mask before it, leaving the other rows' masks in place for good. The sampler ends rows only by the rule above and never shortens another row's block. On the CPU in float64 at temperature 0, each row of a batch gives the tokens of that row run alone (a test on a small random model); a positive temperature draws in the batch's shape, so a batch is not promised its rows' results run one by one. Only single rows are to be compared with the routine.
 - *A mask before an EOS.* The routine returns once every row holds an EOS anywhere in its generated part; the rule does not end a row whose EOS comes after a mask. With one row, this is one way the two can differ: a mask that stays in a block (a mask seed or a mask candidate) before an EOS; whether the published weights ever choose the mask token there is not known. Numerical differences between the two computations can also change a decision (a candidate, an order, a comparison with the threshold, a seed), after which the runs differ.
-- *`nfe`.* The sampler counts every call of `model.predict`, the prompt call included, and makes no causal call after the last block it runs (no block would read its seed). The routine does not count its prompt call, and makes and counts a causal call after its last block. The table below is a prediction from the routine's control flow as read; in each of the two CPU sets (16 runs each) all four rows occurred and the counts corresponded as stated, which checks it on those runs only. It holds for one row, with the same EOS given to both, under two conditions: the two computations make the same decisions (the same candidates, orders, threshold comparisons and seeds), and no mask remains before the EOS. Writing `D` for the block calls both make:
+- *`nfe`.* The sampler counts every call of `predict`, the prompt call included, and makes no causal call after the last block it runs (no block would read its seed). The routine does not count its prompt call, and makes and counts a causal call after its last block. The table below is a prediction from the routine's control flow as read; in each of the two CPU sets (16 runs each) all four rows occurred and the counts corresponded as stated, which checks it on those runs only. It holds for one row, with the same EOS given to both, under two conditions: the two computations make the same decisions (the same candidates, orders, threshold comparisons and seeds), and no mask remains before the EOS. Writing `D` for the block calls both make:
 
 | How the run ends | The routine's count | The sampler's `nfe` |
 |---|---|---|

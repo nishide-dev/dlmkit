@@ -1,5 +1,7 @@
 # BD3-LMs
 
+**Which model the results are about.** The runs on this page were made with the `DiffusionLanguageModel` of the release or commit they name, a class that is being removed. One of them was repeated with `BD3LM`, the model under the publishers' name: the comparison of the networks on the twelve recorded inputs, on all four published checkpoints, on the CPU in float32. The full logits were the publishers' bit for bit ([The plain MDLM and BD3-LM models on the published files](published-ports.md#the-plain-mdlm-and-bd3-lm-models-on-the-published-files)). The perplexities (Table 4) and the fine-tuning run were not repeated with it.
+
 ## BD3-LMs: a missed criterion, its cause, and a re-run that met it
 
 The four published OWT checkpoints of BD3-LMs (`kuleshov-group/bd3lm-owt-block_size4`, `_size8`, `_size16` and `_size1024-pretrain`) were read with `DiffusionLanguageModel.from_pretrained` (0.2.0 development code) and compared with the publishers' own network. The weights were taken at full commit revisions, and each `model.safetensors` (678,522,896 bytes) matched the Hub's LFS SHA-256. In order: the pre-registered comparison missed its criterion; a float64 comparison added afterwards traced the differences to the float32 expression of the rotary frequencies; the port was corrected to use the publishers' expression for these checkpoints; and the same comparison, re-run, met the criterion in every case.

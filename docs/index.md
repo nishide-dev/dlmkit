@@ -190,10 +190,10 @@ More examples, each on the page that describes it:
   fairly.
 - [Concepts](concepts/index.md): the design and its reasons, with the
   implementation status of each section.
-- [Models](models/index.md): the ports of published models, loading their
+- [Models](models/index.md): the published models, loading their
   weights and generating as their publishers do.
-- [API reference](api/index.md): the composed model, the samplers and the
-  objectives, generated from the docstrings.
+- [API reference](api/index.md): the models, the methods, the samplers, the
+  objectives and the training classes, generated from the docstrings.
 - Mathematics: the formulas the [discrete-diffusion](discrete-diffusion.md)
   and [continuous-diffusion](continuous-diffusion.md) components follow,
   checked against the papers.
