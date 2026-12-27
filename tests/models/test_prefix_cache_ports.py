@@ -1,4 +1,4 @@
-"""The cache of a clean prefix on the ports that run a transformers backbone:
+"""The cache of a clean prefix on the models that run a transformers backbone:
 Nemotron-Labs-Diffusion (Ministral 3) and Dream without the shift (Qwen2).
 
 The ports pass transformers' own cache to the backbone, turn the boolean
@@ -28,16 +28,14 @@ from transformers.cache_utils import DynamicLayer
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.block import block_causal_structure
+from dlmkit.methods import BoundMethod, dream_method, nemotron_diffusion_method
 from dlmkit.models import (
-    DiffusionLanguageModel,
-    DreamConfig,
-    DreamModel,
-    NemotronDiffusionConfig,
-    NemotronDiffusionModel,
-    dream_config,
-    nemotron_diffusion_config,
+    NemotronLabsDiffusionConfig,
+    NemotronLabsDiffusionModel,
 )
 from dlmkit.models._layers import structured_attention_bias
+from dlmkit.models.dream._plain_configuration import DreamConfig
+from dlmkit.models.dream._plain_modeling import DreamModel
 from dlmkit.objectives import BlockDiffusionObjective
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.samplers import BlockDiffusionSampler
@@ -103,11 +101,13 @@ _LLAMA_4: dict[str, Any] = {
     "original_max_position_embeddings": MAX_POSITIONS,
 }
 
-Network = NemotronDiffusionModel | DreamModel
+Network = NemotronLabsDiffusionModel | DreamModel
 
 
-def _nemotron_config(rope: str = "default", layers: int = 2) -> NemotronDiffusionConfig:
-    return NemotronDiffusionConfig(
+def _nemotron_config(
+    rope: str = "default", layers: int = 2
+) -> NemotronLabsDiffusionConfig:
+    return NemotronLabsDiffusionConfig(
         **SIZES,
         head_dim=8,
         num_hidden_layers=layers,
@@ -120,10 +120,12 @@ def _nemotron_config(rope: str = "default", layers: int = 2) -> NemotronDiffusio
 def _dream_config(
     rope: str = "default", layers: int = 2, shift: bool = False
 ) -> DreamConfig:
+    # The published configuration has the default rotary embedding only.
+    assert rope == "default"
     return DreamConfig(
         **SIZES,
         num_hidden_layers=layers,
-        rope_parameters=dict(ROPES[rope]),
+        rope_theta=ROPES[rope]["rope_theta"],
         shift_logits=shift,
         pad_token_id=0,
         bos_token_id=0,
@@ -147,7 +149,20 @@ def _ready(network: Network, attention: str, dtype: torch.dtype, seed: int) -> N
     network.to(dtype).eval()
 
 
-def _network_of(model: DiffusionLanguageModel) -> Network:
+def _backbone(network: Network) -> Any:
+    """The transformers model inside."""
+    if isinstance(network, NemotronLabsDiffusionModel):
+        return network.encoder
+    return network.model
+
+
+def _head(network: Network) -> nn.Linear:
+    if isinstance(network, NemotronLabsDiffusionModel):
+        return network.diffusion_head
+    return network.lm_head
+
+
+def _network_of(model: BoundMethod) -> Network:
     return cast(Network, model.network)
 
 
@@ -163,7 +178,7 @@ def _network(
 ) -> Network:
     """A fresh network; the same arguments give the same weights."""
     network: Network = (
-        NemotronDiffusionModel(_nemotron_config(rope, layers))
+        NemotronLabsDiffusionModel(_nemotron_config(rope, layers))
         if port == "nemotron"
         else DreamModel(_dream_config(rope, layers, shift))
     )
@@ -180,15 +195,18 @@ def _model(
     attention: str = "sdpa",
     dtype: torch.dtype = torch.float32,
     seed: int = 0,
-) -> DiffusionLanguageModel:
-    config = (
-        nemotron_diffusion_config(network=_nemotron_config(rope, layers))
-        if port == "nemotron"
-        else dream_config(network=_dream_config(rope, layers, shift))
+) -> BoundMethod:
+    network = _network(
+        port,
+        rope,
+        layers=layers,
+        shift=shift,
+        attention=attention,
+        dtype=dtype,
+        seed=seed,
     )
-    model = DiffusionLanguageModel(config)
-    _ready(_network_of(model), attention, dtype, seed)
-    return model.eval()
+    method = nemotron_diffusion_method if port == "nemotron" else dream_method
+    return method(mask_token_id=MASK).bind(network).eval()
 
 
 def _layer(cache: DynamicCache, index: int) -> DynamicLayer:
@@ -272,8 +290,10 @@ def _block_state(
 
 @pytest.mark.parametrize("attention", ATTENTION)
 @pytest.mark.parametrize("dtype", DTYPES, ids=str)
-@pytest.mark.parametrize("rope", DECLARING_ROPES)
-@pytest.mark.parametrize("port", PORTS)
+@pytest.mark.parametrize(
+    ("port", "rope"),
+    [("nemotron", "default"), ("nemotron", "yarn"), ("dream", "default")],
+)
 def test_cached_predictions_agree_with_the_uncached_ones_on_the_same_state(
     port: str, rope: str, dtype: torch.dtype, attention: str
 ) -> None:
@@ -370,11 +390,11 @@ def test_nemotron_block_call_on_the_cache_is_the_is_causal_form_bit_for_bit() ->
     prefix = 9
     with torch.no_grad():
         switched = DynamicCache()
-        network.model(input_ids=ids[:, :prefix], is_causal=True, cache=switched)
-        hidden = network.model(
+        _backbone(network)(input_ids=ids[:, :prefix], is_causal=True, cache=switched)
+        hidden = _backbone(network)(
             input_ids=ids[:, prefix:], is_causal=False, cache=switched
         ).last_hidden_state
-        expected = network.lm_head(hidden)
+        expected = _head(network)(hidden)
 
         cache = DynamicCache()
         causal = torch.ones(prefix, prefix, dtype=torch.bool).tril()
@@ -492,11 +512,10 @@ def _state(length: int = 8) -> DiffusionState:
 
 
 @pytest.mark.parametrize("rope", OTHER_ROPES)
-@pytest.mark.parametrize("port", PORTS)
 def test_other_rotary_embeddings_do_not_declare_the_cache_and_are_refused(
-    port: str, rope: str
+    rope: str,
 ) -> None:
-    model = _model(port, rope)
+    model = _model("nemotron", rope)
     assert "prefix_cache" not in _network_of(model).capabilities
     cache = DynamicCache()
     with (
@@ -515,8 +534,9 @@ def _split_call(network: Network, ids: Tensor, prefix: int) -> Tensor:
     port's refusal)."""
     cache = DynamicCache()
     with torch.no_grad():
-        network.model(input_ids=ids[:, :prefix], cache=cache)
-        return network.model(input_ids=ids[:, prefix:], cache=cache).last_hidden_state
+        _backbone(network)(input_ids=ids[:, :prefix], cache=cache)
+        rest = _backbone(network)(input_ids=ids[:, prefix:], cache=cache)
+    return rest.last_hidden_state
 
 
 def _one_call(network: Network, ids: Tensor, prefix: int) -> Tensor:
@@ -527,12 +547,20 @@ def _one_call(network: Network, ids: Tensor, prefix: int) -> Tensor:
     allowed[:prefix, prefix:] = False
     bias = structured_attention_bias(network, allowed.expand(2, 1, length, length))
     with torch.no_grad():
-        hidden = network.model(input_ids=ids, attention_mask=bias).last_hidden_state
-    return hidden[:, prefix:]
+        output = _backbone(network)(input_ids=ids, attention_mask=bias)
+    return output.last_hidden_state[:, prefix:]
 
 
-@pytest.mark.parametrize("rope", ["default", "yarn", "dynamic", "longrope"])
-@pytest.mark.parametrize("port", PORTS)
+@pytest.mark.parametrize(
+    ("port", "rope"),
+    [
+        ("nemotron", "default"),
+        ("nemotron", "yarn"),
+        ("nemotron", "dynamic"),
+        ("nemotron", "longrope"),
+        ("dream", "default"),
+    ],
+)
 def test_why_dynamic_and_longrope_do_not_declare(port: str, rope: str) -> None:
     """With a prefix below the original length and a call that crosses it,
     ``"dynamic"`` and ``"longrope"`` encode the cached positions with other
@@ -566,7 +594,7 @@ def test_a_shifting_dream_does_not_declare_the_cache_and_is_refused() -> None:
 
 
 def test_the_published_configurations_declare_as_the_ports_promise() -> None:
-    nemotron = NemotronDiffusionModel(_nemotron_config("yarn"))
+    nemotron = NemotronLabsDiffusionModel(_nemotron_config("yarn"))
     assert "prefix_cache" in nemotron.capabilities
     # The published Dream configuration shifts its output.
     assert "prefix_cache" not in DreamModel(_dream_config(shift=True)).capabilities
@@ -607,16 +635,16 @@ def _raise(*_: Any) -> None:
     raise _Boom
 
 
-def _fail_in_middle_layer(model: DiffusionLanguageModel) -> Any:
-    backbone = cast(Network, model.network).model
+def _fail_in_middle_layer(model: BoundMethod) -> Any:
+    backbone = _backbone(_network_of(model))
     return backbone.layers[1].register_forward_hook(_raise)
 
 
-def _fail_in_parameterization(model: DiffusionLanguageModel) -> Any:
+def _fail_in_parameterization(model: BoundMethod) -> Any:
     return model.parameterization.register_forward_pre_hook(_raise)
 
 
-FAILURES: dict[str, Callable[[DiffusionLanguageModel], Any]] = {
+FAILURES: dict[str, Callable[[BoundMethod], Any]] = {
     "middle_layer": _fail_in_middle_layer,
     "parameterization": _fail_in_parameterization,
 }
@@ -657,12 +685,12 @@ def test_a_failed_call_restores_the_cache_and_it_can_be_used_again(
 # --- the block sampler -------------------------------------------------------------
 
 
-def _block_sampler_model(dtype: torch.dtype) -> DiffusionLanguageModel:
+def _block_sampler_model(dtype: torch.dtype) -> BoundMethod:
     model = _model("nemotron", "yarn", dtype=dtype)
-    model.swap(
+    method = model.method.swap(
         objective=BlockDiffusionObjective(4), parameterization=SUBSParameterization()
     )
-    return model.to(dtype).eval()
+    return method.bind(model.network)
 
 
 PROMPTS: dict[str, dict[str, Any]] = {

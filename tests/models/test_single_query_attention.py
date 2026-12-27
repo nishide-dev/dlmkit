@@ -21,7 +21,6 @@ from torch import Tensor
 from transformers import DynamicCache, PreTrainedModel
 from transformers.modeling_utils import AttentionInterface
 
-from dlmkit.models import DreamModel, NemotronDiffusionModel
 from dlmkit.models._layers import (
     structured_attention_bias,
     structured_backbone_arguments,
@@ -32,14 +31,13 @@ from tests.models.test_prefix_cache_ports import (
     DTYPES,
     PORTS,
     Network,
+    _backbone,
     _close,
-    _dream_config,
+    _head,
     _log_probs,
     _model,
-    _nemotron_config,
     _network,
     _network_of,
-    _ready,
     _tokens,
 )
 
@@ -229,7 +227,7 @@ def test_a_one_token_sequence_without_a_cache_reaches_the_attention_without_a_ma
 # --- the property the condition is for -----------------------------------------
 
 
-def _prefilled(network: PreTrainedModel, ids: Tensor, prefix: int) -> DynamicCache:
+def _prefilled(network: Network, ids: Tensor, prefix: int) -> DynamicCache:
     """A cache of the first ``prefix`` positions, filled by the port's causal
     call."""
     cache = DynamicCache()
@@ -257,12 +255,12 @@ def test_a_single_query_cached_call_is_the_decoding_call_bit_for_bit(
     prefix = 9
     with torch.no_grad():
         decoding = _prefilled(network, ids, prefix)
-        hidden = network.model(
+        hidden = _backbone(network)(
             input_ids=ids[:, prefix:],
             position_ids=torch.tensor([[prefix]]),
             cache=decoding,
         ).last_hidden_state
-        expected = network.lm_head(hidden)
+        expected = _head(network)(hidden)
 
         cache = _prefilled(network, ids, prefix)
         actual = network(
@@ -291,18 +289,15 @@ WINDOW = 2
 def _sliding_network(port: str, attention: str) -> Network:
     """A network whose backbone builds a sliding-window mask of its own when
     it is given no mask (Ministral 3's ``sliding_window``; Qwen2's sliding
-    layers, here every layer)."""
-    if port == "nemotron":
-        nemotron = _nemotron_config()
-        nemotron.sliding_window = WINDOW
-        network: Network = NemotronDiffusionModel(nemotron)
-    else:
-        dream = _dream_config()
-        dream.use_sliding_window = True
-        dream.sliding_window = WINDOW
-        dream.layer_types = ["sliding_attention"] * dream.num_hidden_layers
-        network = DreamModel(dream)
-    _ready(network, attention, torch.float64, seed=0)
+    layers, here every layer). The classes refuse such a configuration when
+    they are built, so it is changed afterwards."""
+    network = _network(port, attention=attention, dtype=torch.float64)
+    config = network.config
+    config.sliding_window = WINDOW
+    if port == "dream":
+        config.use_sliding_window = True
+        config.layer_types = ["sliding_attention"] * config.num_hidden_layers
+        _backbone(network).has_sliding_layers = True
     return network
 
 
@@ -322,16 +317,16 @@ def test_a_sliding_window_keeps_the_bias_of_a_single_query_that_allows_every_key
     position = torch.tensor([[6]])
     with torch.no_grad():
         caches = [_prefilled(network, ids, 6) for _ in range(3)]
-        explicit = network.lm_head(
-            network.model(
+        explicit = _head(network)(
+            _backbone(network)(
                 input_ids=ids[:, 6:],
                 attention_mask=structured_attention_bias(network, allowed),
                 position_ids=position,
                 cache=caches[0],
             ).last_hidden_state
         )
-        windowed = network.lm_head(
-            network.model(
+        windowed = _head(network)(
+            _backbone(network)(
                 input_ids=ids[:, 6:], position_ids=position, cache=caches[1]
             ).last_hidden_state
         )

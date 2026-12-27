@@ -28,7 +28,8 @@ from transformers import DynamicCache
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.block import block_causal_structure
-from dlmkit.models import DDiTModel, DiffusionLanguageModel, bd3lm_config
+from dlmkit.methods import BoundMethod, bd3lm_method
+from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.types import DiffusionState
 
 V = 32
@@ -101,9 +102,11 @@ class _StateWithAField(DiffusionState):
 
 def _model(
     network_class: type = _EmbeddingSelfConditionedDDiT,
-) -> DiffusionLanguageModel:
-    config = bd3lm_config(block_size=BLOCK, vocab_size=V, **SIZES)
-    model = DiffusionLanguageModel(config)
+) -> BoundMethod:
+    network = DDiTModel(DDiTConfig(vocab_size=V, time_conditioning=False, **SIZES))
+    model = bd3lm_method(mask_token_id=MASK, block_size=BLOCK, time_range=None).bind(
+        network
+    )
     generator = torch.Generator().manual_seed(0)
     scale = 0.2 * math.sqrt(32 / SIZES["hidden_size"])
     with torch.no_grad():
@@ -123,7 +126,7 @@ def _model(
     return model
 
 
-def _network(model: DiffusionLanguageModel) -> _EmbeddingSelfConditionedDDiT:
+def _network(model: BoundMethod) -> _EmbeddingSelfConditionedDDiT:
     return cast(_EmbeddingSelfConditionedDDiT, model.network)
 
 
@@ -180,9 +183,7 @@ def _same_prefix(
     )
 
 
-def _log_probs(
-    model: DiffusionLanguageModel, state: DiffusionState, **options: Any
-) -> Tensor:
+def _log_probs(model: BoundMethod, state: DiffusionState, **options: Any) -> Tensor:
     log_probs = model.predict(state, **options).log_probs
     assert log_probs is not None
     return log_probs

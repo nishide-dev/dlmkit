@@ -33,16 +33,23 @@ from transformers.cache_utils import DynamicLayer, DynamicSlidingWindowLayer
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.block import block_causal_structure
+from dlmkit.methods import (
+    BoundMethod,
+    DiffusionMethod,
+    bd3lm_method,
+    elf_method,
+    sedd_method,
+    sedd_uniform_method,
+)
 from dlmkit.models import (
     DDiTConfig,
     DDiTModel,
-    DiffusionLanguageModel,
-    DiffusionLanguageModelConfig,
+    EmbeddingDiffusionConfig,
+    EmbeddingDiffusionModel,
     EmbeddingRepresentationConfig,
-    bd3lm_config,
-    sedd_config,
 )
 from dlmkit.models.ddit.modeling_ddit import DDiTBackbone, DDiTBlock
+from dlmkit.models.elf._plain_modeling import ELF
 from dlmkit.objectives import D3PMObjective, GaussianX0Objective
 from dlmkit.parameterizations import (
     LogScoreParameterization,
@@ -58,6 +65,7 @@ from dlmkit.protocols import declared_guarantees
 from dlmkit.registry import register
 from dlmkit.schedules import CosineGaussianSchedule, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState, Prediction
+from tests.models import small_models
 
 V = 32
 MASK = V - 1
@@ -82,8 +90,8 @@ def _randomize(module: nn.Module, seed: int = 0, scale: float = 0.2) -> None:
             )
 
 
-def _ready(model: DiffusionLanguageModel, dtype: torch.dtype) -> DiffusionLanguageModel:
-    _randomize(model, scale=0.2 * math.sqrt(32 / model.network.config.hidden_size))
+def _ready(model: BoundMethod, dtype: torch.dtype, hidden_size: int) -> BoundMethod:
+    _randomize(model, scale=0.2 * math.sqrt(32 / hidden_size))
     return model.to(dtype).eval()
 
 
@@ -92,17 +100,18 @@ def _block_model(
     *,
     block: int = 4,
     **sizes: Any,
-) -> DiffusionLanguageModel:
+) -> BoundMethod:
     options = {**SIZES, **sizes}
-    config = bd3lm_config(block_size=block, vocab_size=V, **options)
-    return _ready(DiffusionLanguageModel(config), dtype)
+    network = DDiTModel(DDiTConfig(vocab_size=V, time_conditioning=False, **options))
+    method = bd3lm_method(mask_token_id=MASK, block_size=block, time_range=None)
+    return _ready(method.bind(network), dtype, options["hidden_size"])
 
 
-def _backbone(model: DiffusionLanguageModel) -> DDiTBackbone:
+def _backbone(model: BoundMethod) -> DDiTBackbone:
     return cast(DDiTBackbone, cast(DDiTModel, model.network).backbone)
 
 
-def _block(model: DiffusionLanguageModel, index: int) -> DDiTBlock:
+def _block(model: BoundMethod, index: int) -> DDiTBlock:
     return cast(DDiTBlock, _backbone(model).blocks[index])
 
 
@@ -110,7 +119,7 @@ def _layer(cache: DynamicCache, index: int) -> DynamicLayer:
     return cast(DynamicLayer, cache.layers[index])
 
 
-def _assert_nonzero_gates_and_head(model: DiffusionLanguageModel) -> None:
+def _assert_nonzero_gates_and_head(model: BoundMethod) -> None:
     backbone = _backbone(model)
     for index in range(len(backbone.blocks)):
         assert bool(_block(model, index).adaLN_modulation.weight.ne(0).any())
@@ -326,9 +335,7 @@ def test_a_boundary_inside_a_block_of_a_block_causal_structure_is_refused() -> N
     assert _lengths(cache) == [4] * SIZES["num_layers"]
 
 
-def _cache_of(
-    model: DiffusionLanguageModel, length: int, batch: int = 2
-) -> DynamicCache:
+def _cache_of(model: BoundMethod, length: int, batch: int = 2) -> DynamicCache:
     """A cache holding the first ``length`` positions under a causal
     structure."""
     cache = DynamicCache()
@@ -504,8 +511,9 @@ def test_the_network_checks_its_number_of_layers_in_a_direct_call() -> None:
 
 
 def test_a_time_conditioned_ddit_is_refused() -> None:
-    config = sedd_config(vocab_size=V, **SIZES)
-    model = _ready(DiffusionLanguageModel(config), torch.float32)
+    network = DDiTModel(DDiTConfig(vocab_size=V, time_conditioning=True, **SIZES))
+    method = sedd_method(mask_token_id=MASK, time_range=None)
+    model = _ready(method.bind(network), torch.float32, SIZES["hidden_size"])
     assert model.network.config.time_conditioning
     assert "prefix_cache" not in cast(DDiTModel, model.network).capabilities
     state = DiffusionState(
@@ -548,10 +556,9 @@ def test_every_network_that_does_not_declare_the_cache_is_refused(name: str) -> 
 
 def test_elf_is_refused() -> None:
     from dlmkit.objectives.elf import ELFState
-    from tests.models.test_diffusion_language_model import _elf
 
-    model = DiffusionLanguageModel(_elf()).eval()
-    width = model.network.config.embedding_dim
+    model = elf_method().bind(ELF(small_models.config("elf"))).eval()
+    width = small_models.config("elf").encoder.d_model
     state = ELFState(
         x=torch.randn(2, 6, width),
         t=torch.tensor([0.3, 0.6]),
@@ -598,7 +605,7 @@ class _DDiTWithAStateInput(DDiTModel):
 def test_a_network_with_state_inputs_is_refused() -> None:
     model = _block_model()
     network = _DDiTWithAStateInput(cast(DDiTConfig, model.network.config))
-    model._modules["network"] = network
+    model = model.method.bind(network)
     with (
         torch.no_grad(),
         pytest.raises(IncompatibleComponentsError, match="state_inputs"),
@@ -613,8 +620,8 @@ class _Boom(Exception):
     pass
 
 
-def _fail_in_block(index: int) -> Callable[[DiffusionLanguageModel], Any]:
-    def install(model: DiffusionLanguageModel) -> Any:
+def _fail_in_block(index: int) -> Callable[[BoundMethod], Any]:
+    def install(model: BoundMethod) -> Any:
         def hook(*_: Any) -> None:
             raise _Boom
 
@@ -623,23 +630,21 @@ def _fail_in_block(index: int) -> Callable[[DiffusionLanguageModel], Any]:
     return install
 
 
-def _fail_in_parameterization(model: DiffusionLanguageModel) -> Any:
+def _fail_in_parameterization(model: BoundMethod) -> Any:
     def hook(*_: Any) -> None:
         raise _Boom
 
     return model.parameterization.register_forward_pre_hook(hook)
 
 
-def _interrupt_in_block(model: DiffusionLanguageModel) -> Any:
+def _interrupt_in_block(model: BoundMethod) -> Any:
     def hook(*_: Any) -> None:
         raise KeyboardInterrupt
 
     return _block(model, 1).register_forward_hook(hook)
 
 
-FAILURES: dict[
-    str, tuple[Callable[[DiffusionLanguageModel], Any], type[BaseException]]
-] = {
+FAILURES: dict[str, tuple[Callable[[BoundMethod], Any], type[BaseException]]] = {
     "first_layer": (_fail_in_block(0), _Boom),
     "middle_layer": (_fail_in_block(1), _Boom),
     "parameterization": (_fail_in_parameterization, _Boom),
@@ -865,14 +870,13 @@ class _DDiTWritingLess(DDiTModel):
 
 
 def _writing_less(
-    model: DiffusionLanguageModel, kept: int | None, layer: int | None = None
-) -> DiffusionLanguageModel:
+    model: BoundMethod, kept: int | None, layer: int | None = None
+) -> BoundMethod:
     """``model`` with its network replaced by a :class:`_DDiTWritingLess`
     holding the same weights."""
     network = _DDiTWritingLess(cast(DDiTConfig, model.network.config), kept, layer)
     network.load_state_dict(model.network.state_dict())
-    model._modules["network"] = network.to(model.dtype).eval()
-    return model
+    return model.method.bind(network.to(model.network.dtype).eval())
 
 
 @pytest.mark.parametrize("commit_until", [1, 4, 9])
@@ -894,7 +898,7 @@ def test_a_layer_shorter_than_the_commit_point_is_refused_and_rolled_back(
     model = _block_model(torch.float64)
     cache = _cache_of(model, prefix) if prefix else DynamicCache()
     before = _layer_tensors(cache) if prefix else []
-    _writing_less(model, kept=2, layer=layer)
+    model = _writing_less(model, kept=2, layer=layer)
     with (
         torch.no_grad(),
         pytest.raises(ValueError, match=f"holds {prefix + 2} positions"),
@@ -915,7 +919,7 @@ def test_a_commit_up_to_the_written_positions_passes(prefix: int) -> None:
     state = _causal_state(9)
     with torch.no_grad():
         expected = model.predict(state)
-        _writing_less(model, kept=2)
+        model = _writing_less(model, kept=2)
         cached = model.predict(state, cache=cache, commit_until=prefix + 2)
     assert _lengths(cache) == [prefix + 2] * SIZES["num_layers"]
     _close(_log_probs(cached), _log_probs(expected)[:, prefix:], torch.float64)
@@ -929,7 +933,7 @@ def test_a_call_that_commits_nothing_into_an_empty_cache_checks_nothing(
     state = _causal_state(9)
     with torch.no_grad():
         expected = model.predict(state)
-        _writing_less(model, kept=None)
+        model = _writing_less(model, kept=None)
         cache = DynamicCache()
         cached = model.predict(state, cache=cache, commit_until=commit_until)
     assert len(cache.layers) == 0
@@ -943,7 +947,7 @@ def test_a_call_that_commits_nothing_after_a_prefix_checks_nothing() -> None:
     state = _causal_state(9)
     with torch.no_grad():
         expected = model.predict(state)
-        _writing_less(model, kept=0)
+        model = _writing_less(model, kept=0)
         cached = model.predict(state, cache=cache, commit_until=3)
     _same(_layer_tensors(cache), before)
     _close(_log_probs(cached), _log_probs(expected)[:, 3:], torch.float64)
@@ -967,43 +971,50 @@ def test_a_network_that_writes_every_position_commits_as_before(
 # --- the parameterizations -----------------------------------------------------------
 
 
-def _continuous(parameterization: Any) -> DiffusionLanguageModelConfig:
-    return DiffusionLanguageModelConfig(
-        network=DDiTConfig(vocab_size=None, embedding_dim=8, **SMALL),
-        representation=EmbeddingRepresentationConfig(vocab_size=V, embedding_dim=8),
-        process=GaussianDiffusion(CosineGaussianSchedule()),
-        parameterization=parameterization,
-        objective=GaussianX0Objective(),
+def _ddit(time_conditioning: bool = False) -> DDiTModel:
+    return DDiTModel(
+        DDiTConfig(vocab_size=V, time_conditioning=time_conditioning, **SMALL)
     )
 
 
-def _with(config: DiffusionLanguageModelConfig, parameterization: Any) -> Any:
-    model = DiffusionLanguageModel(config)
-    if parameterization is not None:
-        model.swap(parameterization=parameterization)
-    return model
+def _continuous(parameterization: Parameterization) -> BoundMethod:
+    config = EmbeddingDiffusionConfig(
+        network=DDiTConfig(vocab_size=None, embedding_dim=8, **SMALL),
+        representation=EmbeddingRepresentationConfig(vocab_size=V, embedding_dim=8),
+    )
+    method = DiffusionMethod(
+        GaussianDiffusion(CosineGaussianSchedule()),
+        parameterization,
+        GaussianX0Objective(),
+    )
+    return method.bind(EmbeddingDiffusionModel(config))
 
 
-PARAMETERIZATIONS: dict[str, Callable[[], DiffusionLanguageModel]] = {
-    "subs": lambda: DiffusionLanguageModel(bd3lm_config(vocab_size=V, **SMALL)),
-    "softmax": lambda: DiffusionLanguageModel(
-        DiffusionLanguageModelConfig(
-            network=DDiTConfig(vocab_size=V, **SMALL),
-            process=UniformDiffusion(LogLinearInterpolatingSchedule(), V),
-            parameterization=SoftmaxParameterization(),
-            objective=D3PMObjective(),
-        )
-    ),
-    "log_score": lambda: _with(
-        sedd_config(vocab_size=V, time_conditioning=False, **SMALL),
-        LogScoreParameterization(),
-    ),
-    "log_score_scaled": lambda: _with(
-        sedd_config(vocab_size=V, time_conditioning=False, **SMALL),
-        LogScoreParameterization(scale_by_noise=True),
-    ),
-    "x0": lambda: DiffusionLanguageModel(_continuous(X0Parameterization())),
-    "velocity": lambda: DiffusionLanguageModel(_continuous(VelocityParameterization())),
+def _uniform_d3pm() -> BoundMethod:
+    method = DiffusionMethod(
+        UniformDiffusion(LogLinearInterpolatingSchedule(), V),
+        SoftmaxParameterization(),
+        D3PMObjective(),
+    )
+    return method.bind(_ddit())
+
+
+def _log_score(scale_by_noise: bool) -> BoundMethod:
+    method = sedd_method(mask_token_id=MASK, time_range=None)
+    return method.swap(
+        parameterization=LogScoreParameterization(scale_by_noise=scale_by_noise)
+    ).bind(_ddit())
+
+
+PARAMETERIZATIONS: dict[str, Callable[[], BoundMethod]] = {
+    "subs": lambda: bd3lm_method(
+        mask_token_id=MASK, block_size=4, time_range=None
+    ).bind(_ddit()),
+    "softmax": _uniform_d3pm,
+    "log_score": lambda: _log_score(False),
+    "log_score_scaled": lambda: _log_score(True),
+    "x0": lambda: _continuous(X0Parameterization()),
+    "velocity": lambda: _continuous(VelocityParameterization()),
 }
 FIELDS = {
     "subs": "log_probs",
@@ -1015,12 +1026,14 @@ FIELDS = {
 }
 
 
-def _parameterization_state(
-    model: DiffusionLanguageModel, length: int
-) -> DiffusionState:
+def _reads_tokens(model: BoundMethod) -> bool:
+    return not isinstance(model.network, EmbeddingDiffusionModel)
+
+
+def _parameterization_state(model: BoundMethod, length: int) -> DiffusionState:
     generator = torch.Generator().manual_seed(4)
     batch = 2
-    if model.network.reads_tokens:
+    if _reads_tokens(model):
         x = torch.randint(0, MASK, (batch, length), generator=generator)
         x[:, 6:] = torch.where(
             torch.rand(batch, length - 6, generator=generator) < 0.6, MASK, x[:, 6:]
@@ -1044,10 +1057,10 @@ def _parameterization_state(
 def test_every_built_in_parameterization_agrees_with_times_per_position(
     name: str, dtype: torch.dtype
 ) -> None:
-    model = _ready(PARAMETERIZATIONS[name](), dtype)
+    model = _ready(PARAMETERIZATIONS[name](), dtype, SMALL["hidden_size"])
     assert "positionwise" in declared_guarantees(model.parameterization)
     state = _parameterization_state(model, 9)
-    if not model.network.reads_tokens:
+    if not _reads_tokens(model):
         state = DiffusionState(
             x=state.x.to(dtype),
             t=state.t,
@@ -1089,13 +1102,11 @@ def test_the_plug_in_parameterization_agrees_with_a_time_per_row(
     # functions do not take one per position), so it is compared on a time per
     # row; both of its fields read the time.
     model = _ready(
-        _with(
-            sedd_config(
-                graph="uniform", vocab_size=V, time_conditioning=False, **SMALL
-            ),
-            PlugInParameterization(),
-        ),
+        sedd_uniform_method(vocab_size=V)
+        .swap(parameterization=PlugInParameterization())
+        .bind(_ddit()),
         dtype,
+        SMALL["hidden_size"],
     )
     assert "positionwise" in declared_guarantees(model.parameterization)
     generator = torch.Generator().manual_seed(4)
@@ -1262,7 +1273,8 @@ def test_a_cross_position_parameterization_is_refused_unless_it_declares_again()
     None
 ):
     model = _block_model()
-    model.swap(parameterization=_RegisteredMean())
+    network, method = model.network, model.method
+    model = method.swap(parameterization=_RegisteredMean()).bind(network)
     state = _block_state(_tokens(2, 8), 4, 8, 4, torch.tensor([0.5, 0.5]))
     cache = DynamicCache()
     with torch.no_grad():
@@ -1270,6 +1282,6 @@ def test_a_cross_position_parameterization_is_refused_unless_it_declares_again()
         with pytest.raises(IncompatibleComponentsError, match="positionwise"):
             model.predict(state, cache=cache)
     assert len(cache.layers) == 0
-    model.swap(parameterization=_RegisteredRedeclared())
+    model = method.swap(parameterization=_RegisteredRedeclared()).bind(network)
     with torch.no_grad():
         model.predict(state, cache=cache)

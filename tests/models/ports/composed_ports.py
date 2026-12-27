@@ -37,6 +37,7 @@ from dlmkit.models import (
     NemotronSigmaModel,
     nemotron_sigma_config,
 )
+from dlmkit.models import llada_config as llada_preset
 from dlmkit.models.diffusion_gemma.published import (
     diffusion_gemma_config_from_published,
 )
@@ -68,6 +69,21 @@ def llada_config(**options: Any) -> LLaDAConfig:
     for key, value in options.items():
         setattr(config, key, value)
     return config
+
+
+def llada_cache_model(
+    *, layers: int = 2, dtype: torch.dtype = torch.float32, seed: int = 0, **options
+) -> DiffusionLanguageModel:
+    """The composed model of the sizes, options and random weights of
+    ``tests/models/test_prefix_cache_llada.py``."""
+    from tests.models.test_prefix_cache_llada import SIZES, _randomize
+
+    arguments: dict[str, Any] = {**SIZES, "num_hidden_layers": layers, **options}
+    arguments["intermediate_size"] = arguments.pop("mlp_hidden_size")
+    config = llada_preset(network=LLaDAConfig(**arguments))
+    model = DiffusionLanguageModel(config)
+    _randomize(model.network, seed)
+    return model.to(dtype).eval()
 
 
 def dream_config(**options: Any) -> DreamConfig:
