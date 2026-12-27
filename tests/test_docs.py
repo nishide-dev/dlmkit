@@ -683,11 +683,11 @@ def test_every_status_of_a_published_checkpoint_has_its_evidence() -> None:
 def _named_tests(text: str) -> list[str]:
     """The tests that a text names in backticks as ``tests/file::test``. Every
     path under ``tests`` that it names must exist and define the test named
-    with it; a form that this check cannot verify, such as one parametrized
-    case, is refused."""
+    with it; any other form, such as one parametrized case or a helper, is
+    refused."""
     tests = []
     for cited in re.findall(r"`(tests/[^`]*)`", text):
-        named = re.fullmatch(r"(tests/[^:\s]+)(?:::(\w+))?", cited)
+        named = re.fullmatch(r"(tests/[^:\s]+)(?:::(test_\w+))?", cited)
         assert named, f"neither a file nor file::test: {cited}"
         file, test = named.groups()
         assert (ROOT / file).is_file(), f"no file {file}"
@@ -709,6 +709,7 @@ def test_the_evidence_names_existing_tests() -> None:
         ("tests/test_docs.py::test_x[case]", "neither a file nor file::test"),
         ("tests/test_docs.py::TestX::test_x", "neither a file nor file::test"),
         ("tests/test_docs.py::", "neither a file nor file::test"),
+        ("tests/test_docs.py::_named_tests", "neither a file nor file::test"),
         ("tests/test_docs.py::test_x", "no test"),
         ("tests/no_such_file.py::test_x", "no file"),
     ],
