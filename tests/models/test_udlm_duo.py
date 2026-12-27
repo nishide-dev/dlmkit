@@ -1,14 +1,12 @@
-"""The UDLM and Duo presets, and the conversion of their published
-checkpoints (``udlm-lm1b``, ``duo``, ``duo-distilled``).
+"""The UDLM and Duo presets, and their published checkpoints (``udlm-lm1b``,
+``duo``, ``duo-distilled``).
 
-The presets are checked value by value, assembled at full size on the meta
-device against the tensor layout of the published files (names and shapes
-as their safetensors headers list them at the pinned revisions), refused in
-the combinations they do not take, saved and read back, and run on the CPU
-at a tiny size: a sampling run with the default sampler and the two
-likelihood bounds. The conversion is checked on synthetic checkpoints in the
-publishers' key layout, one per difference from ``mdlm-owt``'s (the
-vocabulary, the time-conditioning tensors) and for the rotary buffer.
+The presets are checked value by value, refused in the combinations they do
+not take, and run on the CPU at a tiny size: a sampling run with the preset's
+sampler and the two likelihood bounds. The names and shapes of the tensors of
+full-size networks are those of the published files, as their safetensors
+headers list them at the pinned revisions. Reading and saving a checkpoint in
+the published layout is tested in ``tests/plain/test_udlm_duo_loading.py``.
 
 The test marked ``published_files`` reads the published files, which are
 not distributed: ``DLMKIT_PUBLISHED_FILES`` names the directory that holds
@@ -16,11 +14,10 @@ them in the Hugging Face cache layout (``pretrained/models--<owner>--<name>/
 snapshots/<revision>``); without it the test is skipped, and with it a
 missing file fails. Select it with ``DLMKIT_PUBLISHED_FILES=<directory> uv
 run pytest -m published_files``. It checks each file's size and SHA-256,
-converts it and runs one forward call on the CPU; it compares no output with
+reads it and runs one forward call on the CPU; it compares no output with
 anything.
 """
 
-import dataclasses
 import hashlib
 import math
 import os
@@ -32,21 +29,21 @@ from typing import Any
 
 import pytest
 import torch
-from safetensors.torch import save_file
 from torch import Tensor
 
-import dlmkit.models.conversion as conversion
 from dlmkit.evaluation import discrete_time_nelbo, score_entropy_nelbo
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import (
-    DDiTConfig,
-    DDiTModel,
-    DiffusionLanguageModel,
-    DiffusionLanguageModelConfig,
-    duo_config,
-    udlm_config,
+from dlmkit.methods import (
+    BoundMethod,
+    DiffusionMethod,
+    duo_distilled_sampler,
+    duo_method,
+    duo_sampler,
+    udlm_method,
+    udlm_sampler,
 )
-from dlmkit.models.conversion import _convert_composed_checkpoint
+from dlmkit.models import DDiTConfig, DDiTModel
+from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from dlmkit.models.ddit.modeling_ddit import DDiTBackbone
 from dlmkit.processes import MaskedDiffusion, UniformDiffusion
 from dlmkit.protocols import HasMaskingSchedule, satisfies
@@ -54,25 +51,27 @@ from dlmkit.registry import to_config
 from dlmkit.samplers import (
     InterpolatingAncestralSampler,
     MaskedAncestralSampler,
-    default_sampler,
 )
 from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState
 from tests.golden.golden import FILES_ENVIRONMENT_VARIABLE as FILES_VARIABLE
 from tests.golden.golden import FILES_MARKER
-from tests.support.golden_models import WEIGHTS_VARIABLE
+from tests.support.golden_methods import WEIGHTS_VARIABLE
 
-PRESETS: dict[str, Callable[..., DiffusionLanguageModelConfig]] = {
-    "udlm": udlm_config,
-    "duo": duo_config,
+METHODS: dict[str, Callable[..., DiffusionMethod]] = {
+    "udlm": udlm_method,
+    "duo": duo_method,
+}
+SAMPLERS: dict[str, Callable[[], InterpolatingAncestralSampler]] = {
+    "udlm": udlm_sampler,
+    "duo": duo_sampler,
+}
+NETWORKS: dict[str, tuple[type[Any], type[Any]]] = {
+    "udlm": (UDLMConfig, UDLM),
+    "duo": (DUOConfig, DUO),
 }
 VOCAB = {"udlm": 30522, "duo": 50258}
-TINY: dict[str, Any] = {
-    "hidden_size": 16,
-    "num_layers": 1,
-    "num_heads": 2,
-    "cond_dim": 8,
-}
+TINY: dict[str, Any] = {"hidden_dim": 16, "n_blocks": 1, "n_heads": 2, "cond_dim": 8}
 
 # The published files at their pinned revisions, as the Hub lists them
 # (repository, revision, size in bytes, SHA-256 of model.safetensors), and the
@@ -142,14 +141,13 @@ def _published_layout(vocab_size: int) -> dict[str, tuple[int, ...]]:
     return layout
 
 
-def _published_name(name: str) -> str:
-    """The publishers' name of a parameter of the composed model."""
-    if name == "network.embedding.weight":
-        return "backbone.vocab_embed.embedding"
-    if name.startswith("network.head."):
-        return "backbone.output_layer.linear." + name.removeprefix("network.head.")
-    assert name.startswith("network.backbone."), name
-    return "backbone." + name.removeprefix("network.backbone.")
+def _bound(preset: str, vocab_size: int | None = None) -> BoundMethod:
+    """The preset bound to a tiny network, by default with the published
+    vocabulary."""
+    config_class, model_class = NETWORKS[preset]
+    size = VOCAB[preset] if vocab_size is None else vocab_size
+    network = model_class(config_class(vocab_size=size, **TINY))
+    return METHODS[preset](vocab_size=size).bind(network)
 
 
 def _rotary(head_dim: int) -> Tensor:
@@ -160,28 +158,24 @@ def _rotary(head_dim: int) -> Tensor:
 # --- The presets ------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("preset", sorted(PRESETS))
+@pytest.mark.parametrize("preset", sorted(METHODS))
 def test_the_preset_fixes_the_method(preset: str) -> None:
-    config = PRESETS[preset]()
-    network = config.network
-    assert isinstance(network, DDiTConfig)
+    network = NETWORKS[preset][0]()
     assert network.vocab_size == VOCAB[preset]
-    assert (network.hidden_size, network.num_layers, network.num_heads) == (
-        768,
-        12,
-        12,
-    )
+    assert (network.hidden_size, network.num_hidden_layers) == (768, 12)
+    assert network.num_attention_heads == 12
     assert (network.cond_dim, network.dropout) == (128, 0.1)
     assert network.time_conditioning is True
     assert network.rotary_frequencies == "reciprocal"
-    assert config.time_input == "total_noise"
-    assert config.process == {
+    method = METHODS[preset](vocab_size=VOCAB[preset])
+    assert method.time_input == "total_noise"
+    assert to_config(method.process) == {
         "type": "uniform",
         "vocab_size": VOCAB[preset],
         "schedule": {"type": "log_linear", "eps": 0.001},
     }
-    assert config.parameterization == {"type": "plug_in"}
-    assert config.objective == {
+    assert to_config(method.parameterization) == {"type": "plug_in"}
+    assert to_config(method.objective) == {
         "type": "score_entropy",
         "score_from": "log_score",
         "time_sampler": {
@@ -201,50 +195,24 @@ def test_the_preset_fixes_the_method(preset: str) -> None:
             final_step="denoise",
         ),
     }[preset]
-    assert config.sampler == to_config(expected)
+    assert to_config(SAMPLERS[preset]()) == to_config(expected)
 
 
-@pytest.mark.parametrize("preset", sorted(PRESETS))
-def test_the_preset_has_the_published_tensors(preset: str) -> None:
+@pytest.mark.parametrize("preset", sorted(METHODS))
+def test_the_network_has_the_published_tensors(preset: str) -> None:
+    config_class, model_class = NETWORKS[preset]
     with torch.device("meta"):
-        model = DiffusionLanguageModel(PRESETS[preset]())
-    shapes = {
-        _published_name(name): tuple(tensor.shape)
-        for name, tensor in model.state_dict().items()
-    }
-    published = _published_layout(VOCAB[preset])
-    # Every tensor but the rotary buffer, which the network computes.
-    del published["backbone.rotary_emb.inv_freq"]
-    assert shapes == published
+        network = model_class(config_class())
+    shapes = {name: tuple(v.shape) for name, v in network.state_dict().items()}
+    assert shapes == _published_layout(VOCAB[preset])
 
 
-@pytest.mark.parametrize("preset", sorted(PRESETS))
-def test_the_preset_takes_one_replaced_part(preset: str) -> None:
-    build = PRESETS[preset]
-    resized = build(hidden_size=64, num_heads=4).network
-    assert isinstance(resized, DDiTConfig)
-    assert resized.hidden_size == 64
-    network = DDiTConfig(vocab_size=13, time_conditioning=True)
-    schedule = LogLinearInterpolatingSchedule(eps=0.01)
-    for config, vocab_size, eps in (
-        (build(vocab_size=11), 11, 0.001),
-        (build(network=network), 13, 0.001),
-        (build(schedule=schedule), VOCAB[preset], 0.01),
-    ):
-        process = config.process
-        assert isinstance(process, dict)
-        assert process["vocab_size"] == vocab_size
-        assert process["schedule"] == {"type": "log_linear", "eps": eps}
-    with pytest.raises(ValueError, match="either network or its options"):
-        build(network=network, hidden_size=64)
-
-
-@pytest.mark.parametrize("preset", sorted(PRESETS))
+@pytest.mark.parametrize("preset", sorted(METHODS))
 def test_the_preset_refuses_what_it_does_not_take(preset: str) -> None:
-    model = DiffusionLanguageModel(PRESETS[preset](vocab_size=9, **TINY))
+    model = _bound(preset, 9)
     # The plug-in reading is derived for uniform diffusion only.
     with pytest.raises(IncompatibleComponentsError, match="uniform"):
-        model.swap(process=MaskedDiffusion(LogLinearInterpolatingSchedule(), 8))
+        model.method.swap(process=MaskedDiffusion(LogLinearInterpolatingSchedule(), 8))
     with pytest.raises(IncompatibleComponentsError, match="HasMaskingSchedule"):
         MaskedAncestralSampler(LinearTimeGrid(4)).sample(model, batch_size=1, seq_len=3)
     # The discrete-time bound is derived for the chain that ends at t = 0;
@@ -253,46 +221,19 @@ def test_the_preset_refuses_what_it_does_not_take(preset: str) -> None:
         discrete_time_nelbo(
             model,
             torch.zeros(1, 3, dtype=torch.long),
-            sampler=default_sampler(model),
+            sampler=SAMPLERS[preset](),
             num_replicates=1,
             generator=torch.Generator().manual_seed(0),
         )
 
 
-@pytest.mark.parametrize("preset", sorted(PRESETS))
-def test_the_preset_saves_and_reads_back(preset: str, tmp_path: Path) -> None:
-    torch.manual_seed(0)
-    model = DiffusionLanguageModel(PRESETS[preset](vocab_size=17, **TINY))
-    model.save_pretrained(tmp_path)
-    again = DiffusionLanguageModel.from_pretrained(tmp_path)
-    saved, read_back = model.config.to_dict(), again.config.to_dict()
-    read_back.pop("_name_or_path")
-    saved.pop("_name_or_path")
-    assert read_back == saved
-    assert to_config(default_sampler(again)) == to_config(default_sampler(model))
-    state, read = model.state_dict(), again.state_dict()
-    assert set(state) == set(read)
-    assert all(torch.equal(state[key], read[key]) for key in state)
-    x = torch.randint(0, 17, (2, 5), generator=torch.Generator().manual_seed(1))
-    t = torch.full((2,), 0.5)
-    model.eval()
-    again.eval()
-    with torch.no_grad():
-        first = model.predict(DiffusionState(x=x, t=t)).log_probs
-        second = again.predict(DiffusionState(x=x, t=t)).log_probs
-    assert first is not None and second is not None
-    assert torch.equal(first, second)
-
-
-@pytest.mark.parametrize("preset", sorted(PRESETS))
+@pytest.mark.parametrize("preset", sorted(METHODS))
 def test_special_tokens_are_ordinary_states(preset: str) -> None:
     size = VOCAB[preset]
-    config = PRESETS[preset]()
-    assert isinstance(config.process, dict)
-    assert "mask_token_id" not in config.process
     torch.manual_seed(0)
-    model = DiffusionLanguageModel(PRESETS[preset](**TINY)).eval()
+    model = _bound(preset).eval()
     process = model.process
+    assert "mask_token_id" not in to_config(process)
     assert isinstance(process, UniformDiffusion)
     assert not satisfies(process, HasMaskingSchedule)
     # The prior gives every token, the special ones included, the same mass.
@@ -319,11 +260,11 @@ def test_special_tokens_are_ordinary_states(preset: str) -> None:
     assert bool((held < -0.1).all())
 
 
-@pytest.mark.parametrize("preset", sorted(PRESETS))
-def test_a_tiny_model_samples_with_the_default_sampler(preset: str) -> None:
+@pytest.mark.parametrize("preset", sorted(METHODS))
+def test_a_tiny_model_samples_with_the_presets_sampler(preset: str) -> None:
     torch.manual_seed(0)
-    model = DiffusionLanguageModel(PRESETS[preset](vocab_size=23, **TINY))
-    sampler = default_sampler(model)
+    model = _bound(preset, 23)
+    sampler = SAMPLERS[preset]()
     assert isinstance(sampler, InterpolatingAncestralSampler)
     out = sampler.sample(
         model, batch_size=2, seq_len=4, generator=torch.Generator().manual_seed(3)
@@ -334,10 +275,10 @@ def test_a_tiny_model_samples_with_the_default_sampler(preset: str) -> None:
     assert out.nfe == steps
 
 
-@pytest.mark.parametrize("preset", sorted(PRESETS))
+@pytest.mark.parametrize("preset", sorted(METHODS))
 def test_special_tokens_are_scored_by_both_bounds(preset: str) -> None:
     torch.manual_seed(0)
-    model = DiffusionLanguageModel(PRESETS[preset](**TINY))
+    model = _bound(preset)
     x0 = torch.tensor([[*list(SPECIAL_TOKENS[preset]), 1, 2]])
     discrete = discrete_time_nelbo(
         model,
@@ -358,126 +299,23 @@ def test_special_tokens_are_scored_by_both_bounds(preset: str) -> None:
         assert value > 0.0
 
 
-# --- The conversion ---------------------------------------------------------------
-
-
-def _tiny_published(
-    model: DiffusionLanguageModel, head_dim: int, *, rotary: Tensor | None = None
-) -> dict[str, Tensor]:
-    """A checkpoint in the publishers' key layout holding ``model``'s
-    parameters (each a distinct tensor), with the rotary buffer."""
-    tensors = {
-        _published_name(name): tensor.clone().contiguous()
-        for name, tensor in model.state_dict().items()
-    }
-    tensors["backbone.rotary_emb.inv_freq"] = (
-        _rotary(head_dim) if rotary is None else rotary
-    )
-    return tensors
-
-
-@pytest.fixture
-def tiny_checkpoints(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Read the three names with their presets at a tiny size."""
-    for name, (*_, preset) in CHECKPOINTS.items():
-        spec = conversion._CHECKPOINTS[name]
-        tiny = dataclasses.replace(
-            spec,
-            config=lambda preset=preset: PRESETS[preset](
-                vocab_size=VOCAB[preset], **TINY
-            ),
+@pytest.mark.parametrize("name", sorted(CHECKPOINTS))
+def test_the_networks_frequencies_are_the_stored_ones(name: str) -> None:
+    # The publishers' float32 expression is DDiTModel's too, with the option.
+    config = NETWORKS[CHECKPOINTS[name][4]][0](**TINY)
+    head_dim = config.hidden_size // config.num_attention_heads
+    network = DDiTModel(
+        DDiTConfig(
+            vocab_size=9,
+            hidden_size=config.hidden_size,
+            num_layers=1,
+            num_heads=config.num_attention_heads,
+            rotary_frequencies=config.rotary_frequencies,
         )
-        monkeypatch.setitem(conversion._CHECKPOINTS, name, tiny)
-
-
-def _source(
-    preset: str, seed: int = 0
-) -> tuple[DiffusionLanguageModel, dict[str, Tensor]]:
-    torch.manual_seed(seed)
-    model = DiffusionLanguageModel(PRESETS[preset](vocab_size=VOCAB[preset], **TINY))
-    with torch.no_grad():
-        for parameter in model.parameters():
-            parameter.normal_()
-    return model, _tiny_published(model, TINY["hidden_size"] // TINY["num_heads"])
-
-
-@pytest.mark.parametrize("name", sorted(CHECKPOINTS))
-def test_a_checkpoint_in_the_published_layout_is_converted(
-    name: str, tmp_path: Path, tiny_checkpoints: None
-) -> None:
-    preset = CHECKPOINTS[name][4]
-    model, source = _source(preset)
-    assert "backbone.sigma_map.mlp.0.weight" in source  # time conditioning
-    save_file(source, str(tmp_path / "model.safetensors"))
-    converted = _convert_composed_checkpoint(name, tmp_path)
-    assert not converted.training
-    assert converted.config.to_dict() == model.config.to_dict()
-    expected, read = model.state_dict(), converted.state_dict()
-    assert set(read) == set(expected)
-    assert all(torch.equal(read[key], expected[key]) for key in expected)
-
-
-@pytest.mark.parametrize(
-    ("name", "other"),
-    [("udlm-lm1b", "duo"), ("duo", "udlm"), ("duo-distilled", "udlm")],
-)
-def test_a_checkpoint_of_the_other_vocabulary_is_refused(
-    name: str, other: str, tmp_path: Path, tiny_checkpoints: None
-) -> None:
-    _, source = _source(other)
-    save_file(source, str(tmp_path / "model.safetensors"))
-    with pytest.raises(ValueError, match="has shape"):
-        _convert_composed_checkpoint(name, tmp_path)
-
-
-@pytest.mark.parametrize("name", sorted(CHECKPOINTS))
-def test_a_checkpoint_without_time_conditioning_is_refused(
-    name: str, tmp_path: Path, tiny_checkpoints: None
-) -> None:
-    # The layout of mdlm-owt: no sigma_map, the network does not read time.
-    _, source = _source(CHECKPOINTS[name][4])
-    source = {k: v for k, v in source.items() if ".sigma_map." not in k}
-    save_file(source, str(tmp_path / "model.safetensors"))
-    with pytest.raises(ValueError, match="sigma_map"):
-        _convert_composed_checkpoint(name, tmp_path)
-
-
-@pytest.mark.parametrize("name", sorted(CHECKPOINTS))
-def test_a_checkpoint_without_the_rotary_buffer_is_refused(
-    name: str, tmp_path: Path, tiny_checkpoints: None
-) -> None:
-    _, source = _source(CHECKPOINTS[name][4])
-    del source["backbone.rotary_emb.inv_freq"]
-    save_file(source, str(tmp_path / "model.safetensors"))
-    with pytest.raises(ValueError, match=r"rotary_emb\.inv_freq"):
-        _convert_composed_checkpoint(name, tmp_path)
-
-
-@pytest.mark.parametrize("name", sorted(CHECKPOINTS))
-def test_the_rotary_buffer_is_checked_and_dropped(
-    name: str, tmp_path: Path, tiny_checkpoints: None
-) -> None:
-    preset = CHECKPOINTS[name][4]
-    head_dim = TINY["hidden_size"] // TINY["num_heads"]
-    model, _ = _source(preset)
-    bad = _tiny_published(model, head_dim, rotary=1.01 * _rotary(head_dim))
-    save_file(bad, str(tmp_path / "model.safetensors"))
-    with pytest.raises(ValueError, match="deviates"):
-        _convert_composed_checkpoint(name, tmp_path)
-    # The publishers' float32 expression is the network's own.
-    network = model.network
-    assert isinstance(network, DDiTModel)
+    )
     backbone = network.backbone
     assert isinstance(backbone, DDiTBackbone)
     assert torch.equal(backbone._inv_freq(torch.device("cpu")), _rotary(head_dim))
-
-
-def test_the_composed_conversion_names_the_new_checkpoints(tmp_path: Path) -> None:
-    with pytest.raises(KeyError, match=r"udlm-lm1b, duo, duo-distilled"):
-        _convert_composed_checkpoint("udlm", tmp_path)
-    for name in CHECKPOINTS:
-        with pytest.raises(TypeError, match="takes no options"):
-            _convert_composed_checkpoint(name, tmp_path, local_files_only=True)
 
 
 # --- The published files (not distributed) --------------------------------------
@@ -508,7 +346,8 @@ def test_the_published_file_converts_and_runs_on_the_cpu(name: str) -> None:
         for chunk in iter(lambda: file.read(1 << 24), b""):
             digest.update(chunk)
     assert digest.hexdigest() == sha256
-    model = _convert_composed_checkpoint(name, path)
+    network = NETWORKS[preset][1].from_pretrained(path.parent)
+    model = METHODS[preset](vocab_size=VOCAB[preset]).bind(network)
     x = torch.randint(
         0, VOCAB[preset], (1, 16), generator=torch.Generator().manual_seed(0)
     )
@@ -523,11 +362,13 @@ def test_the_published_file_converts_and_runs_on_the_cpu(name: str) -> None:
 def test_the_distilled_example_runs_with_the_greedy_tail() -> None:
     # The publisher's example for duo-distilled: 8 steps and the greedy tail.
     torch.manual_seed(0)
-    sampler = InterpolatingAncestralSampler(
+    sampler = duo_distilled_sampler()
+    expected = InterpolatingAncestralSampler(
         LinearTimeGrid(8, t_end=1e-5), sampling_dtype="float64", final_step="greedy"
     )
-    model = DiffusionLanguageModel(duo_config(vocab_size=23, sampler=sampler, **TINY))
-    out = default_sampler(model).sample(
+    assert to_config(sampler) == to_config(expected)
+    model = _bound("duo", 23)
+    out = sampler.sample(
         model, batch_size=2, seq_len=4, generator=torch.Generator().manual_seed(3)
     )
     assert out.tokens.shape == (2, 4)

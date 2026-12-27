@@ -269,7 +269,9 @@ def test_the_conditional_network_reads_back_its_weights(tmp_path: Path) -> None:
     state = LabeledState(x=ids, t=t, label=labels)
     expected = model.predict(state).log_probs
     assert expected is not None
-    assert torch.equal(reloaded.predict(state).log_probs, expected)
+    actual = reloaded.predict(state).log_probs
+    assert actual is not None
+    assert torch.equal(actual, expected)
     loss = reloaded.train()(
         input_ids=ids, label=labels, generator=torch.Generator().manual_seed(3)
     ).loss

@@ -514,8 +514,8 @@ def test_a_time_conditioned_ddit_is_refused() -> None:
     network = DDiTModel(DDiTConfig(vocab_size=V, time_conditioning=True, **SIZES))
     method = sedd_method(mask_token_id=MASK, time_range=None)
     model = _ready(method.bind(network), torch.float32, SIZES["hidden_size"])
-    assert model.network.config.time_conditioning
-    assert "prefix_cache" not in cast(DDiTModel, model.network).capabilities
+    assert network.config.time_conditioning
+    assert "prefix_cache" not in network.capabilities
     state = DiffusionState(
         x=_tokens(2, 6), t=torch.tensor([0.3, 0.6]), position_ids=torch.arange(6)[None]
     )

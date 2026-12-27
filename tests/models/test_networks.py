@@ -75,10 +75,10 @@ def _inputs(network: DiffusionNetwork, dtype: torch.dtype = torch.float32) -> di
         "timestep": torch.tensor([0.1, 0.5, 0.9]),
         "attention_mask": torch.tensor([[1] * length, [1] * 7 + [0] * 3, [1] * length]),
     }
+    shape = (batch, length, _width(network))
     if network.reads_tokens:
         inputs["input_ids"] = torch.randint(0, 64, (batch, length), generator=generator)
     else:
-        shape = (batch, length, _width(network))
         inputs["latents"] = torch.randn(shape, generator=generator).to(dtype)
     if isinstance(network, ELF):
         inputs["self_condition"] = torch.randn(shape, generator=generator)

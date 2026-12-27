@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 import torch
 from torch import Tensor
+from transformers import PreTrainedModel
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods import (
@@ -119,6 +120,11 @@ METHODS: dict[str, DiffusionMethod] = {
 def _model(name: str) -> BoundMethod:
     method = METHODS.get(name, mdlm_method(mask_token_id=MASK))
     return method.bind(NETWORKS[name]()).eval()
+
+
+def _ported(model: BoundMethod) -> PreTrainedModel:
+    assert isinstance(model.network, PreTrainedModel)
+    return model.network
 
 
 def _tokens(seed: int = 0) -> Tensor:
@@ -478,13 +484,13 @@ def test_dream_under_eager_attention_agrees_with_sdpa_through_predict() -> None:
         position_ids=torch.arange(L)[None],
     )
     sdpa = _logits(model, state)
-    model.network.set_attn_implementation("eager")
+    _ported(model).set_attn_implementation("eager")
     torch.testing.assert_close(_logits(model, state), sdpa)
 
 
 def test_dream_refuses_a_structure_under_other_backends_through_predict() -> None:
     model = _model("dream")
-    model.network.set_attn_implementation("flex_attention")
+    _ported(model).set_attn_implementation("flex_attention")
     state = DiffusionState(
         x=_tokens(), t=_times(), attention_structure=_block_causal(L, BLOCK)
     )
@@ -696,13 +702,13 @@ def test_nemotron_under_eager_attention_agrees_with_sdpa_through_predict() -> No
         x=_tokens(), t=_times(), attention_structure=_block_causal(L, BLOCK)
     )
     sdpa = _logits(model, state)
-    model.network.set_attn_implementation("eager")
+    _ported(model).set_attn_implementation("eager")
     torch.testing.assert_close(_logits(model, state), sdpa)
 
 
 def test_nemotron_refuses_a_structure_under_other_backends_through_predict() -> None:
     model = _model("nemotron")
-    model.network.set_attn_implementation("flex_attention")
+    _ported(model).set_attn_implementation("flex_attention")
     state = DiffusionState(
         x=_tokens(), t=_times(), attention_structure=_block_causal(L, BLOCK)
     )

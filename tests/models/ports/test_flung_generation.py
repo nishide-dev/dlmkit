@@ -377,7 +377,9 @@ def test_the_table_and_estimate_outside_the_routine(dtype: str) -> None:
     representation = cast(FlungModel, model.network).token_representation
     logits = cases.probe_logits(case.setting)
     assert _described(logits) == probe["logits"]
-    table = flung_block._Table(representation, torch.device("cpu"))
+    # Its table is annotated as the module's, wider than the sampler's protocol.
+    unit_rows = cast(Any, representation)
+    table = flung_block._Table(unit_rows, torch.device("cpu"))
     with torch.no_grad():
         estimate = flung_block._expected_state(logits, table, 1.2)
     assert _described(estimate) == probe["estimate"]
