@@ -20,6 +20,7 @@ import re
 from functools import cache
 from importlib import import_module
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -90,14 +91,18 @@ COMPOSED = re.compile(
 configurations that the publisher-named classes replace."""
 
 
-def _imports(module: str) -> set[str]:
-    """What the source of ``module`` imports, inside functions too: each name
-    as the module that defines it and its own name."""
-    found = set()
-    path = ROOT.joinpath(*module.split(".")).with_suffix(".py")
-    for node in ast.walk(ast.parse(path.read_text())):
+def _imports(source: str) -> set[str]:
+    """What the source imports, inside functions too: each name as the module
+    that defines it and its own name; and, the same way, what it reads as an
+    attribute of a DLMKit module that an import statement binds."""
+    found, bound = set(), {}
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            found |= {alias.name for alias in node.names}
+            for alias in node.names:
+                found.add(alias.name)
+                first = alias.name.split(".")[0]
+                bound[alias.asname or first] = alias.name if alias.asname else first
         elif isinstance(node, ast.ImportFrom):
             assert node.module is not None and node.level == 0
             for alias in node.names:
@@ -105,6 +110,16 @@ def _imports(module: str) -> set[str]:
                 value = getattr(import_module(node.module), alias.name, None)
                 home = getattr(value, "__module__", None)
                 found |= {node.module, name, f"{home or node.module}.{alias.name}"}
+                if isinstance(value, ModuleType):
+                    bound[alias.asname or alias.name] = value.__name__
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute):
+            head, *path = ast.unparse(node).split(".")
+            if bound.get(head, "").split(".")[0] == "dlmkit":
+                value = import_module(bound[head])
+                for part in path:
+                    value = getattr(value, part, None)
+                found.add(f"{getattr(value, '__module__', None)}.{path[-1]}")
     return found
 
 
@@ -112,7 +127,8 @@ def _reached(module: str) -> set[str]:
     """What ``module`` and the test modules it reaches import."""
     waiting, seen, found = [module], {module}, set()
     while waiting:
-        imports = _imports(waiting.pop())
+        path = ROOT.joinpath(*waiting.pop().split(".")).with_suffix(".py")
+        imports = _imports(path.read_text())
         found |= imports
         for name in imports - seen:
             if name.startswith("tests.") and (
@@ -129,7 +145,9 @@ def _composed(names: set[str]) -> list[str]:
 
 
 def test_the_comparison_imports_nothing_of_the_composed_model() -> None:
-    """Of the test modules only: DLMKit's own imports are not followed."""
+    """Of the test modules only: DLMKit's own imports are not followed. A
+    module named in a string, ``getattr`` and a module bound by an assignment
+    are not seen."""
     reached = _reached(__name__)
     assert {f"{BASELINE}.{n}" for n in ("weighted", "procedures", "inputs")} <= reached
     assert _composed(reached) == []
@@ -137,6 +155,21 @@ def test_the_comparison_imports_nothing_of_the_composed_model() -> None:
     old = _composed(_reached(f"{BASELINE}.record"))
     assert any(name.endswith(".DiffusionLanguageModel") for name in old)
     assert any(name.endswith(".DiffusionLanguageModule") for name in old)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from dlmkit.models import DiffusionLanguageModel as M",
+        "import dlmkit.models as models\nmodels.DiffusionLanguageModel",
+        "import dlmkit.models\ndlmkit.models.DiffusionLanguageModel(None).eval()",
+        "from dlmkit import models as m\ndef f():\n    return m.llada_config()",
+        "from dlmkit import training\ntraining.DiffusionLanguageModule",
+    ],
+)
+def test_the_walk_sees_a_composed_name(source: str) -> None:
+    assert _composed(_imports(source))
+    assert not _composed(_imports("import dlmkit.models as m\nm.TransformerConfig"))
 
 
 # --- the comparison ---------------------------------------------------------------
