@@ -6,7 +6,12 @@ local copy of a checkpoint as the table says.
 ``loaded_with`` is ``"AutoModel"`` (``from_pretrained`` after ``import
 dlmkit.models``), ``"convert_checkpoint"`` (with the row's name) or
 ``"DiffusionGemmaWrapper"`` (around transformers' own class).
-An argument that is a string is read from the loaded model."""
+An argument that is a string is read from the loaded model.
+
+``status`` says what is known of the checkpoint's published weights in the class
+of the row, and ``evidence`` is the section of the documentation that shows it,
+relative to ``docs``. Both are statements about recorded runs, not results that
+a test here computes."""
 
 import json
 import os

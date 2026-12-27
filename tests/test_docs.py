@@ -580,13 +580,17 @@ CHECKPOINT_COLUMNS = (
     "Model",
     "Method",
     "Sampler",
+    "Status",
 )
+STATUS_CELL = re.compile(r"\[([^\[\]]+)\]\(\.\./([^()\s]+)\)")
 
 
 def _checkpoint_rows(text: str) -> list[tuple[str, ...]]:
     """The rows of the table under "Known checkpoints" in the text of the
-    loading page, with the code quotes removed. A cell holds no escaped pipe
-    and no link: a line with one is refused, not split wrongly."""
+    loading page, with the code quotes removed. No cell holds an escaped pipe,
+    and none but the last a link: a line with one is refused, not split
+    wrongly. The last cell is one link and nothing else, and gives two values:
+    its text and its target, relative to ``docs``."""
     section = text.split("### Known checkpoints", 1)[1].split("\n#", 1)[0]
     lines = [line for line in section.splitlines() if line.startswith("|")]
     header, separator, *rows = lines
@@ -597,13 +601,17 @@ def _checkpoint_rows(text: str) -> list[tuple[str, ...]]:
     )
     parsed = []
     for line in rows:
-        assert "\\|" not in line and "](" not in line, (
-            f"an escaped pipe or a link is not read in this table: {line}"
-        )
+        assert "\\|" not in line, f"an escaped pipe is not read in this table: {line}"
         assert line.endswith("|"), f"the row does not end with a pipe: {line}"
         cells = line[1:-1].split("|")
         assert len(cells) == columns, f"{len(cells)} cells, not {columns}: {line}"
-        parsed.append(tuple(cell.strip().strip("`") for cell in cells))
+        *values, status = (cell.strip() for cell in cells)
+        assert not any("](" in value for value in values), (
+            f"a link is read in the last column only: {line}"
+        )
+        linked = STATUS_CELL.fullmatch(status)
+        assert linked, f"the status is not one link to its evidence: {line}"
+        parsed.append((*(value.strip("`") for value in values), *linked.groups()))
     return parsed
 
 
@@ -619,34 +627,115 @@ def test_the_table_of_published_checkpoints_is_the_data() -> None:
             row["model"],
             written(row["method"]),
             written(row["sampler"]),
+            row["status"],
+            row["evidence"],
         )
         for row in CHECKPOINTS
     ]
     assert _checkpoint_rows(LOADING_PAGE.read_text(encoding="utf-8")) == expected
 
 
+EVIDENCE_PAGE = "validation/published-ports.md"
+STATUSES = ("validated", "loading checked", "not verified")
+
+
+def _evidence() -> dict[str, tuple[list[str], str, str]]:
+    """The evidence sections of the page, by link target: the checkpoints and
+    the status that the section's first line names, and the section's text."""
+    page = (ROOT / "docs" / EVIDENCE_PAGE).read_text(encoding="utf-8")
+    sections = {}
+    for section in re.split(r"^#{1,6} ", page, flags=re.MULTILINE)[1:]:
+        heading, _, text = section.partition("\n")
+        if not heading.startswith("Evidence: "):
+            continue
+        first = text.strip().splitlines()[0]
+        named = re.fullmatch(
+            r"Checkpoints: (`[^`]+`(?:, `[^`]+`)*)\. Status: \*\*([^*]+)\*\*\.", first
+        )
+        assert named, f"{heading}: not the checkpoints and their status: {first}"
+        sections[f"{EVIDENCE_PAGE}#{_slug(heading)}"] = (
+            re.findall(r"`([^`]+)`", named[1]),
+            named[2],
+            text,
+        )
+    return sections
+
+
+def test_every_status_of_a_published_checkpoint_has_its_evidence() -> None:
+    """The section a row links to names the row and its status, and names no
+    checkpoint that does not link to it. The statuses are those that the two
+    pages define."""
+    from tests.support.published_checkpoints import CHECKPOINTS
+
+    found = {
+        (name, status, target)
+        for target, (names, status, _) in _evidence().items()
+        for name in names
+    }
+    assert found == {(r["name"], r["status"], r["evidence"]) for r in CHECKPOINTS}
+    assert {row["status"] for row in CHECKPOINTS} == set(STATUSES)
+    loading = LOADING_PAGE.read_text(encoding="utf-8")
+    evidence = (ROOT / "docs" / EVIDENCE_PAGE).read_text(encoding="utf-8")
+    assert tuple(re.findall(r"^  - \*\*(.+?)\*\*: ", loading, re.M)) == STATUSES
+    assert tuple(re.findall(r"^\| \*\*(.+?)\*\* \| ", evidence, re.M)) == STATUSES
+
+
+def test_the_evidence_names_existing_tests() -> None:
+    """Every file under ``tests`` that an evidence section names exists, and
+    defines the test named with it. Whether the test shows what the section
+    says is not checked."""
+    named = [
+        (target, *found)
+        for target, (_, _, text) in _evidence().items()
+        for found in re.findall(r"`(tests/[^`:]+)(?:::(\w+))?`", text)
+    ]
+    assert any(test for _, _, test in named)
+    for target, file, test in named:
+        assert (ROOT / file).is_file(), f"{target}: no file {file}"
+        if test:
+            source = (ROOT / file).read_text(encoding="utf-8")
+            assert re.search(rf"^def {test}\(", source, re.M), f"{target}: no {test}"
+
+
+STATUS = " [s](../p.md#e) |"
+
+
 @pytest.mark.parametrize(
     ("separator", "row", "message"),
     [
-        ("| a |" + " b |" * 6, None, "not the separator"),
-        ("|" + "---|" * 6, None, "not the separator"),
-        (None, "| a |" + " b |" * 5, "6 cells, not 7"),
-        (None, "| a |" + " b |" * 7, "8 cells, not 7"),
-        (None, "| a |" + " b |" * 5 + " b", "does not end with a pipe"),
-        (None, "| a \\| a |" + " b |" * 5, "an escaped pipe or a link"),
-        (None, "| [a](b) |" + " b |" * 6, "an escaped pipe or a link"),
+        ("| a |" + " b |" * 7, None, "not the separator"),
+        ("|" + "---|" * 7, None, "not the separator"),
+        (None, "| a |" + " b |" * 5 + STATUS, "7 cells, not 8"),
+        (None, "| a |" + " b |" * 7 + STATUS, "9 cells, not 8"),
+        (None, "| a |" + " b |" * 6 + STATUS[:-1], "does not end with a pipe"),
+        (None, "| a \\| a |" + " b |" * 5 + STATUS, "an escaped pipe"),
+        (None, "| [a](b) |" + " b |" * 6 + STATUS, "in the last column only"),
+        (None, "| a |" + " b |" * 7, "not one link to its evidence"),
+        (None, "| a |" + " b |" * 6 + STATUS[:-1] + "x |", "not one link"),
+        (None, "| a |" + " b |" * 6 + STATUS[:-1] + STATUS, "not one link"),
+        (None, "| a |" + " b |" * 6 + " [s](#e) |", "not one link"),
     ],
 )
 def test_a_malformed_table_of_checkpoints_is_refused_with_its_line(
     separator: str | None, row: str | None, message: str
 ) -> None:
-    good = "| a |" + " b |" * 6
+    good = "| a |" + " b |" * 6 + STATUS
     lines = [
         f"| {' | '.join(CHECKPOINT_COLUMNS)} |",
-        separator or "|" + "---|" * 7,
+        separator or "|" + "---|" * 8,
         row or good,
     ]
     text = "### Known checkpoints\n\n" + "\n".join(lines)
     with pytest.raises(AssertionError, match=message) as raised:
         _checkpoint_rows(text)
     assert str(separator or row) in str(raised.value)
+
+
+def test_a_status_is_read_with_its_link() -> None:
+    lines = [
+        f"| {' | '.join(CHECKPOINT_COLUMNS)} |",
+        "|" + "---|" * 8,
+        "| `a` |" + " b |" * 6 + STATUS,
+    ]
+    rows = _checkpoint_rows("### Known checkpoints\n\n" + "\n".join(lines))
+    assert rows == [("a", *"bbbbbb", "s", "p.md#e")]
