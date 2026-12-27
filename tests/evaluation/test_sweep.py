@@ -12,18 +12,18 @@ from dlmkit.evaluation import (
     generate_sudoku,
     sweep_samplers,
 )
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import BoundMethod, mdlm_method
+from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.samplers import ConfidenceUnmaskingSampler, MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
 
 
-def _model() -> DiffusionLanguageModel:
+def _model() -> BoundMethod:
     torch.manual_seed(0)
-    return DiffusionLanguageModel(
-        mdlm_config(
-            vocab_size=11, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
-        )
+    network = DDiTModel(
+        DDiTConfig(vocab_size=11, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8)
     )
+    return mdlm_method(mask_token_id=10).bind(network)
 
 
 def _task() -> SudokuInfilling:

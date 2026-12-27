@@ -25,7 +25,8 @@ from dlmkit.functional.block import (
     block_diffusion_structure,
     two_stream_position_ids,
 )
-from dlmkit.models import DiffusionLanguageModel, bd3lm_config, mdlm_config
+from dlmkit.methods import BoundMethod, bd3lm_method, mdlm_method
+from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.objectives import BlockDiffusionObjective, MDLMObjective
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes import MaskedDiffusion
@@ -379,9 +380,8 @@ W, WMASK, B, L = 32, 31, 4, 16
 
 def _model(
     dtype: torch.dtype = torch.float32, block_size: int = 4, *, seed: int = 0
-) -> DiffusionLanguageModel:
-    config = bd3lm_config(
-        block_size=block_size,
+) -> BoundMethod:
+    config = DDiTConfig(
         vocab_size=W,
         hidden_size=32,
         num_layers=2,
@@ -391,7 +391,7 @@ def _model(
     )
     torch.set_default_dtype(dtype)
     try:
-        model = DiffusionLanguageModel(config).eval()
+        model = DDiTModel(config).eval()
     finally:
         torch.set_default_dtype(torch.float32)
     g = torch.Generator().manual_seed(seed)
@@ -400,7 +400,13 @@ def _model(
             parameter.copy_(
                 torch.randn(parameter.shape, generator=g, dtype=parameter.dtype) * 0.3
             )
-    return model
+    method = bd3lm_method(mask_token_id=WMASK, block_size=block_size, time_range=None)
+    return method.bind(model)
+
+
+def _swapped(model: BoundMethod, **components: Any) -> BoundMethod:
+    """The same model bound to its method with components replaced."""
+    return model.method.swap(**components).bind(model.model)
 
 
 def _tokens(batch: int = B, length: int = L, seed: int = 1) -> Tensor:
@@ -437,7 +443,7 @@ def test_one_block_is_the_masked_diffusion_estimate_bit_for_bit(
         block_size=L,
         **options,
     )
-    model.swap(objective=MDLMObjective())
+    model = _swapped(model, objective=MDLMObjective())
     plain = masked_diffusion_nelbo(
         model, ids, generator=torch.Generator().manual_seed(seed), **options
     )
@@ -469,7 +475,7 @@ def test_one_block_is_the_masked_diffusion_estimate_with_padding_and_context(
         block_size=L,
         **options,
     )
-    model.swap(objective=MDLMObjective())
+    model = _swapped(model, objective=MDLMObjective())
     plain = masked_diffusion_nelbo(
         model, ids, valid, generator=torch.Generator().manual_seed(3), **options
     )
@@ -477,7 +483,7 @@ def test_one_block_is_the_masked_diffusion_estimate_with_padding_and_context(
     assert block.tokens_per_sequence.tolist() == [12, 15, 8, 15]
 
 
-def _autoregressive_nll(model: DiffusionLanguageModel, ids: Tensor) -> Tensor:
+def _autoregressive_nll(model: BoundMethod, ids: Tensor) -> Tensor:
     """``-log p(x^i | m, x^{<i})`` for each position i (eq. 21 of the
     block-diffusion paper), by one call per position on the clean prefix
     followed by a mask, attending block-causally (blocks of one)."""
@@ -648,11 +654,9 @@ def test_a_block_objective_without_a_block_size_is_refused() -> None:
 
 
 def test_a_network_without_the_capabilities_is_refused() -> None:
-    model = DiffusionLanguageModel(
-        mdlm_config(
+    network = DDiTModel(
+        DDiTConfig(
             vocab_size=W,
-            mask_token_id=WMASK,
-            schedule=LogLinearInterpolatingSchedule(eps=0.0),
             hidden_size=16,
             num_layers=1,
             num_heads=2,
@@ -660,6 +664,9 @@ def test_a_network_without_the_capabilities_is_refused() -> None:
             time_conditioning=True,
         )
     )
+    model = mdlm_method(
+        mask_token_id=WMASK, schedule=LogLinearInterpolatingSchedule(eps=0.0)
+    ).bind(network)
     # A time-conditioned DDiT reads one time per row, not one per position.
     _refused(
         model, _tokens(), IncompatibleComponentsError, "positionwise_time", block_size=L
@@ -679,8 +686,10 @@ class _OldProcess(MaskedDiffusion):
 
 def test_a_process_without_a_time_per_position_is_refused() -> None:
     model = _model(block_size=L)
-    model.swap(objective=MDLMObjective())
-    model.swap(process=_OldProcess(LogLinearInterpolatingSchedule(eps=0.0), WMASK))
+    model = _swapped(model, objective=MDLMObjective())
+    model = _swapped(
+        model, process=_OldProcess(LogLinearInterpolatingSchedule(eps=0.0), WMASK)
+    )
     _refused(
         model, _tokens(), IncompatibleComponentsError, "positionwise_time", block_size=L
     )
@@ -690,7 +699,7 @@ def test_blocks_smaller_than_the_sequence_need_a_block_objective() -> None:
     # A model whose objective requires no structure is not declared to have
     # been trained under block-causal attention (the rule of the block sampler).
     model = _model(block_size=L)
-    model.swap(objective=MDLMObjective())
+    model = _swapped(model, objective=MDLMObjective())
     _refused(
         model, _tokens(), IncompatibleComponentsError, "block-causal", block_size=4
     )
@@ -712,7 +721,7 @@ class _HalfStart(InterpolatingSchedule):
 
 def test_the_earlier_checks_still_come_first() -> None:
     model = _model(block_size=4)
-    model.swap(process=MaskedDiffusion(_HalfStart(), WMASK))
+    model = _swapped(model, process=MaskedDiffusion(_HalfStart(), WMASK))
     _refused(model, _tokens(), IncompatibleComponentsError, "alpha", block_size=4)
 
 

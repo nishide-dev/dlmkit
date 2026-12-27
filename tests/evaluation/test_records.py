@@ -34,20 +34,21 @@ from dlmkit.evaluation._runner import (
     model_identity,
 )
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import BoundMethod, llada_method, mdlm_method
+from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.objectives import MDLMObjective, Objective
 from dlmkit.registry import register, to_config
 from dlmkit.samplers import MaskedAncestralSampler, SamplerOutput
 from dlmkit.schedules import LinearTimeGrid
+from tests.support.published_layouts import MASK, tiny_model
 
 
-def _tiny(seed: int = 0) -> DiffusionLanguageModel:
+def _tiny(seed: int = 0) -> BoundMethod:
     torch.manual_seed(seed)
-    return DiffusionLanguageModel(
-        mdlm_config(
-            vocab_size=11, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
-        )
+    network = DDiTModel(
+        DDiTConfig(vocab_size=11, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8)
     )
+    return mdlm_method(mask_token_id=10).bind(network)
 
 
 # --- JSON ---------------------------------------------------------------------------
@@ -129,13 +130,15 @@ def test_the_generator_state_is_recorded() -> None:
 def test_the_weights_hash_tells_checkpoints_apart() -> None:
     first, second = _tiny(0), _tiny(1)
     assert first.config.to_json_string() == second.config.to_json_string()
-    assert weights_sha256(first) == weights_sha256(_tiny(0))
-    assert weights_sha256(first) != weights_sha256(second)
+    weights = weights_sha256(first.network)
+    assert weights == weights_sha256(_tiny(0).network)
+    assert weights != weights_sha256(second.network)
     plain = model_identity(first)
     assert plain["weights_sha256"] is None
     assert plain["config_sha256"] == model_identity(second)["config_sha256"]
     hashed = model_identity(first, hash_weights=True)
-    assert hashed["weights_sha256"] == weights_sha256(first)
+    # Of a bound model, the hash is that of the model inside.
+    assert hashed["weights_sha256"] == weights
     assert "name_or_path" in plain and plain["commit_hash"] is None
 
 
@@ -143,13 +146,13 @@ def test_a_ddit_model_s_hashed_configuration_holds_the_rotary_frequencies() -> N
     """The record's ``config_sha256`` hashes the whole configuration JSON,
     defaults included, and a DDiT network's configuration holds
     ``rotary_frequencies`` (default ``"negative_power"``). DLMKit 0.1.4's DDiT
-    configuration had no such field, so for the same DDiT-based model (MDLM,
-    SEDD, BD3-LM presets) and the same weights, a record written now has
+    configuration had no such field, so for the same ``DDiTModel`` and the same
+    weights, a record written now has
     another ``config_sha256`` than one written by 0.1.4; ``weights_sha256``
     and the other identity fields do not depend on the field."""
     model = _tiny()
     text = model.config.to_json_string(use_diff=False)
-    assert json.loads(text)["network"]["rotary_frequencies"] == "negative_power"
+    assert json.loads(text)["rotary_frequencies"] == "negative_power"
     identity = model_identity(model)
     assert identity["config_sha256"] == hashlib.sha256(text.encode()).hexdigest()
 
@@ -193,7 +196,8 @@ def test_the_record_holds_the_model_s_components_in_clear() -> None:
 def test_a_swapped_component_is_recorded_as_it_runs() -> None:
     model = _tiny()
     before = model_identity(model)["components"]["objective"]
-    model.swap(objective=MDLMObjective(normalization="sequence"))
+    method = model.method.swap(objective=MDLMObjective(normalization="sequence"))
+    model = method.bind(model.model)
     after = model_identity(model)["components"]["objective"]
     assert before["config"]["normalization"] == "token"
     assert after["config"]["normalization"] == "sequence"
@@ -319,7 +323,8 @@ _SAMPLER_SCRIPT = """
 import json, torch
 from dlmkit.evaluation import GenerationTask, TaskScores, evaluate, register_task
 from dlmkit.evaluation import GenerationRequest
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import mdlm_method
+from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.samplers import SamplerOutput
 
 class Plain:
@@ -337,8 +342,9 @@ class Plain1(GenerationTask):
         return TaskScores(per_example=[{"x": 1.0} for _ in examples])
 
 torch.manual_seed(0)
-model = DiffusionLanguageModel(mdlm_config(vocab_size=11, hidden_size=16,
-    num_layers=1, num_heads=2, cond_dim=8))
+network = DDiTModel(DDiTConfig(vocab_size=11, hidden_size=16, num_layers=1,
+    num_heads=2, cond_dim=8))
+model = mdlm_method(mask_token_id=10).bind(network)
 result = evaluate(model, Plain1(), sampler=Plain(), generator=torch.Generator())
 record = result.to_dict()
 del record["conditions"]["environment"]
@@ -411,7 +417,7 @@ def test_mixed_dtypes_are_recorded_per_dtype() -> None:
     model = _tiny()
     total = sum(p.numel() for p in model.parameters())
     assert model_identity(model)["parameter_dtypes"] == {"float32": total}
-    head = model.network.get_input_embeddings()
+    head = model.get_input_embeddings()
     head.to(torch.float64)
     model.network.register_buffer("steps", torch.zeros(3, dtype=torch.int64))
     model.network.register_buffer("scale", torch.ones(2, dtype=torch.bfloat16))
@@ -473,7 +479,7 @@ def test_the_record_identifies_model_data_and_random_state() -> None:
     assert generator["state_sha256"] == generator_state_sha256(
         torch.Generator().manual_seed(0)
     )
-    assert conditions["model"]["weights_sha256"] == weights_sha256(_tiny())
+    assert conditions["model"]["weights_sha256"] == weights_sha256(_tiny().network)
     assert result.tokens is None  # not kept by default
     json.loads(result.to_json())
 
@@ -550,7 +556,7 @@ def test_a_request_the_sampler_cannot_take_fails_before_sampling() -> None:
 
 def test_a_canvas_longer_than_the_network_fails_before_sampling() -> None:
     model = _tiny()
-    model.network.config.max_position_embeddings = 8
+    model.config.max_position_embeddings = 8
     sampler = Counting()
     with pytest.raises(ValueError, match="max_position_embeddings"):
         evaluate(
@@ -634,28 +640,28 @@ def test_a_prompted_task_through_the_generic_loop() -> None:
         assert all(ch == "0" or int(ch) == t for ch, t in zip(puzzle, row, strict=True))
 
 
-class _Counted(DiffusionLanguageModel):
-    """Counts the predictions it makes."""
+def _count_predictions(monkeypatch: pytest.MonkeyPatch) -> list[BoundMethod]:
+    """The models that every prediction from here on was made with, in order."""
+    made: list[BoundMethod] = []
+    predict = BoundMethod.predict
 
-    calls = 0
+    def counted(self: BoundMethod, state: Any, **options: Any) -> Any:
+        made.append(self)
+        return predict(self, state, **options)
 
-    def predict(self, state: Any, **options: Any) -> Any:
-        type(self).calls += 1
-        return super().predict(state, **options)
+    monkeypatch.setattr(BoundMethod, "predict", counted)
+    return made
 
 
-def test_an_incompatible_scheduler_fails_before_sampling() -> None:
+def test_an_incompatible_scheduler_fails_before_sampling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from dlmkit.samplers import StepSampler
 
-    torch.manual_seed(0)
-    config = mdlm_config(
-        vocab_size=11, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
-    )
-    model = _Counted(config)
-    other = _tiny()
+    model, other = _tiny(), _tiny()
     # A step form bound to another model refuses this one in its check.
     loop = StepSampler(MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(other))
-    _Counted.calls = 0
+    predictions = _count_predictions(monkeypatch)
     with pytest.raises(ValueError, match="built for another model"):
         evaluate(
             model,
@@ -663,7 +669,16 @@ def test_an_incompatible_scheduler_fails_before_sampling() -> None:
             sampler=loop,
             generator=torch.Generator(),
         )
-    assert _Counted.calls == 0
+    assert predictions == []
+    # The count sees the predictions of a run that does start.
+    fits = StepSampler(MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(model))
+    evaluate(
+        model,
+        UnconditionalGeneration(2, 4),
+        sampler=fits,
+        generator=torch.Generator(),
+    )
+    assert predictions
 
 
 class _NoPrompt:
@@ -716,49 +731,26 @@ class _TwoLengths(GenerationTask):
         return TaskScores(per_example=[{"x": 1.0} for _ in examples])
 
 
-class _CountedLLaDA(DiffusionLanguageModel):
-    """Counts the predictions it makes."""
-
-    calls = 0
-
-    def predict(self, state: Any, **options: Any) -> Any:
-        type(self).calls += 1
-        return super().predict(state, **options)
-
-
 @pytest.mark.parametrize("form", ["sampler", "step"])
 def test_a_later_batch_breaking_the_samplers_rule_fails_before_sampling(
-    form: str,
+    form: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from dlmkit.models import llada_config
     from dlmkit.samplers import LLaDASampler, StepSampler
 
-    torch.manual_seed(0)
-    model = _CountedLLaDA(
-        llada_config(
-            vocab_size=64,
-            hidden_size=32,
-            intermediate_size=48,
-            num_hidden_layers=2,
-            num_attention_heads=4,
-            max_position_embeddings=64,
-            mask_token_id=63,
-            pad_token_id=0,
-            eos_token_id=0,
-        )
-    )
+    network = tiny_model("llada", max_sequence_length=64)
+    model = llada_method(mask_token_id=MASK).bind(network)
     sampler = LLaDASampler(4, block_length=4)
     runner: Any = (
         sampler if form == "sampler" else StepSampler(sampler.scheduler(model))
     )
     generator = torch.Generator().manual_seed(0)
     state = generator.get_state()
-    _CountedLLaDA.calls = 0
+    predictions = _count_predictions(monkeypatch)
     # The first batch (8 free positions, two blocks) fits; the second (6)
     # is not a whole number of blocks of 4.
     with pytest.raises(ValueError, match="block_length"):
         evaluate(model, _TwoLengths(), sampler=runner, generator=generator)
-    assert _CountedLLaDA.calls == 0
+    assert predictions == []
     assert torch.equal(generator.get_state(), state)
 
 

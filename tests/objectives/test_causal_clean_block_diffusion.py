@@ -1,5 +1,5 @@
 """Block diffusion with a causal clean stream and the autoregressive term, on
-the tiny Nemotron-Labs-Diffusion port in float64 on the CPU (random weights).
+a tiny Nemotron-Labs-Diffusion model in float64 on the CPU (random weights).
 
 The one forward pass over the noisy and the clean sequence is compared with
 the separate calls it stands for: the clean half with a causal call on the
@@ -16,28 +16,59 @@ from typing import Any, cast
 import pytest
 import torch
 from torch import Tensor, nn
+from transformers import Ministral3Config, Ministral3ForCausalLM
 
 from dlmkit.functional.masked import mdlm_weight
-from dlmkit.models import DiffusionLanguageModel, nemotron_diffusion_config
+from dlmkit.methods import BoundMethod, nemotron_diffusion_method
 from dlmkit.objectives import BlockDiffusionObjective, MDLMObjective
 from dlmkit.protocols import HasMaskingSchedule
 from dlmkit.samplers.nemotron_diffusion import _block_structure
 from dlmkit.schedules import UniformTimeSampler
 from dlmkit.types import DiffusionState, Prediction
-from tests.models.ports.test_nemotron_diffusion import MASK, _config
-from tests.support.causal_lm import ministral3_causal_lm
+from tests.support.published_layouts import NEMOTRON_MASK as MASK
+from tests.support.published_layouts import tiny_model
 
 B, L, S = 2, 12, 4
 SAMPLER = UniformTimeSampler(eps=1e-3, low_discrepancy=False)
 
 
-def _model(**options: Any) -> DiffusionLanguageModel:
+def _model(**options: Any) -> BoundMethod:
     objective = BlockDiffusionObjective(
         options.pop("block_size", S), SAMPLER, clean_stream="causal", **options
     )
-    torch.manual_seed(0)
-    config = nemotron_diffusion_config(network=_config(), objective=objective)
-    return DiffusionLanguageModel(config).double().eval()
+    method = nemotron_diffusion_method(mask_token_id=MASK, objective=objective)
+    return method.bind(tiny_model("nemotron", seed=0)).double().eval()
+
+
+def _causal_lm(model: BoundMethod) -> Ministral3ForCausalLM:
+    """transformers' causal model (its default: attention is causal) with the
+    configuration and the weights of the bound model."""
+    fields = {
+        name: getattr(model.config, name)
+        for name in (
+            "vocab_size",
+            "hidden_size",
+            "intermediate_size",
+            "num_hidden_layers",
+            "num_attention_heads",
+            "num_key_value_heads",
+            "head_dim",
+            "hidden_act",
+            "max_position_embeddings",
+            "rms_norm_eps",
+            "rope_parameters",
+            "sliding_window",
+            "tie_word_embeddings",
+        )
+    }
+    causal = Ministral3ForCausalLM(Ministral3Config(**fields)).double()
+    names = {"encoder": "model", "diffusion_head": "lm_head"}
+    state = {}
+    for name, value in model.network.state_dict().items():
+        head, rest = name.split(".", 1)
+        state[f"{names[head]}.{rest}"] = value
+    causal.load_state_dict(state, strict=True)
+    return causal.eval()
 
 
 def _tokens(seed: int = 1) -> Tensor:
@@ -45,7 +76,7 @@ def _tokens(seed: int = 1) -> Tensor:
 
 
 def _capture(
-    monkeypatch: pytest.MonkeyPatch, model: DiffusionLanguageModel
+    monkeypatch: pytest.MonkeyPatch, model: BoundMethod
 ) -> list[tuple[DiffusionState, Prediction]]:
     seen: list[tuple[DiffusionState, Prediction]] = []
     predict = model.predict
@@ -97,7 +128,7 @@ def test_the_clean_half_is_the_causal_call_and_transformers_causal_model(
         model(input_ids=ids, generator=torch.Generator().manual_seed(2))
         clean = _logits(seen[0][1])[:, L:]
         alone = _logits(model.predict(_causal_state(ids)))
-    causal = ministral3_causal_lm(model.network).double()
+    causal = _causal_lm(model)
     with torch.no_grad():
         theirs = causal(input_ids=ids).logits
     assert torch.equal(clean, alone)
@@ -134,7 +165,7 @@ def test_each_term_reaches_only_the_inputs_it_conditions_on(
         output.retain_grad()
         embeddings.append(output)
 
-    model.network.get_input_embeddings().register_forward_hook(keep)
+    model.get_input_embeddings().register_forward_hook(keep)
     seen = _capture(monkeypatch, model)
     ids = _tokens()
     mask = torch.ones(B, L, dtype=torch.bool)
@@ -160,7 +191,7 @@ def test_each_term_reaches_only_the_inputs_it_conditions_on(
         output.retain_grad()
         ar_embeddings.append(output)
 
-    ar_only.network.get_input_embeddings().register_forward_hook(keep_ar)
+    ar_only.get_input_embeddings().register_forward_hook(keep_ar)
     ar_out = ar_only(
         input_ids=ids,
         attention_mask=mask,
@@ -196,8 +227,8 @@ def test_one_block_with_a_time_per_row_is_mdlm() -> None:
     ids = _tokens()
     with torch.no_grad():
         block = model(input_ids=ids, generator=torch.Generator().manual_seed(3))
-        model.swap(objective=MDLMObjective(SAMPLER))
-        mdlm = model(input_ids=ids, generator=torch.Generator().manual_seed(3))
+        swapped = model.method.swap(objective=MDLMObjective(SAMPLER)).bind(model.model)
+        mdlm = swapped(input_ids=ids, generator=torch.Generator().manual_seed(3))
     # The same draws and the same noisy positions; the calls differ only by
     # the clean half that no noisy position attends to, so the losses agree
     # to float64 rounding.

@@ -12,7 +12,6 @@ sample standard deviation of one draw, as stated in each test).
 """
 
 import math
-from pathlib import Path
 
 import pytest
 import torch
@@ -446,41 +445,24 @@ def test_a_nested_sampler_keeps_the_setting(objective: Objective) -> None:
     assert sampler.permute_strata is True
 
 
-def test_a_saved_model_keeps_the_setting(tmp_path: Path) -> None:
-    from dlmkit.models import DiffusionLanguageModel, mdlm_config
-
-    config = mdlm_config(
-        vocab_size=16,
-        hidden_size=16,
-        num_layers=1,
-        num_heads=2,
-        objective=MDLMObjective(_uniform()),
-    )
-    DiffusionLanguageModel(config).save_pretrained(tmp_path)
-    reloaded = DiffusionLanguageModel.from_pretrained(tmp_path)
-    objective = reloaded.objective
-    assert isinstance(objective, MDLMObjective)
-    sampler = objective.time_sampler
-    assert isinstance(sampler, UniformTimeSampler)
-    assert sampler.permute_strata is True
-
-
 # --- Through the objectives -----------------------------------------------------------
 
 
 def test_mdlm_with_permuted_strata_changes_only_multi_row_batches() -> None:
-    from dlmkit.models import DiffusionLanguageModel, mdlm_config
+    from dlmkit.methods import mdlm_method
+    from dlmkit.models import DDiTConfig, DDiTModel
 
     torch.manual_seed(0)
-    model = DiffusionLanguageModel(
-        mdlm_config(
+    network = DDiTModel(
+        DDiTConfig(
             vocab_size=16, hidden_size=16, num_layers=1, num_heads=2, dropout=0.0
         )
     )
     x = torch.randint(0, 15, (4, 8), generator=torch.Generator().manual_seed(1))
 
     def loss(permute: bool, rows: int) -> tuple[float, torch.Tensor]:
-        model.swap(objective=MDLMObjective(_uniform(permute)))
+        objective = MDLMObjective(_uniform(permute))
+        model = mdlm_method(mask_token_id=15, objective=objective).bind(network)
         generator = torch.Generator().manual_seed(2)
         value = model(input_ids=x[:rows], generator=generator).loss.item()
         return value, generator.get_state()

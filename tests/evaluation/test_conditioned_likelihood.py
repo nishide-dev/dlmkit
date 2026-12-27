@@ -28,13 +28,15 @@ from dlmkit.evaluation import (
 from dlmkit.evaluation.metrics.likelihood import stratified_times
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.masked import unmask_probability
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    DiffusionLanguageModelConfig,
-    bd3lm_config,
-    mdlm_config,
-    sedd_config,
+from dlmkit.methods import (
+    BoundMethod,
+    DiffusionMethod,
+    bd3lm_method,
+    mdlm_method,
+    sedd_method,
+    sedd_uniform_method,
 )
+from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.objectives import MDLMObjective
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes import MaskedDiffusion
@@ -672,19 +674,25 @@ def test_a_tiny_clean_end_takes_the_conditioned_route_and_agrees(schedule: str) 
 # --- a network that reads the time: the log-linear schedule ---------------------------
 
 
-def _ddit(eps: float, *, time_conditioning: bool = True) -> DiffusionLanguageModel:
-    torch.manual_seed(0)
-    return DiffusionLanguageModel(
-        mdlm_config(
+def _network(*, time_conditioning: bool = True) -> DDiTModel:
+    return DDiTModel(
+        DDiTConfig(
             vocab_size=9,
-            schedule=LogLinearInterpolatingSchedule(eps=eps),
             hidden_size=16,
             num_layers=1,
             num_heads=2,
             cond_dim=8,
             time_conditioning=time_conditioning,
         )
-    ).eval()
+    )
+
+
+def _ddit(eps: float, *, time_conditioning: bool = True) -> BoundMethod:
+    torch.manual_seed(0)
+    method = mdlm_method(
+        mask_token_id=8, schedule=LogLinearInterpolatingSchedule(eps=eps)
+    )
+    return method.bind(_network(time_conditioning=time_conditioning)).eval()
 
 
 @pytest.mark.parametrize("seed", range(4))
@@ -705,9 +713,12 @@ def test_the_log_linear_estimate_is_the_estimate_under_eps_0_bit_for_bit(
     trained = masked_diffusion_nelbo(
         model, ids, generator=torch.Generator().manual_seed(seed), **options
     )
-    model.swap(process=MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), 8))
+    process = MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), 8)
     swapped = masked_diffusion_nelbo(
-        model, ids, generator=torch.Generator().manual_seed(seed), **options
+        model.method.swap(process=process).bind(model.model),
+        ids,
+        generator=torch.Generator().manual_seed(seed),
+        **options,
     )
     assert torch.equal(trained.sequence_nll, swapped.sequence_nll)
     assert trained.alpha_one == pytest.approx(eps, rel=1e-15)
@@ -715,9 +726,8 @@ def test_the_log_linear_estimate_is_the_estimate_under_eps_0_bit_for_bit(
 
 
 def test_the_mdlm_preset_is_evaluated_as_trained() -> None:
-    model = DiffusionLanguageModel(
-        mdlm_config(vocab_size=9, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8)
-    )
+    network = _network(time_conditioning=False)
+    model = mdlm_method(mask_token_id=8).bind(network)
     assert check_masked_bound(model) is model.process
     task = MaskedLikelihoodBound([[0, 1, 2, 3], [4, 5, 6, 7]], num_time_samples=4)
     result = evaluate(model, task, generator=torch.Generator().manual_seed(0))
@@ -784,17 +794,15 @@ def test_score_entropy_models_stay_refused_for_their_parameterization(
 ) -> None:
     # SEDD reads the total noise and its schedule has alpha(1) = 1e-3; it is
     # refused because it predicts a log-score, not log-probabilities.
-    config = sedd_config(
-        graph=graph,
-        vocab_size=9,
-        hidden_size=16,
-        num_layers=1,
-        num_heads=2,
-        cond_dim=8,
+    method = (
+        sedd_method(mask_token_id=8, time_range=None)
+        if graph == "absorbing"
+        else sedd_uniform_method(vocab_size=9)
     )
+    model = method.bind(_network())
     message = "log_probs" if graph == "absorbing" else "HasMaskingSchedule"
     with pytest.raises(IncompatibleComponentsError, match=message):
-        check_masked_bound(DiffusionLanguageModel(config))
+        check_masked_bound(model)
 
 
 def test_a_log_probs_network_reading_the_total_noise_is_bounded_as_it_samples() -> None:
@@ -802,30 +810,21 @@ def test_a_log_probs_network_reading_the_total_noise_is_bounded_as_it_samples() 
     # total noise -log alpha(t) of the trained schedule, as when it samples;
     # only the masks are drawn from the conditioned process. Swapping in
     # eps = 0 is not possible for such a network (infinite total noise at 1).
-    preset = mdlm_config(
-        vocab_size=9,
-        hidden_size=16,
-        num_layers=1,
-        num_heads=2,
-        cond_dim=8,
-        time_conditioning=True,
-    )
+    preset = mdlm_method(mask_token_id=8)
     torch.manual_seed(0)
-    model = DiffusionLanguageModel(
-        DiffusionLanguageModelConfig(
-            network=preset.network,
-            process=preset.process,
-            parameterization=preset.parameterization,
-            objective=MDLMObjective(),
-            time_input="total_noise",
-        )
-    ).eval()
+    method = DiffusionMethod(
+        preset.process,
+        preset.parameterization,
+        MDLMObjective(),
+        time_input="total_noise",
+    )
+    model = method.bind(_network()).eval()
     seen: list[Tensor] = []
     predict = model.predict
 
-    def recording(state: DiffusionState) -> Prediction:
+    def recording(state: DiffusionState, **options: Any) -> Prediction:
         seen.append(state.t)
-        return predict(state)
+        return predict(state, **options)
 
     model.predict = recording  # records the times it is given
     bound = masked_diffusion_nelbo(
@@ -842,7 +841,7 @@ def test_a_log_probs_network_reading_the_total_noise_is_bounded_as_it_samples() 
     for k, t in enumerate(seen):
         assert torch.equal(t, stratified_times(offsets[k], k, 3, 0.0))
     with pytest.raises(IncompatibleComponentsError, match="total_noise"):
-        model.swap(process=MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), 8))
+        method.swap(process=MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), 8))
 
 
 # --- numerical edge cases -------------------------------------------------------------
@@ -925,8 +924,7 @@ def test_an_end_close_to_one_is_accepted_and_finite(alpha_one: float) -> None:
 def test_one_block_is_the_conditioned_whole_sequence_estimate_bit_for_bit(
     seed: int,
 ) -> None:
-    config = bd3lm_config(
-        block_size=16,
+    config = DDiTConfig(
         vocab_size=32,
         hidden_size=32,
         num_layers=2,
@@ -935,20 +933,24 @@ def test_one_block_is_the_conditioned_whole_sequence_estimate_bit_for_bit(
         dropout=0.0,
     )
     torch.manual_seed(seed)
-    model = DiffusionLanguageModel(config).eval()
-    model.swap(process=MaskedDiffusion(ShiftedSine(0.2), 31))
+    network = DDiTModel(config).eval()
+    method = bd3lm_method(mask_token_id=31, block_size=16, time_range=None).swap(
+        process=MaskedDiffusion(ShiftedSine(0.2), 31)
+    )
     ids = torch.randint(0, 31, (3, 16), generator=torch.Generator().manual_seed(seed))
     options: dict[str, Any] = {"num_time_samples": 3, "num_replicates": 2}
     block = masked_diffusion_nelbo(
-        model,
+        method.bind(network),
         ids,
         generator=torch.Generator().manual_seed(seed),
         block_size=16,
         **options,
     )
-    model.swap(objective=MDLMObjective())
     plain = masked_diffusion_nelbo(
-        model, ids, generator=torch.Generator().manual_seed(seed), **options
+        method.swap(objective=MDLMObjective()).bind(network),
+        ids,
+        generator=torch.Generator().manual_seed(seed),
+        **options,
     )
     assert torch.equal(block.sequence_nll, plain.sequence_nll)
     assert block.alpha_one == plain.alpha_one == pytest.approx(0.2, rel=1e-15)

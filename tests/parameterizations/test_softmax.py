@@ -164,22 +164,11 @@ def test_the_log_probabilities_are_computed_only_when_read() -> None:
 
 
 def test_predict_does_not_compute_the_log_probabilities() -> None:
-    from dlmkit.models import DiffusionLanguageModel, LLaDAConfig, llada_config
+    from dlmkit.methods import llada_method
+    from tests.support.published_layouts import MASK, tiny_model
 
-    torch.manual_seed(0)
-    network = LLaDAConfig(
-        vocab_size=40,
-        hidden_size=16,
-        intermediate_size=32,
-        num_hidden_layers=1,
-        num_attention_heads=2,
-        mask_token_id=39,
-        bos_token_id=36,
-        eos_token_id=37,
-        pad_token_id=38,
-    )
-    model = DiffusionLanguageModel(llada_config(network=network))
-    state = DiffusionState(x=torch.full((2, 8), 39), t=torch.ones(2))
+    model = llada_method(mask_token_id=MASK).bind(tiny_model("llada"))
+    state = DiffusionState(x=torch.full((2, 8), MASK), t=torch.ones(2))
     prediction = model.predict(state)
     assert prediction.computed() == ()
 
