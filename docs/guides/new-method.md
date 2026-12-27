@@ -2,8 +2,8 @@
 
 This guide takes an idea for a new method to a training run and one
 evaluation number, using only DLMKit's public API. You write the component
-your idea changes, put it into a small model built from a preset, train it
-on the CPU for a few seconds, save and reload it, generate from it and
+your idea changes, put it into a method built from a preset, train a small
+network with it on the CPU for a few seconds, save and reload the network, generate from it and
 estimate its NELBO (negative evidence lower bound). Every code block on this page runs as written,
 in order, like the cells of a notebook (the test-suite runs them).
 
@@ -15,15 +15,15 @@ and section 6 lists what you cannot do yet.
 
 The page says how, not why. For the reasons behind the rules it follows, see
 [Components](../concepts/index.md#components), [Registry](../concepts/registry.md)
-and [Model structure](../concepts/model.md).
+and [Models and methods](../concepts/methods.md).
 
 ## 1. Decide which component your idea changes
 
-A model is a forward process (with its schedule), a network, a
-parameterization and an objective; samplers live outside the model. Find the
+The model is a network. Outside it, the method is a forward process (with its
+schedule), a parameterization and an objective, and a sampler generates. Find the
 row that matches your idea. The base classes are public names; "declare"
-lists the class attributes the model and the samplers check before anything
-runs.
+lists the class attributes the method, its binding to the network and the
+samplers check before anything runs.
 
 | Your idea changes | Subclass | You write | You declare |
 |---|---|---|---|
@@ -38,21 +38,23 @@ runs.
 The base classes' docstrings give the methods' signatures; the examples
 below show the objective's, the sampler's and the network's in full.
 
-Everything else comes from a preset. `mdlm_config`, `sedd_config`,
-`udlm_config`, `duo_config`, `bd3lm_config`, `elf_config`, `flung_config`
-and `llada_config` (in `dlmkit.models`) each take the network's size as keywords and replace
-the network, the objective or the default sampler as a whole (`network=`,
-`objective=`, `sampler=`); `mdlm_config`, `sedd_config`, `udlm_config` and
-`duo_config` also take `schedule=`. Start from the preset
+Everything else comes from a preset: a function of `dlmkit.methods` that
+returns the method of a published model family
+([The presets](../concepts/methods.md#the-presets)). Several take a component
+as a keyword (`objective=` in `mdlm_method`, `llada_method`, `elf_method` and
+others; `schedule=` in `mdlm_method`, `sedd_method`, `udlm_method` and
+`duo_method`), and `method.swap(...)` replaces the process, the
+parameterization or the objective of any of them. Start from the preset
 closest to your method and replace one part.
 
-Every weightless component you write is registered with
-`@dlmkit.registry.register("name")`, and every constructor argument is stored
+Register each component you write with
+`@dlmkit.registry.register("name")`, and store every constructor argument
 in an attribute of the same name as a JSON value (numbers, strings, lists,
-dicts, `None`) or another registered component. That is how the model writes
-it to `config.json` and builds it again ([Registry](../concepts/registry.md)
-has the full contract). A component that breaks the contract is refused when
-it enters the model, not when you save.
+dicts, `None`) or another registered component. Then `dlmkit.registry.to_config`
+writes it as its name and arguments and `from_config` builds it again
+([Registry](../concepts/registry.md) has the full contract), and evaluation
+records hold that form. A method also takes a component that is not
+registered; the record then names its class only, without its arguments.
 
 ## 2. A worked example: a new objective
 
@@ -65,8 +67,9 @@ MDLM's bound.
 ### Write the component
 
 An objective draws times, corrupts the data with `model.process`, predicts
-with `model.predict(state)` and returns a `LossOutput`. It never calls the
-network. The helpers from `dlmkit.objectives` handle context positions (the
+with `model.predict(state)` and returns a `LossOutput`. The `model` it receives
+is the network bound to the method. It never calls the
+network itself. The helpers from `dlmkit.objectives` handle context positions (the
 `target_mask`, False where the labels are `-100`) the way the built-in
 objectives do, and the pure functions in `dlmkit.functional.masked` hold
 MDLM's weight and masked negative log-likelihood.
@@ -153,7 +156,7 @@ class CappedMDLMObjective(Objective):
 ```
 
 `metrics` is free-form: Lightning logs each entry as `train/<name>`, and
-`model(...).metrics` returns it in a plain loop. The example checks its
+`method.loss(...).metrics` returns it in a plain loop. The example checks its
 argument (`max_weight > 0`) and the times drawn, with two separate checks.
 Times at or below zero are refused, as `MDLMObjective` refuses them (a
 `TimeSampler` you write may draw them). And `mdlm_weight` divides by
@@ -164,15 +167,16 @@ objective should also refuse a batch with no scored token (the division
 would give `nan`) and a valid position that holds the mask token, as
 `MDLMObjective` does.
 
-### Put it into a model
+### Put it into a method
 
-Pass it to the preset. The model checks the combination when it is built (a
+Pass it to the preset. The method checks its components when it is built (a
 process without a mask token, for example, raises
-`IncompatibleComponentsError`) and records the objective in its
-configuration.
+`IncompatibleComponentsError`), and `method.bind(model)` checks them against
+the network, as does every loss.
 
 ```python
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import mdlm_method
+from dlmkit.models import MDLM, MDLMConfig
 
 LETTERS, LENGTH = 8, 16  # token ids 0..7; the mask token is id 8
 
@@ -184,23 +188,25 @@ def cyclic_letters(batch: int, generator: torch.Generator) -> Tensor:
 
 
 torch.manual_seed(0)  # the network's initial weights
-model = DiffusionLanguageModel(
-    mdlm_config(
+model = MDLM(
+    MDLMConfig(
         vocab_size=LETTERS + 1,
-        hidden_size=64,
-        num_layers=2,
-        num_heads=4,
+        hidden_dim=64,
+        n_blocks=2,
+        n_heads=4,
         cond_dim=32,
+        model_length=LENGTH,
         dropout=0.0,
-        objective=CappedMDLMObjective(max_weight=10.0),
     )
 )
-assert model.config.objective["type"] == "capped_mdlm"
+method = mdlm_method(
+    mask_token_id=LETTERS, objective=CappedMDLMObjective(max_weight=10.0)
+)
 ```
 
 ### Train
 
-The loss is computed inside `forward`, so a plain torch loop is enough. Pass
+`method.loss(model, batch)` computes the loss, so a plain torch loop is enough. Pass
 a `generator` so that the times and masks drawn are reproducible. The
 assertion at the end is a smoke test, not a measure of quality: with five
 seeds the mean loss of the last ten steps was 0.17 to 0.30 times that of the
@@ -212,7 +218,8 @@ draws = torch.Generator().manual_seed(1)
 optimizer = torch.optim.AdamW(model.parameters(), lr=3e-3)
 losses = []
 for step in range(100):
-    output = model(input_ids=cyclic_letters(32, data), generator=draws)
+    batch = {"input_ids": cyclic_letters(32, data)}
+    output = method.loss(model, batch, generator=draws)
     optimizer.zero_grad()
     output.loss.backward()
     optimizer.step()
@@ -220,18 +227,18 @@ for step in range(100):
 assert sum(losses[-10:]) < 0.75 * sum(losses[:10])  # a loose smoke test
 ```
 
-The same model trains with transformers' `Trainer` or with Lightning without
-changes; see [Train with Trainer or Lightning](#train-with-trainer-or-lightning).
+The same model and method train with transformers' `Trainer` or with Lightning
+without changes; see [Train with Trainer or Lightning](#train-with-trainer-or-lightning).
 
 ### Swap a component
 
-`model.swap(...)` replaces the process, the parameterization or the
-objective in one line, keeping the weights. The new combination is checked
-and written to the configuration; if either fails, nothing changes.
+`method.swap(...)` returns a new method with another process, parameterization
+or objective. The new combination is checked; if it does not fit, no method is
+returned. The network keeps its weights, and is used with either method.
 
 ```python
-model.swap(objective=CappedMDLMObjective(max_weight=5.0))
-assert model.config.objective["max_weight"] == 5.0
+method = method.swap(objective=CappedMDLMObjective(max_weight=5.0))
+assert method.objective.max_weight == 5.0
 ```
 
 ### Save and reload
@@ -241,31 +248,45 @@ import tempfile
 
 with tempfile.TemporaryDirectory() as directory:
     model.save_pretrained(directory)
-    reloaded = DiffusionLanguageModel.from_pretrained(directory)
-assert isinstance(reloaded.objective, CappedMDLMObjective)
-assert reloaded.objective.max_weight == 5.0
+    network = MDLM.from_pretrained(directory)
+reloaded = method.bind(network)
+probe = {"input_ids": cyclic_letters(4, torch.Generator().manual_seed(7))}
+assert torch.equal(
+    method.loss(network, probe, generator=torch.Generator().manual_seed(8)).loss,
+    method.loss(model, probe, generator=torch.Generator().manual_seed(8)).loss,
+)
 ```
 
-`config.json` holds only the registered name and the arguments
-(`{"type": "capped_mdlm", "max_weight": 5.0, ...}`), not your code. The
-process that loads the model must have imported the module that registers
-the class first; otherwise `from_pretrained` raises `ComponentConfigError`
-("no Objective is registered as 'capped_mdlm' ...; import the module that
-registers it first, or share the model together with that module ...").
-Here the class is defined in the same process. For a model you load
-elsewhere, see [section 5](#5-share-a-model-that-holds-your-components).
+`save_pretrained` writes the network's configuration and weights and nothing
+of the method: the process that loads the model builds the method again with
+your code. To keep the components' names and arguments beside the weights,
+write them yourself:
+
+```python
+from dlmkit.registry import from_config, to_config
+
+written = to_config(method.objective)
+assert written["type"] == "capped_mdlm" and written["max_weight"] == 5.0
+assert isinstance(from_config(written), CappedMDLMObjective)
+```
+
+`from_config` needs the module that registers the class imported first;
+otherwise it raises `ComponentConfigError`. To give a network of your own and
+its method to someone else, see
+[section 5](#5-share-a-model-that-holds-your-components).
 
 ### Generate
 
-Samplers live outside the model; `model.generate(...)` hands the call to
-one. The MDLM preset's default sampler takes 1,001 model calls, so pass a
-faster one here. A prompt keeps its tokens fixed.
+`sampler.sample(...)` takes the bound model. The sampler of MDLM's preset,
+`mdlm_sampler()`, takes 1,001 model calls, so use a faster one here. A prompt
+keeps its tokens fixed.
 
 ```python
 from dlmkit.samplers import ConfidenceUnmaskingSampler
 
-out = reloaded.generate(
-    sampler=ConfidenceUnmaskingSampler(num_steps=7),  # 14 free positions, 2 per step
+sampler = ConfidenceUnmaskingSampler(num_steps=7)  # 14 free positions, 2 per step
+out = sampler.sample(
+    reloaded,
     prompt_ids=torch.tensor([[3, 4]] * 8),
     seq_len=LENGTH,
     generator=torch.Generator().manual_seed(2),
@@ -279,7 +300,8 @@ assert bool((out.tokens[:, :2] == torch.tensor([3, 4])).all())
 The number available without downloads is an estimate of the NELBO of
 absorbing (masked) diffusion: the task `MaskedLikelihoodBound` estimates, by
 Monte Carlo over times and masks, the negative ELBO of held-out sequences
-through the model's process and predictions, whatever objective trained it.
+through the method's process and the bound model's predictions, whatever
+objective trained the network.
 The NELBO itself is an upper bound on `-log p`; one estimate of it is not,
 since it carries Monte Carlo error.
 
@@ -289,7 +311,7 @@ schedule, the network reading the model's own time. The number is not a
 bound on the likelihood of a finite-step sampler, such as the
 `ConfidenceUnmaskingSampler` above. The estimator needs a schedule with
 `alpha(0) = 1` and `alpha(1) < 1`, and evaluates the model as trained. The
-MDLM preset's schedule has `alpha(1) = 1e-3` (its `eps`): a token may then
+schedule of `mdlm_method` has `alpha(1) = 1e-3` (its `eps`): a token may then
 stay clean at `t = 1` in the forward process, while every sampler starts
 from all masks, so the estimator draws its masks from the forward process
 conditioned on every position being masked at `t = 1`. The record keeps that
@@ -436,38 +458,26 @@ with tempfile.TemporaryDirectory() as directory:
 ## 3. Working in a notebook
 
 Re-running the cell that defines a registered class replaces its
-registration: the name now builds the new class. A model built before still
-holds a component of the old class, and the model refuses to write it, so
-`save_pretrained` writes nothing and raises:
-
-```text
-ComponentConfigError: CappedMDLMObjective: __main__.CappedMDLMObjective was
-redefined and the name 'capped_mdlm' now builds the new definition, so a
-component of the old class is not written to a configuration (it would be
-read back as the new class); build the component again from the current
-class and pass it to model.swap(...), or rebuild the model
-```
-
-Do what it says: build the component again from the current class and swap
-it in. The weights are kept.
+registration: the name now builds the new class. A method built before still
+holds a component of the old class. It goes on working with the old code, but
+`to_config` refuses to write that component, since it would be read back as
+the new class (`ComponentConfigError`, "... was redefined and the name
+'capped_mdlm' now builds the new definition ..."), and an evaluation record
+names its class without its arguments. Build the component again from the
+current class and swap it in; the network and its weights are not touched.
 
 ```python
-model.swap(objective=CappedMDLMObjective(max_weight=5.0))
-with tempfile.TemporaryDirectory() as directory:
-    model.save_pretrained(directory)
+method = method.swap(objective=CappedMDLMObjective(max_weight=5.0))
 ```
-
-A redefined sampler needs no swap: the model holds only its configuration
-(`config.sampler`), which builds the current class.
 
 ## 4. Variations
 
 ### A new sampler
 
 Subclass `dlmkit.samplers.Sampler` and write `generate(model, canvas, *,
-generator)`. `sampler.sample(model, ...)` and `model.generate(...)` check the
-arguments, the generator, your declarations and the canvas, switch the model
-to evaluation mode without gradients, and then call `generate` with a
+generator)`. `sampler.sample(method.bind(model), ...)` checks the
+arguments, the generator, your declarations and the canvas, switches the model
+and the method to evaluation mode without gradients, and then calls `generate` with a
 `Canvas`: `batch_size`, `seq_len`, `device`, and the prompt as
 `prompt_ids` and `prompt_mask` (`[B, L]`, `None` without a prompt).
 `canvas.place(x)` writes the prompt's tokens into `x`. Declare
@@ -487,7 +497,6 @@ in every state so that padding is not attended to.
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional import sample_categorical
 from dlmkit.protocols import declared_guarantees
-from dlmkit.registry import to_config
 from dlmkit.samplers import Canvas, Sampler, SamplerOutput, SamplingModel
 from dlmkit.types import DiffusionState
 
@@ -559,8 +568,8 @@ class RandomOrderSampler(Sampler):
 
 # Two prompts of different lengths, left-padded with token 0.
 prompts = torch.tensor([[0, 3, 4], [5, 6, 7]])
-out = reloaded.generate(
-    sampler=RandomOrderSampler(num_steps=8),
+out = RandomOrderSampler(num_steps=8).sample(
+    reloaded,
     prompt_ids=prompts,
     attention_mask=torch.tensor([[0, 1, 1], [1, 1, 1]]),
     seq_len=LENGTH,
@@ -568,9 +577,6 @@ out = reloaded.generate(
 )
 assert torch.equal(out.tokens[:, :3], prompts)  # prompt and padding kept
 assert not bool((out.tokens == LETTERS).any())  # no mask token left
-
-# Make it the model's default sampler; save_pretrained saves the choice.
-reloaded.config.sampler = to_config(RandomOrderSampler(num_steps=8))
 ```
 
 The library's checks before `generate` refuse what this sampler cannot
@@ -593,16 +599,16 @@ has that consumers ask for (`"zero_mask_probability"`: no probability on the
 mask token, which `ConfidenceUnmaskingSampler` requires; `"positionwise"`:
 each position predicted from itself alone, which the cache of a clean prefix
 requires, and which a subclass that overrides `forward` must declare again). Put it in with
-`model.swap(parameterization=...)`; a preset has no keyword for it.
-[Model structure](../concepts/model.md#prediction-and-loss) says how
+`method.swap(parameterization=...)`; a preset has no keyword for it.
+[The networks](../concepts/model.md#prediction-and-loss) says how
 `predict` applies it.
 
 ### A new forward process or schedule
 
 A schedule alone is the small change: subclass
 `dlmkit.schedules.InterpolatingSchedule`, write `alpha(t)` and
-`alpha_prime(t)`, register it, and pass it as `schedule=` to `mdlm_config` (or
-`MaskedDiffusion(schedule, mask_token_id)` to `model.swap(process=...)`).
+`alpha_prime(t)`, register it, and pass it as `schedule=` to `mdlm_method` (or
+`MaskedDiffusion(schedule, mask_token_id)` to `method.swap(process=...)`).
 Write `alpha` continuous and non-increasing on `[0, 1]`: samplers find the
 time of a partly masked state with its inverse, `time_at_masked_fraction`.
 Keep `alpha(t) < 1` at every time the objective draws in training: MDLM's
@@ -615,7 +621,7 @@ The consumers that take any masking schedule then use it:
 `ConfidenceUnmaskingSampler`, `BlockDiffusionSampler` and the likelihood
 estimator (which also needs `alpha(0) = 1` and `alpha(1) < 1`). The
 components of the discrete family that rely on the log-linear schedule's
-closed forms refuse it at assembly or when sampling starts:
+closed forms refuse it when the method is built or when sampling starts:
 `D3PMObjective`, `ScoreEntropyObjective`, `InterpolatingAncestralSampler`
 and `AnalyticScoreSampler`. With a SEDD- or D3PM-style method, replace the
 objective and the sampler as well.
@@ -635,9 +641,8 @@ A network is a transformers `PreTrainedModel` with its configuration class.
 Subclass `dlmkit.models.DiffusionNetwork`, take the common call
 `(input_ids=None, timestep=None, attention_mask=None, *, latents=None, ...)`
 and return a `dlmkit.models.NetworkOutput` whose `logits` are `[B, L, V]`.
-Register the pair with transformers' `AutoConfig` and `AutoModel` (the
-composed model builds its network with `AutoModel.from_config`), and pass the
-configuration as `network=` to a preset:
+Bind any method that fits to it. Registering the pair with transformers'
+`AutoConfig` and `AutoModel` lets `AutoModel.from_pretrained` read it:
 
 ```python
 from torch import nn
@@ -682,18 +687,15 @@ class PooledMLP(DiffusionNetwork):
 # exist_ok lets the cell run again.
 AutoConfig.register("pooled_mlp", PooledMLPConfig, exist_ok=True)
 AutoModel.register(PooledMLPConfig, PooledMLP, exist_ok=True)
-small = DiffusionLanguageModel(
-    mdlm_config(network=PooledMLPConfig(vocab_size=LETTERS + 1))
-)
-small(input_ids=cyclic_letters(4, data), generator=draws).loss.backward()
+small = PooledMLP(PooledMLPConfig(vocab_size=LETTERS + 1))
+batch = {"input_ids": cyclic_letters(4, data)}
+method.loss(small, batch, generator=draws).loss.backward()
 with tempfile.TemporaryDirectory() as directory:
     small.save_pretrained(directory)
-    assert isinstance(
-        DiffusionLanguageModel.from_pretrained(directory).network, PooledMLP
-    )
+    assert isinstance(AutoModel.from_pretrained(directory), PooledMLP)
 ```
 
-The attributes the model checks are listed in
+The attributes that are checked are listed in
 [Calling a network](../concepts/model.md#calling-a-network). The inherited
 `_init_weights` calls a module's own `reset_parameters`; when transformers
 calls it, during construction and loading, follows its initialisation flags
@@ -716,8 +718,7 @@ comparisons of transformers' common model tests, which the built-in models
 pass (apart from the attention and feed-forward weights of ELF's nested T5
 encoder) and which can be run
 on your network.
-To change the network of an existing model, build a new model from a configuration with the new
-`network`; `swap` does not take one.
+To use another network, bind the method to it; `swap` does not take one.
 
 ### Attention structure and a time per position
 
@@ -725,7 +726,7 @@ An objective that builds states with a structured attention mask, explicit
 position ids or a time per position (block diffusion, set orders) sets the
 fields of `dlmkit.types.DiffusionState` and declares `requires_network`
 (and `requires_process` for a time per position), so a network or process
-that cannot take them is refused at assembly. See
+that cannot take them is refused when the method is bound. See
 [Attention structure and time](../concepts/attention-structure.md) and the
 example `examples/set_diffusion.py` in the repository, a published method
 written outside the library as a user objective and a user sampler.
@@ -738,7 +739,7 @@ otherwise it raises `TypeError` or `ValueError`. A method that draws no time
 (every scored position fully masked, as in set diffusion) passes 1 for each
 row; this is a convention, which nothing enforces. Such a method is meant
 for a network that does not read the time, one whose `reads_time` is False
-(the LLaDA, Dream and Nemotron-Labs-Diffusion ports, and a DDiT without time
+(the LLaDA, Dream and Nemotron-Labs-Diffusion networks, and a DDiT without time
 conditioning). A time-conditioned network sees that fixed time, which makes
 it a model at `t = 1`, not a network without time conditioning. An
 objective's `check` receives only the process, the representation and the
@@ -753,11 +754,11 @@ convention and states what it assumes about the time.
 A method conditioned on something per row (a class label, a guidance
 signal) passes it to the network in a subclass of `DiffusionState`: the
 network and the objective name that class as `state_type`, and the network's
-`state_inputs` maps a network argument to a state field. In training, the
-model's `forward` passes a keyword it does not name itself (`label=...`) to
-the objective, whose `forward` names it as a parameter; a keyword the
+`state_inputs` maps a network argument to a state field. In training,
+`method.loss` passes a key of the batch it does not name itself (`label`) to
+the objective, whose `forward` names it as a parameter; a key the
 objective does not name is refused with `TypeError`. So the batch key reaches
-the objective through `Trainer` and the Lightning module too.
+the objective through `DiffusionTrainer` and the Lightning module too.
 [Train a conditional method](conditioning.md) is a worked class-conditional
 example: the four parts, training with a plain loop, `Trainer` and
 Lightning, prediction, a sampler, and saving.
@@ -797,22 +798,22 @@ capabilities (`dlmkit.protocols.NETWORK_CAPABILITIES` and
 `"positionwise"`). An
 unknown name raises `ValueError`. They stay closed because the library acts
 on each name: a capability decides what `predict` passes to the network and
-what `corrupt` receives, and a field or a guarantee is what the checks at
-assembly compare. So the model can refuse an incompatible combination when
-it is assembled, and a misspelt name (`requires_prediction = ("log_prob",)`)
+what `corrupt` receives, and a field or a guarantee is what the checks of a
+method compare. So an incompatible combination can be refused before anything
+runs, and a misspelt name (`requires_prediction = ("log_prob",)`)
 is refused there instead of failing later. What a method needs beyond these
 names goes through four extension points that work today:
 
 - **A protocol of your own in `requires`.** An objective's (or a
   parameterization's, or a sampler's) `requires` takes any protocol class,
   not only those of `dlmkit.protocols`. The process is checked against its
-  methods and annotated attributes at assembly, and one that lacks them is
+  methods and annotated attributes when the method is built, and one that lacks them is
   refused with `IncompatibleComponentsError` naming the protocol and what is
   missing. This is how to require something new of a process (an insertion
-  rate, say): a new capability name is refused at assembly, whatever the
+  rate, say): a new capability name is refused, whatever the
   objective ([Attention structure and time](../concepts/attention-structure.md)).
 - **A state subclass for extra network inputs.** `state_type` and
-  `state_inputs`, as in the previous section. The model checks at assembly
+  `state_inputs`, as in the previous section. Binding checks
   that the network and the objective name the same class. The built-in
   objectives and samplers build plain `DiffusionState`s, so with such a
   network you write the objective and the sampler as well.
@@ -820,7 +821,7 @@ names goes through four extension points that work today:
   may return a subclass of `Prediction` with a further field (a planner's
   per-position logit, say); `predict` returns it as it is, `has` counts the
   field, and your objective and sampler read it. The network carries the
-  further output as extra channels of `logits`: the model compares the
+  further output as extra channels of `logits`: binding compares the
   network's `vocab_size` attribute with the process, not the width of the
   logits. The limits:
   - `predict` passes the parameterization the network output's `logits`
@@ -830,18 +831,16 @@ names goes through four extension points that work today:
   - The field's name cannot be declared: in `provides` or
     `requires_prediction` it raises `ValueError` (the declared names stay
     those of the base class). So the declarations do not catch a
-    parameterization that does not fill it: `model.swap(parameterization=
-    SUBSParameterization())` on such a model is accepted, and the objective
+    parameterization that does not fill it: `method.swap(parameterization=
+    SUBSParameterization())` on such a method is accepted, and the objective
     fails in training with `AttributeError` when it reads the field. This
     follows from carrying the output outside the declared names, not from
     `swap`; the next point is the remedy.
-  - `forward(..., timestep=...)` returns the base fields only (its output
-    class has no other), so read the further field with `model.predict`.
 - **An override of `check`.** What the declarations cannot express goes in
   an override of the objective's `check(*, process, representation,
   parameterization)` that calls `super().check(...)` first and raises
-  `IncompatibleComponentsError`. It runs at assembly and on every swap, and a
-  refused swap changes nothing: an objective that reads a further field
+  `IncompatibleComponentsError`. It runs when a method is built, by a swap
+  too: an objective that reads a further field
   refuses any parameterization other than the one that returns it. A
   sampler's `check(model)` runs when sampling starts (the sampler above
   checks a guarantee this way). A property that no guarantee name expresses
@@ -849,11 +848,11 @@ names goes through four extension points that work today:
 
 ### Train with Trainer or Lightning
 
-The model built above is a transformers model with the loss inside
-`forward`, so it trains with transformers' `Trainer` (extra `accelerate`)
-and with Lightning's `dlmkit.training.DiffusionLanguageModule` (extra
-`lightning`) as any preset does: build it with your component and pass it
-in. [Data and training](../concepts/data-and-training.md) has an example of
+The model and the method train with `dlmkit.training.DiffusionTrainer`, a
+subclass of transformers' `Trainer` (extra `accelerate`), and with Lightning's
+`dlmkit.training.DiffusionModule` (extra `lightning`), as any preset does: pass
+the two in.
+[Data and training](../concepts/data-and-training.md) has an example of
 each, with `DiffusionCollator`, the seeding callbacks and the
 moving average of the weights
 ([`Trainer`](../concepts/data-and-training.md#batches-and-the-collator),
@@ -864,33 +863,35 @@ module, your objective's metrics are logged as `train/<name>` and
 override `configure_optimizers` in a subclass. To run evaluation tasks
 (such as `HeldOutBatchOneLoss` or a likelihood bound) on a schedule while
 training, add `dlmkit.training.EvaluationCallback` (Lightning) or
-`EvaluationTrainerCallback` (`Trainer`); see
+`EvaluationTrainerCallback` (`DiffusionTrainer`); see
 [Evaluation during training](../concepts/evaluation/index.md#evaluation-during-training).
 
 ## 5. Share a model that holds your components
 
-`config.json` holds your components' registered names and arguments and
-your network's `model_type`, not their code. A process that loads the model
-must know the classes first. There are two supported ways:
+A saved model holds your network's `model_type`, configuration and weights.
+It holds neither the network's code nor anything of the method. Whoever loads
+the model needs both. There are two supported ways:
 
-- **Import your module first.** Put your components and your network in a
-  package that whoever loads the model installs, and import it before
-  `DiffusionLanguageModel.from_pretrained` (as in
-  [Save and reload](#save-and-reload)). Say in the model card which module
-  to import. Nothing is copied with the checkpoint, and no code runs from it.
+- **Import your module first.** Put your network, your components and a
+  function that builds the method in a package that whoever loads the model
+  installs, and import it before `AutoModel.from_pretrained`. Say in the model
+  card which module to import and which function builds the method. Nothing is
+  copied with the checkpoint, and no code runs from it.
 - **Ship the code with the checkpoint**, with transformers' own custom-code
-  mechanism, used as it is. Your module subclasses the composed model and
-  its configuration and registers both for transformers' Auto classes;
+  mechanism, used as it is. Your module registers the network and its
+  configuration for transformers' Auto classes;
   `save_pretrained` then copies the module next to the weights and writes
-  `auto_map` in `config.json`, and another process loads the model with
+  `auto_map` in `config.json`, and another process loads the network with
   `AutoModel.from_pretrained(directory, trust_remote_code=True)` without
-  installing or importing anything of yours. DLMKit adds nothing to this
+  installing or importing anything of yours. The method is built with the
+  function in the copied module. DLMKit adds nothing to this
   mechanism. The rest of this section shows it.
 
 Everything that the copied code must define goes into one module: your
-components, your network with its registration, and the two subclasses. The
-configuration subclass gets its own `model_type` and an explicit `__init__`
-that calls the parent's. Here the module is written to a temporary
+network and its configuration, your components, and the function that builds the
+method. The configuration has its own `model_type` and an explicit `__init__`
+that calls the parent's.
+Here the module is written to a temporary
 directory so that the example runs as it is; yours is an ordinary file.
 
 ```python
@@ -902,14 +903,10 @@ MODULE = '''\
 
 import torch
 from torch import nn
-from transformers import AutoConfig, AutoModel, PreTrainedConfig
+from transformers import PreTrainedConfig
 
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    DiffusionLanguageModelConfig,
-    DiffusionNetwork,
-    NetworkOutput,
-)
+from dlmkit.methods import mdlm_method
+from dlmkit.models import DiffusionNetwork, NetworkOutput
 from dlmkit.objectives import MDLMObjective
 from dlmkit.registry import register
 
@@ -942,10 +939,6 @@ class Mixer(DiffusionNetwork):
         return NetworkOutput(logits=self.head(torch.relu(h + self.mix(pooled))))
 
 
-AutoConfig.register("shared_mixer", MixerConfig, exist_ok=True)
-AutoModel.register(MixerConfig, Mixer, exist_ok=True)
-
-
 @register("shared_scaled_mdlm")
 class ScaledMDLMObjective(MDLMObjective):
     """MDLM's loss multiplied by a constant."""
@@ -960,21 +953,13 @@ class ScaledMDLMObjective(MDLMObjective):
         return out
 
 
-class SharedDLMConfig(DiffusionLanguageModelConfig):
-    model_type = "shared_dlm"
-
-    def __init__(self, **kwargs):
-        # Without an __init__ of its own, transformers turns the subclass
-        # into a dataclass that skips the parent's __init__.
-        super().__init__(**kwargs)
+def shared_method():
+    """The method the network was trained with."""
+    return mdlm_method(mask_token_id=8, objective=ScaledMDLMObjective(scale=0.5))
 
 
-class SharedDLM(DiffusionLanguageModel):
-    config_class = SharedDLMConfig
-
-
-SharedDLMConfig.register_for_auto_class()
-SharedDLM.register_for_auto_class("AutoModel")
+MixerConfig.register_for_auto_class()
+Mixer.register_for_auto_class("AutoModel")
 '''
 
 workspace = tempfile.TemporaryDirectory()
@@ -983,10 +968,11 @@ code.mkdir()
 (code / "shared_method.py").write_text(MODULE)
 ```
 
-Save the model in a process that imports your module: build it from a
-preset's configuration, as before, and call `save_pretrained`. Load it in
-another process that does not: `AutoModel.from_pretrained` reads `auto_map`
-and imports the copied file. Both scripts print a generation under the same
+Save the model in a process that imports your module, with `save_pretrained`.
+Load it in another process that does not: `AutoModel.from_pretrained` reads
+`auto_map` and imports the copied file, and the class of the loaded model leads
+to the module, and so to the function that builds the method.
+Both scripts print a generation under the same
 fixed generator. Here they run as subprocesses of this page, so that the
 page itself imports and registers nothing of the module; in practice they
 are two separate programs, often on different machines.
@@ -1001,14 +987,9 @@ import sys
 import torch
 
 import shared_method
-from dlmkit.models import mdlm_config
 
-base = mdlm_config(
-    network=shared_method.MixerConfig(vocab_size=9),
-    objective=shared_method.ScaledMDLMObjective(scale=0.5),
-)
 torch.manual_seed(0)
-model = shared_method.SharedDLM(shared_method.SharedDLMConfig(**base.to_dict()))
+model = shared_method.Mixer(shared_method.MixerConfig(vocab_size=9))
 model.save_pretrained(sys.argv[1])
 """
 
@@ -1025,13 +1006,14 @@ import torch
 
 from dlmkit.samplers import ConfidenceUnmaskingSampler
 
-out = model.generate(
-    sampler=ConfidenceUnmaskingSampler(num_steps=4),
+method = sys.modules[type(model).__module__].shared_method()
+out = ConfidenceUnmaskingSampler(num_steps=4).sample(
+    method.bind(model),
     batch_size=2,
     seq_len=8,
     generator=torch.Generator().manual_seed(0),
 )
-print(type(model).__name__, type(model.objective).__name__, out.tokens.tolist())
+print(type(model).__name__, type(method.objective).__name__, out.tokens.tolist())
 """
 
 checkpoint = pathlib.Path(workspace.name, "checkpoint")
@@ -1057,29 +1039,28 @@ loaded = subprocess.run(
     [sys.executable, "-c", LOAD + GENERATE, str(checkpoint)],
     env=environment, capture_output=True, text=True, check=True,
 )  # fmt: skip
-assert loaded.stdout.startswith("SharedDLM ScaledMDLMObjective ")
+assert loaded.stdout.startswith("Mixer ScaledMDLMObjective ")
 assert loaded.stdout == saved.stdout
 workspace.cleanup()
 ```
 
 `config.json` now also holds
-`"auto_map": {"AutoConfig": "shared_method.SharedDLMConfig", "AutoModel": "shared_method.SharedDLM"}`.
+`"auto_map": {"AutoConfig": "shared_method.MixerConfig", "AutoModel": "shared_method.Mixer"}`.
 transformers copies the module into its module cache (`HF_MODULES_CACHE`,
 under `HF_HOME` by default) and imports it from there; the example points
 the cache into the temporary directory so that it leaves nothing behind.
-The loaded model is a `SharedDLM` whose classes come from the copied file;
-in the tests its weights, its `predict` output and a generation under a
-fixed generator are bit-for-bit those of the saving process, and a model
+The loaded model is a `Mixer` whose class comes from the copied file, as do the
+components of the method; in the tests its weights, the bound model's `predict`
+output and a generation under a fixed generator are bit-for-bit those of the saving process, and a model
 loaded this way saves and loads again in the same way.
 
 **Trust.** This uses transformers' trust boundary unchanged. When custom
 code is needed, transformers can execute it if the caller passes
 `trust_remote_code=True`, or if the caller leaves the argument unset and
 approves the interactive prompt. Inspect the code before allowing it to
-run. `DiffusionLanguageModel.from_pretrained` itself never follows
-`auto_map` and runs no code from a checkpoint
-([Loading](../models/loading.md#reading-a-publishers-checkpoint-with-from_pretrained));
-loading with the custom code is transformers' `AutoModel.from_pretrained`.
+run. The `from_pretrained` of a model class, your own included, does not follow
+`auto_map`; loading with the custom code is transformers'
+`AutoModel.from_pretrained`.
 
 What the tests observed with transformers 5.26.0 (the version in the lock),
 each in a fresh process that had not imported the user's module:
@@ -1094,39 +1075,25 @@ each in a fresh process that had not imported the user's module:
   `trust_remote_code=True` to allow custom code to be run."). The tests
   answer through standard input, not a terminal.
 - **`trust_remote_code=False`**: the same `ValueError`, without asking.
-- **`DiffusionLanguageModel.from_pretrained(checkpoint)`** raises
-  `ValueError` ("config.json has model_type 'shared_dlm' ..., which DLMKit
-  does not read"), with or without `trust_remote_code=True`. Load with
-  `AutoModel`, or, in a process that has imported your module, with
-  `SharedDLM.from_pretrained(checkpoint)` (a subclass reads checkpoints of
-  its own configuration's `model_type`).
-- **Keep a `model_type` of your own.** A configuration subclass that keeps
-  DLMKit's `model_type` is saved with `auto_map` too, but transformers
-  prefers a class registered locally for a `model_type` over `auto_map`:
-  once `dlmkit.models` has been imported, DLMKit's class is used, the copied
-  module is never imported, and loading fails at your network with
-  `ValueError` ("the network configuration has model_type ..., for which no
-  configuration class is registered with transformers' AutoConfig ...").
-- **Write the configuration's `__init__`.** Without one, the nested network
-  configuration stays a dict and building the model raises `ValueError`
-  ("Unrecognized configuration class <class 'dict'> for this kind of
-  AutoModel").
+- **The class itself.** In a process that has imported your module,
+  `Mixer.from_pretrained(checkpoint)` loads the model without the copied file.
+- **Keep a `model_type` of your own.** transformers prefers a class registered
+  locally for a `model_type` over `auto_map`. A subclass of one of DLMKit's
+  networks whose configuration keeps DLMKit's `model_type` is saved with
+  `auto_map` too, but once `dlmkit.models` has been imported, DLMKit's class
+  reads the checkpoint and the copied module is never imported. Nothing is
+  raised: the model is of DLMKit's class, not of yours.
 - **Do not import your original module after loading the copy** in the same
   process: both register the same component names from different modules,
   and the import raises `ValueError` ("the Objective name '...' is already
   registered for transformers_modules....").
-- **Registering only the network** for the Auto classes copies nothing:
-  transformers copies the code of the model being saved, not of the models
-  nested in it. The checkpoint holds `config.json` and `model.safetensors`
-  only, and loading raises the `ValueError` about the network's
-  `model_type` above.
 - **Classes defined in `__main__`** (a notebook, or a script run directly)
   are not copied: transformers logs "We can't save the code defining ... as
   it's been defined in `__main__`", writes no `auto_map`, and loading raises
   `ValueError` ("The checkpoint you are trying to load has model type ...
   but Transformers does not recognize this architecture.").
-- Saving a model loaded this way also writes a `generation_config.json`
-  (the reason was not looked into).
+- A model loaded this way can be saved again: the module and `auto_map` are
+  written once more, and a third process reads it as above.
 
 Not verified: loading custom code from a Hub repository (only local
 directories were tried, offline), other transformers versions than 5.26.0,
@@ -1151,7 +1118,7 @@ These are the limits you will meet, with what to do today.
   any sampler and gives only the unigram entropy of the samples, a check of
   diversity, not of quality ([Evaluation](../concepts/evaluation/index.md)).
 - **Training glue.** There is no ready training script with validation and
-  records. Today: write the loop (section 2) or use `Trainer` or Lightning.
+  records. Today: write the loop (section 2) or use `DiffusionTrainer` or Lightning.
   For a run that resumes exactly, `Trainer` needs nothing more; with
   Lightning, pass `dlmkit.data.ShuffledBatches` as the training loader
   ([Resumable training](../concepts/data-and-training.md#resumable-training)).
@@ -1166,12 +1133,12 @@ These are the limits you will meet, with what to do today.
   protocol of your own, a state subclass, a subclass of `Prediction`
   carried in `logits`, an override of `check`), with the limits listed
   there.
-- **Naming the module to import.** `config.json` holds only the
-  registered names, so the error for an unknown name or network
-  `model_type` does not say which module defines it. Today: name the module
-  in the model card, or ship the code with the checkpoint
+- **Naming the module and the method.** `config.json` holds the network's
+  `model_type` only, so a saved model does not say which module defines it
+  nor which method it was trained with. Today: name both in the model card, or
+  ship the code with the checkpoint
   ([section 5](#5-share-a-model-that-holds-your-components)).
 - **`swap` scope.** `swap` replaces the process, the parameterization and
-  the objective only. Today: change the default sampler with
-  `model.config.sampler = to_config(sampler)` and the network or the
-  representation by building a new model from an edited configuration.
+  the objective only. Today: build another sampler, build a new
+  `DiffusionMethod` for another `time_input`, and bind the method to another
+  model for another network or embedding table.

@@ -10,11 +10,11 @@ Text diffusion in Diffusers is young, and what a pipeline requires of a schedule
 
 | Name | What it does | Limits |
 |---|---|---|
-| `DLMKitScheduler(scheduler, block_length=32, num_inference_steps=32)` | Turns a DLMKit step form (any `StepScheduler` object: a built-in `sampler.scheduler(model)` or a class a researcher wrote) into a Diffusers scheduler with `SchedulerMixin` and `ConfigMixin`. An unmodified `LLaDA2Pipeline` accepts it | Absorbing diffusion only. The sampling is decided by the step form's settings. The pipeline's sampling and editing options (`temperature`, `top_p`, `top_k`, `sampling_method`, `threshold`, `editing_threshold`, `minimal_topk`, `max_post_steps`) are accepted and do nothing at their default values, and other values are rejected with a `ValueError` that names them. Stopping at EOS is rejected (pass `eos_early_stop=False` when there is an EOS token), and so is a step form with DLMKit's end-of-sequence rule (`eos_token_id` not `None`), with `ValueError` when the scheduler is built: the pipeline owns the loop and would not read where rows end. What the pipeline cannot reproduce ("Inside `LLaDA2Pipeline`" below) is rejected |
+| `DLMKitScheduler(scheduler, block_length=32, num_inference_steps=32)` | Turns a DLMKit step form (any `StepScheduler` object: a built-in `sampler.scheduler(model)`, where `model` is a bound method, or a class a researcher wrote) into a Diffusers scheduler with `SchedulerMixin` and `ConfigMixin`. An unmodified `LLaDA2Pipeline` accepts it | Absorbing diffusion only. The sampling is decided by the step form's settings. The pipeline's sampling and editing options (`temperature`, `top_p`, `top_k`, `sampling_method`, `threshold`, `editing_threshold`, `minimal_topk`, `max_post_steps`) are accepted and do nothing at their default values, and other values are rejected with a `ValueError` that names them. Stopping at EOS is rejected (pass `eos_early_stop=False` when there is an EOS token), and so is a step form with DLMKit's end-of-sequence rule (`eos_token_id` not `None`), with `ValueError` when the scheduler is built: the pipeline owns the loop and would not read where rows end. What the pipeline cannot reproduce ("Inside `LLaDA2Pipeline`" below) is rejected |
 | `DiffusersSchedulerSampler(scheduler, num_inference_steps, step_options=None)` | A DLMKit sampler that owns its loop. It drives Diffusers' built-in text schedulers with a DLMKit model: `BlockRefinementScheduler` (absorbing diffusion; the mask mode), and `DiscreteDDIMScheduler` and `EntropyBoundScheduler` (uniform diffusion). Other arguments of `step` are passed with `step_options` | Prompts, the corrector of `DiscreteDDIMScheduler` (`step_correct` needs the output of calling the model again; a scheduler with `corrector_steps` set is rejected with `ValueError` at construction), the uniform mode of `BlockRefinementScheduler`, and other schedulers are not handled. The whole canvas is run as one block. It is not a registered component, so evaluation records keep its class name, with `config` null and `unavailable` `"ComponentConfigError"` |
-| `PipelineModel(model, prediction="log_probs")` | Gives a DLMKit model the form in which `LLaDA2Pipeline` calls a network, `model(input_ids, attention_mask=..., position_ids=...).logits` (it also has the `device` the pipeline reads). `logits` is the prediction field `prediction` of `model.predict` (the field the step form uses; `"logits"` for the step forms of LLaDA and Dream) | Rejects with `IncompatibleComponentsError` networks that read the time (those whose `reads_time` is not False: the time-conditioned DDiT (SEDD), DLMKit's Transformer, ELF), processes that are not absorbing, models with a representation, and parameterizations that do not produce `prediction`. Accepts only `position_ids` of `0, ..., L − 1` |
+| `PipelineModel(model, prediction="log_probs")` | Gives a bound method the form in which `LLaDA2Pipeline` calls a network, `model(input_ids, attention_mask=..., position_ids=...).logits` (it also has the `device` the pipeline reads). `logits` is the prediction field `prediction` of `model.predict` (the field the step form uses; `"logits"` for the step forms of LLaDA and Dream) | Rejects with `IncompatibleComponentsError` networks that read the time (those whose `reads_time` is not False: the time-conditioned DDiT (SEDD), DLMKit's Transformer, ELF), processes that are not absorbing, models with a representation, and parameterizations that do not produce `prediction`. Accepts only `position_ids` of `0, ..., L − 1` |
 
-**Combinations that make sense.** What can be run inside the pipeline is an absorbing-diffusion model with a network that does not read the time: the LLaDA and Dream ports, and the MDLM preset (a DDiT without time conditioning). `DiffusionGemmaPipeline` calls the internals of its own encoder and decoder directly and starts from uniformly random tokens, so a DLMKit model does not fit in it, and it is not covered. Diffusers has no Gaussian or ELF text pipelines.
+**Combinations that make sense.** What can be run inside the pipeline is an absorbing-diffusion model with a network that does not read the time: LLaDA, Dream, and MDLM (a DDiT without time conditioning). `DiffusionGemmaPipeline` calls the internals of its own encoder and decoder directly and starts from uniformly random tokens, so a DLMKit model does not fit in it, and it is not covered. Diffusers has no Gaussian or ELF text pipelines.
 
 **Time.** Diffusers' text pipelines pass no time to the network. `PipelineModel` sets the state's time to the time at which the model's schedule gives the masked fraction of the window's valid positions, but the models it accepts do not read it. In the opposite direction, in `DiffusersSchedulerSampler`, the Diffusers scheduler does not know the model's time, so the sampler chooses it. For `BlockRefinementScheduler`, it is the time corresponding to the state's masked fraction (as in confidence unmasking). For `DiscreteDDIMScheduler`, it is the time at which the model's schedule reaches the `alpha = i/n` the scheduler fixes (`time_at_masked_fraction(1 − i/n)`; the two schedules agree only through this inverse function, and the scheduler's posterior is the one of its own linear schedule). For `EntropyBoundScheduler`, which has no schedule, the same time is used (this sampler's choice). `BlockRefinementScheduler` can commit more tokens than scheduled because of its threshold, so the loop stops when no masks remain, and `nfe` can be smaller than the number of steps. As in `LLaDA2Pipeline`, the scheduler's tokens are written only at the positions of `transfer_index` or `editing_transfer_index`.
 
@@ -36,14 +36,16 @@ import torch
 from diffusers.pipelines.llada2.pipeline_llada2 import LLaDA2Pipeline
 
 from dlmkit.integrations.diffusers import DLMKitScheduler, PipelineModel
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import mdlm_method
+from dlmkit.models import MDLM, MDLMConfig
 from dlmkit.samplers import MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
 
 # MDLM's network ignores the time, which Diffusers' text pipelines never pass.
-model = DiffusionLanguageModel(
-    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+network = MDLM(
+    MDLMConfig(vocab_size=64, hidden_dim=32, n_blocks=2, n_heads=2, cond_dim=16)
 ).eval()
+model = mdlm_method(mask_token_id=63).bind(network)
 sampler = MaskedAncestralSampler(LinearTimeGrid(8))
 
 # DLMKit's step form as the scheduler of an unmodified LLaDA2Pipeline, and the
@@ -78,7 +80,7 @@ assert torch.equal(out.sequences, own.tokens[:, 4:])
 
 ## The lm-evaluation-harness exit (extra `lm-eval`)
 
-`dlmkit.integrations.lm_eval.HarnessLM` implements the model interface (`lm_eval.api.model.LM`) of lm-evaluation-harness (`lm-eval` on PyPI, MIT), so that the harness can evaluate a DLMKit model on its tasks. It was checked with lm-eval 0.4.13 (the current latest; the lower bound in `pyproject.toml`). DLMKit's evaluation uses its own task type ([Evaluation](evaluation/index.md)); this is only an exit to general LLM benchmarks. The task type is not made to follow the harness.
+`dlmkit.integrations.lm_eval.HarnessLM` implements the model interface (`lm_eval.api.model.LM`) of lm-evaluation-harness (`lm-eval` on PyPI, MIT), so that the harness can evaluate a model bound to its method on its tasks. It was checked with lm-eval 0.4.13 (the current latest; the lower bound in `pyproject.toml`). DLMKit's evaluation uses its own task type ([Evaluation](evaluation/index.md)); this is only an exit to general LLM benchmarks. The task type is not made to follow the harness.
 
 ```text
 lm_eval.simple_evaluate(model=HarnessLM(model, tokenizer, sampler=..., seed=0,
@@ -93,21 +95,21 @@ An example on LLaDA-8B-Base (downloads about 16 GB in bf16 and needs a GPU):
 ```python downloads
 import lm_eval
 import torch
-from transformers import PreTrainedTokenizerFast
+from transformers import AutoModel, PreTrainedTokenizerFast
 
+import dlmkit.models  # registers the networks with AutoModel
 from dlmkit.integrations.lm_eval import HarnessLM
-from dlmkit.models import DiffusionLanguageModel
+from dlmkit.methods import llada_method
 from dlmkit.samplers import LLaDASampler
 
 # LLaDA-8B-Base at its pinned revision, whose outputs were validated.
-model = DiffusionLanguageModel.from_pretrained(
-    "GSAI-ML/LLaDA-8B-Base",
-    revision="0f2787f2d87eac5eed8a087d5ecd24277e6255b2",
-    dtype=torch.bfloat16,
+checkpoint = "GSAI-ML/LLaDA-8B-Base"
+revision = "0f2787f2d87eac5eed8a087d5ecd24277e6255b2"
+network = AutoModel.from_pretrained(
+    checkpoint, revision=revision, dtype=torch.bfloat16
 ).to("cuda")
-tokenizer = PreTrainedTokenizerFast.from_pretrained(
-    "GSAI-ML/LLaDA-8B-Base", revision=model.checkpoint_origin.commit
-)
+model = llada_method().bind(network)
+tokenizer = PreTrainedTokenizerFast.from_pretrained(checkpoint, revision=revision)
 
 # An exit to lm-evaluation-harness's benchmarks: generation with an explicit
 # sampler and seed; log-likelihoods are Monte Carlo estimates of a lower bound
@@ -131,7 +133,7 @@ print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
 | `loglikelihood` | Only when `likelihood_time_samples` (`K`; the estimator's `num_time_samples`) is passed. The continuation's log-likelihood is estimated by the absorbing-diffusion bound with its sign changed (`masked_diffusion_nelbo`, with the context positions kept clean). This is a Monte Carlo estimate of a lower bound on the log-likelihood, not the log-likelihood itself. Trailing whitespace of the context is moved to the continuation. The greedy flag is not computed; it is always returned as False |
 | `loglikelihood_rolling` | Estimates the same lower bound for the whole text, without context and without prefix tokens. Texts longer than the model's maximum length are rejected (rolling windows are not handled) |
 
-Without `likelihood_time_samples`, likelihood requests raise a `ValueError` that states the reason. With it, `check_masked_bound(model)` checks the bound's assumptions at construction (models that do not satisfy them, for example SEDD, which predicts a score, are rejected; the MDLM preset, with `α(1) = ε = 10⁻³`, is accepted and bounded under the forward process conditioned on the all-mask end). If the context, together with the positions to generate or score, does not fit within the model's maximum length (the network's `max_position_embeddings`), it is cut from the left, and the number cut is counted.
+Without `likelihood_time_samples`, likelihood requests raise a `ValueError` that states the reason. With it, `check_masked_bound(model)` checks the bound's assumptions at construction (models that do not satisfy them, for example SEDD, which predicts a score, are rejected; MDLM with `mdlm_method`, with `α(1) = ε = 10⁻³`, is accepted and bounded under the forward process conditioned on the all-mask end). If the context, together with the positions to generate or score, does not fit within the model's maximum length (the network's `max_position_embeddings`), it is cut from the left, and the number cut is counted.
 
 **Randomness and records.** Each call of a request method draws from a new generator made from `seed` on the sampling device. The requests are processed `batch_size` at a time in the order the harness passes them (for generation, those with the same `max_gen_toks` together), so the results depend on the seed, the batch size and that order. `get_model_info()` writes, under `results["config"]["dlmkit"]` of the harness's results, the model's identification (the same as in the records of [Running and records](evaluation/index.md#running-and-records)), the sampler's configuration, the seed, the device, the batch size, `max_gen_toks`, the maximum length, `add_special_tokens`, the decoding, the settings of the likelihood estimator (`K`, `R`, the estimator's name, the fact that the greedy flag is not computed), the ignored generation arguments, the numbers of requests and of NFE, the number of contexts cut, and the versions of Python, DLMKit, torch, transformers and lm-eval. The harness's own seeds (`random_seed` and others) and the task settings are written in the same place by the harness.
 

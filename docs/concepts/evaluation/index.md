@@ -82,7 +82,7 @@ The conditions recorded are as follows.
 - Task: name, kind, arguments, the origin of the data (`data`). Sudoku read from the Hub has the repository, revision, split, columns and the number of rows read. Every task has the number of examples used and their SHA-256. The default `Task.provenance()` computes it as follows: the list of examples is converted to JSON values (mappings with string keys to objects, lists and tuples to arrays; `None`, booleans, integers and strings kept; finite floats kept and non-finite ones written as the strings `"nan"`, `"inf"` and `"-inf"`; tensors to their values and NumPy scalars to `.item()`; any other value, or a mapping key that is not a string, raises `TypeError`), written with Python's `json.dumps(..., sort_keys=True, separators=(",", ":"), allow_nan=False)` (no whitespace between JSON tokens; `ensure_ascii` left at its default, true), and hashed as the UTF-8 bytes of that text. Equal content gives the same hash whatever the order of mapping entries.
 - Sampler (generation tasks): `{"class": ..., "config": ...}`, the qualified class name and `to_config(sampler)` (this shape since 0.2.4); when the configuration cannot be written (an unregistered sampler, or any exception while writing it), `{"class": ..., "config": null, "unavailable": ...}` with the exception's type name, as for the model's components below. The sampler's `repr` is not recorded. NFE: the per-batch values (`nfe_per_batch`), their sum (`nfe`), the number of examples per batch (`examples_per_batch`), and the per-example generation budget `nfe_per_example` (the mean over the examples of the number of model calls of the batch each example belongs to; one call evaluates every row of the batch).
 - Generator: device, initial seed (`initial_seed()`), and the SHA-256 of the state at the start of the run. A generator that has already drawn random numbers is told apart by the SHA-256 of its state, even with the same seed.
-- Model: class, number of parameters. For a transformers model, the configuration's `name_or_path`, the commit when it was read from the Hub (`_commit_hash`), and the SHA-256 of the configuration's JSON (`config_sha256`). That is the hash of the live configuration when the evaluation runs: `save_pretrained` can change it when it fills or changes configuration fields such as `architectures` and `dtype` (as when transformers' `Trainer` saves a checkpoint), so records of one model written before and after such a save can carry different hashes, and whether a model starts with the earlier or the later hash depends on how it was built (built anew, or loaded from a saved directory). Only with `weights_sha256=True`, the SHA-256 of `state_dict()`. Exactly what it covers: the entries of `state_dict()` sorted by name, and for each entry its name, its dtype and shape, and the raw bytes of a contiguous copy on the CPU. It includes parameters and persistent buffers, and not non-persistent buffers (which are not in the state dict). Tied tensors are counted per name. It does not depend on the order in which the modules registered their tensors. It reads every parameter once, so for a large model it takes seconds to minutes. Records that do not use it cannot tell apart two checkpoints with the same configuration. The components without weights are written in clear as `components` (since 0.2.4): the model's `process`, `parameterization` and `objective` as they are when the run starts (read from the model's attributes, not from its configuration), each as `{"class": ..., "config": ...}` (the qualified class name and `to_config`, with nested components such as the objective's time sampler and the process's schedule), as `{"class": ..., "config": null, "unavailable": ...}` when the configuration cannot be read, `unavailable` being the type name of the exception raised (`"ComponentConfigError"` for an unregistered or redefined class; any other exception is recorded the same way and does not stop the evaluation), or as `null` when the model has no such attribute (a model that is not a composed `DiffusionLanguageModel`). The class name is the class's `__module__` and `__qualname__` as Python reports them, so a class loaded under a module name that is a file path (for example with `importlib.util.spec_from_file_location` given a path as the name) carries that name into the record. Neither the exception's message nor the component's `repr` is recorded: a default `repr` holds a memory address, which would make records of the same model differ, and a custom one may hold paths or large text. For a `torch.nn.Module`, `parameter_dtypes` and `buffer_dtypes` (since 0.2.4) give the number of elements of each dtype (for example `{"float32": 1200, "bfloat16": 64}`), so that a model with mixed dtypes is not described by one dtype. These fields are aids for comparing two records, not a proof that the records are comparable: the network's configuration is only hashed, and user code, a component changed during the run and the numerical environment are not covered. `config_sha256` is computed as before and does not include them.
+- Model: class, number of parameters. For a transformers model, the configuration's `name_or_path`, `commit_hash`, and the SHA-256 of the configuration's JSON (`config_sha256`). That is the hash of the live configuration when the evaluation runs: `save_pretrained` can change it when it fills or changes configuration fields such as `architectures` and `dtype` (as when transformers' `Trainer` saves a checkpoint), so records of one model written before and after such a save can carry different hashes, and whether a model starts with the earlier or the later hash depends on how it was built (built anew, or loaded from a saved directory). Only with `weights_sha256=True`, the SHA-256 of `state_dict()`. Exactly what it covers: the entries of `state_dict()` sorted by name, and for each entry its name, its dtype and shape, and the raw bytes of a contiguous copy on the CPU. It includes parameters and persistent buffers, and not non-persistent buffers (which are not in the state dict). Tied tensors are counted per name. It does not depend on the order in which the modules registered their tensors. It reads every parameter once, so for a large model it takes seconds to minutes. Records that do not use it cannot tell apart two checkpoints with the same configuration. `commit_hash` does not do it either: it is the configuration's attribute `_commit_hash`, which transformers does not set when it loads a model (checked with 5.26.0; for 5.24.0 only by reading its source), so it is `None`, also for a model read from the Hub with `revision=`, unless the caller sets the attribute. Use `weights_sha256=True` to record which weights were evaluated. The components without weights are written in clear as `components` (since 0.2.4): the model's `process`, `parameterization` and `objective` as they are when the run starts (read from the model's attributes, not from its configuration), each as `{"class": ..., "config": ...}` (the qualified class name and `to_config`, with nested components such as the objective's time sampler and the process's schedule), as `{"class": ..., "config": null, "unavailable": ...}` when the configuration cannot be read, `unavailable` being the type name of the exception raised (`"ComponentConfigError"` for an unregistered or redefined class; any other exception is recorded the same way and does not stop the evaluation), or as `null` when the model has no such attribute (a model that is not a bound method). The class name is the class's `__module__` and `__qualname__` as Python reports them, so a class loaded under a module name that is a file path (for example with `importlib.util.spec_from_file_location` given a path as the name) carries that name into the record. Neither the exception's message nor the component's `repr` is recorded: a default `repr` holds a memory address, which would make records of the same model differ, and a custom one may hold paths or large text. For a `torch.nn.Module`, `parameter_dtypes` and `buffer_dtypes` (since 0.2.4) give the number of elements of each dtype (for example `{"float32": 1200, "bfloat16": 64}`), so that a model with mixed dtypes is not described by one dtype. These fields are aids for comparing two records, not a proof that the records are comparable: the network's configuration is only hashed, and user code, a component changed during the run and the numerical environment are not covered. `config_sha256` is computed as before and does not include them.
 - The batch size, the number of examples, and the versions of Python, DLMKit, torch and transformers.
 
 The NFE–quality trade-off is measured with `sweep_samplers(model, task, {"steps=64": ..., "steps=256": ...}, seed=0, **arguments of evaluate)` (since 0.1.1). For each setting, it creates a new generator on the evaluation device with the same seed and calls `evaluate`, so only the sampler differs between the settings (the same examples, the same batches, the same initial random numbers). The return value `SamplerSweep` holds an `EvaluationResult` per setting; `table()` lists, per setting, the sampler's configuration, `nfe`, `nfe_per_example` and the metrics; and `to_json()` makes the table and all the records one JSON. It adds no new abstraction (task kind or sampler type): the same can be done by repeating `evaluate`, and it saves writing out every time the recreation of the generator with the same seed for each setting (reusing it would start the second setting with different random numbers) and the alignment of the table's form. Intervals across seeds are obtained by running per seed and passing the results to the comparison rules below.
@@ -97,7 +97,8 @@ from dlmkit.evaluation import (
     evaluate,
     generate_sudoku,
 )
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import mdlm_method
+from dlmkit.models import MDLM, MDLMConfig
 from dlmkit.samplers import MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
 
@@ -108,8 +109,8 @@ from dlmkit.schedules import LinearTimeGrid
 puzzles, solutions = generate_sudoku(
     4, blanks=30, generator=torch.Generator().manual_seed(0)
 )
-digits = DiffusionLanguageModel(
-    mdlm_config(vocab_size=11, hidden_size=32, num_layers=2, num_heads=2)
+digits = mdlm_method(mask_token_id=10).bind(
+    MDLM(MDLMConfig(vocab_size=11, hidden_dim=32, n_blocks=2, n_heads=2, cond_dim=16))
 )
 result = evaluate(
     digits,
@@ -122,15 +123,15 @@ record = result.to_json()
 
 # A model-scoring task, without a sampler: an estimate of an upper bound on
 # the negative log-likelihood of held-out sequences under masked diffusion (of
-# the model that starts from all masks; the preset's schedule, with
+# the model that starts from all masks; the method's schedule, with
 # alpha(1) = 1e-3, is evaluated as trained), in nats per token, with the
 # spread of independent replicates.
 batch = torch.randint(0, 63, (4, 16))
-bound_model = DiffusionLanguageModel(
-    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+text = mdlm_method(mask_token_id=63).bind(
+    MDLM(MDLMConfig(vocab_size=64, hidden_dim=32, n_blocks=2, n_heads=2, cond_dim=16))
 )
 bound = evaluate(
-    bound_model,
+    text,
     MaskedLikelihoodBound(batch.tolist(), num_time_samples=8, num_replicates=4),
     generator=torch.Generator().manual_seed(0),
 )
@@ -141,7 +142,7 @@ print(bound.metrics["nelbo"], bound.metrics["nelbo_standard_error"])
 
 Status: implemented for Lightning (`EvaluationCallback`, since 0.2.5) and for transformers' `Trainer` (`EvaluationTrainerCallback`, since 0.2.5; [below](#with-transformers-trainer)). The two share the schedule, the supported-task contract, the restores, the tripwire and the records; they differ where the frameworks differ (the hook, resuming, logging, the refusals).
 
-`EvaluationCallback(tasks, *, name, every_n_steps, seed, sampler=None, batch_size=32, pad_token_id=None, ema=None, output_dir=None, evaluate_final_step=True, weights_sha256=False)` (in `dlmkit.training`, extra `lightning`) runs tasks with `evaluate` during a `fit` of a `DiffusionLanguageModule`. `tasks` maps labels to tasks; a label and the `name` are letters, digits, `_`, `.` and `-` (not `.` or `..`).
+`EvaluationCallback(tasks, *, name, every_n_steps, seed, sampler=None, batch_size=32, pad_token_id=None, ema=None, output_dir=None, evaluate_final_step=True, weights_sha256=False)` (in `dlmkit.training`, extra `lightning`) runs tasks with `evaluate` during a `fit` of a `DiffusionModule`; each task evaluates the module's model bound to its method. `tasks` maps labels to tasks; a label and the `name` are letters, digits, `_`, `.` and `-` (not `.` or `..`).
 
 ```python extra=lightning
 import tempfile
@@ -150,12 +151,14 @@ import lightning as L
 import torch
 
 from dlmkit.evaluation import HeldOutBatchOneLoss
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
-from dlmkit.training import DiffusionLanguageModule, EMACallback, EvaluationCallback
+from dlmkit.methods import mdlm_method
+from dlmkit.models import MDLM, MDLMConfig
+from dlmkit.training import DiffusionModule, EMACallback, EvaluationCallback
 
-model = DiffusionLanguageModel(
-    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+model = MDLM(
+    MDLMConfig(vocab_size=64, hidden_dim=32, n_blocks=2, n_heads=2, cond_dim=16)
 )
+method = mdlm_method(mask_token_id=63)
 held_out = [[5, 6, 7, 8, 9, 10], [1, 2, 3, 4, 5, 6]]
 ema = EMACallback(decay=0.999)
 with tempfile.TemporaryDirectory() as directory:
@@ -178,7 +181,7 @@ with tempfile.TemporaryDirectory() as directory:
         default_root_dir=directory,
     )
     batch = {"input_ids": torch.tensor(held_out * 2)}
-    trainer.fit(DiffusionLanguageModule(model), iter([batch] * 3), iter([batch]))
+    trainer.fit(DiffusionModule(model, method), iter([batch] * 3), iter([batch]))
     # Steps 2 and 3 (the last, max_steps) were evaluated; only the latest
     # result of each task stays in memory.
     assert evaluation.latest_step == 3
@@ -195,7 +198,7 @@ The supported-task contract. A task passed to the callback:
 2. changes nothing the training holds (the model's parameters and buffers, gradients, the optimizer, the data, other callbacks) and no process-wide setting;
 3. is correct with the model in eval mode.
 
-The callback restores what the evaluation itself changes, also when a task raises: torch's CPU generator and the CUDA generator of the model's device, Python's `random` and NumPy's global state, every module's mode (written back to the module's `training` attribute without calling an overridden `train()`), grad mode and autocast, and the EMA swap. Modules whose `train()` or `eval()` has side effects on the training are outside the contract. After the tasks ran, a tripwire compares what it tracks with its state before: the identity and version counter of every parameter, gradient and buffer, `requires_grad`, the number of hooks of each module, the identity and version counter of the optimizer's state tensors, and torch's default dtype and device, deterministic-algorithms, float32 matmul precision, cuDNN and anomaly settings. A difference raises `dlmkit.exceptions.EvaluationContractError` (a `RuntimeError`) and the training stops; the generators and modes are restored, what the task wrote is not. It detects the writes and replacements that torch tracks; it is not a proof that nothing changed. It does not see writes through `.data`, hooks replaced by as many others, the optimizer's scalar settings (such as the learning rate), caches kept in Python attributes, generators held by the data loader or other callbacks, and external state (files, environment variables). It wrongly refuses an in-place operation that leaves the values as they were (`mul_(1)`), since that still advances the version counter. A tracked write to a buffer during evaluation (a model that rebuilds a table) is refused. The tests run the tripwire on small random LLaDA, Dream and Nemotron-Labs-Diffusion ports after an AdamW step, with the held-out loss and unconditional generation (with `MaskedAncestralSampler`), and they pass it. Not covered: `torch.compile`d models, PEFT and accelerate hooks, CUDA generators of other devices, and a step scheduler bound to another object than the trained model.
+The callback restores what the evaluation itself changes, also when a task raises: torch's CPU generator and the CUDA generator of the model's device, Python's `random` and NumPy's global state, every module's mode (written back to the module's `training` attribute without calling an overridden `train()`), grad mode and autocast, and the EMA swap. Modules whose `train()` or `eval()` has side effects on the training are outside the contract. After the tasks ran, a tripwire compares what it tracks with its state before: the identity and version counter of every parameter, gradient and buffer, `requires_grad`, the number of hooks of each module, the identity and version counter of the optimizer's state tensors, and torch's default dtype and device, deterministic-algorithms, float32 matmul precision, cuDNN and anomaly settings. A difference raises `dlmkit.exceptions.EvaluationContractError` (a `RuntimeError`) and the training stops; the generators and modes are restored, what the task wrote is not. It detects the writes and replacements that torch tracks; it is not a proof that nothing changed. It does not see writes through `.data`, hooks replaced by as many others, the optimizer's scalar settings (such as the learning rate), caches kept in Python attributes, generators held by the data loader or other callbacks, and external state (files, environment variables). It wrongly refuses an in-place operation that leaves the values as they were (`mul_(1)`), since that still advances the version counter. A tracked write to a buffer during evaluation (a model that rebuilds a table) is refused. The tests run the tripwire on small random LLaDA, Dream and Nemotron-Labs-Diffusion models after an AdamW step, with the held-out loss and unconditional generation (with `MaskedAncestralSampler`), and they pass it. Not covered: `torch.compile`d models, PEFT and accelerate hooks, CUDA generators of other devices, and a step scheduler bound to another object than the trained model.
 
 Records. With `output_dir`, each task's `EvaluationResult` is written to `<output_dir>/<name>/<label>/step-<global step, 9 digits>.json`, with `conditions["training"]`: `framework` (`"lightning"`), `framework_version`, `name`, `label`, `global_step`, `every_n_steps`, `seed`, `task_seed`, `weights`, `ema_decay`, `precision` (the trainer's setting), `autocast` (`false`), `model_mode` (`"eval"`) and `seconds` (wall time, not for comparison). A record is written to a new temporary file and linked to its name: a reader sees all of it or nothing, and no file is overwritten (a second record of one step raises `FileExistsError`). It is not made durable against a power loss. When `fit` starts, temporary files left under `<output_dir>/<name>` by an interrupted write are removed (only there), and the run fails with `FileExistsError`, naming the files, if it would contradict records already there: a new run that finds any record, or a resumed run that finds records of steps after its checkpoint's (an earlier attempt evaluated steps whose checkpoint was never saved). Records are never moved or removed by the callback; move them elsewhere or pass another `output_dir`. Passing a directory that belongs to this run is the caller's responsibility: the callback checks the settings only in part. In memory, the callback keeps only the latest result of each task (`latest`, `latest_step`); the history is in the records and the loggers.
 
@@ -203,30 +206,32 @@ Resuming. The callback's state in a Lightning checkpoint is its `name`, `every_n
 
 Logging. At every evaluation the metrics go to each of the trainer's loggers as `log_metrics({"eval/<label>/<metric>": value, ...}, step=global_step)`, whatever `log_every_n_steps` is, and one line goes to the Python logger `dlmkit.training` at INFO. The evaluation row at step `k` evaluates the weights after `k` optimizer updates (the average with `ema`). Lightning logs `train/loss` with its own counter of optimizer steps before incrementing it: its row at step `k` is the loss of the batch (with accumulation, the last micro-batch) of the `k + 1`-th update, computed in training mode with the weights after `k` updates, before that update. So both rows at step `k` correspond to `k` updates, in different modes and on different data; they are the same weights only without `ema` (with it, the evaluation row is the average, the training row the training weights). With `log_every_n_steps=1` and `max_steps=3`, the training rows are at steps 0, 1 and 2 and the evaluation rows (`every_n_steps=1`) at 1, 2 and 3: the final step's evaluation has no training row at its step. Values that are not finite pass unchanged (a CSV holds `inf` and `nan`, a record the strings `"inf"` and `"nan"`). They are not put into `trainer.callback_metrics`, so `ModelCheckpoint(monitor=...)`, `EarlyStopping` and learning-rate schedules on a metric cannot use them.
 
-Refused when `fit` sets up: any strategy but Lightning's own `SingleDeviceStrategy` on a CPU or CUDA device (DDP, also with one device, FSDP, DeepSpeed, other single-device strategies), a world size other than 1, a module that is not a `DiffusionLanguageModule` (`TypeError`), manual optimization, an `ema` that is not among the trainer's callbacks or comes after the evaluation callback, and a label shared by two `EvaluationCallback`s (`ValueError`). Two callbacks with one `name` have one state key, which Lightning refuses when the trainer is built (`RuntimeError`). The arguments are checked when the callback is built: no task, a task of neither kind, a generation task without `sampler`, a `sampler` or `pad_token_id` without a generation task, and a `every_n_steps` or `batch_size` that is not a positive integer. The `sampler` is the runner's, which generates for the generation tasks; a task that holds a sampler of its own to define what it estimates (`DiscreteTimeLikelihoodBound`) keeps it.
+Refused when `fit` sets up: any strategy but Lightning's own `SingleDeviceStrategy` on a CPU or CUDA device (DDP, also with one device, FSDP, DeepSpeed, other single-device strategies), a world size other than 1, a module that is not a `DiffusionModule` (`TypeError`), manual optimization, an `ema` that is not among the trainer's callbacks or comes after the evaluation callback, and a label shared by two `EvaluationCallback`s (`ValueError`). Two callbacks with one `name` have one state key, which Lightning refuses when the trainer is built (`RuntimeError`). The arguments are checked when the callback is built: no task, a task of neither kind, a generation task without `sampler`, a `sampler` or `pad_token_id` without a generation task, and a `every_n_steps` or `batch_size` that is not a positive integer. The `sampler` is the runner's, which generates for the generation tasks; a task that holds a sampler of its own to define what it estimates (`DiscreteTimeLikelihoodBound`) keeps it.
 
 Outside the scope: several optimizers, evaluation in another process while training goes on, optimizer steps skipped by fp16 loss scaling (not run), and the partial accumulation group at the end of an epoch (not run; a step that advances `global_step` is treated as any other). What was checked is in [Validation](../../validation/training.md#evaluation-during-training-with-lightning).
 
 ### With transformers' `Trainer`
 
-`EvaluationTrainerCallback(tasks, *, name, every_n_steps, seed, sampler=None, batch_size=32, pad_token_id=None, ema=None, output_dir=None, evaluate_final_step=True, weights_sha256=False)` (in `dlmkit.training`, extra `accelerate`, which `Trainer` needs) runs tasks with `evaluate` during `Trainer.train`. The arguments are those of `EvaluationCallback`, with `ema` an `EMATrainerCallback`; the arguments are checked in the same way when the callback is built.
+`EvaluationTrainerCallback(tasks, *, name, every_n_steps, seed, sampler=None, batch_size=32, pad_token_id=None, ema=None, output_dir=None, evaluate_final_step=True, weights_sha256=False)` (in `dlmkit.training`, extra `accelerate`, which `Trainer` needs) runs tasks with `evaluate` during `DiffusionTrainer.train`; each task evaluates the trained model bound to the trainer's method. The arguments are those of `EvaluationCallback`, with `ema` an `EMATrainerCallback`; the arguments are checked in the same way when the callback is built.
 
 ```python extra=accelerate
 import tempfile
 
-from transformers import Trainer, TrainingArguments
+from transformers import TrainingArguments
 
 from dlmkit.evaluation import HeldOutBatchOneLoss
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import mdlm_method
+from dlmkit.models import MDLM, MDLMConfig
 from dlmkit.training import (
     DiffusionCollator,
+    DiffusionTrainer,
     EMATrainerCallback,
     EvaluationTrainerCallback,
     StepSeedCallback,
 )
 
-model = DiffusionLanguageModel(
-    mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
+model = MDLM(
+    MDLMConfig(vocab_size=64, hidden_dim=32, n_blocks=2, n_heads=2, cond_dim=16)
 )
 held_out = [[5, 6, 7, 8, 9, 10], [1, 2, 3, 4, 5, 6]]
 ema = EMATrainerCallback(decay=0.999)
@@ -249,8 +254,9 @@ with tempfile.TemporaryDirectory() as directory:
         logging_strategy="no",
         disable_tqdm=True,
     )
-    trainer = Trainer(
+    trainer = DiffusionTrainer(
         model=model,
+        method=mdlm_method(mask_token_id=63),
         args=arguments,
         train_dataset=[{"input_ids": ids} for ids in held_out * 4],
         data_collator=DiffusionCollator(pad_token_id=0),

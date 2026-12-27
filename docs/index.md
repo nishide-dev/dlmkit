@@ -148,10 +148,10 @@ More examples, each on the page that describes it:
   [LLaDA and Dream](models/llada-and-dream.md): chat generation with the
   publishers' routines, and LoRA on 4-bit weights; [FLUNG 8B](models/flung-8b.md):
   chat generation with the publisher's routine.
-- [Samplers](concepts/samplers.md#modelgenerate): prompts, the step form under
+- [Samplers](concepts/samplers.md#prompts): prompts, the step form under
   the generic loop; [Block diffusion](concepts/block-diffusion.md):
   training and sampling block by block.
-- [Data and training](concepts/data-and-training.md): transformers' `Trainer`
+- [Data and training](concepts/data-and-training.md): `DiffusionTrainer`
   on prompt–completion pairs, the Lightning module, the moving average of the
   weights, resumable training and LoRA.
 - [Evaluation](concepts/evaluation/index.md#running-and-records): a
