@@ -31,7 +31,8 @@ from dlmkit.evaluation import (
     task_class,
 )
 from dlmkit.evaluation import _tasks as task_registry
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import mdlm_method
+from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.processes import MaskedDiffusion
 from dlmkit.samplers import (
@@ -230,11 +231,10 @@ def test_sudoku_end_to_end_with_a_tiny_model() -> None:
     # The plumbing with a real model and sampler: the grids are poor, but the
     # givens stay fixed and every metric is computed.
     torch.manual_seed(0)
-    model = DiffusionLanguageModel(
-        mdlm_config(
-            vocab_size=11, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
-        )
+    network = DDiTModel(
+        DDiTConfig(vocab_size=11, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8)
     )
+    model = mdlm_method(mask_token_id=10).bind(network)
     puzzles, solutions = generate_sudoku(
         3, blanks=20, generator=torch.Generator().manual_seed(1)
     )
@@ -251,7 +251,7 @@ def test_sudoku_end_to_end_with_a_tiny_model() -> None:
     for puzzle, row in zip(puzzles, result.tokens, strict=True):
         assert all(ch == "0" or int(ch) == t for ch, t in zip(puzzle, row, strict=True))
     assert result.conditions["nfe"] == 5
-    assert result.conditions["model"]["class"].endswith(".DiffusionLanguageModel")
+    assert result.conditions["model"]["class"].endswith(".DDiTModel")
     assert len(result.conditions["model"]["config_sha256"]) == 64
     assert result.conditions["generator"]["initial_seed"] == 2
     again = evaluate(
@@ -474,9 +474,10 @@ def test_unconditional_generation_with_the_tiny_scorer(
     reduction: Literal["tokens", "samples"],
 ) -> None:
     torch.manual_seed(0)
-    model = DiffusionLanguageModel(
-        mdlm_config(vocab_size=9, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8)
+    network = DDiTModel(
+        DDiTConfig(vocab_size=9, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8)
     )
+    model = mdlm_method(mask_token_id=8).bind(network)
     scorer = _tiny_scorer()
     task = UnconditionalGeneration(
         5,
