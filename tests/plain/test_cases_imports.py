@@ -26,7 +26,9 @@ BASELINE = Path(__file__).resolve().parent / "baseline"
 FILES = ("inputs.py", "procedures.py")
 SHARED = {"inputs", "procedures"}
 LIBRARIES = {"torch", "safetensors", "transformers"}
-NEW_MODULES = ("methods", "_prediction", "configuration_", "conversion_", "modeling_")
+MODEL_MODULES = ("configuration_", "conversion_", "modeling_")
+"""The beginnings of the names of the modules that hold the models."""
+NEW_MODULES = ("methods", "_prediction", *MODEL_MODULES)
 """Parts of the names of the modules that hold the models and their methods."""
 
 
@@ -48,6 +50,9 @@ def _problems(module: str, names: list[str]) -> list[str]:
     if parts[0] == "dlmkit":
         if any(marker in part for part in parts for marker in NEW_MODULES):
             return [f"{module}: a model or a method"]
+        models = [name for name in names if name.startswith(MODEL_MODULES)]
+        if models:
+            return [f"{module}: a model's module {models}"]
         private = [part for part in parts if part.startswith("_")]
         private += [name for name in names if name.startswith("_")]
         return [f"{module}: private {private}"] if private else []
@@ -79,6 +84,7 @@ def test_the_baseline_imports_only_public_names(name: str) -> None:
         ("dlmkit.methods", [], False),
         ("dlmkit.models._prediction", [], False),
         ("dlmkit.models.llada.modeling_llada", [], False),
+        ("dlmkit.models.llada", ["modeling_llada"], False),
         ("dlmkit._optional", [], False),
         ("dlmkit.models", ["_loading"], False),
         ("tests.plain.baseline", ["inputs"], True),
