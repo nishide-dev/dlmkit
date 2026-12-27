@@ -9,10 +9,15 @@ the recorded baseline in ``tests/plain/test_weighted_baseline.py`` (cases
 ``dream``, ``dream_unshifted``, ``dream_sampler`` and ``dream_sampler_step``),
 and the cached predictions with the uncached ones in
 ``tests/models/test_prefix_cache_ports.py``.
+
+Beside the records, the predictions, the losses, the metrics and the gradients
+are compared with those of the same model in float64 and with SDPA attention,
+which is no reference for their values.
 """
 
 import copy
 import logging
+from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -39,8 +44,22 @@ from tests.support.comparisons import (
     assert_same_prediction,
     assert_same_samples,
 )
+from tests.support.precision import (
+    assert_predicts_alike,
+    assert_trains_as_in_float64,
+)
+from tests.support.published_layouts import write_published
+from tests.support.states import shifted_states, valid_positions
 
 pytestmark = pytest.mark.filterwarnings("error")
+
+
+DTYPES = {
+    "float64": torch.float64,
+    "float32": torch.float32,
+    "bfloat16": torch.bfloat16,
+}
+ATTENTION = ("sdpa", "eager")
 
 
 def plain_of(bound: BoundMethod) -> DreamModel:
@@ -93,6 +112,121 @@ def test_the_samplers_are_the_routines_defaults() -> None:
     assert to_config(dream_sampler()) != to_config(diffucoder_sampler())
 
 
+# --- predictions ------------------------------------------------------------------
+
+
+def structured_states(length: int = 12) -> dict[str, DiffusionState]:
+    """The states only the network without the shift takes."""
+    plain = inputs.masked_state(inputs.tokens(3, length, seed=20), seed=21)
+    valid = valid_positions(length)
+    block = block_causal_structure(length, 4)
+    common: dict[str, Any] = {"x": plain.x, "t": plain.t}
+    arange = torch.arange(length)
+    return {
+        "structure": DiffusionState(
+            **common, attention_structure=block, position_ids=arange[None]
+        ),
+        "causal_structure": DiffusionState(
+            **common, attention_structure=block_causal_structure(length, 1)
+        ),
+        "structure_and_padding": DiffusionState(
+            **common, attention_structure=block, attention_mask=valid
+        ),
+        "positions": DiffusionState(
+            **common, position_ids=torch.stack([arange, arange + 7, arange * 3])
+        ),
+        "padded_positions": DiffusionState(
+            **common,
+            attention_mask=valid,
+            position_ids=(valid.long().cumsum(-1) - 1).clamp(min=0),
+        ),
+    }
+
+
+STATES = [
+    *((True, name) for name in shifted_states()),
+    *((False, name) for name in (*shifted_states(), *structured_states())),
+]
+"""The shift, and a state that the network takes with it."""
+
+
+def _with_attention(bound: BoundMethod, attention: str) -> BoundMethod:
+    plain_of(bound).set_attn_implementation(attention)
+    return bound
+
+
+PRECISIONS = [
+    ("float64", "eager"),
+    ("float32", "sdpa"),
+    ("float32", "eager"),
+    ("bfloat16", "sdpa"),
+    ("bfloat16", "eager"),
+]
+"""Each dtype and attention implementation, compared with float64 and SDPA."""
+
+
+@pytest.mark.parametrize(("dtype", "attention"), PRECISIONS)
+@pytest.mark.parametrize(("shift", "name"), STATES)
+def test_the_prediction_is_that_in_float64(
+    shift: bool, name: str, dtype: str, attention: str
+) -> None:
+    """At every position with SDPA; the two implementations agree at the
+    positions that are not padding."""
+    bound, exact = (dream(1 if shift else 2, shift=shift) for _ in range(2))
+    assert plain_of(exact).config._attn_implementation == "sdpa"
+    state = (shifted_states() | structured_states())[name]
+    assert_predicts_alike(
+        _with_attention(bound.to(DTYPES[dtype]), attention),
+        exact.double(),
+        state,
+        positions=state.attention_mask if attention == "eager" else None,
+    )
+
+
+@pytest.mark.parametrize("attention", ATTENTION)
+@pytest.mark.parametrize("shift", [True, False], ids=["shifted", "unshifted"])
+def test_a_network_read_from_a_published_file_predicts_and_trains_as_the_written_one(
+    tmp_path: Path, shift: bool, attention: str
+) -> None:
+    """The file says ``torch_dtype: bfloat16`` and ``use_cache: true``; the
+    dtype, the attention and the shift are given when it is read. The other
+    network is built from the configuration and given the written tensors."""
+    tensors, _ = write_published(tmp_path, "dream")
+    network = DreamModel.from_pretrained(
+        tmp_path,
+        dtype=torch.float32,
+        attn_implementation=attention,
+        shift_logits=shift,
+    )
+    assert network.config._attn_implementation == attention
+    assert network.config.shift_logits is shift
+    built = DreamModel(cast(DreamConfig, copy.deepcopy(network.config)))
+    built.load_state_dict(tensors, strict=True)
+    method = dream_method(mask_token_id=network.config.mask_token_id)
+    read, written = method.bind(network), method.bind(built)
+    given = shifted_states() if shift else shifted_states() | structured_states()
+    with torch.no_grad():
+        for state in given.values():
+            assert_same_prediction(
+                read.eval().predict(state), written.eval().predict(state)
+            )
+    network.activation_checkpointing_enable()
+    results = []
+    for bound in (read, written):
+        generator = procedures.seeded(12)
+        out = bound.train()(**inputs.batches()[0], generator=generator)
+        out.loss.backward()
+        results.append((out, _gradients(bound.network), generator.get_state()))
+    (out, gradients, state), (expected, expected_gradients, expected_state) = results
+    assert torch.equal(state, expected_state)
+    assert_same(out.loss, expected.loss, "loss")
+    assert out.metrics.keys() == expected.metrics.keys()
+    for name, value in expected.metrics.items():
+        assert_same(out.metrics[name], value, name)
+    for name, gradient in expected_gradients.items():
+        assert_same(gradients[name], gradient, name)
+
+
 # --- what the shift refuses --------------------------------------------------------
 
 _DECLARED = "but DreamModel declares positionwise_time in its capabilities."
@@ -128,6 +262,21 @@ def test_the_shift_refuses_structure_positions_and_the_cache(name: str) -> None:
 
 def _gradients(network: nn.Module) -> dict[str, Tensor | None]:
     return {name: parameter.grad for name, parameter in network.named_parameters()}
+
+
+@pytest.mark.parametrize("attention", ATTENTION)
+@pytest.mark.parametrize("index", [0, 1])
+@pytest.mark.parametrize("cart", [False, True], ids=["preset", "cart"])
+def test_the_loss_metrics_and_gradients_are_those_in_float64(
+    cart: bool, index: int, attention: str
+) -> None:
+    _, gradients = assert_trains_as_in_float64(
+        lambda dtype: _with_attention(dream(cart=cart).to(dtype), attention),
+        torch.float32,
+        inputs.batches()[index],
+        seed=12,
+    )
+    assert any(gradient is not None for gradient in gradients.values())
 
 
 def test_the_cart_objective_changes_the_loss() -> None:
@@ -167,15 +316,19 @@ def _count_inside_the_layers(network: nn.Module) -> _Calls:
     return _Calls([layer.post_attention_layernorm for layer in _layers(network)])
 
 
+@pytest.mark.parametrize("attention", ATTENTION)
+@pytest.mark.parametrize("index", [0, 1])
 @pytest.mark.parametrize("cart", [False, True], ids=["preset", "cart"])
 def test_gradient_checkpointing_recomputes_and_gives_the_same_gradients(
-    cart: bool, transformers_messages: list[str]
+    cart: bool, index: int, attention: str, transformers_messages: list[str]
 ) -> None:
     """In one loss and its backward every layer runs twice with checkpointing
     and once without, and the loss and the gradients are the same.
     transformers does not report a cache it had to drop, though the
     configuration says ``use_cache``."""
-    checkpointed, unchanged = dream(cart=cart), dream(cart=cart)
+    checkpointed, unchanged = (
+        _with_attention(dream(cart=cart), attention) for _ in range(2)
+    )
     assert plain_of(checkpointed).config.use_cache is True
     plain_of(checkpointed).activation_checkpointing_enable()
     results = []
@@ -183,15 +336,20 @@ def test_gradient_checkpointing_recomputes_and_gives_the_same_gradients(
         flags = [layer.gradient_checkpointing for layer in _layers(bound.network)]
         assert flags == [enabled] * 2
         calls = _count_inside_the_layers(bound.network)
-        out = bound.train()(**inputs.batches()[0], generator=procedures.seeded(24))
+        generator = procedures.seeded(24)
+        out = bound.train()(**inputs.batches()[index], generator=generator)
         out.loss.backward()
         calls.remove()
         assert calls.counts == [2 if enabled else 1] * 2
-        results.append((out.loss, _gradients(bound.network)))
-    (loss, gradients), (expected_loss, expected) = results
-    assert_same(loss, expected_loss, "loss")
-    assert any(gradient is not None for gradient in expected.values())
-    for name, gradient in expected.items():
+        results.append((out, _gradients(bound.network), generator.get_state()))
+    (out, gradients, state), (expected, expected_gradients, expected_state) = results
+    assert torch.equal(state, expected_state)
+    assert_same(out.loss, expected.loss, "loss")
+    assert out.metrics.keys() == expected.metrics.keys()
+    for name, value in expected.metrics.items():
+        assert_same(out.metrics[name], value, name)
+    assert any(gradient is not None for gradient in expected_gradients.values())
+    for name, gradient in expected_gradients.items():
         assert_same(gradients[name], gradient, name)
     assert transformers_messages == []
 

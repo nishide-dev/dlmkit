@@ -7,7 +7,8 @@ likelihood bound with the recorded baseline, cases ``d3pm_absorbing`` and
 ``d3pm_uniform`` with their ``_sampler`` and ``_bound``. Here:
 
 - the prediction against the network's own output, read by the formula of the
-  parameterization; a loss in float32 and bfloat16 against the one in float64;
+  parameterization; the loss, the metrics and the gradients in float32 and
+  bfloat16, and the bound in float32, against those in float64;
   the step form of ``InterpolatingAncestralSampler`` against its loop form,
   with each last step the process allows (``"greedy"`` has no step form);
 - the golden outputs of the earlier implementation (``tests/golden/tiny``),
@@ -51,9 +52,14 @@ from tests.plain.test_transformer_mdlm import (
     GOLDEN_SAMPLERS,
     _collated_labels,
 )
+from tests.support.bound_families import with_dropout
 from tests.support.comparisons import assert_same, assert_same_prediction
 from tests.support.golden_methods import VOCAB, golden_method
 from tests.support.golden_samplers import CALL_OPTIONS, SAMPLERS, run
+from tests.support.precision import (
+    assert_bound_as_in_float64,
+    assert_trains_as_in_float64,
+)
 from tests.support.states import D3PM_STATES as STATES
 from tests.support.states import d3pm_state as state_of
 
@@ -185,34 +191,20 @@ def batches(graph: str) -> list[dict[str, Tensor]]:
     return inputs.batches() if graph == "absorbing" else inputs.whole_batches()
 
 
-def _train(graph: str, dtype: str, index: int) -> tuple[Any, dict[str, Any]]:
-    bound = bound_model(graph, dtype=dtype).train()
-    output = bound(**batches(graph)[index], generator=procedures.seeded(12))
-    output.loss.backward()
-    return output, {name: p.grad for name, p in bound.network.named_parameters()}
-
-
+@pytest.mark.parametrize("dropout", [0.0, 0.3])
 @pytest.mark.parametrize("index", [0, 1])
-@pytest.mark.parametrize(("dtype", "tolerance"), [("float32", 1e-5), ("bfloat16", 0.1)])
+@pytest.mark.parametrize("dtype", ["float32", "bfloat16"])
 @pytest.mark.parametrize("graph", GRAPHS)
-def test_the_loss_and_the_metrics_are_those_in_float64(
-    graph: str, dtype: str, tolerance: float, index: int
+def test_the_loss_metrics_and_gradients_are_those_in_float64(
+    graph: str, dtype: str, index: int, dropout: float
 ) -> None:
-    """Within the precision of the dtype, with the same draws; every
-    parameter has a gradient."""
-    output, gradients = _train(graph, dtype, index)
-    exact, _ = _train(graph, "float64", index)
-    assert set(output.metrics) == set(exact.metrics) == {"nll_bound", "bpc", "aux_ce"}
-    found, expected = (
-        {"loss": out.loss.detach(), **out.metrics} for out in (output, exact)
+    values, gradients = assert_trains_as_in_float64(
+        lambda each: with_dropout(weighted.d3pm(30, graph), dropout).to(each),
+        DTYPES[dtype],
+        batches(graph)[index],
+        seed=12,
     )
-    for name, value in expected.items():
-        torch.testing.assert_close(
-            torch.as_tensor(found[name]).double(),
-            torch.as_tensor(value).double(),
-            rtol=tolerance,
-            atol=tolerance,
-        )
+    assert set(values) == {"loss", "nll_bound", "bpc", "aux_ce"}
     for name, gradient in gradients.items():
         assert gradient is not None and bool(gradient.any()), name
 
@@ -367,12 +359,7 @@ def test_the_likelihood_bound_in_float32_is_that_in_float64(
     assert found.absorbing is (graph == "absorbing")
     assert found.num_steps == inputs.D3PM_STEPS
     assert torch.isfinite(found.sequence_estimates).all()
-    torch.testing.assert_close(
-        found.sequence_estimates.double(),
-        exact.sequence_estimates.double(),
-        rtol=1e-4,
-        atol=1e-4,
-    )
+    assert_bound_as_in_float64(found, exact)
     assert torch.equal(state, exact_state)
 
 

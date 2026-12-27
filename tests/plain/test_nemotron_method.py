@@ -16,7 +16,11 @@ they check:
 of the block decoding, the loss, the gradients (also with gradient
 checkpointing) and the samples with the recorded baseline (cases ``nemotron``
 and ``nemotron_sampler``). Everything here runs on the CPU with transformers'
-SDPA attention, in float32 unless a test names another dtype.
+SDPA attention, in float32 unless a test names another.
+
+Beside the records, the predictions, the losses, the metrics and the gradients
+are compared with those of the same model in float64 and with SDPA attention,
+which is no reference for their values.
 """
 
 import copy
@@ -59,6 +63,10 @@ from tests.support.comparisons import (
     layer_tensors,
 )
 from tests.support.nemotron_reference import Bias, Rule
+from tests.support.precision import (
+    assert_predicts_alike,
+    assert_trains_as_in_float64,
+)
 from tests.support.states import nemotron_states as states
 
 pytestmark = pytest.mark.filterwarnings("error")
@@ -319,6 +327,44 @@ def _gradients(bound: BoundMethod) -> dict[str, Tensor | None]:
     return {name: p.grad for name, p in bound.network.named_parameters()}
 
 
+PRECISIONS = [
+    ("float64", "eager"),
+    ("float32", "sdpa"),
+    ("float32", "eager"),
+    ("bfloat16", "sdpa"),
+    ("bfloat16", "eager"),
+]
+"""Each dtype and attention implementation, compared with float64 and SDPA."""
+
+
+@pytest.mark.parametrize(("dtype", "attention"), PRECISIONS)
+@pytest.mark.parametrize("name", list(states()))
+def test_the_prediction_is_that_in_float64(
+    name: str, dtype: str, attention: str
+) -> None:
+    """At every position with SDPA; the two implementations agree at the
+    positions that are not padding."""
+    bound, exact = weighted.nemotron().to(DTYPES[dtype]), weighted.nemotron().double()
+    plain_of(bound).set_attn_implementation(attention)
+    assert plain_of(exact).config._attn_implementation == "sdpa"
+    state = states()[name]
+    eager = attention == "eager"
+    assert_predicts_alike(
+        bound, exact, state, positions=state.attention_mask if eager else None
+    )
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_the_loss_metrics_and_gradients_are_those_in_float64(index: int) -> None:
+    _, gradients = assert_trains_as_in_float64(
+        lambda dtype: weighted.nemotron().to(dtype),
+        torch.float32,
+        inputs.batches()[index],
+        seed=12,
+    )
+    assert all(gradient is not None for gradient in gradients.values())
+
+
 def test_the_loss_through_the_method_and_the_parameters_without_a_gradient() -> None:
     """With the embedding and one projection frozen, those two alone have no
     gradient; the others have the gradient of the model with nothing frozen,
@@ -367,7 +413,10 @@ class _Calls:
             handle.remove()
 
 
-def test_gradient_checkpointing_recomputes_and_gives_the_same_gradients() -> None:
+@pytest.mark.parametrize("index", [0, 1])
+def test_gradient_checkpointing_recomputes_and_gives_the_same_gradients(
+    index: int,
+) -> None:
     """In one loss and its backward, the feed-forward normalisation inside
     each layer runs once without checkpointing and twice with it, so the
     layer is recomputed; the loss and the gradients are those without
@@ -382,15 +431,20 @@ def test_gradient_checkpointing_recomputes_and_gives_the_same_gradients() -> Non
         layers = plain_of(bound).encoder.layers
         calls = _Calls([cast(nn.Module, x.post_attention_layernorm) for x in layers])
         generator = torch.Generator().manual_seed(24)
-        loss = bound.train()(**inputs.batches()[0], generator=generator).loss
-        loss.backward()
+        out = bound.train()(**inputs.batches()[index], generator=generator)
+        out.loss.backward()
         calls.remove()
         assert calls.counts == [times] * 2
-        results.append((loss, _gradients(bound)))
-    (loss, gradients), (expected_loss, expected) = results
-    assert_same(loss, expected_loss, "loss")
-    for name, gradient in expected.items():
-        assert gradient is not None, name
+        gradients = {name: p.grad for name, p in bound.network.named_parameters()}
+        assert all(gradient is not None for gradient in gradients.values())
+        results.append((out, gradients, generator.get_state()))
+    (out, gradients, state), (expected, expected_gradients, expected_state) = results
+    assert torch.equal(state, expected_state)
+    assert_same(out.loss, expected.loss, "loss")
+    assert out.metrics.keys() == expected.metrics.keys()
+    for name, value in expected.metrics.items():
+        assert_same(out.metrics[name], value, name)
+    for name, gradient in expected_gradients.items():
         assert_same(gradients[name], gradient, name)
 
 

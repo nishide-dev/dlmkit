@@ -12,6 +12,10 @@ the recorded baseline in ``tests/plain/test_weighted_baseline.py`` (cases
 ``llada``, ``llada_sampler`` and ``llada_sampler_more``), and the cached
 predictions with the uncached ones in
 ``tests/models/test_prefix_cache_llada.py``.
+
+Beside the records, the predictions, the losses, the metrics and the gradients
+are compared with those of the same model in float64,
+which is no reference for their values.
 """
 
 import copy
@@ -44,6 +48,10 @@ from tests.plain.baseline import inputs, weighted
 from tests.samplers import test_published_samplers as published_samplers
 from tests.samplers.test_llada_recorded import SAMPLES
 from tests.support.comparisons import assert_same, assert_same_samples
+from tests.support.precision import (
+    assert_predicts_alike,
+    assert_trains_as_in_float64,
+)
 from tests.support.states import llada_states as states
 
 pytestmark = pytest.mark.filterwarnings("error")
@@ -166,6 +174,27 @@ def test_the_cached_block_sampler_reads_the_cache_declaration() -> None:
         sampler.check(uncached)
 
 
+# --- the precisions ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16], ids=str)
+@pytest.mark.parametrize("name", list(states()))
+def test_the_prediction_is_that_in_float64(name: str, dtype: torch.dtype) -> None:
+    bound, exact = weighted.llada().to(dtype), weighted.llada().double()
+    assert_predicts_alike(bound, exact, states()[name])
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_the_loss_metrics_and_gradients_are_those_in_float64(index: int) -> None:
+    _, gradients = assert_trains_as_in_float64(
+        lambda dtype: weighted.llada().to(dtype),
+        torch.float32,
+        inputs.batches()[index],
+        seed=12,
+    )
+    assert all(gradient is not None for gradient in gradients.values())
+
+
 # --- the attention kernel ----------------------------------------------------------
 
 
@@ -241,7 +270,10 @@ def _blocks(bound: BoundMethod) -> list[LLaDABlock]:
     return [m for m in bound.network.modules() if isinstance(m, LLaDABlock)]
 
 
-def test_gradient_checkpointing_recomputes_and_gives_the_same_gradients() -> None:
+@pytest.mark.parametrize("index", [0, 1])
+def test_gradient_checkpointing_recomputes_and_gives_the_same_gradients(
+    index: int,
+) -> None:
     """Enabled as the current tests enable it, without a warning: (a) every
     block checkpoints; (b) in one loss and its backward, the feed-forward
     normalisation inside each block runs once without checkpointing and
@@ -262,16 +294,20 @@ def test_gradient_checkpointing_recomputes_and_gives_the_same_gradients() -> Non
     for bound, times in ((checkpointed, 2), (unchanged, 1)):
         calls = _Calls([block.ff_norm for block in _blocks(bound)])
         generator = torch.Generator().manual_seed(24)
-        loss = bound.train()(**inputs.batches()[0], generator=generator).loss
-        loss.backward()
+        out = bound.train()(**inputs.batches()[index], generator=generator)
+        out.loss.backward()
         calls.remove()
         assert calls.counts == [times] * len(_blocks(bound))
         gradients = {name: p.grad for name, p in bound.network.named_parameters()}
         assert all(gradient is not None for gradient in gradients.values())
-        results.append((loss, gradients))
-    (loss, gradients), (expected_loss, expected) = results
-    assert_same(loss, expected_loss, "loss")
-    for name, gradient in expected.items():
+        results.append((out, gradients, generator.get_state()))
+    (out, gradients, state), (expected, expected_gradients, expected_state) = results
+    assert torch.equal(state, expected_state)
+    assert_same(out.loss, expected.loss, "loss")
+    assert out.metrics.keys() == expected.metrics.keys()
+    for name, value in expected.metrics.items():
+        assert_same(out.metrics[name], value, name)
+    for name, gradient in expected_gradients.items():
         assert_same(gradients[name], gradient, name)
 
 

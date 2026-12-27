@@ -550,13 +550,9 @@ def _loss_of_the_calls(
     return loss, mean, entropy
 
 
-TOLERANCES: dict[str, dict[str, Any]] = {
-    "float64": {"rtol": 1e-6, "atol": 1e-7},
-    "float32": {"rtol": 1e-4, "atol": 1e-6},
-    "bfloat16": {"rtol": 0.05, "atol": 1e-3},
-}
-"""The squared errors and the logits enter the loss in float32, also of a
-float64 network."""
+TOLERANCE: dict[str, Any] = {"rtol": 1e-5, "atol": 1e-6}
+"""In every dtype: both sides read the same outputs of the network, and the
+squared errors and the logits enter the loss in float32."""
 
 
 DENOISING_HEAD = ("final_layer.linear.weight", "final_layer.linear.bias")
@@ -586,15 +582,14 @@ def test_the_loss_metrics_and_gradients_are_the_formulas(
     model.zero_grad(set_to_none=True)
     loss, squares, entropies = _loss_of_the_calls(model, batch, mine)
     loss.backward()
-    tolerance = TOLERANCES[dtype]
-    torch.testing.assert_close(actual.loss, loss, check_dtype=False, **tolerance)
+    torch.testing.assert_close(actual.loss, loss, check_dtype=False, **TOLERANCE)
     assert set(actual.metrics) == {"velocity_mse", "decode_ce"}
     for name, value in (("velocity_mse", squares), ("decode_ce", entropies)):
         torch.testing.assert_close(
-            actual.metrics[name], value.detach(), check_dtype=False, **tolerance
+            actual.metrics[name], value.detach(), check_dtype=False, **TOLERANCE
         )
     for name, value in _gradients(model).items():
-        torch.testing.assert_close(gradients[name], value, **tolerance)
+        torch.testing.assert_close(gradients[name], value, **TOLERANCE)
 
     modules = [call.module for call in mine]
     modes = [call.with_gradient for call in mine]
@@ -940,7 +935,7 @@ def test_a_token_past_the_unembedding(
     if variant == "always_self_conditioned":
         actual, _, calls = _train(bound, batch, 2)
         loss, _, _ = _loss_of_the_calls(model, batch, calls)
-        torch.testing.assert_close(actual.loss, loss, **TOLERANCES["float32"])
+        torch.testing.assert_close(actual.loss, loss, **TOLERANCE)
         return
     with pytest.raises(IndexError, match="Target 62 is out of bounds"):
         bound(**batch, generator=seeded(2))

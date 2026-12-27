@@ -169,9 +169,8 @@ EVERY_DTYPE = pytest.mark.parametrize("dtype", sorted(generation.DTYPES))
 @EVERY_DTYPE
 @EVERY_RUN
 def test_the_generation_gives_the_publishers_bits(name: str, dtype: str) -> None:
-    """The tokens, the
-    number of calls, every step, the backbone's inputs and outputs, the cache
-    after each write, the table and the ends."""
+    """The tokens, the number of calls, every step, the backbone's inputs and
+    outputs, the cache after each write, the table and the ends."""
     recorded = generation._reference(generation.CASES[name])
     _skip_in_another_environment(recorded["environment"])
     generation.test_the_run_gives_the_publishers_bits(name, dtype, None)

@@ -16,7 +16,9 @@ also run at the lower bounds) within the goldens' stated tolerance.
 the gradients and the samples (in both forms) with the recorded baseline,
 cases ``transformer_mdlm`` and ``transformer_mdlm_sampler``. Here, beside the
 goldens: the two forms of the preset sampler against each other, and the loss
-through the method against the bound object's.
+through the method against the bound object's. The prediction is also compared
+with the network's own output, and the loss, the metrics and the gradients with
+those in float64, which is no reference for their values.
 """
 
 from collections.abc import Callable
@@ -34,9 +36,12 @@ from dlmkit.schedules import UniformTimeSampler
 from dlmkit.types import DiffusionState
 from tests.golden import golden
 from tests.plain.baseline import inputs, weighted
+from tests.support.bound_families import with_dropout
 from tests.support.comparisons import assert_same, assert_same_samples
 from tests.support.golden_methods import golden_method
 from tests.support.golden_samplers import CALL_OPTIONS, SAMPLERS, run
+from tests.support.precision import assert_trains_as_in_float64
+from tests.support.states import transformer_states as states
 
 
 def test_the_loss_through_the_method_is_the_bound_objects() -> None:
@@ -47,6 +52,50 @@ def test_the_loss_through_the_method_is_the_bound_objects() -> None:
         bound.model, batch, generator=torch.Generator().manual_seed(3)
     )
     assert_same(out.loss, expected.loss, "loss")
+
+
+@pytest.mark.parametrize("name", ["plain", "padded", "column_time", "structure"])
+def test_the_prediction_is_read_from_the_networks_output(name: str) -> None:
+    """The network called by itself with the state's tensors gives the logits:
+    the mask token has no probability, and a token that is not the mask is
+    itself."""
+    bound = weighted.transformer_mdlm().eval()
+    state = states()[name]
+    batch, length = state.x.shape
+    mask = state.attention_mask
+    if state.attention_structure is not None:
+        assert mask is None
+        mask = state.attention_structure.expand(batch, 1, length, length)
+    with torch.no_grad():
+        prediction = bound.predict(state)
+        output: Any = bound.network(
+            input_ids=state.x,
+            timestep=state.t.flatten(),
+            attention_mask=mask,
+            position_ids=state.position_ids,
+        )
+    logits = output.logits.double()
+    expected = logits.index_fill(-1, torch.tensor(inputs.MASK), -torch.inf)
+    itself = torch.nn.functional.one_hot(state.x, inputs.VOCAB).double().log()
+    kept = state.x != inputs.MASK
+    expected = torch.where(kept[..., None], itself, expected.log_softmax(-1))
+    assert prediction.log_probs is not None and prediction.logits is None
+    torch.testing.assert_close(
+        prediction.log_probs.double(), expected, rtol=1e-5, atol=1e-5
+    )
+
+
+@pytest.mark.parametrize("dropout", [0.0, 0.3])
+@pytest.mark.parametrize("index", [0, 1])
+def test_the_loss_metrics_and_gradients_are_those_in_float64(
+    index: int, dropout: float
+) -> None:
+    assert_trains_as_in_float64(
+        lambda dtype: with_dropout(weighted.transformer_mdlm(), dropout).to(dtype),
+        torch.float32,
+        inputs.batches()[index],
+        seed=12,
+    )
 
 
 def _sample(

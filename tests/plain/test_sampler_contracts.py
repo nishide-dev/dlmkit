@@ -271,9 +271,8 @@ PROMPT = torch.tensor([[1, 2, 3, 4, 5]] * 2)
 
 @pytest.mark.parametrize("prompted", [False, True], ids=["no_prompt", "prompt"])
 def test_the_block_sampler_with_and_without_the_cache(prompted: bool) -> None:
-    """In float64, where the two paths round alike enough to draw the same
-    tokens."""
-    bound = _blocks().double()
+    """The two paths round alike enough to draw the same tokens."""
+    bound = _blocks()
     options: dict[str, Any] = (
         {"prompt_ids": PROMPT, "seq_len": 12}
         if prompted

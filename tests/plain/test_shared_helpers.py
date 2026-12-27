@@ -344,6 +344,7 @@ HELPERS = [
     "golden_methods",
     "golden_samplers",
     "nemotron_reference",
+    "precision",
     "published_checkpoints",
     "published_layouts",
     "small_diffusion_gemma",

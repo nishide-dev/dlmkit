@@ -242,7 +242,7 @@ def test_the_other_forms_of_the_call_agree_with_equivalent_calls(
         # 2**-8, and a few such units accumulate over the layers.
         close = partial(torch.testing.assert_close, rtol=None, atol=None)
         if dtype == torch.bfloat16:
-            close = partial(torch.testing.assert_close, rtol=0.0, atol=0.1)
+            close = partial(torch.testing.assert_close, rtol=0.0, atol=0.05)
         # Without a time, the call is that of the time 0 at every position.
         zeros = torch.zeros(batch, length)
         close(outputs["clean"], network(latents=x, timestep=zeros).logits)
