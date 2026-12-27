@@ -16,7 +16,7 @@ import pytest
 import torch
 from torch import Tensor, nn
 
-from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
+from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
 from dlmkit.objectives import ELFState
 from dlmkit.registry import to_config
 from dlmkit.samplers import NemotronDiffusionSampler

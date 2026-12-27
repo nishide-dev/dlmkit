@@ -14,9 +14,11 @@ from dlmkit.models import (
     EmbeddingRepresentationConfig,
     TransformerConfig,
 )
-from dlmkit.models.ddit._plain_configuration import MDLMConfig
-from dlmkit.models.embedding._plain_configuration import EmbeddingDiffusionConfig
-from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
+from dlmkit.models.ddit.configuration_published_ddit import MDLMConfig
+from dlmkit.models.embedding.configuration_embedding_diffusion import (
+    EmbeddingDiffusionConfig,
+)
+from dlmkit.models.embedding.modeling_embedding_diffusion import EmbeddingDiffusionModel
 
 pytestmark = pytest.mark.filterwarnings("error")
 

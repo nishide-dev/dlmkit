@@ -42,7 +42,7 @@ from torch import Tensor, nn  # noqa: E402
 from torch.nn.parallel import DistributedDataParallel  # noqa: E402
 
 from dlmkit.methods import BoundMethod, DiffusionMethod  # noqa: E402
-from dlmkit.models.nemotron_diffusion._plain_modeling import (  # noqa: E402
+from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (  # noqa: E402
     NemotronLabsDiffusionModel,
 )
 from dlmkit.training._lightning import DiffusionModule  # noqa: E402

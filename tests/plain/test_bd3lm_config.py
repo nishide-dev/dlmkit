@@ -10,8 +10,8 @@ import pytest
 import torch
 from transformers import AutoConfig, AutoModel
 
-from dlmkit.models.ddit._plain_configuration import BD3LMConfig
-from dlmkit.models.ddit._plain_modeling import BD3LM
+from dlmkit.models.ddit.configuration_published_ddit import BD3LMConfig
+from dlmkit.models.ddit.modeling_published_ddit import BD3LM
 from tests.plain.ddit_layouts import files
 
 # The fields of the published files; the sizes are small.

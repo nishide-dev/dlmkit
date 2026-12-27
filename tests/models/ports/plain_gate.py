@@ -157,7 +157,7 @@ from torch import Tensor
 from transformers import AutoModel, AutoTokenizer
 
 from dlmkit.methods.presets import llada_method, llada_sampler
-from dlmkit.models.llada._plain_modeling import LLaDAModelLM
+from dlmkit.models.llada.modeling_llada import LLaDAModelLM
 from dlmkit.samplers import Sampler, StepSampler
 
 ROOT = Path(__file__).resolve().parents[3]

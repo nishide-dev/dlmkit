@@ -8,7 +8,7 @@ from transformers.models.t5.configuration_t5 import T5Config
 
 from dlmkit._validation import check_vocab_size, positive_int
 from dlmkit.models._config import check_heads, check_published
-from dlmkit.models.ddit._plain_configuration import TRANSFORMERS_FIELDS
+from dlmkit.models.ddit.configuration_published_ddit import TRANSFORMERS_FIELDS
 from dlmkit.models.elf._frozen_encoder import (
     check_encoder_revision,
     check_random_encoder_flag,
@@ -33,13 +33,13 @@ _IGNORED = frozenset({"use_cache"})
 
 class ELFConfig(PreTrainedConfig):
     """The configuration of the plain ELF model
-    (:class:`~dlmkit.models.elf._plain_modeling.ELF`): the network of Embedded
+    (:class:`~dlmkit.models.elf.modeling_elf.ELF`): the network of Embedded
     Language Flows (Hu et al., 2026), its frozen T5 encoder and its
     unembedding, in one. The defaults are ELF-B's.
 
     The publisher's ``config.yml`` is a dump of the training settings without
     a ``model_type`` and without the network's sizes, so ``"elf"`` is DLMKit's
-    name; ``dlmkit.models.elf._plain_conversion`` builds a configuration from
+    name; ``dlmkit.models.elf.conversion_elf`` builds a configuration from
     the publisher's file.
 
     The width of the states is the encoder's (``encoder.d_model``). Building

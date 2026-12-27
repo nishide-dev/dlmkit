@@ -34,20 +34,20 @@ from dlmkit.methods.presets import (
     nemotron_diffusion_method,
 )
 from dlmkit.models import TransformerConfig, TransformerModel
-from dlmkit.models.ddit._plain_configuration import BD3LMConfig, MDLMConfig
-from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM
-from dlmkit.models.dream._plain_configuration import DreamConfig
-from dlmkit.models.dream._plain_modeling import DreamModel
-from dlmkit.models.llada._plain_configuration import LLaDAConfig
-from dlmkit.models.llada._plain_modeling import LLaDAModelLM
-from dlmkit.models.nemotron_diffusion._plain_configuration import (
+from dlmkit.models.ddit.configuration_published_ddit import BD3LMConfig, MDLMConfig
+from dlmkit.models.ddit.modeling_published_ddit import BD3LM, MDLM
+from dlmkit.models.dream.configuration_dream import DreamConfig
+from dlmkit.models.dream.modeling_dream import DreamModel
+from dlmkit.models.llada.configuration_llada import LLaDAConfig
+from dlmkit.models.llada.modeling_llada import LLaDAModelLM
+from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
     NemotronLabsDiffusionConfig,
 )
-from dlmkit.models.nemotron_diffusion._plain_modeling import (
+from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
     NemotronLabsDiffusionModel,
 )
 from dlmkit.training import DiffusionCollator, StepSeedCallback
-from dlmkit.training._plain_trainer import DiffusionTrainer
+from dlmkit.training._diffusion_trainer import DiffusionTrainer
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:

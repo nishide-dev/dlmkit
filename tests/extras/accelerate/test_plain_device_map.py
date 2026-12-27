@@ -41,17 +41,17 @@ from transformers import PreTrainedModel
 
 from dlmkit.methods import DiffusionMethod, elf_method
 from dlmkit.models import TransformerModel
-from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD
-from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM
-from dlmkit.models.dream._plain_modeling import DreamModel
-from dlmkit.models.elf._plain_modeling import ELF
-from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
-from dlmkit.models.flung._plain_modeling import FlungModel
-from dlmkit.models.llada._plain_modeling import LLaDAModelLM
-from dlmkit.models.nemotron_diffusion._plain_modeling import (
+from dlmkit.models.ddit.modeling_published_ddit import BD3LM, MDLM, SEDD
+from dlmkit.models.ddit.modeling_udlm_duo import DUO, UDLM
+from dlmkit.models.dream.modeling_dream import DreamModel
+from dlmkit.models.elf.modeling_elf import ELF
+from dlmkit.models.embedding.modeling_embedding_diffusion import EmbeddingDiffusionModel
+from dlmkit.models.flung.modeling_flung import FlungModel
+from dlmkit.models.llada.modeling_llada import LLaDAModelLM
+from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
     NemotronLabsDiffusionModel,
 )
-from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
+from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import NemotronLabsSigmaModel
 from dlmkit.samplers import (
     BlockDiffusionSampler,
     DreamSampler,

@@ -10,8 +10,8 @@ import pytest
 import torch
 from transformers import AutoConfig, AutoModel
 
-from dlmkit.models.ddit._plain_configuration import PublishedDDiTConfig
-from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
+from dlmkit.models.ddit.configuration_published_ddit import PublishedDDiTConfig
+from dlmkit.models.ddit.modeling_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from tests.plain.ddit_layouts import checks, files
 from tests.support import udlm_duo_checkpoint as udlm_duo
 

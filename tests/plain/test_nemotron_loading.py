@@ -39,10 +39,10 @@ from dlmkit.models._network import DiffusionNetwork, NetworkOutput
 from dlmkit.models.nemotron_diffusion._network_call import (
     NemotronDiffusionNetworkCall,
 )
-from dlmkit.models.nemotron_diffusion._plain_configuration import (
+from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
     NemotronLabsDiffusionConfig,
 )
-from dlmkit.models.nemotron_diffusion._plain_modeling import (
+from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
     NemotronLabsDiffusionModel,
 )
 from dlmkit.protocols import _effective_capabilities

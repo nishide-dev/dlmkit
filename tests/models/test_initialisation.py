@@ -34,7 +34,7 @@ from dlmkit.models import (
     TransformerConfig,
     TransformerModel,
 )
-from dlmkit.models.elf._plain_modeling import ELF
+from dlmkit.models.elf.modeling_elf import ELF
 from tests.models import small_models
 
 SIZES: dict[str, Any] = {"hidden_size": 32, "num_layers": 2, "num_heads": 2}

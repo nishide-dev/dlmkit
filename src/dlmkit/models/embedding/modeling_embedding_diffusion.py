@@ -17,7 +17,9 @@ from dlmkit.models._network import (
 )
 from dlmkit.models.ddit.configuration_ddit import DDiTConfig
 from dlmkit.models.ddit.modeling_ddit import DDiTModel
-from dlmkit.models.embedding._plain_configuration import EmbeddingDiffusionConfig
+from dlmkit.models.embedding.configuration_embedding_diffusion import (
+    EmbeddingDiffusionConfig,
+)
 from dlmkit.models.embedding.modeling_embedding import EmbeddingRepresentation
 from dlmkit.models.transformer.configuration_transformer import TransformerConfig
 from dlmkit.models.transformer.modeling_transformer import TransformerModel

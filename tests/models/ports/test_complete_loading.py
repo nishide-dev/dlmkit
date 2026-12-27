@@ -12,8 +12,8 @@ from safetensors.torch import load_file, save_file
 from torch import Tensor
 
 from dlmkit.models import DiffusionGemmaWrapper
-from dlmkit.models.ddit._plain_modeling import SEDD
-from dlmkit.models.elf._plain_modeling import ELF
+from dlmkit.models.ddit.modeling_published_ddit import SEDD
+from dlmkit.models.elf.modeling_elf import ELF
 from tests.models import small_models
 from tests.models.ports.complete_loading import IncompleteCheckpoint, read_complete
 from tests.plain.ddit_layouts import sedd

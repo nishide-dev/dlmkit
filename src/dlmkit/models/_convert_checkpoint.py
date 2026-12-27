@@ -4,10 +4,10 @@ layout into the models with the publishers' names."""
 import os
 from typing import Any
 
-from dlmkit.models.ddit._plain_conversion import convert_sedd_checkpoint
-from dlmkit.models.ddit._plain_modeling import SEDD
-from dlmkit.models.elf._plain_conversion import convert_elf_checkpoint
-from dlmkit.models.elf._plain_modeling import ELF
+from dlmkit.models.ddit.conversion_published_ddit import convert_sedd_checkpoint
+from dlmkit.models.ddit.modeling_published_ddit import SEDD
+from dlmkit.models.elf.conversion_elf import convert_elf_checkpoint
+from dlmkit.models.elf.modeling_elf import ELF
 
 
 def convert_checkpoint(

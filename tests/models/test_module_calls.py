@@ -13,7 +13,7 @@ from dlmkit.models import (
     EmbeddingRepresentation,
     EmbeddingRepresentationConfig,
 )
-from dlmkit.models.elf._plain_modeling import ELF
+from dlmkit.models.elf.modeling_elf import ELF
 from tests.models import small_models
 
 ELF_LAYERS = (

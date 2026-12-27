@@ -25,8 +25,8 @@ from transformers.models.qwen2.modeling_qwen2 import Qwen2Model, Qwen2PreTrained
 
 from dlmkit.models._network import DiffusionNetwork
 from dlmkit.models.dream._network_call import DreamNetworkCall
-from dlmkit.models.dream._plain_configuration import DreamConfig
-from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models.dream.configuration_dream import DreamConfig
+from dlmkit.models.dream.modeling_dream import DreamModel
 from dlmkit.protocols import _effective_capabilities
 from dlmkit.types import DiffusionState
 from tests.models.ports.test_ports import _tokens

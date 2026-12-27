@@ -23,7 +23,7 @@ from huggingface_hub.errors import (
 )
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
-from dlmkit.models.dream._plain_configuration import (
+from dlmkit.models.dream.configuration_dream import (
     _DREAM_IGNORED,
     _DREAM_READ,
     _DREAM_REFUSED,
@@ -31,7 +31,7 @@ from dlmkit.models.dream._plain_configuration import (
     TRANSFORMERS_FIELDS,
     DreamConfig,
 )
-from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models.dream.modeling_dream import DreamModel
 from tests.support.published_layouts import (
     DREAM_7B_PUBLISHED,
     tiny_dream_published,

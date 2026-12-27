@@ -18,9 +18,9 @@ from dlmkit.methods import (
     llada_sampler,
 )
 from dlmkit.models import LLaDAModelLM
-from dlmkit.models.dream._plain_configuration import DreamConfig
-from dlmkit.models.dream._plain_modeling import DreamModel
-from dlmkit.models.llada._plain_configuration import LLaDAConfig
+from dlmkit.models.dream.configuration_dream import DreamConfig
+from dlmkit.models.dream.modeling_dream import DreamModel
+from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.registry import to_config
 from dlmkit.samplers import (
     DreamSampler,

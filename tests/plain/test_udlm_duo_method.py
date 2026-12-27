@@ -40,7 +40,7 @@ from dlmkit.methods.presets import (
     udlm_method,
     udlm_sampler,
 )
-from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
+from dlmkit.models.ddit.modeling_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from dlmkit.processes import MaskedDiffusion
 from dlmkit.registry import to_config
 from dlmkit.samplers import InterpolatingAncestralSampler

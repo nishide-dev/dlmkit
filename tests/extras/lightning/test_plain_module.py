@@ -48,7 +48,7 @@ from dlmkit.methods import (
     mdlm_method,
 )
 from dlmkit.models import ELF, MDLM
-from dlmkit.models.elf._plain_configuration import ELFConfig
+from dlmkit.models.elf.configuration_elf import ELFConfig
 from dlmkit.objectives import MDLMObjective
 from dlmkit.training import (
     DiffusionCollator,

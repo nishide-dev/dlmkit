@@ -34,10 +34,10 @@ from dlmkit.methods import nemotron_diffusion_method
 from dlmkit.methods.method import BoundMethod
 from dlmkit.models._network import NetworkOutput
 from dlmkit.models._prefix_cache import call_backbone
-from dlmkit.models.nemotron_diffusion._plain_configuration import (
+from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
     NemotronLabsDiffusionConfig,
 )
-from dlmkit.models.nemotron_diffusion._plain_modeling import (
+from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
     NemotronLabsDiffusionModel,
 )
 

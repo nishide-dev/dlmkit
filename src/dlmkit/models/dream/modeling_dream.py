@@ -15,7 +15,7 @@ from transformers.models.qwen2.modeling_qwen2 import Qwen2Model, Qwen2PreTrained
 
 from dlmkit.models._network import DiffusionNetwork
 from dlmkit.models.dream._network_call import DreamNetworkCall
-from dlmkit.models.dream._plain_configuration import DreamConfig
+from dlmkit.models.dream.configuration_dream import DreamConfig
 
 
 class DreamBackbone(Qwen2Model):

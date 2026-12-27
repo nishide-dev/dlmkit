@@ -24,7 +24,9 @@ from dlmkit.models.nemotron_sigma._network_call import (
     ATTENTION_IMPLEMENTATION,
     NemotronSigmaNetworkCall,
 )
-from dlmkit.models.nemotron_sigma._plain_configuration import NemotronLabsSigmaConfig
+from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
+    NemotronLabsSigmaConfig,
+)
 
 NEMOTRON_SIGMA_IGNORED_KEYS = ("noise_schedule.increment_values", "ar_head.weight")
 """The publisher's tensors that are not part of the network: the increments

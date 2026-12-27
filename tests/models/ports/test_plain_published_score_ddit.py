@@ -68,9 +68,9 @@ from dlmkit.models import (
 )
 from dlmkit.models._loading import _read
 from dlmkit.models.ddit._network_call import rotary_frequencies
-from dlmkit.models.ddit._plain_configuration import BD3LMConfig, SEDDConfig
-from dlmkit.models.ddit._plain_modeling import BD3LM, SEDD
-from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
+from dlmkit.models.ddit.configuration_published_ddit import BD3LMConfig, SEDDConfig
+from dlmkit.models.ddit.modeling_published_ddit import BD3LM, SEDD
+from dlmkit.models.ddit.modeling_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from dlmkit.samplers import InterpolatingAncestralSampler, Sampler, StepSampler
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState

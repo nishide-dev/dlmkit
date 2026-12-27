@@ -22,7 +22,7 @@ from safetensors.torch import load_file
 from transformers import PreTrainedModel
 
 from dlmkit.methods.presets import diffusion_gemma_method
-from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
+from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
 from tests.plain import test_diffusion_gemma_method as gemma
 from tests.support import bound_families
 from tests.support import small_diffusion_gemma as small

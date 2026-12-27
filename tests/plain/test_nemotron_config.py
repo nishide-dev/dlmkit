@@ -20,7 +20,7 @@ from huggingface_hub.errors import (
 )
 from transformers import AutoConfig, AutoModel
 
-from dlmkit.models.nemotron_diffusion._plain_configuration import (
+from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
     _NEMOTRON_DIFFUSION_IGNORED,
     _NEMOTRON_DIFFUSION_READ,
     _NEMOTRON_DIFFUSION_REFUSED,
@@ -29,7 +29,7 @@ from dlmkit.models.nemotron_diffusion._plain_configuration import (
     TRANSFORMERS_FIELDS,
     NemotronLabsDiffusionConfig,
 )
-from dlmkit.models.nemotron_diffusion._plain_modeling import (
+from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
     NemotronLabsDiffusionModel,
 )
 from tests.support.published_layouts import (

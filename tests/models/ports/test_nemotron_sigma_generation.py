@@ -56,8 +56,10 @@ from dlmkit.methods import (
     nemotron_sigma_distilled_sampler,
     nemotron_sigma_method,
 )
-from dlmkit.models.nemotron_sigma._plain_configuration import NemotronLabsSigmaConfig
-from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
+from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
+    NemotronLabsSigmaConfig,
+)
+from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import NemotronLabsSigmaModel
 from dlmkit.registry import to_config
 from dlmkit.samplers import NemotronSigmaSampler, SamplerOutput, nemotron_sigma
 from dlmkit.types import DiffusionState

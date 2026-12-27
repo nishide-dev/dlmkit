@@ -16,8 +16,8 @@ from torch import Tensor
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import EmbeddingRepresentation
 from dlmkit.models._prediction import _total_noise
-from dlmkit.models.elf._plain_modeling import ELF, ELFTokenRepresentation
-from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
+from dlmkit.models.elf.modeling_elf import ELF, ELFTokenRepresentation
+from dlmkit.models.embedding.modeling_embedding_diffusion import EmbeddingDiffusionModel
 from dlmkit.objectives import (
     D3PMObjective,
     ELFObjective,

@@ -29,7 +29,7 @@ from safetensors.torch import load_file, save_file
 from transformers import AutoConfig, AutoModel, DynamicCache, PreTrainedModel
 
 from dlmkit.models import DDiTModel
-from dlmkit.models.ddit._plain_modeling import (
+from dlmkit.models.ddit.modeling_published_ddit import (
     BD3LM,
     MDLM,
     DDiTBody,

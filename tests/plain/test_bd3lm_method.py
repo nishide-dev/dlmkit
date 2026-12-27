@@ -28,7 +28,7 @@ import torch
 from dlmkit.functional.block import block_diffusion_structure, two_stream_position_ids
 from dlmkit.methods.method import BoundMethod, DiffusionMethod
 from dlmkit.methods.presets import bd3lm_method, bd3lm_sampler
-from dlmkit.models.ddit._plain_modeling import BD3LM
+from dlmkit.models.ddit.modeling_published_ddit import BD3LM
 from dlmkit.objectives import BlockDiffusionObjective, MDLMObjective
 from dlmkit.registry import to_config
 from dlmkit.samplers import BlockDiffusionSampler

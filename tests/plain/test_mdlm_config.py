@@ -10,12 +10,12 @@ import pytest
 import torch
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
-from dlmkit.models.ddit._plain_configuration import (
+from dlmkit.models.ddit.configuration_published_ddit import (
     TRANSFORMERS_FIELDS,
     BD3LMConfig,
     MDLMConfig,
 )
-from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM
+from dlmkit.models.ddit.modeling_published_ddit import BD3LM, MDLM
 from tests.plain.ddit_layouts import files
 
 PUBLISHED: dict[str, Any] = {

@@ -1,12 +1,12 @@
 """TRIAL, not product code: published DDiT layouts as thin classes over the
-shared body (``dlmkit.models.ddit._plain_modeling``).
+shared body (``dlmkit.models.ddit.modeling_published_ddit``).
 
 They exist to check that the body, unchanged, reads and writes these layouts
 (SEDD, UDLM, Duo) in both of its arrangements, with either
 expression of the rotary frequencies and with or without time conditioning.
 The classes in use fix those settings: ``SEDD`` and ``BD3LM`` (for
-``sedd-noeos-owt``) in ``dlmkit.models.ddit._plain_modeling``, ``UDLM`` and
-``DUO`` in ``dlmkit.models.ddit._plain_udlm_duo``, with tests of their own
+``sedd-noeos-owt``) in ``dlmkit.models.ddit.modeling_published_ddit``, ``UDLM`` and
+``DUO`` in ``dlmkit.models.ddit.modeling_udlm_duo``, with tests of their own
 (``test_sedd_*.py``, ``test_udlm_duo_*.py``). Nothing in ``src/`` uses the
 classes here, nothing registers them on import, and their names are not an
 interface.
@@ -19,8 +19,8 @@ import torch
 from torch import Tensor, nn
 from transformers import initialization as init
 
-from dlmkit.models.ddit._plain_configuration import PublishedDDiTConfig
-from dlmkit.models.ddit._plain_modeling import DDiTBody, DDiTWithBackbone
+from dlmkit.models.ddit.configuration_published_ddit import PublishedDDiTConfig
+from dlmkit.models.ddit.modeling_published_ddit import DDiTBody, DDiTWithBackbone
 
 CLIPPING = ("sampling_eps_min", "sampling_eps_max")
 

@@ -59,8 +59,8 @@ from transformers.cache_utils import DynamicLayer
 from dlmkit.methods import BoundMethod, flung_8b_method
 from dlmkit.models import DiffusionNetwork
 from dlmkit.models._backbone_ends import BackboneEnds
-from dlmkit.models.flung._plain_configuration import FlungConfig
-from dlmkit.models.flung._plain_modeling import FlungModel
+from dlmkit.models.flung.configuration_flung import FlungConfig
+from dlmkit.models.flung.modeling_flung import FlungModel
 from dlmkit.protocols import NETWORK_CAPABILITIES
 from dlmkit.types import DiffusionState
 from tests.models.ports import flung_cases as cases

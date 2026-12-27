@@ -17,7 +17,7 @@ from torch import Tensor
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods import BoundMethod, elf_method, mdlm_method
 from dlmkit.models import DDiTConfig, DDiTModel
-from dlmkit.models.elf._plain_modeling import ELF
+from dlmkit.models.elf.modeling_elf import ELF
 from dlmkit.objectives import ELFObjective, ELFState
 from dlmkit.protocols import NETWORK_CAPABILITIES, _effective_capabilities
 from dlmkit.samplers import ELFSampler, ELFScheduler, StepSampler

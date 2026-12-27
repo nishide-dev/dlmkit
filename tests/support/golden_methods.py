@@ -33,10 +33,12 @@ from dlmkit.models import (
     TransformerConfig,
     TransformerModel,
 )
-from dlmkit.models.elf._plain_configuration import ELFConfig
-from dlmkit.models.elf._plain_modeling import ELF
-from dlmkit.models.embedding._plain_configuration import EmbeddingDiffusionConfig
-from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
+from dlmkit.models.elf.configuration_elf import ELFConfig
+from dlmkit.models.elf.modeling_elf import ELF
+from dlmkit.models.embedding.configuration_embedding_diffusion import (
+    EmbeddingDiffusionConfig,
+)
+from dlmkit.models.embedding.modeling_embedding_diffusion import EmbeddingDiffusionModel
 from dlmkit.objectives import D3PMObjective, ScoreEntropyObjective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import UniformDiffusion

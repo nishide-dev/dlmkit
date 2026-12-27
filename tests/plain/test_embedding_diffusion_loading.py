@@ -23,7 +23,7 @@ from transformers import AutoModel, PreTrainedModel
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import gaussian_embedding_method
 from dlmkit.models import EmbeddingRepresentation
-from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
+from dlmkit.models.embedding.modeling_embedding_diffusion import EmbeddingDiffusionModel
 from dlmkit.types import DiffusionState
 from tests.plain.baseline import inputs, weighted
 from tests.support.bits import assert_same_bits

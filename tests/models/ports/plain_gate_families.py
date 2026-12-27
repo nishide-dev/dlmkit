@@ -147,8 +147,8 @@ from dlmkit.methods.presets import (
     dream_sampler,
     nemotron_diffusion_method,
 )
-from dlmkit.models.dream._plain_modeling import DreamModel
-from dlmkit.models.nemotron_diffusion._plain_modeling import (
+from dlmkit.models.dream.modeling_dream import DreamModel
+from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
     NemotronLabsDiffusionModel,
 )
 from dlmkit.samplers import Sampler

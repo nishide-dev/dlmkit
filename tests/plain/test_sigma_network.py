@@ -25,8 +25,10 @@ import torch
 
 from dlmkit.methods import nemotron_sigma_method
 from dlmkit.methods.method import BoundMethod
-from dlmkit.models.nemotron_sigma._plain_configuration import NemotronLabsSigmaConfig
-from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
+from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
+    NemotronLabsSigmaConfig,
+)
+from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import NemotronLabsSigmaModel
 from tests.models.ports import sigma_cases as cases
 from tests.models.ports import test_nemotron_sigma as port
 from tests.models.ports.test_nemotron_sigma_published import write_published

@@ -7,7 +7,7 @@ from transformers import PreTrainedConfig
 
 from dlmkit._validation import positive_int
 from dlmkit.models._config import check_published, check_widths
-from dlmkit.models.llada._plain_configuration import (
+from dlmkit.models.llada.configuration_llada import (
     _ATTACHED_WHILE_LOADING,
     _LOADING_ARGUMENTS,
 )
@@ -206,7 +206,7 @@ class BD3LMConfig(PublishedDDiTConfig):
     - ``sampling_eps_min`` and ``sampling_eps_max``: the range a new model
       starts with. For a model read from a file that stores its own, these
       fields are not that range (the published files keep 0.001 and 0.999
-      here): read :meth:`~dlmkit.models.ddit._plain_modeling.BD3LM.time_range`;
+      here): read :meth:`~dlmkit.models.ddit.modeling_published_ddit.BD3LM.time_range`;
     - ``attn_backend``: the attention kernel of the publisher's code. Kept and
       not read, whatever its value: the network runs SDPA;
     - ``adaln`` (True) and ``causal`` (False) must have the published values;
@@ -286,7 +286,7 @@ class SEDDConfig(PublishedDDiTConfig):
     without a ``model_type``, so ``"sedd"`` is DLMKit's name and the fields are
     those the published DDiT configurations share (see
     :class:`PublishedDDiTConfig`);
-    ``dlmkit.models.ddit._plain_conversion`` builds one from the publisher's
+    ``dlmkit.models.ddit.conversion_published_ddit`` builds one from the publisher's
     file. ``vocab_size`` counts the mask token of the absorbing process.
     ``time_conditioning`` must be True: the network reads the total noise.
 

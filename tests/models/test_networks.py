@@ -22,8 +22,8 @@ from dlmkit.models import (
 )
 from dlmkit.models._network import NetworkOutput
 from dlmkit.models.ddit.modeling_ddit import DDiTBackbone
-from dlmkit.models.elf._plain_configuration import ELFConfig
-from dlmkit.models.elf._plain_modeling import ELF
+from dlmkit.models.elf.configuration_elf import ELFConfig
+from dlmkit.models.elf.modeling_elf import ELF
 from tests.golden import golden
 from tests.models import small_models
 from tests.support.golden_methods import load_recorded

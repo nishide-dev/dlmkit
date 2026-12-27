@@ -43,8 +43,8 @@ from dlmkit.methods import (
     udlm_sampler,
 )
 from dlmkit.models import DDiTConfig, DDiTModel
-from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from dlmkit.models.ddit.modeling_ddit import DDiTBackbone
+from dlmkit.models.ddit.modeling_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from dlmkit.processes import MaskedDiffusion, UniformDiffusion
 from dlmkit.protocols import HasMaskingSchedule, satisfies
 from dlmkit.registry import to_config

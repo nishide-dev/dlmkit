@@ -30,8 +30,8 @@ from transformers.cache_utils import DynamicLayer
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import llada_method, llada_sampler
-from dlmkit.models.llada._plain_configuration import LLaDAConfig
-from dlmkit.models.llada._plain_modeling import LLaDABlock, LLaDAModelLM
+from dlmkit.models.llada.configuration_llada import LLaDAConfig
+from dlmkit.models.llada.modeling_llada import LLaDABlock, LLaDAModelLM
 from dlmkit.objectives import BlockDiffusionObjective, MDLMObjective
 from dlmkit.parameterizations import SoftmaxParameterization, SUBSParameterization
 from dlmkit.processes import MaskedDiffusion

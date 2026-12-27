@@ -40,8 +40,8 @@ from dlmkit.methods import (
     sedd_method,
 )
 from dlmkit.models import BD3LM, MDLM, SEDD, BD3LMConfig, LLaDAModelLM, MDLMConfig
-from dlmkit.models.ddit._plain_configuration import SEDDConfig
-from dlmkit.models.llada._plain_configuration import LLaDAConfig
+from dlmkit.models.ddit.configuration_published_ddit import SEDDConfig
+from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.registry import to_config
 from dlmkit.samplers import (
     AnalyticScoreSampler,

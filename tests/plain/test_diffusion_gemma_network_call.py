@@ -32,7 +32,7 @@ from transformers import DynamicCache, PreTrainedModel
 
 from dlmkit.models.diffusion_gemma import _network_call as call
 from dlmkit.models.diffusion_gemma._network_call import DiffusionGemmaNetworkCall
-from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
+from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
 from dlmkit.protocols import _effective_capabilities
 from tests.models.ports import test_diffusion_gemma as port
 from tests.plain.test_backbone_ends import _public_names

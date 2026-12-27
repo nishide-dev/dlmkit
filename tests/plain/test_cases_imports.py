@@ -9,10 +9,11 @@ these two modules (not ``weighted``, which builds the models), the test helper
 that restores the task registry (which changes no output), or a DLMKit module
 without a part or imported name that starts with an underscore or names a
 module of the models and their methods (``methods``, ``_prediction``,
-``_plain_*``). It does not check that the names existed at the pinned
-commit (recording there fails if not), attribute access, ``getattr`` or
-dynamic imports; and a public name may itself route through new shared
-code, which the comparison with the recorded values still checks.
+``configuration_*``, ``conversion_*``, ``modeling_*``). It does not check
+that the names existed at the pinned commit (recording there fails if not),
+attribute access, ``getattr`` or dynamic imports; and a public name may itself
+route through new shared code, which the comparison with the recorded values
+still checks.
 """
 
 import ast
@@ -25,7 +26,7 @@ BASELINE = Path(__file__).resolve().parent / "baseline"
 FILES = ("inputs.py", "procedures.py")
 SHARED = {"inputs", "procedures"}
 LIBRARIES = {"torch", "safetensors", "transformers"}
-NEW_MODULES = ("methods", "_prediction", "_plain_")
+NEW_MODULES = ("methods", "_prediction", "configuration_", "conversion_", "modeling_")
 """Parts of the names of the modules that hold the models and their methods."""
 
 
@@ -44,9 +45,9 @@ def _imports(path: Path) -> list[tuple[str, list[str]]]:
 
 def _problems(module: str, names: list[str]) -> list[str]:
     parts = module.split(".")
-    if any(marker in part for part in parts for marker in NEW_MODULES):
-        return [f"{module}: a model or a method"]
     if parts[0] == "dlmkit":
+        if any(marker in part for part in parts for marker in NEW_MODULES):
+            return [f"{module}: a model or a method"]
         private = [part for part in parts if part.startswith("_")]
         private += [name for name in names if name.startswith("_")]
         return [f"{module}: private {private}"] if private else []
@@ -77,7 +78,7 @@ def test_the_baseline_imports_only_public_names(name: str) -> None:
         ("dlmkit.models", ["TransformerConfig"], True),
         ("dlmkit.methods", [], False),
         ("dlmkit.models._prediction", [], False),
-        ("dlmkit.models.llada._plain_modeling", [], False),
+        ("dlmkit.models.llada.modeling_llada", [], False),
         ("dlmkit._optional", [], False),
         ("dlmkit.models", ["_loading"], False),
         ("tests.plain.baseline", ["inputs"], True),

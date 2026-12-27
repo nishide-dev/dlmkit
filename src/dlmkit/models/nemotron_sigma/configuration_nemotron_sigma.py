@@ -9,7 +9,7 @@ from typing import Any
 from transformers import PreTrainedConfig
 
 from dlmkit.models._config import check_published
-from dlmkit.models.llada._plain_configuration import (
+from dlmkit.models.llada.configuration_llada import (
     _ATTACHED_WHILE_LOADING,
     _LOADING_ARGUMENTS,
 )

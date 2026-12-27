@@ -15,14 +15,14 @@ import pytest
 import torch
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
-from dlmkit.models.flung._plain_configuration import (
+from dlmkit.models.flung.configuration_flung import (
     _IGNORED,
     _READ,
     _REFUSED,
     TRANSFORMERS_FIELDS,
     FlungConfig,
 )
-from dlmkit.models.flung._plain_modeling import FlungModel
+from dlmkit.models.flung.modeling_flung import FlungModel
 from tests.models.ports import flung_cases as cases
 from tests.models.ports.test_flung_published import (
     PUBLISHED,

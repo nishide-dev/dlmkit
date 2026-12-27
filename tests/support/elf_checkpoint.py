@@ -19,9 +19,9 @@ from torch import Tensor, nn
 from transformers.models.t5.configuration_t5 import T5Config
 from transformers.models.t5.modeling_t5 import T5EncoderModel
 
-from dlmkit.models.elf import _plain_conversion
-from dlmkit.models.elf._plain_configuration import ELFConfig
-from dlmkit.models.elf._plain_modeling import ELF
+from dlmkit.models.elf import conversion_elf
+from dlmkit.models.elf.configuration_elf import ELFConfig
+from dlmkit.models.elf.modeling_elf import ELF
 from tests.support.bits import assert_same_bits
 from tests.support.copies import on_copies
 
@@ -253,9 +253,9 @@ def write(directory: Path, tensors: dict[str, Tensor], **changes: Any) -> None:
 def know_the_small_names(monkeypatch: pytest.MonkeyPatch, encoder: Path) -> None:
     """Add the names ``ELF-tiny`` and ``t5-tiny`` to the conversion's tables of
     sizes, which the publisher's file does not state."""
-    monkeypatch.setitem(_plain_conversion._MODELS, "ELF-tiny", SIZES)
+    monkeypatch.setitem(conversion_elf._MODELS, "ELF-tiny", SIZES)
     monkeypatch.setitem(
-        _plain_conversion._ENCODERS,
+        conversion_elf._ENCODERS,
         "t5-tiny",
         {
             "encoder": ENCODER,

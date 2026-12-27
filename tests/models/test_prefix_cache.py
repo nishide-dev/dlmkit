@@ -49,7 +49,7 @@ from dlmkit.models import (
     EmbeddingRepresentationConfig,
 )
 from dlmkit.models.ddit.modeling_ddit import DDiTBackbone, DDiTBlock
-from dlmkit.models.elf._plain_modeling import ELF
+from dlmkit.models.elf.modeling_elf import ELF
 from dlmkit.objectives import D3PMObjective, GaussianX0Objective
 from dlmkit.parameterizations import (
     LogScoreParameterization,

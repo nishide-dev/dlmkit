@@ -30,8 +30,8 @@ from dlmkit.models import (
     TransformerConfig,
     TransformerModel,
 )
-from dlmkit.models.dream._plain_modeling import DreamModel
-from dlmkit.models.elf._plain_modeling import ELF
+from dlmkit.models.dream.modeling_dream import DreamModel
+from dlmkit.models.elf.modeling_elf import ELF
 from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
 from dlmkit.protocols import (
     _effective_capabilities,

@@ -24,7 +24,7 @@ from dlmkit.models import (
     EmbeddingRepresentationConfig,
     TransformerConfig,
 )
-from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
+from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
 from tests.models import small_models
 
 VOCAB = 64

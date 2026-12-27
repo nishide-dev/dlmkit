@@ -13,7 +13,7 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods import BoundMethod, mdlm_method
 from dlmkit.methods.method import DiffusionMethod
 from dlmkit.models import MDLM, SEDD, MDLMConfig, TransformerConfig, TransformerModel
-from dlmkit.models.ddit._plain_configuration import SEDDConfig
+from dlmkit.models.ddit.configuration_published_ddit import SEDDConfig
 from dlmkit.objectives import MDLMObjective
 from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
 from dlmkit.processes.base import GenerativeProcess

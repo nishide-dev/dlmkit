@@ -19,14 +19,14 @@ from transformers import AutoConfig, AutoModel, PreTrainedConfig
 from dlmkit.models.nemotron_sigma._network_configuration import (
     NemotronSigmaNetworkConfig,
 )
-from dlmkit.models.nemotron_sigma._plain_configuration import (
+from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
     _IGNORED,
     _READ,
     _REFUSED,
     TRANSFORMERS_FIELDS,
     NemotronLabsSigmaConfig,
 )
-from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
+from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import NemotronLabsSigmaModel
 from tests.models.ports import sigma_cases as cases
 from tests.models.ports.test_nemotron_sigma_published import (
     _PINNED_OWN,

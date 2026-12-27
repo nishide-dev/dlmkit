@@ -71,7 +71,7 @@ if str(ROOT) not in sys.path:
 from dlmkit.methods import flung_8b_method, flung_8b_sampler  # noqa: E402
 from dlmkit.methods.method import BoundMethod  # noqa: E402
 from dlmkit.models import FlungModel  # noqa: E402
-from dlmkit.models.flung._plain_modeling import FLUNG_IGNORED_KEYS  # noqa: E402
+from dlmkit.models.flung.modeling_flung import FLUNG_IGNORED_KEYS  # noqa: E402
 from dlmkit.samplers import FLUNGBlockSampler, flung_block  # noqa: E402
 from dlmkit.samplers.base import Canvas  # noqa: E402
 from dlmkit.types import DiffusionState  # noqa: E402

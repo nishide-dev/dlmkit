@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from dlmkit.data._collator import (
         DiffusionCollator as DiffusionCollator,
     )
+    from dlmkit.training._diffusion_trainer import DiffusionTrainer as DiffusionTrainer
     from dlmkit.training._lightning import DiffusionModule as DiffusionModule
     from dlmkit.training._lightning import EMACallback as EMACallback
     from dlmkit.training._lightning import (
@@ -41,7 +42,6 @@ if TYPE_CHECKING:
     )
     from dlmkit.training._muon import Muon as Muon
     from dlmkit.training._muon import muon_param_groups as muon_param_groups
-    from dlmkit.training._plain_trainer import DiffusionTrainer as DiffusionTrainer
     from dlmkit.training._seeds import derive_seed as derive_seed
     from dlmkit.training._trainer import EMATrainerCallback as EMATrainerCallback
     from dlmkit.training._trainer import (
@@ -52,7 +52,7 @@ if TYPE_CHECKING:
 _DEFINED_IN = {
     "DiffusionCollator": "dlmkit.data._collator",
     "DiffusionModule": "dlmkit.training._lightning",
-    "DiffusionTrainer": "dlmkit.training._plain_trainer",
+    "DiffusionTrainer": "dlmkit.training._diffusion_trainer",
     "EMACallback": "dlmkit.training._lightning",
     "EMATrainerCallback": "dlmkit.training._trainer",
     "EvaluationCallback": "dlmkit.training._lightning",

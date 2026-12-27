@@ -26,8 +26,8 @@ from dlmkit.models import (
     TransformerConfig,
     TransformerModel,
 )
-from dlmkit.models.elf._plain_configuration import ELFConfig
-from dlmkit.models.elf._plain_modeling import ELF
+from dlmkit.models.elf.configuration_elf import ELFConfig
+from dlmkit.models.elf.modeling_elf import ELF
 from dlmkit.objectives import D3PMObjective, GaussianX0Objective, ScoreEntropyObjective
 from dlmkit.parameterizations import SoftmaxParameterization, X0Parameterization
 from dlmkit.processes import GaussianDiffusion, UniformDiffusion

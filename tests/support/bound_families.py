@@ -29,10 +29,10 @@ from dlmkit.methods import (
     sedd_method,
 )
 from dlmkit.methods.method import BoundMethod
-from dlmkit.models.ddit._plain_configuration import BD3LMConfig
-from dlmkit.models.ddit._plain_modeling import BD3LM
-from dlmkit.models.flung._plain_configuration import FlungConfig
-from dlmkit.models.flung._plain_modeling import FlungModel
+from dlmkit.models.ddit.configuration_published_ddit import BD3LMConfig
+from dlmkit.models.ddit.modeling_published_ddit import BD3LM
+from dlmkit.models.flung.configuration_flung import FlungConfig
+from dlmkit.models.flung.modeling_flung import FlungModel
 from dlmkit.samplers import (
     AnalyticScoreSampler,
     ELFSampler,

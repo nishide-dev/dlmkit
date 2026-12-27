@@ -44,7 +44,7 @@ from dlmkit.models._layers import (
     structured_attention_bias,
     structured_backbone_arguments,
 )
-from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models.dream.modeling_dream import DreamModel
 from dlmkit.types import DiffusionState
 from tests.models.test_prefix_cache_ports import (
     ATTENTION,

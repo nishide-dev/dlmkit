@@ -10,7 +10,7 @@ from transformers import DiffusionGemmaConfig, DiffusionGemmaForBlockDiffusion
 
 from dlmkit.methods import diffusion_gemma_method
 from dlmkit.methods.method import BoundMethod
-from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
+from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
 from dlmkit.types import DiffusionState
 
 V = 97

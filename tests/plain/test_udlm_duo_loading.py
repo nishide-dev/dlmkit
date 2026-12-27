@@ -17,8 +17,8 @@ from torch import Tensor
 from transformers import AutoConfig, AutoModel, AutoModelForMaskedLM
 
 from dlmkit.models import DDiTModel
-from dlmkit.models.ddit._plain_modeling import BD3LM
-from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
+from dlmkit.models.ddit.modeling_published_ddit import BD3LM
+from dlmkit.models.ddit.modeling_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from tests.models.test_udlm_duo import _published_layout
 from tests.plain.ddit_layouts import checks
 from tests.support import udlm_duo_checkpoint as udlm_duo
