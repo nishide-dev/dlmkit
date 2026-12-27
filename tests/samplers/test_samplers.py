@@ -1,7 +1,6 @@
 """The samplers' shared call, output, randomness, configuration and checks."""
 
 import json
-import tempfile
 from typing import Any
 
 import pytest
@@ -9,7 +8,7 @@ import torch
 from transformers.utils import ModelOutput
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import DiffusionLanguageModel, mdlm_config, sedd_config
+from dlmkit.methods import mdlm_sampler, sedd_sampler
 from dlmkit.registry import from_config, to_config
 from dlmkit.samplers import (
     AnalyticScoreSampler,
@@ -24,10 +23,9 @@ from dlmkit.samplers import (
     SamplerOutput,
     SamplingModel,
     StepSampler,
-    default_sampler,
 )
 from dlmkit.schedules import LinearTimeGrid
-from tests.support.golden_models import golden_model
+from tests.support.golden_methods import golden_method
 from tests.support.golden_samplers import SAMPLERS, recording_predict
 
 # One compatible case per recorded sampler.
@@ -66,7 +64,7 @@ def _equal(first: SamplerOutput, second: SamplerOutput) -> bool:
 def test_every_draw_comes_from_the_generator(
     golden_case, label: str, form: str
 ) -> None:
-    model = golden_model(golden_case(CASE_OF[label]))
+    model = golden_method(golden_case(CASE_OF[label]))
     sampler = SAMPLERS[label]()
     sample = (
         sampler.sample
@@ -91,7 +89,7 @@ def test_every_draw_comes_from_the_generator(
 def test_without_a_generator_the_default_generator_is_used(
     golden_case, label: str
 ) -> None:
-    model = golden_model(golden_case(CASE_OF[label]))
+    model = golden_method(golden_case(CASE_OF[label]))
     sampler = SAMPLERS[label]()
     torch.manual_seed(3)
     first = _sample(sampler.sample, model, seed=None)
@@ -104,7 +102,7 @@ def test_without_a_generator_the_default_generator_is_used(
 
 
 def test_a_generator_on_another_device_is_rejected_before_any_call(golden_case) -> None:
-    model = golden_model(golden_case("mdlm_ddit"))
+    model = golden_method(golden_case("mdlm_ddit"))
     with (
         recording_predict(model) as states,
         pytest.raises(ValueError, match="generator"),
@@ -123,7 +121,7 @@ def test_a_generator_on_another_device_is_rejected_before_any_call(golden_case) 
 
 
 def test_the_output_is_a_model_output(golden_case) -> None:
-    model = golden_model(golden_case("gaussian_transformer"))
+    model = golden_method(golden_case("gaussian_transformer"))
     out = SAMPLERS["ancestral"]().sample(
         model, batch_size=2, seq_len=8, generator=torch.Generator().manual_seed(0)
     )
@@ -133,20 +131,20 @@ def test_the_output_is_a_model_output(golden_case) -> None:
     assert out.final_state is not None and out.final_state.shape == (2, 8, 8)
     assert out["nfe"] == 8
     discrete = SAMPLERS["masked_reveal"]().sample(
-        golden_model(golden_case("mdlm_ddit")), batch_size=1, seq_len=4
+        golden_method(golden_case("mdlm_ddit")), batch_size=1, seq_len=4
     )
     assert discrete.final_state is None
     assert discrete.to_tuple() == (discrete.tokens, discrete.nfe)
 
 
 def test_the_device_defaults_to_the_models(golden_case) -> None:
-    model = golden_model(golden_case("mdlm_ddit"))
+    model = golden_method(golden_case("mdlm_ddit"))
     out = SAMPLERS["masked_reveal"]().sample(model, batch_size=1, seq_len=4)
     assert out.tokens is not None and out.tokens.device == model.device
 
 
 def test_training_modes_are_restored_and_no_gradient_is_kept(golden_case) -> None:
-    model = golden_model(golden_case("mdlm_ddit"))
+    model = golden_method(golden_case("mdlm_ddit"))
     model.train()
     model.network.eval()
     modes = {name: module.training for name, module in model.named_modules()}
@@ -171,7 +169,7 @@ def test_training_modes_are_restored_and_no_gradient_is_kept(golden_case) -> Non
 def test_the_call_checks_its_arguments(
     golden_case, arguments: dict[str, Any], error: type[Exception], match: str
 ) -> None:
-    model = golden_model(golden_case("mdlm_ddit"))
+    model = golden_method(golden_case("mdlm_ddit"))
     for sample in (
         SAMPLERS["masked_reveal"]().sample,
         StepSampler(SAMPLERS["masked_reveal"]().scheduler(model)).sample,
@@ -209,7 +207,7 @@ def test_the_confidence_rule_is_kept_in_the_configuration() -> None:
 
 @pytest.mark.parametrize("label", list(CASE_OF))
 def test_the_rebuilt_sampler_samples_like_the_original(golden_case, label: str) -> None:
-    model = golden_model(golden_case(CASE_OF[label]))
+    model = golden_method(golden_case(CASE_OF[label]))
     sampler = SAMPLERS[label]()
     rebuilt = Sampler.from_config(json.loads(json.dumps(to_config(sampler))))
     assert _equal(_sample(sampler.sample, model, 0), _sample(rebuilt.sample, model, 0))
@@ -322,50 +320,19 @@ def test_constructors_check_their_arguments(
 def test_incompatible_models_are_rejected_before_any_call(
     golden_case, label: str, case: str
 ) -> None:
-    model = golden_model(golden_case(case))
+    model = golden_method(golden_case(case))
     with recording_predict(model) as states, pytest.raises(IncompatibleComponentsError):
         SAMPLERS[label]().sample(model, batch_size=1, seq_len=4)
     assert not states
 
 
 def test_presets_name_their_default_sampler() -> None:
-    mdlm = mdlm_config(vocab_size=8, hidden_size=8, num_layers=1, num_heads=1)
-    assert mdlm.sampler == to_config(
+    assert to_config(mdlm_sampler()) == to_config(
         MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5), final_step="argmax")
     )
-    for graph in ("absorbing", "uniform"):
-        sedd = sedd_config(
-            graph=graph, vocab_size=8, hidden_size=8, num_layers=1, num_heads=1
-        )
-        assert sedd.sampler == to_config(
-            AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")
-        )
-    other = ConfidenceUnmaskingSampler(4)
-    assert mdlm_config(vocab_size=8, sampler=other).sampler == to_config(other)
-
-
-def test_the_default_sampler_is_saved_with_the_model() -> None:
-    config = mdlm_config(
-        vocab_size=8, hidden_size=8, num_layers=1, num_heads=1, cond_dim=8, dropout=0.0
+    assert to_config(sedd_sampler()) == to_config(
+        AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")
     )
-    model = DiffusionLanguageModel(config)
-    assert isinstance(default_sampler(model), MaskedAncestralSampler)
-    model.config.sampler = to_config(ConfidenceUnmaskingSampler(3))
-    with tempfile.TemporaryDirectory() as directory:
-        model.save_pretrained(directory)
-        reloaded = DiffusionLanguageModel.from_pretrained(directory)
-    sampler = default_sampler(reloaded)
-    assert isinstance(sampler, ConfidenceUnmaskingSampler)
-    assert sampler.num_steps == 3
-    out = sampler.sample(reloaded, batch_size=1, seq_len=3)
-    assert out.nfe == 3
-
-
-def test_a_model_without_a_default_sampler() -> None:
-    config = mdlm_config(vocab_size=8, hidden_size=8, num_layers=1, num_heads=1)
-    config.sampler = None
-    with pytest.raises(ValueError, match="names no sampler"):
-        default_sampler(DiffusionLanguageModel(config))
 
 
 class CountingSampler(Sampler):
@@ -392,7 +359,7 @@ class CountingSampler(Sampler):
 
 
 def test_a_user_sampler_gets_the_shared_call_and_has_no_step_form(golden_case) -> None:
-    model = golden_model(golden_case("mdlm_ddit"))
+    model = golden_method(golden_case("mdlm_ddit"))
     out = CountingSampler().sample(model, batch_size=2, seq_len=3)
     assert out.tokens is not None and out.tokens.shape == (2, 3)
     with pytest.raises(NotImplementedError, match="no step form"):
@@ -430,7 +397,7 @@ def test_devices_are_compared_with_their_index(
 def test_a_canvas_longer_than_the_model_takes_is_refused_first(
     golden_case, form: str
 ) -> None:
-    model = golden_model(golden_case("elf"))  # max_position_embeddings 16
+    model = golden_method(golden_case("elf"))  # max_position_embeddings 16
     sampler = SAMPLERS["elf_preset"]()
     sample = (
         sampler.sample

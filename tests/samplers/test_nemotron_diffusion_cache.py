@@ -34,23 +34,25 @@ from transformers import DynamicCache
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional import eos_end
-from dlmkit.models import DiffusionLanguageModel, nemotron_diffusion_config
+from dlmkit.methods import BoundMethod, nemotron_diffusion_method
+from dlmkit.models import NemotronLabsDiffusionModel
 from dlmkit.models._prefix_cache import layer_lengths
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.registry import from_config, register, to_config
 from dlmkit.samplers import NemotronDiffusionSampler, Sampler, SamplerOutput
 from dlmkit.types import DiffusionState, Prediction
-from tests.support.nemotron_routine import (
+from tests.samplers.networks import swapped
+from tests.support.nemotron_reference import (
     EOS,
     MASK,
     PAD,
     Bias,
     Rule,
     install,
-    model,
     network_config,
     network_of,
 )
+from tests.support.nemotron_reference import bound as model
 
 FLOAT64_ATOL = 1e-10
 DTYPES = [torch.float64, torch.float32]
@@ -77,12 +79,10 @@ class _Calls:
     logits and the logits of the uncached prediction of the same state (made
     right after the call, under the same hooks)."""
 
-    def __init__(
-        self, composed: DiffusionLanguageModel, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        self.original = composed.predict
+    def __init__(self, bound: BoundMethod, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.original = bound.predict
         self.calls: list[dict[str, Any]] = []
-        monkeypatch.setattr(composed, "predict", self._predict)
+        monkeypatch.setattr(bound, "predict", self._predict)
 
     def _predict(self, state: DiffusionState, **options: Any) -> Prediction:
         cache = options.get("cache")
@@ -111,7 +111,7 @@ def _is_lower_triangular(state: DiffusionState) -> bool:
 
 
 def _sample(
-    composed: DiffusionLanguageModel,
+    bound: BoundMethod,
     prompt: Tensor,
     block_length: int,
     *,
@@ -120,10 +120,10 @@ def _sample(
     blocks: int = BLOCKS,
     **options: Any,
 ) -> SamplerOutput:
-    handle = install(network_of(composed), bias or Bias())
+    handle = install(network_of(bound), bias or Bias())
     try:
         return NemotronDiffusionSampler(block_length, **options).sample(
-            composed,
+            bound,
             prompt_ids=prompt,
             seq_len=prompt.shape[1] + block_length * blocks,
             generator=torch.Generator().manual_seed(seed),
@@ -152,10 +152,10 @@ def test_each_cached_call_agrees_with_the_uncached_call_on_its_state(
     call starts at its block's start and keeps nothing. Each prediction holds
     the positions from the cache's length before the call on, and agrees
     with those positions of the uncached prediction of the same state."""
-    composed = model(dtype)
-    calls = _Calls(composed, monkeypatch)
+    bound = model(dtype)
+    calls = _Calls(bound, monkeypatch)
     out = _sample(
-        composed,
+        bound,
         _prompt(2, prompt_length, 1),
         block_length,
         threshold=threshold,
@@ -322,12 +322,12 @@ def test_with_the_cache_the_rule_gives_the_cached_run_without_it_cut_afterwards(
     and the lengths are those of the cached run without the rule from the
     same generator state, cut with the same rule; the rule makes no more
     calls. The EOS ids and the mask token are not kept away."""
-    composed = model()
+    bound = model()
     prompt = _prompt(3, 4, seed)
     bias = Bias(suppressed=())
     eos = [EOS, 3, 4]
     ruled = _sample(
-        composed,
+        bound,
         prompt,
         block_length,
         seed=seed,
@@ -340,7 +340,7 @@ def test_with_the_cache_the_rule_gives_the_cached_run_without_it_cut_afterwards(
         use_cache=True,
     )
     free_run = _sample(
-        composed,
+        bound,
         prompt,
         block_length,
         seed=seed,
@@ -442,11 +442,11 @@ def test_tokens_and_calls_of_a_cached_float64_run_as_a_fixed_seed_regression(
     eos = options.pop("eos", False)
     if eos:
         options.update(eos_token_id=[EOS, 3, 4], pad_token_id=PAD)
-    composed = model()
+    bound = model()
     prompt = _prompt(3, 5, 10 + seed)
     runs = [
         _sample(
-            composed,
+            bound,
             prompt,
             block_length,
             seed=seed,
@@ -467,25 +467,25 @@ def test_tokens_and_calls_of_a_cached_float64_run_as_a_fixed_seed_regression(
 
 
 def _refused(
-    composed: DiffusionLanguageModel,
+    bound: BoundMethod,
     monkeypatch: pytest.MonkeyPatch,
     match: str,
 ) -> None:
     """``sample`` with the cache raises before any draw from its generator or
     the global one, and before any prediction; without the cache the model
     samples."""
-    calls = _Calls(composed, monkeypatch)
+    calls = _Calls(bound, monkeypatch)
     generator = torch.Generator().manual_seed(3)
     before, global_before = generator.get_state(), torch.get_rng_state()
     with pytest.raises(IncompatibleComponentsError, match=match):
         NemotronDiffusionSampler(3, temperature=1.0, use_cache=True).sample(
-            composed, prompt_ids=_prompt(2, 4), seq_len=10, generator=generator
+            bound, prompt_ids=_prompt(2, 4), seq_len=10, generator=generator
         )
     assert torch.equal(generator.get_state(), before)
     assert torch.equal(torch.get_rng_state(), global_before)
     assert not calls.calls
     out = NemotronDiffusionSampler(3, temperature=1.0).sample(
-        composed, prompt_ids=_prompt(2, 4), seq_len=10, generator=generator
+        bound, prompt_ids=_prompt(2, 4), seq_len=10, generator=generator
     )
     assert out.nfe == len(calls.calls) > 0
 
@@ -503,11 +503,12 @@ def test_a_network_without_the_cache_is_refused_before_any_draw_or_call(
         "llama_4_scaling_beta": 0.1,
         "original_max_position_embeddings": config.max_position_embeddings,
     }
-    composed = DiffusionLanguageModel(nemotron_diffusion_config(network=config))
-    composed = composed.to(torch.float64).eval()
-    assert "prefix_cache" not in composed.network.capabilities
-    assert "position_ids" in composed.network.capabilities
-    _refused(composed, monkeypatch, "prefix_cache")
+    network = NemotronLabsDiffusionModel(config)
+    bound = nemotron_diffusion_method(mask_token_id=MASK).bind(network)
+    bound = bound.to(torch.float64).eval()
+    assert "prefix_cache" not in network.capabilities
+    assert "position_ids" in network.capabilities
+    _refused(bound, monkeypatch, "prefix_cache")
 
 
 class _Mean(SoftmaxParameterization):
@@ -528,9 +529,8 @@ class _RegisteredMean(_Mean):
 def test_a_parameterization_that_is_not_positionwise_is_refused_before_any_draw_or_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    composed = model()
-    composed.swap(parameterization=_RegisteredMean())
-    _refused(composed, monkeypatch, "positionwise")
+    bound = swapped(model(), parameterization=_RegisteredMean())
+    _refused(bound, monkeypatch, "positionwise")
 
 
 # --- the options -----------------------------------------------------------------
@@ -556,13 +556,13 @@ def test_the_step_form_is_refused_with_the_cache_too() -> None:
 def test_each_run_has_its_own_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     """A new cache for every run, empty at its first call: two runs of one
     sampler give the same tokens."""
-    composed = model()
-    calls = _Calls(composed, monkeypatch)
+    bound = model()
+    calls = _Calls(bound, monkeypatch)
     sampler = NemotronDiffusionSampler(2, use_cache=True)
     prompt = _prompt(2, 3)
-    first = sampler.sample(composed, prompt_ids=prompt, seq_len=9)
+    first = sampler.sample(bound, prompt_ids=prompt, seq_len=9)
     count = len(calls.calls)
-    second = sampler.sample(composed, prompt_ids=prompt, seq_len=9)
+    second = sampler.sample(bound, prompt_ids=prompt, seq_len=9)
     assert torch.equal(first.tokens, second.tokens)
     assert calls.calls[0]["before"] == calls.calls[count]["before"] == 0
     assert calls.calls[0]["cache"] is not calls.calls[count]["cache"]

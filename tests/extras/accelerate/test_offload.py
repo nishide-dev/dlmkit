@@ -20,9 +20,11 @@ from dlmkit.integrations.diffusers import PipelineModel
 from dlmkit.models import (
     DiffusionLanguageModel,
     DiffusionLanguageModelConfig,
+    NemotronSigmaConfig,
     NemotronSigmaModel,
     elf_config,
     mdlm_config,
+    nemotron_sigma_config,
 )
 from dlmkit.objectives import MDLMObjective
 from dlmkit.registry import register
@@ -204,11 +206,27 @@ def test_the_scorer_and_the_pipeline_model_take_inputs_on_the_execution_device(
     )
 
 
+def _sigma_model() -> DiffusionLanguageModel:
+    torch.manual_seed(0)
+    config = nemotron_sigma_config(
+        network=NemotronSigmaConfig(
+            vocab_size=50,
+            hidden_size=32,
+            intermediate_size=64,
+            num_hidden_layers=1,
+            num_attention_heads=2,
+            num_key_value_heads=1,
+            head_dim=16,
+        )
+    )
+    return DiffusionLanguageModel(config).eval()
+
+
 def test_nemotron_sigmas_cached_call_makes_its_mask_where_the_state_is() -> None:
     """A cached call without a mask, with only the token embedding offloaded
     (the network reads other weights outside their modules' calls, where they
     cannot be offloaded)."""
-    whole = sigma._model().network
+    whole = _sigma_model().network
     network = copy.deepcopy(whole)
     assert isinstance(network, NemotronSigmaModel)
     cpu_offload(network.model.embed_tokens, execution_device=torch.device("cpu"))
@@ -249,7 +267,7 @@ def _sigma_on_disk(
 ) -> tuple[DiffusionLanguageModel, DiffusionLanguageModel]:
     """The small model read with the modules ``disk`` of its network on the
     disk and every other module on the CPU, and the model in memory."""
-    whole = sigma._model()
+    whole = _sigma_model()
     whole.save_pretrained(path / "model")
     placed = dict.fromkeys(("process", "parameterization", "objective"), "cpu")
     network = whole.network
@@ -310,7 +328,7 @@ def _sigma_call(network: nn.Module, cache: DynamicCache | None = None) -> torch.
 
 @pytest.mark.parametrize("name", DIRECT[:-1])
 def test_nemotron_sigmas_refusal_leaves_the_cache_unchanged(name: str) -> None:
-    network = sigma._model().network
+    network = _sigma_model().network
     assert isinstance(network, NemotronSigmaModel)
     cpu_offload(network.get_submodule(name), execution_device=torch.device("cpu"))
     cache = DynamicCache(config=network.model.config)
@@ -322,7 +340,7 @@ def test_nemotron_sigmas_refusal_leaves_the_cache_unchanged(name: str) -> None:
 def test_nemotron_sigma_takes_weights_that_a_hook_loads_for_the_whole_call() -> None:
     """Accelerate's ``preload_module_classes`` loads every weight before the
     network's call: a placeholder outside the call is there when it is read."""
-    whole = sigma._model().network
+    whole = _sigma_model().network
     network = copy.deepcopy(whole)
     cpu_offload(
         network,

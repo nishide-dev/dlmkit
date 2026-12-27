@@ -9,7 +9,7 @@ import pytest
 import torch
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import BoundMethod
 from dlmkit.samplers import (
     ConfidenceUnmaskingSampler,
     GaussianAncestralSampler,
@@ -20,6 +20,7 @@ from dlmkit.samplers import (
 from dlmkit.samplers.steps import StepOutput
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
+from tests.samplers.networks import mdlm
 
 VOCAB = 32
 MASK = VOCAB - 1
@@ -28,11 +29,9 @@ VALID = torch.tensor([[1, 1, 1], [0, 1, 1], [0, 0, 1]])
 SEQ_LEN = 8
 
 
-def _model() -> DiffusionLanguageModel:
+def _model() -> BoundMethod:
     torch.manual_seed(0)
-    return DiffusionLanguageModel(
-        mdlm_config(vocab_size=VOCAB, hidden_size=32, num_layers=2, num_heads=2)
-    ).eval()
+    return mdlm(VOCAB, hidden_size=32, num_layers=2, num_heads=2).eval()
 
 
 SAMPLERS = {
@@ -47,7 +46,7 @@ SAMPLERS = {
 }
 
 
-def _recording(model: DiffusionLanguageModel) -> list[DiffusionState]:
+def _recording(model: BoundMethod) -> list[DiffusionState]:
     states: list[DiffusionState] = []
     predict = model.predict
 
@@ -210,21 +209,10 @@ def test_the_generic_loop_refuses_a_mask_that_does_not_fit_the_state() -> None:
 
 
 def test_the_generic_loop_exposes_its_schedulers_declarations() -> None:
-    from dlmkit.models import DiffusionLanguageModel, llada_config
     from dlmkit.samplers import LLaDASampler
+    from tests.samplers.test_published_samplers import MODELS
 
-    model = DiffusionLanguageModel(
-        llada_config(
-            vocab_size=VOCAB,
-            hidden_size=32,
-            intermediate_size=48,
-            num_hidden_layers=1,
-            num_attention_heads=4,
-            mask_token_id=MASK,
-            pad_token_id=0,
-            eos_token_id=0,
-        )
-    )
+    model = MODELS["llada"]()
     loop = StepSampler(LLaDASampler(4).scheduler(model))
     assert loop.supports_prompt and loop.fixed_by_position
     assert not StepSampler(_UserScheduler()).fixed_by_position
