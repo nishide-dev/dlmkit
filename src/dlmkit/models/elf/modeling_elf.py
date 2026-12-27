@@ -173,6 +173,12 @@ class ELFModel(SDPAAttention, DiffusionNetwork):
         self.decode_proj = XavierLinear(config.hidden_size, dim)
         self.post_init()
 
+    @classmethod
+    def _can_set_attn_implementation(cls) -> bool:
+        """False: transformers finds this out from the source of the class's
+        module, where it does not see the attention layer of ``_network_call``."""
+        return False
+
     def get_input_embeddings(self) -> nn.Module:
         """The first layer the state goes through (``self_cond_proj``)."""
         return self.self_cond_proj
@@ -264,6 +270,11 @@ class ELFRepresentation(FrozenEncoderModel, OwnNamesOnSave):
 
     def _init_weights(self, module: nn.Module) -> None:
         reset_module(module)
+
+    @classmethod
+    def _can_set_attn_implementation(cls) -> bool:
+        """False, as for :class:`ELFModel`."""
+        return False
 
     def get_input_embeddings(self) -> nn.Module:
         return self.encoder.get_input_embeddings()
