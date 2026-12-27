@@ -489,7 +489,9 @@ def test_a_public_name_is_reached_through_the_lazy_subpackage() -> None:
 
 def test_the_publisher_named_models_are_public() -> None:
     from dlmkit import models
-    from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
+    from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import (
+        DiffusionGemmaWrapper,
+    )
 
     classes: dict[str, type] = {"DiffusionGemmaWrapper": DiffusionGemmaWrapper}
     for pair in REGISTERED.values():
@@ -524,38 +526,44 @@ def test_the_names_of_the_methods_package_are_its_modules_objects() -> None:
 
 REGISTERED = {
     "Dream": (
-        "dream._plain_configuration.DreamConfig",
-        "dream._plain_modeling.DreamModel",
+        "dream.configuration_dream.DreamConfig",
+        "dream.modeling_dream.DreamModel",
     ),
-    "DUO": ("ddit._plain_udlm_duo.DUOConfig", "ddit._plain_udlm_duo.DUO"),
+    "DUO": ("ddit.modeling_udlm_duo.DUOConfig", "ddit.modeling_udlm_duo.DUO"),
     "bd3lm": (
-        "ddit._plain_configuration.BD3LMConfig",
-        "ddit._plain_modeling.BD3LM",
+        "ddit.configuration_published_ddit.BD3LMConfig",
+        "ddit.modeling_published_ddit.BD3LM",
     ),
     "dlmkit_embedding_diffusion": (
-        "embedding._plain_configuration.EmbeddingDiffusionConfig",
-        "embedding._plain_modeling.EmbeddingDiffusionModel",
+        "embedding.configuration_embedding_diffusion.EmbeddingDiffusionConfig",
+        "embedding.modeling_embedding_diffusion.EmbeddingDiffusionModel",
     ),
-    "elf": ("elf._plain_configuration.ELFConfig", "elf._plain_modeling.ELF"),
+    "elf": ("elf.configuration_elf.ELFConfig", "elf.modeling_elf.ELF"),
     "flung": (
-        "flung._plain_configuration.FlungConfig",
-        "flung._plain_modeling.FlungModel",
+        "flung.configuration_flung.FlungConfig",
+        "flung.modeling_flung.FlungModel",
     ),
     "llada": (
-        "llada._plain_configuration.LLaDAConfig",
-        "llada._plain_modeling.LLaDAModelLM",
+        "llada.configuration_llada.LLaDAConfig",
+        "llada.modeling_llada.LLaDAModelLM",
     ),
-    "mdlm": ("ddit._plain_configuration.MDLMConfig", "ddit._plain_modeling.MDLM"),
+    "mdlm": (
+        "ddit.configuration_published_ddit.MDLMConfig",
+        "ddit.modeling_published_ddit.MDLM",
+    ),
     "nemotron_labs_diffusion": (
-        "nemotron_diffusion._plain_configuration.NemotronLabsDiffusionConfig",
-        "nemotron_diffusion._plain_modeling.NemotronLabsDiffusionModel",
+        "nemotron_diffusion.configuration_nemotron_diffusion.NemotronLabsDiffusionConfig",
+        "nemotron_diffusion.modeling_nemotron_diffusion.NemotronLabsDiffusionModel",
     ),
     "nemotron_labs_sigma": (
-        "nemotron_sigma._plain_configuration.NemotronLabsSigmaConfig",
-        "nemotron_sigma._plain_modeling.NemotronLabsSigmaModel",
+        "nemotron_sigma.configuration_nemotron_sigma.NemotronLabsSigmaConfig",
+        "nemotron_sigma.modeling_nemotron_sigma.NemotronLabsSigmaModel",
     ),
-    "sedd": ("ddit._plain_configuration.SEDDConfig", "ddit._plain_modeling.SEDD"),
-    "udlm": ("ddit._plain_udlm_duo.UDLMConfig", "ddit._plain_udlm_duo.UDLM"),
+    "sedd": (
+        "ddit.configuration_published_ddit.SEDDConfig",
+        "ddit.modeling_published_ddit.SEDD",
+    ),
+    "udlm": ("ddit.modeling_udlm_duo.UDLMConfig", "ddit.modeling_udlm_duo.UDLM"),
 }
 """The publisher-named classes, and DLMKit's model of an embedding table with a
 network over continuous states."""
@@ -568,7 +576,7 @@ network over continuous states."""
         "dlmkit.evaluation",
         "dlmkit.methods",
         "dlmkit.models",
-        "dlmkit.models.nemotron_diffusion._plain_modeling",
+        "dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion",
         "dlmkit.samplers",
         "dlmkit.training",
     ],
@@ -625,7 +633,7 @@ print(json.dumps({{k: [named(c), named(models[c])] for k, c in types.items()}}))
     ("name", "module", "library"),
     [
         ("DiffusionModule", "dlmkit.training._lightning", "lightning"),
-        ("DiffusionTrainer", "dlmkit.training._plain_trainer", "accelerate"),
+        ("DiffusionTrainer", "dlmkit.training._diffusion_trainer", "accelerate"),
     ],
 )
 def test_the_training_entry_points_are_their_modules_classes(

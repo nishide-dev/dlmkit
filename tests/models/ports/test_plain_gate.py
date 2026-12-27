@@ -43,7 +43,7 @@ from transformers import PreTrainedTokenizerFast
 
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import llada_method
-from dlmkit.models.llada._plain_modeling import LLaDAModelLM
+from dlmkit.models.llada.modeling_llada import LLaDAModelLM
 from dlmkit.samplers import StepSampler
 from tests.models.ports import plain_gate, weights_identity
 from tests.models.ports.generate_references import environment, summarise

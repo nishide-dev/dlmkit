@@ -8,7 +8,7 @@ from transformers import PreTrainedConfig
 
 from dlmkit._validation import check_vocab_size, positive_int
 from dlmkit.models._config import check_heads, check_published
-from dlmkit.models.llada._plain_configuration import (
+from dlmkit.models.llada.configuration_llada import (
     _ATTACHED_WHILE_LOADING,
     _LOADING_ARGUMENTS,
 )

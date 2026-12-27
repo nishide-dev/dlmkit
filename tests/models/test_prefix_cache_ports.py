@@ -34,8 +34,8 @@ from dlmkit.models import (
     NemotronLabsDiffusionModel,
 )
 from dlmkit.models._layers import structured_attention_bias
-from dlmkit.models.dream._plain_configuration import DreamConfig
-from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models.dream.configuration_dream import DreamConfig
+from dlmkit.models.dream.modeling_dream import DreamModel
 from dlmkit.objectives import BlockDiffusionObjective
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.samplers import BlockDiffusionSampler

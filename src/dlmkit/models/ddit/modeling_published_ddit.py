@@ -51,7 +51,7 @@ from dlmkit.models.ddit._network_call import (
     run_backbone,
     run_network,
 )
-from dlmkit.models.ddit._plain_configuration import (
+from dlmkit.models.ddit.configuration_published_ddit import (
     BD3LMConfig,
     MDLMConfig,
     PublishedDDiTConfig,
@@ -485,7 +485,7 @@ class SEDD(DDiTBody):
     for it (:class:`SEDDConfig`, ``model_type`` ``"sedd"``).
 
     The published repository has no ``config.json`` that transformers reads:
-    :func:`~dlmkit.models.ddit._plain_conversion.convert_sedd_checkpoint`
+    :func:`~dlmkit.models.ddit.conversion_published_ddit.convert_sedd_checkpoint`
     reads it once, and ``save_pretrained`` then writes a model that
     ``from_pretrained`` reads back, under the same parameter names.
 

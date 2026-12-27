@@ -45,7 +45,7 @@ from dlmkit.training import (
     EvaluationTrainerCallback,
     StepSeedCallback,
 )
-from dlmkit.training._plain_trainer import DiffusionTrainer
+from dlmkit.training._diffusion_trainer import DiffusionTrainer
 from dlmkit.types import LossOutput
 from tests.plain import test_weighted_baseline as recorded_baseline
 from tests.plain.baseline import inputs, procedures, weighted

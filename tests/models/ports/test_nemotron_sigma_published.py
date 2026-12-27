@@ -35,8 +35,10 @@ from dlmkit.methods import (
     nemotron_sigma_method,
     nemotron_sigma_sampler,
 )
-from dlmkit.models.nemotron_sigma._plain_configuration import NemotronLabsSigmaConfig
-from dlmkit.models.nemotron_sigma._plain_modeling import (
+from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
+    NemotronLabsSigmaConfig,
+)
+from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import (
     NEMOTRON_SIGMA_IGNORED_KEYS,
     NemotronLabsSigmaModel,
 )

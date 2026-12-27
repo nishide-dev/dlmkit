@@ -28,8 +28,8 @@ import torch
 from torch import Tensor, nn
 from transformers import DynamicCache
 
-from dlmkit.models.flung._plain_configuration import FlungConfig
-from dlmkit.models.flung._plain_modeling import FlungModel
+from dlmkit.models.flung.configuration_flung import FlungConfig
+from dlmkit.models.flung.modeling_flung import FlungModel
 from tests.models.ports import flung_cases as cases
 from tests.models.ports.test_flung import (
     DTYPES,

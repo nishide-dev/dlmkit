@@ -42,7 +42,7 @@ from dlmkit.evaluation import (
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import elf_method, elf_sampler
-from dlmkit.models.elf._plain_modeling import ELF, ELFTokenRepresentation
+from dlmkit.models.elf.modeling_elf import ELF, ELFTokenRepresentation
 from dlmkit.objectives import (
     ELFObjective,
     ELFState,

@@ -18,8 +18,8 @@ from transformers import DynamicCache
 from transformers.cache_utils import DynamicLayer
 
 from dlmkit.models import DDiTModel
-from dlmkit.models.ddit._plain_configuration import MDLMConfig
-from dlmkit.models.ddit._plain_modeling import MDLM
+from dlmkit.models.ddit.configuration_published_ddit import MDLMConfig
+from dlmkit.models.ddit.modeling_published_ddit import MDLM
 from tests.golden import golden
 from tests.plain.ddit_layouts import checks, files
 from tests.plain.ddit_layouts.trial_modeling import (

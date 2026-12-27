@@ -16,7 +16,7 @@ import pytest
 import torch
 from transformers import AutoConfig, AutoModel
 
-from dlmkit.models.llada._plain_configuration import (
+from dlmkit.models.llada.configuration_llada import (
     _LLADA_IGNORED,
     _LLADA_READ,
     _LLADA_REFUSED,
@@ -24,7 +24,7 @@ from dlmkit.models.llada._plain_configuration import (
     TRANSFORMERS_FIELDS,
     LLaDAConfig,
 )
-from dlmkit.models.llada._plain_modeling import LLaDAModelLM
+from dlmkit.models.llada.modeling_llada import LLaDAModelLM
 from tests.support.published_layouts import (
     LLADA_8B_PUBLISHED,
     tiny_llada_published,

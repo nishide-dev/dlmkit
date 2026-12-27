@@ -1,5 +1,5 @@
 """The one-time conversion of ELF's published training checkpoint into the
-plain :class:`~dlmkit.models.elf._plain_modeling.ELF` (private).
+plain :class:`~dlmkit.models.elf.modeling_elf.ELF` (private).
 
 ``embedded-language-flows/ELF-B-owt-torch`` holds a dump of the training
 settings (``config.yml``) and a training checkpoint (``checkpoint_95085``: the
@@ -26,8 +26,8 @@ from dlmkit.models.elf._frozen_encoder import (
     T5_SMALL_REVISION,
     T5_SMALL_SOURCE,
 )
-from dlmkit.models.elf._plain_configuration import ELFConfig
-from dlmkit.models.elf._plain_modeling import ELF
+from dlmkit.models.elf.configuration_elf import ELFConfig
+from dlmkit.models.elf.modeling_elf import ELF
 
 CHECKPOINT = "checkpoint_95085"
 """The name of the published checkpoint's file."""
@@ -126,7 +126,7 @@ def _named(table: Mapping[str, dict[str, Any]], field: str, name: Any) -> Any:
 
 
 def elf_config_from_published(settings: Mapping[str, Any]) -> ELFConfig:
-    """The :class:`~dlmkit.models.elf._plain_configuration.ELFConfig` of a
+    """The :class:`~dlmkit.models.elf.configuration_elf.ELFConfig` of a
     ``config.yml`` in the layout of ``embedded-language-flows/ELF-B-owt-torch``
     (read as a dict).
 

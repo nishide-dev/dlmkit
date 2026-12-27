@@ -35,7 +35,7 @@ from dlmkit.models.flung._network_call import (
     rms_norm,
     time_embedding,
 )
-from dlmkit.models.flung._plain_configuration import _FLUNG_8B_ROW_NORM, FlungConfig
+from dlmkit.models.flung.configuration_flung import _FLUNG_8B_ROW_NORM, FlungConfig
 
 FLUNG_IGNORED_KEYS = ("flow_velocity_head.weight", "flow_velocity_head.bias")
 """The publisher's tensors that are not part of the model: the velocity head,

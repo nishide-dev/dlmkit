@@ -21,7 +21,7 @@ from dlmkit.models import (
     TransformerModel,
     _prediction,
 )
-from dlmkit.models.elf._plain_configuration import ELFConfig
+from dlmkit.models.elf.configuration_elf import ELFConfig
 from dlmkit.objectives import Objective
 from tests.support import bound_families
 

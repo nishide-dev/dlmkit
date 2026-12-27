@@ -30,9 +30,9 @@ from dlmkit.models import (
     TransformerConfig,
     TransformerModel,
 )
-from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
-from dlmkit.models.flung._plain_configuration import FlungConfig
-from dlmkit.models.flung._plain_modeling import FlungModel
+from dlmkit.models.embedding.modeling_embedding_diffusion import EmbeddingDiffusionModel
+from dlmkit.models.flung.configuration_flung import FlungConfig
+from dlmkit.models.flung.modeling_flung import FlungModel
 from dlmkit.objectives import (
     ELFObjective,
     GaussianCrossEntropyObjective,

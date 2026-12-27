@@ -40,10 +40,10 @@ from dlmkit.methods.presets import (
     nemotron_diffusion_method,
     nemotron_diffusion_sampler,
 )
-from dlmkit.models.nemotron_diffusion._plain_configuration import (
+from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
     NemotronLabsDiffusionConfig,
 )
-from dlmkit.models.nemotron_diffusion._plain_modeling import (
+from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
     NemotronLabsDiffusionModel,
 )
 from dlmkit.objectives import D3PMObjective, MDLMObjective

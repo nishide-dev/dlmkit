@@ -1,12 +1,12 @@
 """UDLM's and Duo's networks under the publishers' names (private): the two
 configurations and the two model classes, over the body that the published
-DDiT networks share (``dlmkit.models.ddit._plain_modeling``).
+DDiT networks share (``dlmkit.models.ddit.modeling_published_ddit``).
 """
 
 from typing import Any, ClassVar
 
-from dlmkit.models.ddit._plain_configuration import PublishedDDiTConfig
-from dlmkit.models.ddit._plain_modeling import DDiTWithBackbone
+from dlmkit.models.ddit.configuration_published_ddit import PublishedDDiTConfig
+from dlmkit.models.ddit.modeling_published_ddit import DDiTWithBackbone
 
 
 class UDLMConfig(PublishedDDiTConfig):

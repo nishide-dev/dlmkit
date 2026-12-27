@@ -9,7 +9,7 @@ from transformers import PreTrainedConfig
 from transformers.models.ministral3.configuration_ministral3 import Ministral3Config
 
 from dlmkit.models._config import check_published, refuse_causal
-from dlmkit.models.llada._plain_configuration import (
+from dlmkit.models.llada.configuration_llada import (
     _ATTACHED_WHILE_LOADING,
     _LOADING_ARGUMENTS,
 )

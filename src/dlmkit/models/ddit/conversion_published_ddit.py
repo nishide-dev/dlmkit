@@ -1,5 +1,5 @@
 """The one-time conversion of SEDD's published checkpoint into the plain
-:class:`~dlmkit.models.ddit._plain_modeling.SEDD` (private).
+:class:`~dlmkit.models.ddit.modeling_published_ddit.SEDD` (private).
 
 ``louaaron/sedd-small`` holds a dump of the training settings as
 ``config.json`` and a pickle, so transformers cannot read it as it is. The
@@ -21,8 +21,8 @@ from dlmkit._validation import positive_int
 from dlmkit.models._config import check_published
 from dlmkit.models._loading import _read
 from dlmkit.models.ddit._network_call import _check_rotary
-from dlmkit.models.ddit._plain_configuration import SEDDConfig
-from dlmkit.models.ddit._plain_modeling import SEDD
+from dlmkit.models.ddit.configuration_published_ddit import SEDDConfig
+from dlmkit.models.ddit.modeling_published_ddit import SEDD
 
 _SECTIONS = ("graph", "noise", "model")
 """The sections whose fields are accounted for one by one."""
@@ -74,7 +74,7 @@ checked. The publisher's network reads none of them."""
 
 
 def sedd_config_from_published(config: Mapping[str, Any]) -> SEDDConfig:
-    """The :class:`~dlmkit.models.ddit._plain_configuration.SEDDConfig` of a
+    """The :class:`~dlmkit.models.ddit.configuration_published_ddit.SEDDConfig` of a
     ``config.json`` in the layout of ``louaaron/sedd-small`` (read as a dict).
 
     Every top-level field, and every field of ``model``, ``graph`` and

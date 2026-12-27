@@ -55,7 +55,7 @@ from torch import Tensor
 from transformers import DynamicCache
 
 from dlmkit.methods import BoundMethod
-from dlmkit.models.flung._plain_modeling import FlungModel
+from dlmkit.models.flung.modeling_flung import FlungModel
 from dlmkit.samplers import FLUNGBlockSampler, SamplerOutput, flung_block
 from dlmkit.types import DiffusionState
 from tests.models.ports import flung_cases as cases

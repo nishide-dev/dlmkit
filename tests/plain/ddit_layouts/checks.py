@@ -11,8 +11,8 @@ from safetensors.torch import load_file
 from torch import Tensor, nn
 from transformers import AutoConfig, AutoModel, PreTrainedModel
 
-from dlmkit.models.ddit._plain_configuration import BD3LMConfig, MDLMConfig
-from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM
+from dlmkit.models.ddit.configuration_published_ddit import BD3LMConfig, MDLMConfig
+from dlmkit.models.ddit.modeling_published_ddit import BD3LM, MDLM
 from tests.plain.ddit_layouts.trial_modeling import (
     TrialDDiT,
     TrialDDiTConfig,

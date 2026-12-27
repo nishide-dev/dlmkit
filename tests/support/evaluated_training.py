@@ -20,8 +20,8 @@ from dlmkit.evaluation import (
 )
 from dlmkit.methods import mdlm_method
 from dlmkit.methods.method import BoundMethod
-from dlmkit.models.ddit._plain_configuration import MDLMConfig
-from dlmkit.models.ddit._plain_modeling import MDLM
+from dlmkit.models.ddit.configuration_published_ddit import MDLMConfig
+from dlmkit.models.ddit.modeling_published_ddit import MDLM
 from dlmkit.samplers import MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
 

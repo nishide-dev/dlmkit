@@ -22,7 +22,7 @@ from transformers import DynamicCache
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import flung_8b_method
-from dlmkit.models.flung._plain_modeling import FlungModel
+from dlmkit.models.flung.modeling_flung import FlungModel
 from dlmkit.samplers import SamplerOutput
 from dlmkit.types import DiffusionState, Prediction
 from tests.models.ports import test_flung_generation as generation

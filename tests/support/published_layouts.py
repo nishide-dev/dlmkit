@@ -10,14 +10,14 @@ from safetensors.torch import save_file
 from torch import Tensor
 from transformers import PreTrainedModel
 
-from dlmkit.models.dream._plain_configuration import DreamConfig
-from dlmkit.models.dream._plain_modeling import DreamModel
-from dlmkit.models.llada._plain_configuration import LLaDAConfig
-from dlmkit.models.llada._plain_modeling import LLaDAModelLM
-from dlmkit.models.nemotron_diffusion._plain_configuration import (
+from dlmkit.models.dream.configuration_dream import DreamConfig
+from dlmkit.models.dream.modeling_dream import DreamModel
+from dlmkit.models.llada.configuration_llada import LLaDAConfig
+from dlmkit.models.llada.modeling_llada import LLaDAModelLM
+from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
     NemotronLabsDiffusionConfig,
 )
-from dlmkit.models.nemotron_diffusion._plain_modeling import (
+from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
     NemotronLabsDiffusionModel,
 )
 

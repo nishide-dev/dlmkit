@@ -29,10 +29,10 @@ from dlmkit.methods import (
     llada_sampler,
 )
 from dlmkit.models import LLaDAModelLM, NemotronLabsDiffusionConfig
-from dlmkit.models.dream._plain_configuration import DreamConfig
-from dlmkit.models.dream._plain_modeling import DreamModel
-from dlmkit.models.llada import _plain_modeling as modeling_llada
-from dlmkit.models.llada._plain_configuration import LLaDAConfig
+from dlmkit.models.dream.configuration_dream import DreamConfig
+from dlmkit.models.dream.modeling_dream import DreamModel
+from dlmkit.models.llada import modeling_llada
+from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.objectives import MDLMObjective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import MaskedDiffusion

@@ -17,8 +17,10 @@ from dlmkit.models import (
     EmbeddingRepresentation,
     TransformerModel,
 )
-from dlmkit.models.embedding._plain_configuration import EmbeddingDiffusionConfig
-from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
+from dlmkit.models.embedding.configuration_embedding_diffusion import (
+    EmbeddingDiffusionConfig,
+)
+from dlmkit.models.embedding.modeling_embedding_diffusion import EmbeddingDiffusionModel
 from dlmkit.types import DiffusionState
 
 

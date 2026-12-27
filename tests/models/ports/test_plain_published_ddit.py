@@ -67,8 +67,8 @@ from dlmkit.functional.block import (
 )
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import bd3lm_method, mdlm_method
-from dlmkit.models.ddit._plain_configuration import BD3LMConfig, MDLMConfig
-from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM
+from dlmkit.models.ddit.configuration_published_ddit import BD3LMConfig, MDLMConfig
+from dlmkit.models.ddit.modeling_published_ddit import BD3LM, MDLM
 from dlmkit.samplers import StepSampler
 from dlmkit.types import DiffusionState
 from tests.golden import golden

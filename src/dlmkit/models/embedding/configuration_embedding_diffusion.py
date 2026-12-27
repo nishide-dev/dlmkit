@@ -8,8 +8,8 @@ from typing import Any, ClassVar
 from transformers import AutoConfig, PreTrainedConfig
 
 from dlmkit.models._config import refuse_tied_embeddings
-from dlmkit.models.ddit._plain_configuration import TRANSFORMERS_FIELDS
 from dlmkit.models.ddit.configuration_ddit import DDiTConfig
+from dlmkit.models.ddit.configuration_published_ddit import TRANSFORMERS_FIELDS
 from dlmkit.models.embedding.configuration_embedding import (
     EmbeddingRepresentationConfig,
 )
@@ -93,7 +93,7 @@ def _unknown_fields(config: PreTrainedConfig) -> list[str]:
 
 class EmbeddingDiffusionConfig(PreTrainedConfig):
     """The configuration of
-    :class:`~dlmkit.models.embedding._plain_modeling.EmbeddingDiffusionModel`
+    :class:`~dlmkit.models.embedding.modeling_embedding_diffusion.EmbeddingDiffusionModel`
     (``model_type`` ``"dlmkit_embedding_diffusion"``): a network over
     continuous states and the embedding table whose rows are the clean
     states.

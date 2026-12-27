@@ -15,7 +15,7 @@ from transformers.modeling_layers import GradientCheckpointingLayer
 
 from dlmkit.methods import DiffusionMethod, llada_method, mdlm_method
 from dlmkit.models import MDLM, LLaDAModelLM, MDLMConfig
-from dlmkit.models.llada._plain_configuration import LLaDAConfig
+from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.objectives import MDLMObjective
 from dlmkit.training import (
     DiffusionCollator,

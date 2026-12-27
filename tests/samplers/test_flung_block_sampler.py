@@ -28,8 +28,8 @@ from dlmkit.models import (
     FlungConfig,
     FlungModel,
 )
-from dlmkit.models.flung._plain_configuration import _GENERATION_DEFAULTS
-from dlmkit.models.flung._plain_modeling import FlungTokenRepresentation
+from dlmkit.models.flung.configuration_flung import _GENERATION_DEFAULTS
+from dlmkit.models.flung.modeling_flung import FlungTokenRepresentation
 from dlmkit.registry import from_config, to_config
 from dlmkit.samplers import FLUNGBlockSampler, Sampler, flung_block
 from dlmkit.types import DiffusionState

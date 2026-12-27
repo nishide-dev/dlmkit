@@ -23,7 +23,7 @@ from transformers import AutoModel, DiffusionGemmaForBlockDiffusion
 import dlmkit.methods
 from dlmkit.methods.method import DiffusionMethod
 from dlmkit.models._convert_checkpoint import convert_checkpoint
-from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
+from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
 
 DATA = Path(__file__).resolve().parents[1] / "models" / "published_checkpoints.json"
 CHECKPOINTS: list[dict[str, Any]] = json.loads(DATA.read_text(encoding="utf-8"))

@@ -80,7 +80,7 @@ import torch
 from transformers import AutoTokenizer, GemmaTokenizer
 
 from dlmkit.methods.presets import diffusion_gemma_method, diffusion_gemma_sampler
-from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
+from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:

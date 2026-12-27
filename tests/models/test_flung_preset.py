@@ -25,8 +25,10 @@ from dlmkit.models import (
     EmbeddingRepresentation,
     EmbeddingRepresentationConfig,
 )
-from dlmkit.models.embedding._plain_configuration import EmbeddingDiffusionConfig
-from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
+from dlmkit.models.embedding.configuration_embedding_diffusion import (
+    EmbeddingDiffusionConfig,
+)
+from dlmkit.models.embedding.modeling_embedding_diffusion import EmbeddingDiffusionModel
 from dlmkit.objectives import GaussianCrossEntropyObjective
 from dlmkit.registry import to_config
 from dlmkit.samplers import FLUNGSampler, Sampler

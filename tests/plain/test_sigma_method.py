@@ -28,7 +28,7 @@ from dlmkit.methods.presets import (
     nemotron_sigma_method,
     nemotron_sigma_sampler,
 )
-from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
+from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import NemotronLabsSigmaModel
 from dlmkit.registry import to_config
 from dlmkit.samplers import NemotronSigmaSampler, SamplerOutput, nemotron_sigma
 from tests.models.ports import sigma_cases

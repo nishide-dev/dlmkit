@@ -81,11 +81,11 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dlmkit.models.flung._plain_modeling import (  # noqa: E402
+from dlmkit.models.flung.modeling_flung import (  # noqa: E402
     FLUNG_IGNORED_KEYS,
     FlungModel,
 )
-from dlmkit.models.nemotron_sigma._plain_modeling import (  # noqa: E402
+from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import (  # noqa: E402
     NEMOTRON_SIGMA_IGNORED_KEYS,
 )
 from tests.models.ports import compare_flung_8b as flung  # noqa: E402

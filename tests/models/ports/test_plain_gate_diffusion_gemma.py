@@ -16,7 +16,7 @@ import pytest
 import torch
 from transformers import GemmaTokenizer
 
-from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
+from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
 from tests.models.ports import compare_diffusion_gemma as compare
 from tests.models.ports import diffusion_gemma_validation as v
 from tests.models.ports import generate_diffusion_gemma_references as ref

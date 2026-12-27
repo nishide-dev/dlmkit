@@ -39,7 +39,7 @@ from dlmkit.methods import BoundMethod, llada_method
 from dlmkit.models import (
     LLaDAModelLM,
 )
-from dlmkit.models.llada._plain_configuration import LLaDAConfig
+from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.objectives import BlockDiffusionObjective
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.samplers import BlockDiffusionSampler

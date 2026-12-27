@@ -18,7 +18,7 @@ from safetensors.torch import load_file
 from transformers import PreTrainedModel
 
 from dlmkit.models import DDiTModel
-from dlmkit.models.ddit._plain_modeling import BD3LM, VocabEmbedding
+from dlmkit.models.ddit.modeling_published_ddit import BD3LM, VocabEmbedding
 from tests.plain.ddit_layouts import checks, files
 from tests.plain.ddit_layouts.trial_modeling import CLIPPING
 from tests.support.auto_registry import restored_auto_registry

@@ -43,7 +43,7 @@ from dlmkit.methods.presets import (
 )
 from dlmkit.models._prefix_cache import layer_lengths
 from dlmkit.models.diffusion_gemma._network_call import DiffusionGemmaNetworkCall
-from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
+from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
 from dlmkit.objectives import InferenceOnlyObjective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import UniformDiffusion

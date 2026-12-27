@@ -27,9 +27,9 @@ from transformers.models.t5.modeling_t5 import T5EncoderModel
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import DiffusionMethod
 from dlmkit.models import convert_checkpoint
-from dlmkit.models.elf._plain_configuration import ELFConfig
-from dlmkit.models.elf._plain_conversion import convert_elf_checkpoint
-from dlmkit.models.elf._plain_modeling import ELF
+from dlmkit.models.elf.configuration_elf import ELFConfig
+from dlmkit.models.elf.conversion_elf import convert_elf_checkpoint
+from dlmkit.models.elf.modeling_elf import ELF
 from dlmkit.objectives import ELFObjective, ELFState, GaussianX0Objective
 from dlmkit.parameterizations import X0Parameterization
 from dlmkit.processes import GaussianDiffusion

@@ -38,7 +38,7 @@ from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
     DiffusionGemmaPreTrainedModel,
 )
 
-from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
+from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
 from dlmkit.objectives import D3PMObjective
 from tests.models.ports.test_diffusion_gemma_published import PUBLISHED, VISION_PATTERN
 from tests.samplers import test_diffusion_gemma_sampler as port_sampler

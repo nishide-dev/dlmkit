@@ -25,8 +25,8 @@ from safetensors.torch import load_file
 from torch import Tensor
 
 from dlmkit.methods.method import BoundMethod
-from dlmkit.models.ddit._plain_configuration import BD3LMConfig
-from dlmkit.models.ddit._plain_modeling import BD3LM
+from dlmkit.models.ddit.configuration_published_ddit import BD3LMConfig
+from dlmkit.models.ddit.modeling_published_ddit import BD3LM
 from dlmkit.samplers import LLaDASampler, MaskedAncestralSampler, StepSampler
 from tests.plain.baseline import manifest, procedures, weighted
 from tests.support.bits import bit_differences, same_values

@@ -51,7 +51,7 @@ from dlmkit.methods.presets import elf_method, elf_sampler
 from dlmkit.models import convert_checkpoint
 from dlmkit.models._loading import _read
 from dlmkit.models.elf._frozen_encoder import T5_SMALL_REVISION, T5_SMALL_SOURCE
-from dlmkit.models.elf._plain_modeling import ELF
+from dlmkit.models.elf.modeling_elf import ELF
 from dlmkit.objectives import ELFState
 from dlmkit.samplers import Sampler, StepSampler
 from tests.golden import golden

@@ -19,9 +19,9 @@ from dlmkit.models.elf._frozen_encoder import (
     T5_SMALL_REVISION,
     T5_SMALL_SOURCE,
 )
-from dlmkit.models.elf._plain_configuration import ELFConfig
-from dlmkit.models.elf._plain_conversion import elf_config_from_published
-from dlmkit.models.elf._plain_modeling import ELF
+from dlmkit.models.elf.configuration_elf import ELFConfig
+from dlmkit.models.elf.conversion_elf import elf_config_from_published
+from dlmkit.models.elf.modeling_elf import ELF
 from tests.support import elf_checkpoint as layout
 
 Register = Callable[[Callable[[], object]], None]

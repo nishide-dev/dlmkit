@@ -34,8 +34,10 @@ from transformers.models.ministral3.modeling_ministral3 import (
 from dlmkit.methods import nemotron_sigma_method
 from dlmkit.models import DiffusionNetwork
 from dlmkit.models.nemotron_sigma._network_call import NemotronSigmaNetworkCall
-from dlmkit.models.nemotron_sigma._plain_configuration import NemotronLabsSigmaConfig
-from dlmkit.models.nemotron_sigma._plain_modeling import (
+from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
+    NemotronLabsSigmaConfig,
+)
+from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import (
     NEMOTRON_SIGMA_IGNORED_KEYS,
     NemotronLabsSigmaModel,
 )

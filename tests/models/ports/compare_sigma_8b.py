@@ -87,7 +87,7 @@ from dlmkit.methods import (  # noqa: E402
 )
 from dlmkit.methods.method import BoundMethod  # noqa: E402
 from dlmkit.models import NemotronLabsSigmaModel  # noqa: E402
-from dlmkit.models.nemotron_sigma._plain_modeling import (  # noqa: E402
+from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import (  # noqa: E402
     NEMOTRON_SIGMA_IGNORED_KEYS,
 )
 from dlmkit.registry import to_config  # noqa: E402

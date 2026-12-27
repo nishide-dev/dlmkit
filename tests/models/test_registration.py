@@ -19,8 +19,8 @@ from transformers import AutoConfig, AutoModel, PreTrainedConfig, PreTrainedMode
 from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
 import dlmkit.models
-from dlmkit.models.llada._plain_configuration import LLaDAConfig
-from dlmkit.models.llada._plain_modeling import LLaDAModelLM
+from dlmkit.models.llada.configuration_llada import LLaDAConfig
+from dlmkit.models.llada.modeling_llada import LLaDAModelLM
 from tests.support.auto_registry import restored_auto_registry
 
 PAIRS = {config.model_type: (config, model) for config, model in dlmkit.models._MODELS}
@@ -136,4 +136,4 @@ def test_the_import_fails_when_a_model_type_is_taken() -> None:
     lines = result.stdout.splitlines()
     assert len(lines) == 2 and lines[0] == lines[1]
     assert "__main__.OtherConfig" in lines[0]
-    assert "dlmkit.models.llada._plain_configuration.LLaDAConfig" in lines[0]
+    assert "dlmkit.models.llada.configuration_llada.LLaDAConfig" in lines[0]

@@ -23,8 +23,8 @@ from torch import Tensor, nn
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods import BoundMethod, dream_method, nemotron_diffusion_method
 from dlmkit.models import NemotronLabsDiffusionConfig, NemotronLabsDiffusionModel
-from dlmkit.models.dream._plain_configuration import DreamConfig
-from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models.dream.configuration_dream import DreamConfig
+from dlmkit.models.dream.modeling_dream import DreamModel
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.registry import from_config, register, to_config
 from dlmkit.samplers import BlockDiffusionSampler, Sampler

@@ -50,7 +50,7 @@ from dlmkit.models.elf._network_call import (
     run_backbone,
     run_network,
 )
-from dlmkit.models.elf._plain_configuration import ELFConfig
+from dlmkit.models.elf.configuration_elf import ELFConfig
 from dlmkit.objectives.elf import ELFState
 
 

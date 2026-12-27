@@ -26,8 +26,8 @@ from torch import Tensor, nn
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod, DiffusionMethod
 from dlmkit.methods.presets import flung_8b_method, flung_8b_sampler
-from dlmkit.models.flung._plain_configuration import FlungConfig
-from dlmkit.models.flung._plain_modeling import FlungModel
+from dlmkit.models.flung.configuration_flung import FlungConfig
+from dlmkit.models.flung.modeling_flung import FlungModel
 from dlmkit.objectives import GaussianCrossEntropyObjective, InferenceOnlyObjective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import GaussianDiffusion

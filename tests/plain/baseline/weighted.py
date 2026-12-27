@@ -63,32 +63,6 @@ from dlmkit.models import (
     TransformerConfig,
     TransformerModel,
 )
-from dlmkit.models.ddit._plain_configuration import (
-    BD3LMConfig,
-    MDLMConfig,
-    SEDDConfig,
-)
-from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD
-from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
-from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
-from dlmkit.models.dream._plain_configuration import DreamConfig
-from dlmkit.models.dream._plain_modeling import DreamModel
-from dlmkit.models.elf._plain_configuration import ELFConfig
-from dlmkit.models.elf._plain_modeling import ELF
-from dlmkit.models.embedding._plain_configuration import EmbeddingDiffusionConfig
-from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
-from dlmkit.models.flung._plain_configuration import FlungConfig
-from dlmkit.models.flung._plain_modeling import FlungModel
-from dlmkit.models.llada._plain_configuration import LLaDAConfig
-from dlmkit.models.llada._plain_modeling import LLaDAModelLM
-from dlmkit.models.nemotron_diffusion._plain_configuration import (
-    NemotronLabsDiffusionConfig,
-)
-from dlmkit.models.nemotron_diffusion._plain_modeling import (
-    NemotronLabsDiffusionModel,
-)
-from dlmkit.models.nemotron_sigma._plain_configuration import NemotronLabsSigmaConfig
-from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
 from dlmkit.objectives import (
     BlockDiffusionObjective,
     D3PMObjective,
@@ -103,7 +77,95 @@ from dlmkit.types import LossOutput
 from tests.plain.baseline import inputs, procedures
 
 # Recording runs this file with the library of the pinned commit, where the
-# package of the methods was private.
+# modules of these models had other names. The first module imported below is
+# absent there; that alone selects the earlier names, for all of the models: at
+# that commit some of the later names were those of modules with other classes of
+# the same name.
+try:
+    from dlmkit.models.ddit.configuration_published_ddit import (
+        BD3LMConfig,
+        MDLMConfig,
+        SEDDConfig,
+    )
+    from dlmkit.models.ddit.modeling_published_ddit import BD3LM, MDLM, SEDD
+    from dlmkit.models.ddit.modeling_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
+    from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import (
+        DiffusionGemmaWrapper,
+    )
+    from dlmkit.models.dream.configuration_dream import DreamConfig
+    from dlmkit.models.dream.modeling_dream import DreamModel
+    from dlmkit.models.elf.configuration_elf import ELFConfig
+    from dlmkit.models.elf.modeling_elf import ELF
+    from dlmkit.models.embedding.configuration_embedding_diffusion import (
+        EmbeddingDiffusionConfig,
+    )
+    from dlmkit.models.embedding.modeling_embedding_diffusion import (
+        EmbeddingDiffusionModel,
+    )
+    from dlmkit.models.flung.configuration_flung import FlungConfig
+    from dlmkit.models.flung.modeling_flung import FlungModel
+    from dlmkit.models.llada.configuration_llada import LLaDAConfig
+    from dlmkit.models.llada.modeling_llada import LLaDAModelLM
+    from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
+        NemotronLabsDiffusionConfig,
+    )
+    from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
+        NemotronLabsDiffusionModel,
+    )
+    from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
+        NemotronLabsSigmaConfig,
+    )
+    from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import (
+        NemotronLabsSigmaModel,
+    )
+except ModuleNotFoundError as error:
+    if error.name != "dlmkit.models.ddit.configuration_published_ddit":
+        raise
+
+    def _pinned(module: str, name: str) -> Any:
+        return getattr(import_module(f"dlmkit.models.{module}"), name)
+
+    BD3LMConfig = _pinned("ddit._plain_configuration", "BD3LMConfig")
+    MDLMConfig = _pinned("ddit._plain_configuration", "MDLMConfig")
+    SEDDConfig = _pinned("ddit._plain_configuration", "SEDDConfig")
+    BD3LM = _pinned("ddit._plain_modeling", "BD3LM")
+    MDLM = _pinned("ddit._plain_modeling", "MDLM")
+    SEDD = _pinned("ddit._plain_modeling", "SEDD")
+    DUO = _pinned("ddit._plain_udlm_duo", "DUO")
+    UDLM = _pinned("ddit._plain_udlm_duo", "UDLM")
+    DUOConfig = _pinned("ddit._plain_udlm_duo", "DUOConfig")
+    UDLMConfig = _pinned("ddit._plain_udlm_duo", "UDLMConfig")
+    DiffusionGemmaWrapper = _pinned(
+        "diffusion_gemma._plain_modeling", "DiffusionGemmaWrapper"
+    )
+    DreamConfig = _pinned("dream._plain_configuration", "DreamConfig")
+    DreamModel = _pinned("dream._plain_modeling", "DreamModel")
+    ELFConfig = _pinned("elf._plain_configuration", "ELFConfig")
+    ELF = _pinned("elf._plain_modeling", "ELF")
+    EmbeddingDiffusionConfig = _pinned(
+        "embedding._plain_configuration", "EmbeddingDiffusionConfig"
+    )
+    EmbeddingDiffusionModel = _pinned(
+        "embedding._plain_modeling", "EmbeddingDiffusionModel"
+    )
+    FlungConfig = _pinned("flung._plain_configuration", "FlungConfig")
+    FlungModel = _pinned("flung._plain_modeling", "FlungModel")
+    LLaDAConfig = _pinned("llada._plain_configuration", "LLaDAConfig")
+    LLaDAModelLM = _pinned("llada._plain_modeling", "LLaDAModelLM")
+    NemotronLabsDiffusionConfig = _pinned(
+        "nemotron_diffusion._plain_configuration", "NemotronLabsDiffusionConfig"
+    )
+    NemotronLabsDiffusionModel = _pinned(
+        "nemotron_diffusion._plain_modeling", "NemotronLabsDiffusionModel"
+    )
+    NemotronLabsSigmaConfig = _pinned(
+        "nemotron_sigma._plain_configuration", "NemotronLabsSigmaConfig"
+    )
+    NemotronLabsSigmaModel = _pinned(
+        "nemotron_sigma._plain_modeling", "NemotronLabsSigmaModel"
+    )
+
+# The package of the methods was private there too.
 try:
     from dlmkit.methods import presets
     from dlmkit.methods.method import BoundMethod, DiffusionMethod
@@ -608,7 +670,15 @@ def _trainer(
         EvaluationTrainerCallback,
         StepSeedCallback,
     )
-    from dlmkit.training._plain_trainer import DiffusionTrainer
+
+    # The module had another name at the pinned commit, as those of the models.
+    try:
+        from dlmkit.training._diffusion_trainer import DiffusionTrainer
+    except ModuleNotFoundError as error:
+        if error.name != "dlmkit.training._diffusion_trainer":
+            raise
+        module = import_module("dlmkit.training._plain_trainer")
+        DiffusionTrainer = module.DiffusionTrainer
 
     ema = EMATrainerCallback(decay=0.5)
     evaluation = EvaluationTrainerCallback(

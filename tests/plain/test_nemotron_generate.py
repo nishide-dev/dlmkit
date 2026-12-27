@@ -37,10 +37,10 @@ from transformers import GenerationConfig, GenerationMixin
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import nemotron_diffusion_method
-from dlmkit.models.nemotron_diffusion._plain_configuration import (
+from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
     NemotronLabsDiffusionConfig,
 )
-from dlmkit.models.nemotron_diffusion._plain_modeling import (
+from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
     NemotronLabsDiffusionModel,
 )
 from dlmkit.samplers import NemotronDiffusionSampler
@@ -877,7 +877,7 @@ def test_generate_reads_nothing_of_the_generation_configuration(
 # --- the imports ------------
 
 MODULES = (
-    "dlmkit.models.nemotron_diffusion._plain_modeling",
+    "dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion",
     "dlmkit.methods.presets",
     "dlmkit.samplers",
     "dlmkit.models",
@@ -896,7 +896,9 @@ def test_the_model_the_presets_and_the_samplers_import_in_any_order(
         [
             *(f"import {name}" for name in (first, *rest)),
             "import torch",
-            "from dlmkit.models.nemotron_diffusion import _plain_modeling as m",
+            "from dlmkit.models.nemotron_diffusion import (",
+            "    modeling_nemotron_diffusion as m,",
+            ")",
             "config = m.NemotronLabsDiffusionConfig(vocab_size=32, hidden_size=16,",
             "    intermediate_size=16, num_hidden_layers=1, num_attention_heads=2,",
             "    num_key_value_heads=1, head_dim=8, mask_token_id=30)",

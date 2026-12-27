@@ -63,11 +63,11 @@ from dlmkit.models.nemotron_sigma._network_configuration import (
     NemotronSigmaNetworkConfig,
     published_rope,
 )
-from dlmkit.models.nemotron_sigma._plain_configuration import (
+from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
     NemotronLabsSigmaConfig,
     network_fields,
 )
-from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
+from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import NemotronLabsSigmaModel
 from dlmkit.objectives import InferenceOnlyObjective
 from dlmkit.types import DiffusionState
 from tests.models.ports import sigma_cases as cases

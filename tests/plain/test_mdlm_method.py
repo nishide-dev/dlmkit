@@ -41,8 +41,8 @@ from dlmkit.functional.block import block_causal_structure
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import mdlm_method, mdlm_sampler
 from dlmkit.models import DDiTModel
-from dlmkit.models.ddit._plain_configuration import MDLMConfig
-from dlmkit.models.ddit._plain_modeling import MDLM
+from dlmkit.models.ddit.configuration_published_ddit import MDLMConfig
+from dlmkit.models.ddit.modeling_published_ddit import MDLM
 from dlmkit.objectives import D3PMObjective
 from dlmkit.registry import to_config
 from dlmkit.samplers import MaskedAncestralSampler, Sampler, StepSampler

@@ -17,10 +17,10 @@ from peft import LoraConfig, PeftModel, get_peft_model
 from torch import nn
 from transformers import AutoConfig, AutoModel
 
-from dlmkit.models.ddit._plain_configuration import SEDDConfig
-from dlmkit.models.ddit._plain_conversion import convert_sedd_checkpoint
-from dlmkit.models.ddit._plain_modeling import SEDD
-from dlmkit.models.ddit._plain_udlm_duo import UDLM, UDLMConfig
+from dlmkit.models.ddit.configuration_published_ddit import SEDDConfig
+from dlmkit.models.ddit.conversion_published_ddit import convert_sedd_checkpoint
+from dlmkit.models.ddit.modeling_published_ddit import SEDD
+from dlmkit.models.ddit.modeling_udlm_duo import UDLM, UDLMConfig
 from tests.plain.ddit_layouts import checks, files, sedd
 from tests.support import udlm_duo_checkpoint as udlm_duo
 from tests.support.auto_registry import restored_auto_registry

@@ -88,8 +88,8 @@ from dlmkit.models._prefix_cache import (
     network_prefix_length,
     refuse_checkpointed_cache,
 )
-from dlmkit.models.llada._plain_configuration import LLaDAConfig
 from dlmkit.models.llada._rotary import LLaDARotary, _rotate_half
+from dlmkit.models.llada.configuration_llada import LLaDAConfig
 
 
 class LLaDABlock(GradientCheckpointingLayer):

@@ -10,9 +10,9 @@ import pytest
 import torch
 from transformers import AutoConfig, AutoModel
 
-from dlmkit.models.ddit._plain_configuration import BD3LMConfig, SEDDConfig
-from dlmkit.models.ddit._plain_conversion import sedd_config_from_published
-from dlmkit.models.ddit._plain_modeling import BD3LM, SEDD
+from dlmkit.models.ddit.configuration_published_ddit import BD3LMConfig, SEDDConfig
+from dlmkit.models.ddit.conversion_published_ddit import sedd_config_from_published
+from dlmkit.models.ddit.modeling_published_ddit import BD3LM, SEDD
 from tests.plain.ddit_layouts import files, sedd
 
 SIZES: dict[str, Any] = {

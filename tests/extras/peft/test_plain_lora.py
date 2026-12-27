@@ -65,18 +65,18 @@ from torch import Tensor, nn
 from transformers import PreTrainedModel, TrainerCallback
 
 from dlmkit.methods.method import DiffusionMethod
-from dlmkit.models.ddit._plain_configuration import MDLMConfig
-from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD
-from dlmkit.models.ddit._plain_udlm_duo import UDLM
-from dlmkit.models.dream._plain_modeling import DreamModel
-from dlmkit.models.elf._plain_modeling import ELF
-from dlmkit.models.llada._plain_modeling import LLaDAModelLM
-from dlmkit.models.nemotron_diffusion._plain_modeling import (
+from dlmkit.models.ddit.configuration_published_ddit import MDLMConfig
+from dlmkit.models.ddit.modeling_published_ddit import BD3LM, MDLM, SEDD
+from dlmkit.models.ddit.modeling_udlm_duo import UDLM
+from dlmkit.models.dream.modeling_dream import DreamModel
+from dlmkit.models.elf.modeling_elf import ELF
+from dlmkit.models.llada.modeling_llada import LLaDAModelLM
+from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
     NemotronLabsDiffusionModel,
 )
 from dlmkit.training import StepSeedCallback
+from dlmkit.training._diffusion_trainer import DiffusionTrainer
 from dlmkit.training._lightning import DiffusionModule
-from dlmkit.training._plain_trainer import DiffusionTrainer
 from tests.extras.accelerate.test_plain_trainer import record_arguments
 from tests.plain.baseline import inputs, procedures
 from tests.support import bound_families as families

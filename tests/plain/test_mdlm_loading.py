@@ -19,8 +19,8 @@ from torch import Tensor, nn
 from transformers import AutoModel
 
 from dlmkit.models import DDiTModel
-from dlmkit.models.ddit._plain_configuration import MDLMConfig
-from dlmkit.models.ddit._plain_modeling import MDLM, VocabEmbedding
+from dlmkit.models.ddit.configuration_published_ddit import MDLMConfig
+from dlmkit.models.ddit.modeling_published_ddit import MDLM, VocabEmbedding
 from tests.models.test_udlm_duo import _published_layout
 from tests.plain.ddit_layouts import checks, files
 from tests.support.bits import assert_same_bits

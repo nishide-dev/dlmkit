@@ -48,7 +48,7 @@ from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import diffusion_gemma_method
-from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
+from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
 from dlmkit.samplers import DiffusionGemmaSampler
 from tests.support import small_diffusion_gemma as small
 from tests.support.bits import assert_same_bits
