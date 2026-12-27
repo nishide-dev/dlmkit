@@ -637,7 +637,7 @@ def masked_diffusion_nelbo(
                 f"not trained to make. Use one block (block_size {length}) or "
                 "block_size None; or, if the network was trained under blocks, "
                 "swap in an objective that requires the structure "
-                "(model.swap(objective=BlockDiffusionObjective(block_size)))"
+                "(method.swap(objective=BlockDiffusionObjective(block_size)))"
             )
     if not same_device(generator.device, input_ids.device):
         raise ValueError(

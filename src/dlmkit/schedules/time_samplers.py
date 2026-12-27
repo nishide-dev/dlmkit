@@ -295,7 +295,7 @@ class ClippedUniformTimeSampler(TimeSampler):
     ``low = high`` gives that time; the random numbers are still drawn.
     ``(1, 1)`` gives ``t = 1``: under the linear schedule ``alpha_t = 1 - t``
     (``LogLinearInterpolatingSchedule(eps=0)``, the schedule of
-    ``bd3lm_config``) every token is masked and the weight is 1, the full
+    ``bd3lm_method``) every token is masked and the weight is 1, the full
     masking under which the block-size-1 loss is the autoregressive one per
     scored token (Sec. 4.2); another schedule need not mask every token at
     ``t = 1``.

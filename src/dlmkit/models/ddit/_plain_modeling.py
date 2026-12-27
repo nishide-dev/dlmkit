@@ -454,8 +454,7 @@ class BD3LM(DDiTWithBackbone):
 
         Each is the shortest decimal that rounds to the stored float32: 0.45
         for a stored 0.449999988. Rounded to float32 it is the stored value
-        exactly, and it is what the composed model's reading of the format
-        gives its time sampler.
+        exactly.
 
         A model that was not read from a file, or whose file lacks the
         tensors (which the loading information reports as missing), holds the

@@ -22,11 +22,11 @@
 
 ::: dlmkit.models.LLaDAModelLM
 
-::: dlmkit.models.llada._plain_configuration.LLaDAConfig
+::: dlmkit.models.LLaDAConfig
 
-::: dlmkit.models.dream._plain_modeling.DreamModel
+::: dlmkit.models.DreamModel
 
-::: dlmkit.models.dream._plain_configuration.DreamConfig
+::: dlmkit.models.DreamConfig
 
 ::: dlmkit.models.NemotronLabsDiffusionModel
 
@@ -38,7 +38,7 @@
 
 <!-- Its fields are taken through **kwargs, so they are not in the signature. -->
 
-::: dlmkit.models.elf._plain_configuration.ELFConfig
+::: dlmkit.models.ELFConfig
     options:
       docstring_options:
         warn_unknown_params: false

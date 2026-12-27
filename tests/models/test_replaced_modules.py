@@ -1,10 +1,9 @@
 """The model classes with the publishers' names and the methods stand without
 the modules they replace.
 
-The composed model, its presets and formats, and the networks and
-configurations that the classes with the publishers' names replaced are to be
-removed. The new side imports none of them, directly or through a module that
-stays.
+The networks and configurations that the classes with the publishers' names
+replaced are to be removed. The new side imports none of them, directly or
+through a module that stays.
 
 The imports are read from the source, those inside functions and under
 ``TYPE_CHECKING`` included, and not from what an import loads: importing any
@@ -31,19 +30,10 @@ FAMILIES = (
     "nemotron_sigma",
 )
 REPLACED = {
-    "dlmkit.models._published",
-    "dlmkit.models.conversion",
-    "dlmkit.models.presets",
-    "dlmkit.models.ddit.published",
-    *(
-        f"dlmkit.models.{family}.{name}"
-        for family in FAMILIES
-        for name in ("published", f"configuration_{family}", f"modeling_{family}")
-        # ELF had no format: its checkpoint is converted.
-        if (family, name) != ("elf", "published")
-    ),
+    f"dlmkit.models.{family}.{name}"
+    for family in FAMILIES
+    for name in (f"configuration_{family}", f"modeling_{family}")
 }
-COMPOSED = "dlmkit.models.diffusion_language_model"
 
 
 def _file(module: str) -> Path | None:
@@ -97,10 +87,6 @@ def _imports(module: str) -> set[str]:
     return found - {"dlmkit", "dlmkit.models", module}
 
 
-def _is_replaced(module: str) -> bool:
-    return module in REPLACED or f"{module}.".startswith(f"{COMPOSED}.")
-
-
 def _new_side() -> set[str]:
     files = [*SOURCE.rglob("_plain_*.py"), *(SOURCE / "methods").rglob("*.py")]
     names = {file.relative_to(SOURCE).with_suffix("").parts for file in files}
@@ -115,7 +101,7 @@ def _reached() -> set[tuple[str, str]]:
     while waiting:
         module = waiting.pop()
         for name in _imports(module):
-            if _is_replaced(name):
+            if name in REPLACED:
                 found.add((module, name))
             elif name not in seen:
                 seen.add(name)
@@ -125,7 +111,7 @@ def _reached() -> set[tuple[str, str]]:
 
 def test_the_replaced_modules_and_the_new_side_exist() -> None:
     # A renamed module would leave the check below without its subject.
-    assert {name for name in REPLACED | {COMPOSED} if _file(name) is None} == set()
+    assert {name for name in REPLACED if _file(name) is None} == set()
     assert "dlmkit.methods.method" in _new_side()
     assert "dlmkit.models.dream._plain_configuration" in _new_side()
 

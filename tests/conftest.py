@@ -14,12 +14,10 @@ Tests marked ``scorer_weights`` compare the pinned GPT-2 Large scorer with
 the earlier implementation's scores; they are skipped unless
 ``DLMKIT_SCORER_WEIGHTS`` names the directory that holds its files.
 
-Tests marked ``published_files`` check the published UDLM and Duo files
-(sizes, hashes, conversion, a forward call) and compare the plain models read
-from them with the composed ones, not with recorded outputs; they are
-skipped unless ``DLMKIT_PUBLISHED_FILES`` names the directory that holds the
-files, so that a directory set for the published-weight goldens does not
-select them.
+Tests marked ``published_files`` check the published UDLM and Duo files (sizes,
+hashes, reading, a forward call); they are skipped unless
+``DLMKIT_PUBLISHED_FILES`` names the directory that holds the files, so that a
+directory set for the published-weight goldens does not select them.
 
 Tests marked ``experiment_records`` read the detailed records of the
 registered comparisons and the agreement checks, which are kept outside the

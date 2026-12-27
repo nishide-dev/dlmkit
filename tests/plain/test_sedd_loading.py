@@ -371,7 +371,5 @@ def test_the_declarations_of_the_network() -> None:
 def test_each_file_is_read_into_its_own_model(tmp_path: Path) -> None:
     small, _ = _saved_model(tmp_path / "small", "small")
     noeos, _ = _saved_model(tmp_path / "noeos", "noeos")
-    files.todays_network(time_conditioning=True).save_pretrained(tmp_path / "today")
     assert type(checks.load(small)) is SEDD
     assert type(checks.load(noeos)) is BD3LM
-    assert type(checks.load(tmp_path / "today")) is DDiTModel

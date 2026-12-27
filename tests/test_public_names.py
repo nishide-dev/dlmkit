@@ -23,11 +23,15 @@ PUBLISHER_NAMED = {
     "DUO",
     "DUOConfig",
     "DiffusionGemmaWrapper",
+    "DreamConfig",
+    "DreamModel",
     "ELF",
+    "ELFConfig",
     "EmbeddingDiffusionConfig",
     "EmbeddingDiffusionModel",
     "FlungConfig",
     "FlungModel",
+    "LLaDAConfig",
     "LLaDAModelLM",
     "MDLM",
     "MDLMConfig",
@@ -41,18 +45,7 @@ PUBLISHER_NAMED = {
     "UDLMConfig",
 }
 """The models with the publishers' names, DLMKit's model of an embedding table
-with a network over continuous states and the wrapper of DiffusionGemma, but
-for the names that ``dlmkit.models`` still gives to other classes
-(:data:`HELD`)."""
-
-HELD = {
-    "DreamConfig": "dlmkit.models.dream.configuration_dream",
-    "DreamModel": "dlmkit.models.dream.modeling_dream",
-    "ELFConfig": "dlmkit.models.elf.configuration_elf",
-    "LLaDAConfig": "dlmkit.models.llada.configuration_llada",
-}
-"""The names that two classes have, and the module of the public one: the
-network of the composed model."""
+with a network over continuous states and the wrapper of DiffusionGemma."""
 
 PUBLIC = {
     "dlmkit.exceptions": {
@@ -266,7 +259,6 @@ PUBLIC = {
         "StepOutput",
         "StepSampler",
         "StepScheduler",
-        "default_sampler",
         "sampling_mode",
     },
     "dlmkit.methods": {
@@ -308,18 +300,11 @@ PUBLIC = {
     },
     "dlmkit.models": {
         "BackboneNetwork",
-        "CheckpointOrigin",
         "DDiTConfig",
         "DDiTModel",
         "DiffusionGemmaConfig",
         "DiffusionGemmaModel",
-        "DiffusionLanguageModelConfig",
-        "DiffusionLanguageModel",
-        "DiffusionLanguageModelOutput",
         "DiffusionNetwork",
-        "DreamConfig",
-        "DreamModel",
-        "ELFConfig",
         "ELFModel",
         "ELFRepresentation",
         "ELFRepresentationConfig",
@@ -327,32 +312,15 @@ PUBLIC = {
         "EmbeddingRepresentationConfig",
         "FLUNGConfig",
         "FLUNGModel",
-        "KnownCheckpoint",
-        "LLaDAConfig",
         "LLaDAModel",
         "NemotronDiffusionConfig",
         "NemotronDiffusionModel",
         "NemotronSigmaConfig",
         "NemotronSigmaModel",
         "NetworkOutput",
-        "PublishedFormat",
         "TransformerConfig",
         "TransformerModel",
         "convert_checkpoint",
-        "diffucoder_config",
-        "diffusion_gemma_config",
-        "dream_config",
-        "elf_config",
-        "flung_8b_config",
-        "flung_config",
-        "llada_config",
-        "bd3lm_config",
-        "mdlm_config",
-        "nemotron_diffusion_config",
-        "nemotron_sigma_config",
-        "sedd_config",
-        "udlm_config",
-        "duo_config",
         *PUBLISHER_NAMED,
     },
     "dlmkit.data": {
@@ -447,7 +415,6 @@ PUBLIC = {
     },
     "dlmkit.training": {
         "DiffusionCollator",
-        "DiffusionLanguageModule",
         "DiffusionModule",
         "DiffusionTrainer",
         "EMACallback",
@@ -481,11 +448,11 @@ def test_all_lists_the_public_names(module_name: str) -> None:
 
 def test_the_models_package_does_not_rename_state_dict_prefixes() -> None:
     from dlmkit import models
-    from dlmkit.models import conversion
+    from dlmkit.models import _convert_checkpoint
 
     # Mapping ``denoiser.`` names to ``network.`` is a concern of the tests
     # that read the recorded reference weights, not of the library.
-    for module in (models, conversion):
+    for module in (models, _convert_checkpoint):
         assert not hasattr(module, "convert_legacy_state_dict"), module.__name__
 
 
@@ -533,23 +500,20 @@ def test_a_public_name_is_reached_through_the_lazy_subpackage() -> None:
     assert result.stdout.split() == ["False", "MaskedDiffusion", "True"]
 
 
-def test_the_publisher_named_models_are_public_but_for_the_held_names() -> None:
+def test_the_publisher_named_models_are_public() -> None:
     from dlmkit import models
     from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 
     classes: dict[str, type] = {"DiffusionGemmaWrapper": DiffusionGemmaWrapper}
-    for pair in REGISTERED_PUBLISHER_NAMED.values():
+    for pair in REGISTERED.values():
         for path in pair:
             module, name = path.rsplit(".", 1)
             classes[name] = getattr(
                 importlib.import_module(f"dlmkit.models.{module}"), name
             )
-    assert set(classes) == PUBLISHER_NAMED | set(HELD)
+    assert set(classes) == PUBLISHER_NAMED
     for name in PUBLISHER_NAMED:
         assert getattr(models, name) is classes[name], name
-    for name, module in HELD.items():
-        assert getattr(models, name).__module__ == module
-        assert getattr(models, name) is not classes[name], name
 
 
 def test_the_names_of_the_methods_package_are_its_modules_objects() -> None:
@@ -571,60 +535,7 @@ def test_the_names_of_the_methods_package_are_its_modules_objects() -> None:
     assert functions == {name for name in methods.__all__ if name[0].islower()}
 
 
-REGISTERED_COMPOSED = {
-    "dlmkit_ddit": (
-        "ddit.configuration_ddit.DDiTConfig",
-        "ddit.modeling_ddit.DDiTModel",
-    ),
-    "dlmkit_transformer": (
-        "transformer.configuration_transformer.TransformerConfig",
-        "transformer.modeling_transformer.TransformerModel",
-    ),
-    "dlmkit_elf": (
-        "elf.configuration_elf.ELFConfig",
-        "elf.modeling_elf.ELFModel",
-    ),
-    "dlmkit_embedding_representation": (
-        "embedding.configuration_embedding.EmbeddingRepresentationConfig",
-        "embedding.modeling_embedding.EmbeddingRepresentation",
-    ),
-    "dlmkit_elf_representation": (
-        "elf.configuration_elf.ELFRepresentationConfig",
-        "elf.modeling_elf.ELFRepresentation",
-    ),
-    "dlmkit_llada": (
-        "llada.configuration_llada.LLaDAConfig",
-        "llada.modeling_llada.LLaDAModel",
-    ),
-    "dlmkit_dream": (
-        "dream.configuration_dream.DreamConfig",
-        "dream.modeling_dream.DreamModel",
-    ),
-    "dlmkit_nemotron_diffusion": (
-        "nemotron_diffusion.configuration_nemotron_diffusion.NemotronDiffusionConfig",
-        "nemotron_diffusion.modeling_nemotron_diffusion.NemotronDiffusionModel",
-    ),
-    "dlmkit_diffusion_gemma": (
-        "diffusion_gemma.configuration_diffusion_gemma.DiffusionGemmaConfig",
-        "diffusion_gemma.modeling_diffusion_gemma.DiffusionGemmaModel",
-    ),
-    "dlmkit_flung": (
-        "flung.configuration_flung.FLUNGConfig",
-        "flung.modeling_flung.FLUNGModel",
-    ),
-    "dlmkit_nemotron_sigma": (
-        "nemotron_sigma.configuration_nemotron_sigma.NemotronSigmaConfig",
-        "nemotron_sigma.modeling_nemotron_sigma.NemotronSigmaModel",
-    ),
-    "dlmkit_diffusion_language_model": (
-        "diffusion_language_model.configuration_diffusion_language_model.DiffusionLanguageModelConfig",
-        "diffusion_language_model.modeling_diffusion_language_model.DiffusionLanguageModel",
-    ),
-}
-"""The networks and representations of the composed model and the composed model
-itself: the ``model_type``, with its configuration and model classes."""
-
-REGISTERED_PUBLISHER_NAMED = {
+REGISTERED = {
     "Dream": (
         "dream._plain_configuration.DreamConfig",
         "dream._plain_modeling.DreamModel",
@@ -719,9 +630,7 @@ print(json.dumps({{k: [named(c), named(models[c])] for k, c in types.items()}}))
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {
         model_type: [f"dlmkit.models.{name}" for name in pair]
-        for model_type, pair in (
-            REGISTERED_COMPOSED | REGISTERED_PUBLISHER_NAMED
-        ).items()
+        for model_type, pair in REGISTERED.items()
     }
 
 

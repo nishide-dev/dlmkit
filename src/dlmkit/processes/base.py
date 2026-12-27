@@ -17,8 +17,8 @@ class GenerativeProcess(Component, nn.Module, ABC):
     objective or a sampler needs beyond these two methods (a schedule, a mask
     token) it declares as capability protocols (see :mod:`dlmkit.protocols`).
 
-    Two attribute names carry a promise, and the model compares them with
-    its network when it is assembled and when a component is replaced:
+    Two attribute names carry a promise, and ``bind`` compares them with
+    the network's:
 
     - ``vocab_size``: the number of token ids, the size of the last dimension
       of a per-token output; ids are in ``[0, vocab_size)``, the mask token
@@ -31,16 +31,16 @@ class GenerativeProcess(Component, nn.Module, ABC):
     The parameterization reads the process on every call, so it needs no copy
     of these settings.
 
-    ``capabilities`` lists what the process can do beyond the base contract,
-    as names of :data:`dlmkit.protocols.PROCESS_CAPABILITIES`. The only one is
+    ``capabilities`` lists what the process can do beyond the base contract, as
+    names of :data:`dlmkit.protocols.PROCESS_CAPABILITIES`. The only one is
     ``"positionwise_time"``: ``corrupt`` takes a time per position, ``t`` of
-    shape ``[B, L]``, and corrupts each position at its own time. An
-    objective or a sampler that needs it lists it in ``requires_process``, and
-    a process that does not declare it is refused when the model is
-    assembled (or sampling starts). A process that does not declare it is
-    only ever given a time per row, ``[B]``. The composed model also refuses,
-    when it is assembled, a process whose class declares ``capabilities``
-    that are not a tuple of these names, whatever the objective requires.
+    shape ``[B, L]``, and corrupts each position at its own time. An objective
+    or a sampler that needs it lists it in ``requires_process``, and a process
+    that does not declare it is refused when the method is bound (or sampling
+    starts). A process that does not declare it is only ever given a time per
+    row, ``[B]``. ``bind`` also refuses a process whose class declares
+    ``capabilities`` that are not a tuple of these names, whatever the objective
+    requires.
     """
 
     # Annotation only: no attribute on the base, so no declaration means no

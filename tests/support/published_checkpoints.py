@@ -6,9 +6,7 @@ local copy of a checkpoint as the table says.
 ``loaded_with`` is ``"AutoModel"`` (``from_pretrained`` after ``import
 dlmkit.models``), ``"convert_checkpoint"`` (with the row's name) or
 ``"DiffusionGemmaWrapper"`` (around transformers' own class).
-``composed_output_validated`` is about the composed model only, and is null for
-a checkpoint that ``DiffusionLanguageModel.from_pretrained`` does not read. An
-argument that is a string is read from the loaded model."""
+An argument that is a string is read from the loaded model."""
 
 import json
 import os

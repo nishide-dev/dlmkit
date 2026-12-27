@@ -1,30 +1,26 @@
 """The bitwise comparisons of the plain models with outputs recorded in one
-environment carry the marker ``recorded_environment``, so that a run in
-another environment (the lowest declared dependencies,
-``scripts/check_wheel.sh --lowest --tests``) deselects them instead of
-skipping them: the comparison of the current classes with the baseline, those of
-the publisher-named models and of the batches that the trainer passes on with
-its second record set, every comparison of another code path that the baseline's
-manifest lists, and the comparisons of the publisher-named FLUNG 8B and
-Nemotron-Labs-Sigma networks, and of their samplers on the bound models,
-with the outputs recorded from their publishers' code. They skip unless every
-item of the record's environment is the same here.
+environment carry the marker ``recorded_environment``, so that a run in another
+environment (the lowest declared dependencies, ``scripts/check_wheel.sh --lowest
+--tests``) deselects them instead of skipping them: the comparisons of the
+publisher-named models, of the batches that the trainer passes on and of the
+evaluation records with the baseline, and the comparisons of the publisher-named
+FLUNG 8B and Nemotron-Labs-Sigma networks, and of their samplers on the bound
+models, with the outputs recorded from their publishers' code. They skip unless
+every item of the record's environment is the same here.
 
 Twenty-two other comparisons of the plain models with records are listed here as
 not carrying the marker: those with the goldens of the earlier
 implementation and with the recorded LLaDA samples. They compare in any
 environment, and the lower-bound run is meant to run them.
 
-The checks cover the manifest and the explicit lists of this module only:
-they do not discover a new comparison with records elsewhere, and other
-comparisons with goldens in the repository carry no marker. The marker only
-selects: a run that does not deselect it runs these tests as before, and
-the strict baseline run still requires them. The decorators are read from
-the source, so that the tests of the extras are checked without importing
-their libraries."""
+The checks cover the explicit lists of this module only: they do not discover a
+new comparison with records elsewhere, and other comparisons with goldens in the
+repository carry no marker. The marker only selects: a run that does not
+deselect it runs these tests as before, and the strict baseline run still
+requires them. The decorators are read from the source, so that the tests of the
+extras are checked without importing their libraries."""
 
 import ast
-import json
 import tomllib
 from functools import cache
 from pathlib import Path
@@ -32,16 +28,18 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-MANIFEST = ROOT / "tests" / "plain" / "baseline" / "baseline.json"
 MARKER = "recorded_environment"
 
-OTHER_RECORDED = [
+RECORDED = [
     "tests/models/ports/test_plain_8b_validation.py"
     "::test_every_item_passes_on_the_publishers_tiny_record",
     "tests/models/ports/test_plain_8b_validation.py"
     "::test_a_changed_weight_fails_the_comparison",
     "tests/plain/test_flung_method.py::test_the_tokens_and_calls_are_the_publishers",
-    "tests/plain/test_baseline.py::test_the_current_classes_match_the_baseline",
+    "tests/evaluation/test_plain_evaluation.py"
+    "::test_the_bound_evaluation_matches_the_baseline",
+    "tests/evaluation/test_plain_evaluation.py"
+    "::test_the_bound_llada_evaluation_matches_the_baseline",
     "tests/plain/test_weighted_baseline.py"
     "::test_the_outputs_match_the_weighted_baseline",
     "tests/plain/test_weighted_baseline.py"
@@ -58,10 +56,9 @@ OTHER_RECORDED = [
     "::test_the_calls_give_the_publishers_values_and_layouts",
     "tests/plain/test_sigma_method.py::test_the_generation_gives_the_publishers_bits",
 ]
-"""The marked comparisons that the manifest's ``comparisons`` does not list, by
-test function: one with each record set of the baseline, the cases of the second
-one computed by other paths, the batches that the
-trainer passes on with the second one, and those of the
+"""The marked comparisons, by test function: those with the baseline (its cases,
+the cases computed by other paths, the batches that the trainer passes on, the
+evaluation records), and those of the
 publisher-named FLUNG 8B and Nemotron-Labs-Sigma networks, of their samplers on
 the bound models, and of the tool of their published comparisons on tiny
 checkpoints, with the outputs recorded from their publishers' code."""
@@ -95,19 +92,6 @@ function. They pass at the declared lower bounds and at the locked versions;
 the marker on one of them would deselect it there without a failure."""
 
 
-def _manifest_comparisons() -> list[str]:
-    manifest = json.loads(MANIFEST.read_text())
-    retired = {entry.get("case") for entry in manifest["retired"]}
-    return sorted(
-        {
-            node_id.split("[")[0]
-            for case, node_ids in manifest["comparisons"].items()
-            if case not in retired
-            for node_id in node_ids
-        }
-    )
-
-
 @cache
 def _markers(path: str) -> dict[str, set[str]]:
     """The ``pytest.mark.<name>`` decorators of each test function in the
@@ -138,11 +122,7 @@ def _markers_of(test: str) -> set[str]:
     return markers[name]
 
 
-def test_the_manifest_lists_comparisons() -> None:
-    assert len(_manifest_comparisons()) > 0
-
-
-@pytest.mark.parametrize("test", [*_manifest_comparisons(), *OTHER_RECORDED])
+@pytest.mark.parametrize("test", RECORDED)
 def test_a_comparison_with_records_carries_the_marker(test: str) -> None:
     assert MARKER in _markers_of(test), f"{test} is not marked {MARKER}"
 

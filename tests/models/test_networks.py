@@ -1,5 +1,5 @@
-"""The networks as standalone ``PreTrainedModel``s: their common call, the
-registration with the Auto classes, saving and loading, the initialisation
+"""The networks as standalone ``PreTrainedModel``s: their common call,
+saving and loading, the initialisation
 rule (also for weights a checkpoint lacks), and bf16 parameters."""
 
 import json
@@ -11,7 +11,7 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 from torch import Tensor, nn
-from transformers import AutoConfig, AutoModel, PreTrainedConfig
+from transformers import AutoConfig, PreTrainedConfig
 
 from dlmkit.models import (
     DDiTConfig,
@@ -47,6 +47,11 @@ NETWORKS: dict[str, Callable[[], PreTrainedConfig]] = {
     "transformer_continuous": lambda: TransformerConfig(embedding_dim=8, **SIZES),
     "elf": _elf,
 }
+
+
+def _build(config: PreTrainedConfig) -> Any:
+    """The model of ``config``."""
+    return small_models.class_of(config)(config)
 
 
 def _blocks(network: DiffusionNetwork) -> list[nn.Module]:
@@ -91,7 +96,7 @@ def _randomized(network: DiffusionNetwork) -> DiffusionNetwork:
 
 @pytest.mark.parametrize("name", sorted(NETWORKS))
 def test_network_call_and_output(name: str) -> None:
-    network = _randomized(AutoModel.from_config(NETWORKS[name]()))
+    network = _randomized(_build(NETWORKS[name]()))
     assert isinstance(network, DiffusionNetwork)
     inputs = _inputs(network)
     with torch.no_grad():
@@ -109,7 +114,7 @@ def test_network_call_and_output(name: str) -> None:
 
 @pytest.mark.parametrize("name", sorted(NETWORKS))
 def test_network_refuses_the_state_it_does_not_read(name: str) -> None:
-    network = AutoModel.from_config(NETWORKS[name]())
+    network = _build(NETWORKS[name]())
     inputs = _inputs(network)
     if network.reads_tokens:
         inputs["latents"] = torch.zeros(3, 10, 8)
@@ -124,12 +129,11 @@ def test_network_refuses_the_state_it_does_not_read(name: str) -> None:
 
 
 @pytest.mark.parametrize("name", sorted(NETWORKS))
-def test_network_is_registered_and_round_trips(name: str, tmp_path: Path) -> None:
+def test_a_network_round_trips(name: str, tmp_path: Path) -> None:
     config = NETWORKS[name]()
-    assert type(AutoConfig.for_model(config.model_type)) is type(config)
-    network = _randomized(AutoModel.from_config(config))
+    network = _randomized(_build(config))
     network.save_pretrained(tmp_path)
-    reloaded = AutoModel.from_pretrained(tmp_path)
+    reloaded = type(network).from_pretrained(tmp_path)
     assert type(reloaded) is type(network)
     read, given = reloaded.config.to_diff_dict(), network.config.to_diff_dict()
     if name == "elf":
@@ -237,7 +241,7 @@ def test_weights_missing_from_a_checkpoint_follow_the_rule(tmp_path: Path) -> No
 
 @pytest.mark.parametrize("name", sorted(NETWORKS))
 def test_networks_run_with_bf16_parameters(name: str) -> None:
-    network = _randomized(AutoModel.from_config(NETWORKS[name]()))
+    network = _randomized(_build(NETWORKS[name]()))
     inputs = _inputs(network)
     with torch.no_grad():
         reference = network(**inputs).logits
@@ -262,7 +266,7 @@ def test_standalone_network_reads_an_earlier_state_dict(
     golden_case, case: str, config: Callable[[], PreTrainedConfig]
 ) -> None:
     golden_data = golden_case(case)
-    network = AutoModel.from_config(config()).eval()
+    network = _build(config()).eval()
     load_recorded(network, golden_data.state_dict)
     state = golden_data.with_prefix("predict/a/state")
     with torch.no_grad():
@@ -385,7 +389,7 @@ def test_the_rotary_frequency_expression_is_saved_and_read_back(
     )
     network = _randomized(DDiTModel(config))
     network.save_pretrained(tmp_path)
-    reloaded = AutoModel.from_pretrained(tmp_path)
+    reloaded = DDiTModel.from_pretrained(tmp_path)
     assert reloaded.config.rotary_frequencies == "reciprocal"
     ids = torch.randint(0, 64, (1, 64), generator=torch.Generator())
     with torch.no_grad():
@@ -402,6 +406,6 @@ def test_a_configuration_saved_without_the_field_reads_the_default(
     saved = json.loads(path.read_text())
     saved.pop("rotary_frequencies", None)
     path.write_text(json.dumps(saved))
-    reloaded = AutoModel.from_pretrained(tmp_path)
+    reloaded = DDiTModel.from_pretrained(tmp_path)
     assert reloaded.config.rotary_frequencies == "negative_power"
     assert torch.equal(_frequencies(reloaded), _negative_power(64))

@@ -18,7 +18,6 @@ from dlmkit.samplers.base import (
     Sampler,
     SamplerOutput,
     SamplingModel,
-    default_sampler,
     sampling_mode,
 )
 from dlmkit.samplers.block_diffusion import (
@@ -90,6 +89,5 @@ __all__ = [
     "StepOutput",
     "StepSampler",
     "StepScheduler",
-    "default_sampler",
     "sampling_mode",
 ]

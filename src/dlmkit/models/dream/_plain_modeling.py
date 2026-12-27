@@ -1,11 +1,11 @@
 """The Dream network under the publishers' configuration (private).
 
-The computation is that of :class:`~dlmkit.models.DreamModel` (one copy,
-:class:`~dlmkit.models.dream._network_call.DreamNetworkCall`; the module
-docstring of ``dlmkit.models.dream.modeling_dream`` lists the conventions of
-the published network it follows). The parameter names are the published
-checkpoint's, which are transformers' Qwen2 names (``model.layers.N...``,
-``lm_head``), so the checkpoint is read and written without a renaming.
+The computation is :class:`~dlmkit.models.dream._network_call.DreamNetworkCall`
+(the module docstring of ``dlmkit.models.dream.modeling_dream`` lists the
+conventions of the published network it follows). The parameter names are the
+published checkpoint's, which are transformers' Qwen2 names
+(``model.layers.N...``, ``lm_head``), so the checkpoint is read and written
+without a renaming.
 """
 
 from typing import Any
@@ -35,8 +35,7 @@ class DreamModel(DreamNetworkCall, DiffusionNetwork, Qwen2PreTrainedModel):
     configuration (:class:`DreamConfig`, ``model_type`` ``"Dream"``).
 
     The published checkpoint is read with ``from_pretrained`` as it is, and
-    ``save_pretrained`` writes the same names. The call and its options are
-    those of :class:`~dlmkit.models.DreamModel`: the network is not
+    ``save_pretrained`` writes the same names. The network is not
     conditioned on time (``timestep`` is accepted and not read); with
     ``config.shift_logits`` (the default) the output at a position is the
     prediction for that position; without it, the network takes a structured

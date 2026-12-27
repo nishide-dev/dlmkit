@@ -1,8 +1,7 @@
 """The helpers under ``tests/support`` that build the models of the tests: the
 bound models of the golden cases give the recorded values, under the goldens'
 own rule (bit for bit with the torch release that recorded them); what they
-write is read back as it was; what they check refuses what breaks the rule; and
-none of them reaches the composed model.
+write is read back as it was; and what they check refuses what breaks the rule.
 
 The outputs of the baseline's models are compared with the records in
 ``tests/plain/test_weighted_baseline.py``."""
@@ -26,7 +25,6 @@ from tests.golden import golden
 from tests.models.ports import test_flung as flung_port
 from tests.plain.baseline import inputs
 from tests.plain.ddit_layouts import files
-from tests.plain.test_weighted_baseline import _composed, _reached
 from tests.support import (
     bound_families,
     elf_checkpoint,
@@ -328,36 +326,3 @@ def test_the_checks_of_the_state(broken: bool) -> None:
                 check()
         else:
             check()
-
-
-# --- what the helpers import -------------------------------------------------------
-
-HELPERS = [
-    "bound_families",
-    "bound_methods",
-    "class_conditional",
-    "comparisons",
-    "ddit_reference",
-    "elf_checkpoint",
-    "embedding_reference",
-    "evaluated_training",
-    "golden_methods",
-    "golden_samplers",
-    "nemotron_reference",
-    "precision",
-    "published_checkpoints",
-    "published_layouts",
-    "small_diffusion_gemma",
-    "state_fields",
-    "states",
-    "stored_frequencies",
-    "stored_time_range",
-    "target_time",
-    "udlm_duo_checkpoint",
-    "weighted_methods",
-]
-
-
-@pytest.mark.parametrize("name", HELPERS)
-def test_the_helpers_reach_nothing_of_the_composed_model(name: str) -> None:
-    assert _composed(_reached(f"tests.support.{name}")) == []

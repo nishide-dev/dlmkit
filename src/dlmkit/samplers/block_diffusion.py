@@ -45,8 +45,9 @@ _REQUIRED_NETWORK = ("attention_structure", "position_ids", "positionwise_time")
 
 
 class _PredictsWithCache(Protocol):
-    """A model whose ``predict`` takes the cache of a clean prefix (the
-    composed model's); what the sampler needs of it with ``use_cache``."""
+    """A model whose ``predict`` takes the cache of a clean prefix (a
+    :class:`~dlmkit.methods.BoundMethod`); what the sampler needs of it with
+    ``use_cache``."""
 
     def predict(
         self,
@@ -236,7 +237,7 @@ class BlockDiffusionSampler(Sampler):
     every position and the calls are those of a whole-canvas sampler): its
     network is not declared to have been trained under block-causal
     attention. A user who knows it was swaps in an objective that requires
-    the structure (``model.swap(objective=BlockDiffusionObjective(...))``).
+    the structure (``method.swap(objective=BlockDiffusionObjective(...))``).
     The sampler's block size is not compared with a block objective's:
     sampling with another block size than the one trained with changes the
     attention pattern the network sees and is not validated as equivalent.
@@ -564,7 +565,7 @@ def _check_objective(
         f"{seq_len} positions could sample from predictions it was not trained "
         f"to make. Use one block covering the canvas (block_size {seq_len}); or, "
         "if the network was trained under blocks, swap in an objective that "
-        "requires the structure (model.swap(objective=BlockDiffusionObjective"
+        "requires the structure (method.swap(objective=BlockDiffusionObjective"
         "(block_size)))"
     )
 
@@ -832,9 +833,8 @@ class BlockDiffusionScheduler(BoundScheduler):
     ``step`` (first hitting draws the call's hitting time there): a second
     ``model_state`` for the same step raises ``RuntimeError`` rather than
     drawing another time. ``step`` counts its calls: the ``k``-th call after
-    ``set_timesteps`` is call ``k`` of the plan. ``model_state_fields``
-    names the fields its states set beyond the tokens and the time
-    (``attention_structure``, ``position_ids``).
+    ``set_timesteps`` is call ``k`` of the plan. Beyond the tokens and the
+    time, its states set ``attention_structure`` and ``position_ids``.
 
     ``eos_token_id`` and ``pad_token_id`` are the sampler's (``None``
     without the end-of-sequence rule). With the rule, ``row_ends(sample)``
@@ -849,7 +849,6 @@ class BlockDiffusionScheduler(BoundScheduler):
     supports_prompt = True
     supports_padding = False
     requires_network = _REQUIRED_NETWORK
-    model_state_fields = ("attention_structure", "position_ids")
 
     def __init__(self, sampler: BlockDiffusionSampler, model: SamplingModel) -> None:
         super().__init__(sampler, model)

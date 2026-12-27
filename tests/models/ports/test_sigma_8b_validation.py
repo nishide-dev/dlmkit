@@ -1156,24 +1156,15 @@ def test_the_records_manifest_lists_the_kept_records() -> None:
     assert overall["judged"] == overall["registered"] == v.registered_total(tiny=False)
 
 
-def test_exactly_the_compared_checkpoints_are_validated_by_the_kept_comparison() -> (
-    None
-):
-    """The kept comparison was made with the composed port."""
-    passed = _manifest()["summary"]["overall"]["verdict"] == "pass"
-    compared = {checkpoint.name for checkpoint in v.CHECKPOINTS}
-    assert compared == {
+def test_the_compared_files_are_the_ones_the_table_pins() -> None:
+    revisions = {checkpoint.name: checkpoint.revision for checkpoint in v.CHECKPOINTS}
+    assert set(revisions) == {
         "nemotron-labs-sigma-8b-instruct",
         "nemotron-labs-sigma-distill-8b-nfe4",
     }
-    revisions = {checkpoint.name: checkpoint.revision for checkpoint in v.CHECKPOINTS}
-    rows = [row for row in CHECKPOINTS if "nemotron-labs-sigma" in row["name"]]
-    assert len(rows) == 12
-    for row in rows:
-        validated = row["composed_output_validated"]
-        assert validated is (passed and row["name"] in compared)
-        if row["name"] in compared:
-            assert row["revision"] == revisions[row["name"]]
+    rows = {row["name"]: row["revision"] for row in CHECKPOINTS}
+    for name, revision in revisions.items():
+        assert rows[name] == revision
 
 
 @pytest.mark.experiment_records

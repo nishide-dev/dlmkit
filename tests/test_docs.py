@@ -378,7 +378,7 @@ from transformers import AutoConfig
 from tests.test_docs import run_document_examples
 
 run_document_examples("importing.md", "```python\\nimport dlmkit.models\\n```\\n")
-assert type(AutoConfig.for_model("dlmkit_ddit")).__name__ == "DDiTConfig"
+assert type(AutoConfig.for_model("mdlm")).__name__ == "MDLMConfig"
 """
 
 
@@ -580,7 +580,6 @@ CHECKPOINT_COLUMNS = (
     "Model",
     "Method",
     "Sampler",
-    "Composed model output-validated",
 )
 
 
@@ -611,7 +610,6 @@ def _checkpoint_rows(text: str) -> list[tuple[str, ...]]:
 def test_the_table_of_published_checkpoints_is_the_data() -> None:
     from tests.support.published_checkpoints import CHECKPOINTS, written
 
-    validated = {True: "yes", False: "no", None: "-"}
     expected = [
         (
             row["name"],
@@ -621,7 +619,6 @@ def test_the_table_of_published_checkpoints_is_the_data() -> None:
             row["model"],
             written(row["method"]),
             written(row["sampler"]),
-            validated[row["composed_output_validated"]],
         )
         for row in CHECKPOINTS
     ]
@@ -631,22 +628,22 @@ def test_the_table_of_published_checkpoints_is_the_data() -> None:
 @pytest.mark.parametrize(
     ("separator", "row", "message"),
     [
-        ("| a |" + " b |" * 7, None, "not the separator"),
-        ("|" + "---|" * 7, None, "not the separator"),
-        (None, "| a |" + " b |" * 6, "7 cells, not 8"),
-        (None, "| a |" + " b |" * 8, "9 cells, not 8"),
-        (None, "| a |" + " b |" * 6 + " b", "does not end with a pipe"),
-        (None, "| a \\| a |" + " b |" * 6, "an escaped pipe or a link"),
-        (None, "| [a](b) |" + " b |" * 7, "an escaped pipe or a link"),
+        ("| a |" + " b |" * 6, None, "not the separator"),
+        ("|" + "---|" * 6, None, "not the separator"),
+        (None, "| a |" + " b |" * 5, "6 cells, not 7"),
+        (None, "| a |" + " b |" * 7, "8 cells, not 7"),
+        (None, "| a |" + " b |" * 5 + " b", "does not end with a pipe"),
+        (None, "| a \\| a |" + " b |" * 5, "an escaped pipe or a link"),
+        (None, "| [a](b) |" + " b |" * 6, "an escaped pipe or a link"),
     ],
 )
 def test_a_malformed_table_of_checkpoints_is_refused_with_its_line(
     separator: str | None, row: str | None, message: str
 ) -> None:
-    good = "| a |" + " b |" * 7
+    good = "| a |" + " b |" * 6
     lines = [
         f"| {' | '.join(CHECKPOINT_COLUMNS)} |",
-        separator or "|" + "---|" * 8,
+        separator or "|" + "---|" * 7,
         row or good,
     ]
     text = "### Known checkpoints\n\n" + "\n".join(lines)

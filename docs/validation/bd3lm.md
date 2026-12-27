@@ -1,6 +1,6 @@
 # BD3-LMs
 
-**Which model the results are about.** The runs on this page were made with the `DiffusionLanguageModel` of the release or commit they name, a class that is being removed. One of them was repeated with `BD3LM`, the model under the publishers' name: the comparison of the networks on the twelve recorded inputs, on all four published checkpoints, on the CPU in float32. The full logits were the publishers' bit for bit ([The plain MDLM and BD3-LM models on the published files](published-ports.md#the-plain-mdlm-and-bd3-lm-models-on-the-published-files)). The perplexities (Table 4) and the fine-tuning run were not repeated with it.
+**Which model the results are about.** The runs on this page were made with the `DiffusionLanguageModel` of the release or commit they name, a class that has since been removed. One of them was repeated with `BD3LM`, the model under the publishers' name: the comparison of the networks on the twelve recorded inputs, on all four published checkpoints, on the CPU in float32. The full logits were the publishers' bit for bit ([The plain MDLM and BD3-LM models on the published files](published-ports.md#the-plain-mdlm-and-bd3-lm-models-on-the-published-files)). The perplexities (Table 4) and the fine-tuning run were not repeated with it.
 
 ## BD3-LMs: a missed criterion, its cause, and a re-run that met it
 

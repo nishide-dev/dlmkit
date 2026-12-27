@@ -359,14 +359,14 @@ class NemotronSigmaSampler(Sampler):
     ``max_new_tokens`` must be at least 1.
 
     What it needs of the model, checked when sampling starts: a
-    :class:`~dlmkit.models.NemotronSigmaModel` network (which declares the
+    :class:`~dlmkit.models.NemotronLabsSigmaModel` network (which declares the
     capabilities the calls use), the nominal process
     ``GaussianDiffusion(CosineGaussianSchedule())``, a parameterization that
     fills ``logits`` (``SoftmaxParameterization`` keeps the network's) and
     guarantees ``"positionwise"``, finite noise-level ends with the clean end
     below the noisy one, and a grid whose times are all positive. As the
     publisher's routine does, it refuses by the network's configuration
-    (:class:`~dlmkit.models.NemotronSigmaConfig`, which a distilled
+    (:class:`~dlmkit.models.NemotronLabsSigmaConfig`, which a distilled
     checkpoint read with ``from_pretrained`` fills): for a distilled
     checkpoint (``native_family``), any ``steps`` other than its
     ``native_nfe``; for any other network, the method ``"fresh_x0"``. The

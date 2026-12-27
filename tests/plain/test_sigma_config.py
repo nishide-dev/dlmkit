@@ -176,7 +176,7 @@ def test_a_value_that_is_not_implemented_is_refused_with_its_message(
 
 
 NFE_WITHOUT_FAMILY = (
-    "NemotronSigmaConfig takes native_nfe only with native_family, got "
+    "NemotronLabsSigmaConfig takes native_nfe only with native_family, got "
     "native_nfe 4 without it"
 )
 

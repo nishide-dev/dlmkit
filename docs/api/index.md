@@ -20,7 +20,3 @@ and [models](../models/index.md) pages describe every public name and how the pa
   entropy, block diffusion and FLUNG.
 - [Training](training.md): the collator, `DiffusionModule` for Lightning and
   `DiffusionTrainer` for transformers' `Trainer`.
-
-Where a docstring says "composed model" or "composed module", it means the
-`DiffusionLanguageModel` of 0.3.0 and its Lightning module, which are being
-removed; "plain" there means the models of these pages.

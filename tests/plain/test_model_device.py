@@ -18,7 +18,7 @@ from dlmkit._devices import model_device
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.presets import mdlm_method
 from dlmkit.models import TransformerModel
-from tests.plain.baseline import cases
+from tests.plain.baseline import inputs
 
 
 def hooked(*devices: Any) -> nn.Sequential:
@@ -84,7 +84,7 @@ def test_the_first_hook_in_the_order_of_modules_answers() -> None:
 
 
 def test_a_hook_on_a_wrapper_alone_is_found_by_the_bound_model() -> None:
-    wrapper = DataParallel(TransformerModel(cases.transformer_network()).to("meta"))
+    wrapper = DataParallel(TransformerModel(inputs.transformer_network()).to("meta"))
     hook(wrapper, "cpu")
-    bound = mdlm_method(mask_token_id=cases.MASK).bind(wrapper)
+    bound = mdlm_method(mask_token_id=inputs.MASK).bind(wrapper)
     assert bound.device == torch.device("cpu")

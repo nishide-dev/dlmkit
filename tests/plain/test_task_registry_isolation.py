@@ -15,14 +15,14 @@ from pathlib import Path
 import pytest
 
 from dlmkit.evaluation import GenerationTask, register_task, registered_tasks
-from tests.plain.baseline import cases, record
+from tests.plain.baseline import inputs, weighted
 from tests.support.task_registry import restored_task_registry
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def _task_class() -> type[GenerationTask]:
-    class Probe(cases.PromptedCopy):
+    class Probe(inputs.PromptedCopy):
         pass
 
     return Probe
@@ -54,7 +54,7 @@ def test_importing_the_baseline_registers_no_task() -> None:
         "import json\n"
         "from dlmkit.evaluation import registered_tasks\n"
         "before = registered_tasks()\n"
-        "import tests.plain.baseline.record\n"
+        "import tests.plain.baseline.weighted\n"
         "print(json.dumps([before, registered_tasks()]))"
     )
     result = subprocess.run(
@@ -70,6 +70,6 @@ def test_importing_the_baseline_registers_no_task() -> None:
 
 def test_the_evaluation_case_leaves_the_registry_as_it_was(tmp_path: Path) -> None:
     before = registered_tasks()
-    record.run("evaluation", tmp_path)
+    weighted.run("evaluation", tmp_path)
     assert registered_tasks() == before
-    assert not set(cases.USER_TASKS) & set(registered_tasks())
+    assert not set(inputs.USER_TASKS) & set(registered_tasks())

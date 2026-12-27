@@ -1,8 +1,8 @@
 """What a model of ELF does with its frozen T5 encoder and its unembedding
 (private): the checks of the configuration's fields for them, holding the
 encoder by reference or by weight, reading it, and the two directions between
-tokens and the encoder's space. The representation of the composed model and
-the plain model share it.
+tokens and the encoder's space. ELF's representation and the plain model share
+it.
 """
 
 import math
@@ -177,8 +177,8 @@ class FrozenEncoderModel(PreTrainedModel):
     def freeze_encoder(self) -> None:
         """Make the encoder frozen: no gradients and evaluation mode.
 
-        Loading resets ``requires_grad`` of every parameter, so the composed
-        model's ``from_pretrained`` calls this again after loading.
+        Loading resets ``requires_grad`` of every parameter, so
+        ``from_pretrained`` calls this again after loading.
         """
         self.encoder.requires_grad_(False)
         self.encoder.eval()
@@ -243,11 +243,11 @@ class FrozenEncoderModel(PreTrainedModel):
         """Read the referenced encoder (when ``config.encoder_source`` is set)
         and freeze the encoder again.
 
-        Called after loading by ``from_pretrained`` of this class and of the
-        composed model, with the keys the checkpoint lacked (relative to this
-        model): an encoder that is part of the weights counts as loaded when
-        none of its keys was missing. Call it without ``missing_keys`` after
-        building the model from a configuration that references an encoder.
+        Called after loading by ``from_pretrained``, with the keys the
+        checkpoint lacked (relative to this model): an encoder that is part of
+        the weights counts as loaded when none of its keys was missing. Call it
+        without ``missing_keys`` after building the model from a configuration
+        that references an encoder.
 
         Args:
             missing_keys: The keys of this model that a checkpoint just loaded

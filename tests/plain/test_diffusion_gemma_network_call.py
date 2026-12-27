@@ -40,7 +40,7 @@ from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
 )
 
 import dlmkit.models
-from dlmkit.models import DiffusionGemmaModel, DiffusionNetwork
+from dlmkit.models import DiffusionGemmaConfig, DiffusionGemmaModel, DiffusionNetwork
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.diffusion_gemma import _network_call as call
 from dlmkit.models.diffusion_gemma import modeling_diffusion_gemma as modeling
@@ -48,7 +48,6 @@ from dlmkit.models.diffusion_gemma._network_call import DiffusionGemmaNetworkCal
 from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 from dlmkit.protocols import _effective_capabilities
 from tests.models.ports import test_diffusion_gemma as port
-from tests.models.ports.composed_ports import gemma_network, gemma_publisher
 from tests.plain.test_backbone_ends import _public_names
 from tests.support import small_diffusion_gemma as small
 
@@ -90,7 +89,7 @@ SOURCE_SHA256 = {
 its module, as they were before the move."""
 
 SUBSTITUTIONS: dict[str, tuple[tuple[str, str], ...]] = {
-    # The mixin's module does not import the composed configuration class,
+    # The mixin's module does not import the port's configuration class,
     # which the function only named for the type checker.
     "_text": (
         (
@@ -244,13 +243,13 @@ def test_the_state_dict_keys_are_those_before() -> None:
     """The names are the port's own (``encoder.``, ``decoder.``,
     ``lm_head.``); transformers' model has the same ones under its own
     prefixes, apart from its vision part."""
-    network = gemma_network()
-    keys = set(network.state_dict())
+    config = DiffusionGemmaConfig(text_config=dict(small.TEXT), canvas_length=small.C)
+    keys = set(DiffusionGemmaModel(config).state_dict())
     expected = {
         name.replace("model.encoder.language_model.", "encoder.").replace(
             "model.decoder.", "decoder."
         )
-        for name in gemma_publisher(network).state_dict()
+        for name in small.upstream().state_dict()
         if ".vision_tower." not in name and ".embed_vision." not in name
     }
     assert keys == expected
@@ -296,8 +295,8 @@ def test_the_mixin_module_imports_only_what_the_call_needs() -> None:
         elif isinstance(node, ast.ImportFrom):
             assert node.level == 0, "no relative imports"
             imported.add(node.module or "")
-    # Nothing of the composed classes, their configurations or published
-    # formats, so that another class can take the call without them.
+    # Nothing of the port's class or configuration, so that another class can
+    # take the call without them.
     assert imported == {
         "collections.abc",
         "typing",

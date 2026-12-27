@@ -73,8 +73,7 @@ _REQUIRED: dict[str, object] = {
     "num_time_tokens": 4,
     "num_self_cond_cfg_tokens": 4,
     "num_model_mode_tokens": 4,
-    # The model does not record these; the values of the composed preset
-    # (elf_config), which a method built for the model assumes.
+    # The model does not record these; the values that elf_method has.
     "denoiser_p_mean": -1.5,
     "denoiser_p_std": 0.8,
     "denoiser_noise_scale": 2.0,
@@ -133,12 +132,12 @@ def elf_config_from_published(settings: Mapping[str, Any]) -> ELFConfig:
 
     Every field is accounted for:
 
-    - read: ``model`` (only ``"ELF-B"``: the file does not state the width,
-      the layers and the heads, which are those of the published tensors),
+    - read: ``model`` (only ``"ELF-B"``: the file does not state the width, the
+      layers and the heads, which are those of the published tensors),
       ``encoder_model_name`` (only ``"t5-small"``: referenced as
-      ``google-t5/t5-small`` at the revision the composed preset pins, with
-      32,100 tokens in the unembedding, which the file does not state either),
-      ``max_length``, ``bottleneck_dim``, ``latent_mean`` and ``latent_std``;
+      ``google-t5/t5-small`` at the pinned revision, with 32,100 tokens in the
+      unembedding, which the file does not state either), ``max_length``,
+      ``bottleneck_dim``, ``latent_mean`` and ``latent_std``;
     - required at the published value: the three numbers of prefix tokens
       (``num_time_tokens``, ``num_self_cond_cfg_tokens``,
       ``num_model_mode_tokens``), and the settings of the process and the

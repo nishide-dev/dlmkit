@@ -26,8 +26,7 @@ from dlmkit.training._trainer import EvaluationTrainerCallback  # noqa: E402
 from dlmkit.types import LossOutput  # noqa: E402
 
 TRAINING_INPUTS = ("input_ids", "attention_mask", "labels")
-"""The inputs of a training batch that the bound method's ``forward`` names,
-as the composed model's training ``forward`` names them."""
+"""The inputs of a training batch that the bound method's ``forward`` names."""
 
 _OWNERS: weakref.WeakKeyDictionary[
     EvaluationTrainerCallback, "weakref.ref[DiffusionTrainer]"
@@ -44,79 +43,58 @@ def _owner(callback: EvaluationTrainerCallback) -> "DiffusionTrainer | None":
 class DiffusionTrainer(Trainer):
     """``Trainer`` for a plain model (a network such as
     :class:`~dlmkit.models.TransformerModel`) trained with a
-    :class:`~dlmkit.methods.method.DiffusionMethod`: the training of the
-    composed model with ``Trainer``, with the method held by the trainer.
+    :class:`~dlmkit.methods.method.DiffusionMethod`, which the trainer
+    holds.
 
     It changes ``Trainer`` through its own extension points only:
 
     - **The loss** (``compute_loss``) is ``method.loss(model, inputs)``, with
-      ``model`` as ``Trainer`` passes it (the DDP wrapper under DDP, so that
-      the gradients are synchronised): a per-batch mean that ``Trainer``
-      divides by the number of accumulation steps (``loss_is_scaled_for_ga
-      = False``), as it divides the composed model's loss.
+      ``model`` as ``Trainer`` passes it (the DDP wrapper under DDP, so that the
+      gradients are synchronised): a per-batch mean that ``Trainer`` divides by
+      the number of accumulation steps (``loss_is_scaled_for_ga = False``).
       ``num_items_in_batch`` is not used, and is not counted
-      (``model_accepts_loss_kwargs`` is false whatever the model's
-      ``forward`` takes). The objective draws from torch's default
-      generators, as the composed model's ``forward`` does under
-      ``Trainer``: :class:`~dlmkit.training.StepSeedCallback` seeds them.
-      Before every loss, the method's mode is set to the model's (``train``
-      in training, ``eval`` in evaluation), as the composed model's
-      components follow it.
+      (``model_accepts_loss_kwargs`` is false whatever the model's ``forward``
+      takes). The objective draws from torch's default generators:
+      :class:`~dlmkit.training.StepSeedCallback` seeds them. Before every loss,
+      the method's mode is set to the model's (``train`` in training, ``eval``
+      in evaluation).
     - **Mixed precision** (``bf16``, ``fp16``): Accelerate runs the model's
-      ``forward`` under autocast and converts its floating outputs to
-      float32. The composed model's ``forward`` holds the objective, the
-      process and the parameterization; the plain model's does not. The
-      loss is therefore computed inside Accelerate's own autocast context
-      (``accelerator.autocast()``) and, when Accelerate's mixed precision is
-      on, its tensors are converted to float32 with Accelerate's
-      ``convert_to_fp32``, in training, evaluation and prediction.
-      Accelerate also wraps the plain model's ``forward``, as ``Trainer``
-      does for any model, so the network's raw output (the logits) reaches
-      the parameterization in float32, where inside the composed model it
-      stays in autocast's dtype. Accelerate's public
+      ``forward`` under autocast and converts its floating outputs to float32,
+      but the objective, the process and the parameterization are not in that
+      ``forward``. The loss is therefore computed inside Accelerate's own
+      autocast context (``accelerator.autocast()``) and, when Accelerate's mixed
+      precision is on, its tensors are converted to float32 with Accelerate's
+      ``convert_to_fp32``, in training, evaluation and prediction. Accelerate
+      also wraps the plain model's ``forward``, as ``Trainer`` does for any
+      model, so the network's raw output (the logits) reaches the
+      parameterization in float32, not in autocast's dtype. Accelerate's public
       ``unwrap_model(model, keep_fp32_wrapper=False)`` removes that wrapper
-      (there is no configuration option for it), and in the runs made the
-      loss then matched the composed model's; it is not used because it
-      changes the model's wrapper for good: the evaluation callback then
-      refuses the model, and ``evaluate()`` before ``train()`` wraps it
-      again. The parameterizations of the discrete methods that a plain
-      model can be trained with (SUBS, Softmax, LogScore and PlugIn) cast
-      the raw output to float32 before they compute, so the values are the
-      same and, for a single use of the raw output, its gradient is rounded
-      to the lower precision once on both paths. The paths can differ when
+      (there is no configuration option for it); it is not used because it
+      changes the model's wrapper for good: the evaluation callback then refuses
+      the model, and ``evaluate()`` before ``train()`` wraps it again. The
+      parameterizations of the discrete methods that a plain model can be
+      trained with (SUBS, Softmax, LogScore and PlugIn) cast the raw output to
+      float32 before they compute, so the values are the same with and without
+      the wrapper and, for a single use of the raw output, its gradient is
+      rounded to the lower precision once in both cases. The two can differ when
       the raw output receives gradients from more than one use at the same
       positions, or is computed on in the lower precision before a cast: a
-      custom objective can do so (an objective that adds a z-loss on the
-      raw logits to the MDLM loss differed). Block diffusion's
-      autoregressive term is not such a case: its two terms read different
-      positions. Checked by a test: on the CPU with ``bf16``, the
-      Transformer with MDLM and LLaDA with its method train and evaluate bit
-      for bit as the composed model, with an objective whose loss passes
-      through a matrix product. Measured in recorded runs (tiny models,
-      three steps, values compared for exact equality): nine configurations
-      (the Transformer with MDLM, SEDD absorbing and uniform, UDLM and DUO;
-      LLaDA with its method; DDiT with MDLM and with BD3LM, without and with
-      its autoregressive term) gave exactly the composed model's losses,
-      gradients, final parameter values and evaluation loss on the CPU with
-      ``bf16`` and on one GPU type with ``bf16`` and with ``fp16`` and
-      gradient scaling. Other objectives (D3PM, for one) were read, not
-      measured.
+      custom objective can do so (an objective that adds a z-loss on the raw
+      logits to the MDLM loss differed). Block diffusion's autoregressive term
+      is not such a case: its two terms read different positions.
     - **Evaluation and prediction** (``prediction_step``): the same loss
       without gradients, with no predictions and no labels. There is
       nothing for ``compute_metrics`` to read, so it is refused: evaluation
       metrics come from :class:`~dlmkit.training.EvaluationTrainerCallback`.
     - **The columns kept** with ``remove_unused_columns`` (the default):
-      ``Trainer`` keeps the dataset columns that the model's ``forward``
-      names, and the plain model's does not name ``labels``. The trainer
-      keeps the columns of the composed model's training ``forward``
-      (``input_ids``, ``attention_mask``, ``labels``), the extra inputs that
-      the method's objective names, and the label columns ``Trainer`` always
-      keeps (``label``, ``label_ids`` and ``TrainingArguments.label_names``,
-      by default ``labels``). As with the composed model, ``prompt_ids`` and
-      ``completion_ids`` are dropped: pass
+      ``Trainer`` keeps the dataset columns that the model's ``forward`` names,
+      and the plain model's does not name ``labels``. The trainer keeps the
+      columns that a training batch has (``input_ids``, ``attention_mask``,
+      ``labels``), the extra inputs that the method's objective names, and the
+      label columns ``Trainer`` always keeps (``label``, ``label_ids`` and
+      ``TrainingArguments.label_names``, by default ``labels``). ``prompt_ids``
+      and ``completion_ids`` are dropped: pass
       ``TrainingArguments(remove_unused_columns=False)`` for such examples.
-      Unlike the composed model's ``Trainer``, the columns named after the
-      objective's extra inputs are kept.
     - **The evaluation callbacks**: every
       :class:`~dlmkit.training.EvaluationTrainerCallback` among the
       trainer's callbacks evaluates the model bound to the method. The
@@ -231,8 +209,8 @@ class DiffusionTrainer(Trainer):
         self._check_arguments(self.args)
         self.model_accepts_loss_kwargs = False
         if self.args.label_names is None:
-            # The composed model's forward names labels; the plain model's
-            # does not, so Trainer found none.
+            # The plain model's forward does not name labels, so Trainer found
+            # none.
             self.label_names = ["labels"]
         self._built = True
         self._hand_method()
@@ -310,7 +288,7 @@ class DiffusionTrainer(Trainer):
         return loss.detach(), None, None
 
     def _set_signature_columns_if_needed(self) -> None:
-        """The columns kept: the composed model's training inputs, the
+        """The columns kept: the inputs of a training batch, the
         objective's extra inputs, and Trainer's label columns."""
         if self._signature_columns is None:
             objective = self._method.objective

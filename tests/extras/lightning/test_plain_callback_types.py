@@ -118,7 +118,7 @@ def test_both_callbacks_refuse_an_unrelated_module_as_before(
     ema = EMACallback()
     with pytest.raises(
         TypeError,
-        match=r"^EMACallback requires a DiffusionLanguageModule, got Unrelated$",
+        match=r"^EMACallback requires a DiffusionModule, got Unrelated$",
     ):
         ema.on_train_batch_start(make_trainer(), Unrelated(), {}, 0)
     callback = EvaluationCallback(
@@ -130,7 +130,7 @@ def test_both_callbacks_refuse_an_unrelated_module_as_before(
     )
     with pytest.raises(
         TypeError,
-        match=r"^EvaluationCallback requires a DiffusionLanguageModule, got Unrelated$",
+        match=r"^EvaluationCallback requires a DiffusionModule, got Unrelated$",
     ):
         callback.setup(make_trainer(), Unrelated(), "fit")
 

@@ -231,13 +231,12 @@ class DiffusionGemmaModel(
         "lm_head.weight": "decoder.embed_tokens.weight",
     }
 
-    # The publisher's vision tensors, in its checkpoint under the encoder
-    # (the vision tower and its embedding projection), as transformers
-    # matches them: the checkpoint's names, or under the composed model's
-    # network after the published format's renaming. The port is text only,
-    # so they are dropped on every load of this class, not loaded.
+    # The publisher's vision tensors, in its checkpoint under the encoder (the
+    # vision tower and its embedding projection), as transformers matches them:
+    # the checkpoint's names. The port is text only, so they are dropped on
+    # every load of this class, not loaded.
     _keys_to_ignore_on_load_unexpected = [  # noqa: RUF012 - transformers reads it
-        r"^(?:network\.)?model\.encoder\.(?:vision_tower|embed_vision)\."
+        r"^model\.encoder\.(?:vision_tower|embed_vision)\."
     ]
 
     # The initialisation of the published network's family, not

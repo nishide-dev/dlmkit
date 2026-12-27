@@ -741,11 +741,9 @@ def test_the_records_manifest_lists_the_kept_records() -> None:
     assert overall["judged"] == overall["registered"] == v.registered_total(tiny=False)
 
 
-def test_the_checkpoint_is_validated_by_the_kept_comparison() -> None:
-    """The kept comparison was made with the composed port."""
+def test_the_compared_files_are_the_ones_the_table_pins() -> None:
     (row,) = [row for row in CHECKPOINTS if row["name"] == v.NAME]
-    verdict = _manifest()["summary"]["overall"]["verdict"]
-    assert row["composed_output_validated"] is (verdict == "pass")
+    assert row["revision"] == v.REVISION
 
 
 @pytest.mark.experiment_records

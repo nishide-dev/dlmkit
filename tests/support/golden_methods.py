@@ -209,7 +209,7 @@ def recorded_name(model: torch.nn.Module, name: str) -> str:
     the network is under ``denoiser.`` and the representation under
     ``representation.``."""
     if isinstance(model, ELF):
-        name = elf_checkpoint.composed_name(name)
+        name = elf_checkpoint.recorded_name(name)
     elif not isinstance(model, EmbeddingDiffusionModel):
         name = f"network.{name}"
     if name.startswith("network."):

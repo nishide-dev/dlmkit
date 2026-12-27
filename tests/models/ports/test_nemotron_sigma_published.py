@@ -46,9 +46,6 @@ from tests.models.ports import sigma_cases as cases
 from tests.models.ports import test_nemotron_sigma as port
 
 # Not used here: tests of another directory import this name from this module.
-from tests.models.ports.composed_ports import (
-    sigma_reference_network as reference_network,  # noqa: F401
-)
 from tests.support.published_checkpoints import CHECKPOINTS, made
 
 AR_HEAD = "ar_head.weight"

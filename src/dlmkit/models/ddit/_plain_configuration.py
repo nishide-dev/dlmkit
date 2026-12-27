@@ -291,9 +291,9 @@ class SEDDConfig(PublishedDDiTConfig):
     ``time_conditioning`` must be True: the network reads the total noise.
 
     The rotary frequencies are computed as ``1 / 10000^(2j / d)`` in float32,
-    the publisher's expression; the class fixes it. The composed preset
-    (``sedd_config``) uses ``10000^(-2j / d)`` by default, so its outputs can
-    differ from this network's in the last bits.
+    the publisher's expression; the class fixes it. :class:`DDiTConfig` uses
+    ``10000^(-2j / d)`` by default, so its outputs can differ from this
+    network's in the last bits.
     """
 
     model_type = "sedd"

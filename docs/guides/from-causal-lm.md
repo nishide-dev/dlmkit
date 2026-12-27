@@ -43,8 +43,7 @@ import torch
 from transformers import PreTrainedModel, Qwen2Config, Qwen2ForCausalLM
 
 from dlmkit.methods import dream_method
-from dlmkit.models.dream._plain_configuration import DreamConfig
-from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models import DreamConfig, DreamModel
 from dlmkit.types import DiffusionState
 
 VOCAB, MASK = 64, 63  # the tiny models' vocabulary; the last id is the mask token
@@ -222,8 +221,7 @@ the same shapes and other names.
 ```python
 from transformers import LlamaConfig, LlamaForCausalLM
 
-from dlmkit.models import LLaDAModelLM
-from dlmkit.models.llada._plain_configuration import LLaDAConfig
+from dlmkit.models import LLaDAConfig, LLaDAModelLM
 
 torch.manual_seed(0)
 llama = LlamaForCausalLM(

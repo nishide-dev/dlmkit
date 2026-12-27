@@ -35,9 +35,8 @@ PUBLISHED_MANIFEST = GOLDEN / "published" / "manifest.json"
 PUBLISHED_ENVIRONMENT_VARIABLE = "DLMKIT_GOLDEN_PUBLISHED"
 PUBLISHED_MARKER = "golden_published"
 # Not goldens: the checks of published files that have no recorded outputs
-# (sizes, hashes, conversion, a forward call, and the plain models against the
-# composed ones), selected by their own marker and variable so that a directory
-# set for the goldens does not select them.
+# (sizes, hashes, reading, a forward call), selected by their own marker and
+# variable so that a directory set for the goldens does not select them.
 FILES_ENVIRONMENT_VARIABLE = "DLMKIT_PUBLISHED_FILES"
 FILES_MARKER = "published_files"
 

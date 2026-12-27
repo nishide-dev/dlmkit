@@ -1,6 +1,7 @@
 """The private mixins that hold the network call of the Dream and
-Nemotron-Labs-Diffusion ports, and the public ``DreamModel`` and
-``NemotronDiffusionModel`` that now take it from them.
+Nemotron-Labs-Diffusion ports, and DLMKit's own ``DreamModel`` (of
+``dlmkit.models.dream.modeling_dream``) and ``NemotronDiffusionModel`` that take
+it from them.
 
 What stays as it was: the public names and import paths, the public classes
 of the method resolution order and their order, ``isinstance`` relations,
@@ -19,9 +20,9 @@ module, so their ``__qualname__`` and ``__module__`` name the mixin; the
 Nemotron-Labs-Diffusion port gives its backbone and output layer through two
 private methods.
 
-The computation itself is covered by the recorded baseline in
-``tests/plain/test_baseline.py`` (strict mode) and by the port tests under
-``tests/models``, which run unchanged.
+The computation itself is covered by the recorded baseline of the classes with
+the publishers' names (``tests/plain/test_weighted_baseline.py``), which take
+the same mixins.
 """
 
 import ast
@@ -47,22 +48,24 @@ import dlmkit
 import dlmkit.models
 from dlmkit.models import (
     DiffusionNetwork,
-    DreamConfig,
-    DreamModel,
     NemotronDiffusionConfig,
     NemotronDiffusionModel,
 )
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.dream import _network_call as dream_call
 from dlmkit.models.dream._network_call import DreamNetworkCall
+from dlmkit.models.dream.configuration_dream import DreamConfig
+from dlmkit.models.dream.modeling_dream import DreamModel
 from dlmkit.models.nemotron_diffusion import _network_call as nemotron_call
 from dlmkit.models.nemotron_diffusion._network_call import (
     NemotronDiffusionNetworkCall,
 )
 from dlmkit.protocols import _effective_capabilities
-from tests.models.ports.composed_ports import dream_config as _dream
-from tests.models.ports.composed_ports import nemotron_config as _nemotron_config
 from tests.plain.test_backbone_ends import _public_names
+from tests.support.published_layouts import (
+    tiny_dream_published,
+    tiny_nemotron_published,
+)
 
 PORTS = {
     "dream": (DreamModel, DreamNetworkCall, Qwen2PreTrainedModel),
@@ -115,7 +118,7 @@ CHECKPOINTING_ERROR = (
 drop, which the shared call of the backbone makes."""
 
 SUBSTITUTIONS = {
-    # The mixin does not import the composed configuration class, which the
+    # The mixin does not import the port's configuration class, which the
     # call only named for the type checker.
     "dream": (
         CHECKPOINTING_ERROR,
@@ -211,6 +214,40 @@ STATE_KEYS = {
 }
 
 
+SIZES = (
+    "vocab_size",
+    "hidden_size",
+    "intermediate_size",
+    "num_hidden_layers",
+    "num_attention_heads",
+    "num_key_value_heads",
+    "hidden_act",
+    "max_position_embeddings",
+    "rms_norm_eps",
+    "mask_token_id",
+    "pad_token_id",
+    "bos_token_id",
+    "eos_token_id",
+)
+"""The settings of a published file that the ports take under the same names."""
+
+
+def _dream(**options: Any) -> DreamConfig:
+    published = tiny_dream_published()
+    rope = {"rope_type": "default", "rope_theta": published["rope_theta"]}
+    settings: dict[str, Any] = {name: published[name] for name in SIZES}
+    settings |= {"rope_parameters": rope} | options
+    return DreamConfig(**settings)
+
+
+def _nemotron_config(**options: Any) -> NemotronDiffusionConfig:
+    published = tiny_nemotron_published()
+    names = (*SIZES, "head_dim", "rope_parameters")
+    settings: dict[str, Any] = {name: published.get(name) for name in names}
+    settings |= options
+    return NemotronDiffusionConfig(**settings)
+
+
 def _config(port: str, **options: Any) -> Any:
     return _dream(**options) if port == "dream" else _nemotron_config(**options)
 
@@ -227,14 +264,15 @@ def _randomised(network: nn.Module, seed: int = 0) -> nn.Module:
 
 
 @pytest.mark.parametrize("port", PORTS)
-def test_the_ports_keep_their_public_names_and_import_paths(port: str) -> None:
+def test_the_ports_keep_their_names_and_import_paths(port: str) -> None:
     network, _, _ = PORTS[port]
     module = {
         "dream": "dlmkit.models.dream.modeling_dream",
         "nemotron": "dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion",
     }[port]
-    assert network.__name__ in dlmkit.models.__all__
-    assert getattr(dlmkit.models, network.__name__) is network
+    # The public ``DreamModel`` is the class with the publishers' name.
+    public = getattr(dlmkit.models, network.__name__)
+    assert (public is network) == (port == "nemotron")
     assert network.__module__ == module
     assert network.__qualname__ == network.__name__
 
@@ -526,8 +564,8 @@ def test_the_mixin_module_imports_only_what_the_call_needs(port: str) -> None:
         elif isinstance(node, ast.ImportFrom):
             assert node.level == 0, "no relative imports"
             imported.add(node.module or "")
-    # Nothing of the composed classes, their configurations or published
-    # formats, so that another class can take the call without them.
+    # Nothing of the port's class or configuration, so that another class can
+    # take the call without them.
     assert imported == MIXIN_IMPORTS[port]
     assert not hasattr(module, "__all__")
 
@@ -542,11 +580,12 @@ def test_no_all_lists_a_mixin() -> None:
 
 @pytest.mark.parametrize("port", PORTS)
 def test_the_mixin_module_imports_first_without_a_cycle(port: str) -> None:
-    network, mixin, _ = PORTS[port]
+    _, mixin, _ = PORTS[port]
+    public = {"dream": "DreamModel", "nemotron": "NemotronDiffusionModel"}[port]
     code = (
         f"import {MIXIN_MODULES[port]} as call\n"
         "import dlmkit.models as models\n"
         f"mixin = vars(call)[{mixin.__name__!r}]\n"
-        f"assert models.{network.__name__}.__mro__[1] is mixin\n"
+        f"assert mixin in models.{public}.__mro__\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)

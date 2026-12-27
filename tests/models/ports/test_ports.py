@@ -48,11 +48,6 @@ from tests.models.ports.complete_loading import (
 )
 
 # Not used here: tests outside this directory import these names from this module.
-from tests.models.ports.composed_ports import dream_config as _dream  # noqa: F401
-from tests.models.ports.composed_ports import llada_config as _llada  # noqa: F401
-from tests.models.ports.composed_ports import (
-    write_published as _write_published,  # noqa: F401
-)
 from tests.support.published_checkpoints import CHECKPOINTS, made
 from tests.support.published_layouts import (
     DREAM_7B_PUBLISHED,

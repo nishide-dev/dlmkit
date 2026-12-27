@@ -148,7 +148,7 @@ def shapes(
 
 SMALL = shapes(layers=2, width=32, heads=2, dim=WIDTH, bottleneck=8, vocab=VOCAB)
 
-_TODAY = {
+_RECORDED = {
     "t_emb_tokens": "network.backbone.time_tokens",
     "self_cond_cfg_tokens": "network.backbone.guidance_tokens",
     "mode_tokens": "network.backbone.mode_tokens",
@@ -160,10 +160,11 @@ _TODAY = {
 }
 
 
-def todays_name(name: str) -> str:
-    """The composed model's name of a published tensor."""
-    if name in _TODAY:
-        return _TODAY[name]
+def _recorded_published_name(name: str) -> str:
+    """The name of a published tensor in the recorded reference weights
+    (``network.`` and ``representation.``)."""
+    if name in _RECORDED:
+        return _RECORDED[name]
     if name.startswith("blocks."):
         return f"network.backbone.{name}"
     for theirs, ours in (
@@ -175,11 +176,11 @@ def todays_name(name: str) -> str:
     return f"network.{name}"
 
 
-def composed_name(name: str) -> str:
-    """The composed model's name of a tensor of :class:`ELF`."""
+def recorded_name(name: str) -> str:
+    """The name of a tensor of :class:`ELF` in the recorded reference weights."""
     if name.startswith("encoder."):
         return f"representation.{name}"
-    return todays_name(KERNELS.get(name, name))
+    return _recorded_published_name(KERNELS.get(name, name))
 
 
 def random_tensors(seed: int) -> dict[str, Tensor]:

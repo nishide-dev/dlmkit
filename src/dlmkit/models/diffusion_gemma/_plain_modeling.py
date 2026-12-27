@@ -62,7 +62,7 @@ class DiffusionGemmaWrapper(DiffusionGemmaNetworkCall):
     runs. A state of tokens and times alone, which the wrapper refuses, is
     not refused there: it runs the upstream object's own ``forward``.
 
-    What differs from the composed network:
+    What the upstream object holds beside the text network:
 
     - The vision tower and its projection stay loaded (transformers' class
       always builds them), and the text call does not use them.
@@ -108,17 +108,17 @@ class DiffusionGemmaWrapper(DiffusionGemmaNetworkCall):
         # starts in training mode, a loaded model in evaluation mode.
         self.training = upstream.training
 
-    # The call is shared with the composed network; it is stated on this
-    # class, which declares the capabilities for its own forward.
+    # The call is shared with DiffusionGemmaModel; it is stated on this class,
+    # which declares the capabilities for its own forward.
     cache_layer_types = DiffusionGemmaNetworkCall.cache_layer_types
     capabilities = DiffusionGemmaNetworkCall.capabilities
     new_cache = DiffusionGemmaNetworkCall.new_cache
     forward = DiffusionGemmaNetworkCall.forward
 
-    # What the call reads. Properties, so that the modules keep one name
-    # each in the module tree, the upstream object's. The mixin annotates
-    # them as attributes, which the composed network assigns; here they are
-    # only read, and ty reports a read-only override of each.
+    # What the call reads. Properties, so that the modules keep one name each in
+    # the module tree, the upstream object's. The mixin annotates them as
+    # attributes, which DiffusionGemmaModel assigns; here they are only read,
+    # and ty reports a read-only override of each.
 
     @property
     def encoder(self) -> DiffusionGemmaEncoderTextModel:  # ty: ignore[incompatible-property-override]

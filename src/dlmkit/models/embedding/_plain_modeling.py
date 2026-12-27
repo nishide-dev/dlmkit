@@ -33,14 +33,13 @@ class EmbeddingDiffusionModel(SDPAAttention, DiffusionNetwork):
     ``PreTrainedModel`` (:class:`EmbeddingDiffusionConfig`, ``model_type``
     ``"dlmkit_embedding_diffusion"``).
 
-    Its two children are the composed model's: ``network``, DLMKit's
+    Its two children are ``network``, DLMKit's
     :class:`~dlmkit.models.TransformerModel` or
     :class:`~dlmkit.models.DDiTModel` reading continuous states, and
     ``representation``, an :class:`~dlmkit.models.EmbeddingRepresentation`.
-    So its parameters have the names of the composed model's
-    (``network.*`` and ``representation.embedding.weight``): the weights of a
-    composed model with the same network and representation load without a
-    renaming, and ``save_pretrained`` writes the same names.
+    Its parameters are ``network.*`` and
+    ``representation.embedding.weight``, and ``save_pretrained`` writes these
+    names.
 
     The model is called as its network is: ``forward`` passes every argument
     to it and returns its output. It declares what the network declares
@@ -74,7 +73,7 @@ class EmbeddingDiffusionModel(SDPAAttention, DiffusionNetwork):
         network = _NETWORKS[type(config.network)]
         self.network = network._from_config(config.network, dtype=dtype)
         # One configuration object for the nested model and this one, so that
-        # a change of either is saved (as in the composed model).
+        # a change of either is saved.
         config.network = self.network.config
         self.representation = EmbeddingRepresentation._from_config(
             config.representation, dtype=dtype
@@ -105,8 +104,7 @@ class EmbeddingDiffusionModel(SDPAAttention, DiffusionNetwork):
         return self.network(*args, **kwargs)
 
     def get_input_embeddings(self) -> nn.Module:
-        """The network's first layer, the projection of a continuous state
-        (as in the composed model)."""
+        """The network's first layer, the projection of a continuous state."""
         return self.network.get_input_embeddings()
 
     def set_input_embeddings(self, value: nn.Module) -> None:

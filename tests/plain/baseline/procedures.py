@@ -2,14 +2,13 @@
 and what recording and comparing them need.
 
 A procedure takes its models from :data:`cases`, a namespace with the names of
-``inputs.py`` and the functions that build the models. ``record.py`` sets it
-to ``cases.py`` (the composed models), and ``weighted.py`` replaces it, while a
-case runs, by its own builders of the publisher-named models. This module
-imports neither. The training runs through Lightning and ``Trainer`` are not
-here: their entry points differ between the two.
+``inputs.py`` and the functions that build the models: ``weighted.py`` sets it,
+while a case runs, to its builders of the publisher-named models, which this
+module does not import. The training runs through Lightning and ``Trainer`` are
+in ``weighted.py`` too.
 
-The text of these functions enters the procedure hashes of ``baseline.json``'s
-records (``record.procedure_parts``).
+The functions compute what the records hold: a change to one of them needs a new
+record.
 """
 
 import contextlib
@@ -24,8 +23,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-# An annotation below, whose name is in the recorded procedure hashes; the model
-# is of the class that ``cases`` builds.
+# The name that the annotations below had when the records were made; the model is
+# of the class that ``cases`` builds.
 from typing import Any as DiffusionLanguageModel
 
 import torch

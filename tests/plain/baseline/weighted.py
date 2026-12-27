@@ -1,5 +1,5 @@
 """The baseline's cases on the publisher-named models with a method outside
-them, with initial weights that need no other model.
+them, with initial weights drawn from a recipe.
 
 Each case's model is a publisher-named model bound to a method. Its weights are
 drawn from a recipe: the seed, and the order of the parameters, which the
@@ -18,13 +18,12 @@ environment, the only one in which the outputs are compared. The recipe
   constructor's value (its noise is drawn and dropped).
 
 :func:`run` runs a case: the procedure of the same name in ``procedures.py``,
-which takes its inputs from ``inputs.py`` and its models from
-:data:`BUILDERS`, or, for the training runs, whose entry points take the model
-and the method apart, the one in :data:`TRAINING`. None of these modules
-imports the composed model. Weights and gradients are named as the bound object
-names them (``model.`` and the model's own name). An evaluation is recorded as
-its results, without what describes the run (:func:`computed`): no module path,
-class name or version of DLMKit is in the records.
+which takes its inputs from ``inputs.py`` and its models from :data:`BUILDERS`,
+or, for the training runs, whose entry points take the model and the method
+apart, the one in :data:`TRAINING`. Weights and gradients are named as the bound
+object names them (``model.`` and the model's own name). An evaluation is
+recorded as its results, without what describes the run (:func:`computed`): no
+module path, class name or version of DLMKit is in the records.
 
 To record, run this file in a checkout of the pinned commit with that
 checkout's environment, with CUDA hidden and one OpenMP and MKL thread::
@@ -730,7 +729,8 @@ def run(name: str, work: Path) -> procedures.Outputs:
     with (
         procedures.one_thread(),
         mock.patch.object(procedures, "cases", models),
-        # The procedures use these two of the composed model and its output.
+        # The procedures use these two, which the bound object and its output
+        # do not have.
         mock.patch.object(
             BoundMethod,
             "activation_checkpointing_enable",

@@ -137,7 +137,7 @@ class ELFModel(SDPAAttention, DiffusionNetwork):
     networks' common inputs, ``self_condition`` (the previous prediction of
     the clean state, the shape of ``latents``; zeros when omitted),
     ``guidance_scale`` (``[B]``) and ``decode`` (``[B]`` bool, the mode of each
-    row). Its ``state_type`` is ``ELFState``: the composed model fills these
+    row). Its ``state_type`` is ``ELFState``: the prediction fills these
     inputs from the fields of that state, ``self_condition`` through the
     capability of that name and the other two through ``state_inputs``. The
     output is ``[B, L, D]`` float32: the clean state in a denoising row, the
@@ -245,12 +245,12 @@ class ELFRepresentation(FrozenEncoderModel, OwnNamesOnSave):
     ``HasEncodingWithMask``, and neither ``HasTokenEncoding`` nor
     ``HasTokenDecoding``.
 
-    With ``config.encoder_source`` set, the encoder is referenced: its
-    weights are not saved with the model, and :meth:`load_encoder` (called by
-    ``from_pretrained`` of this class and of the composed model) reads them
-    from the source at ``config.encoder_revision``. Building the model from
-    its configuration alone never downloads: the encoder then has random
-    weights until :meth:`load_encoder` is called.
+    With ``config.encoder_source`` set, the encoder is referenced: its weights
+    are not saved with the model, and :meth:`load_encoder` (called by
+    ``from_pretrained`` of this class) reads them from the source at
+    ``config.encoder_revision``. Building the model from its configuration alone
+    never downloads: the encoder then has random weights until
+    :meth:`load_encoder` is called.
     """
 
     config_class = ELFRepresentationConfig

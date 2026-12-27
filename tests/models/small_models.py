@@ -10,8 +10,17 @@ from functools import cache
 from typing import Any
 
 from torch import nn
+from transformers import AutoModel, PreTrainedConfig, PreTrainedModel
 
-from dlmkit.models import _prediction
+from dlmkit.models import (
+    DDiTConfig,
+    DDiTModel,
+    EmbeddingRepresentation,
+    EmbeddingRepresentationConfig,
+    TransformerConfig,
+    TransformerModel,
+    _prediction,
+)
 from dlmkit.models.elf._plain_configuration import ELFConfig
 from dlmkit.objectives import Objective
 from tests.support import bound_families
@@ -98,3 +107,21 @@ def check_assembly(
         process=process,
         objective=objective,
     )
+
+
+_OWN_NETWORKS: dict[type[PreTrainedConfig], type[PreTrainedModel]] = {
+    DDiTConfig: DDiTModel,
+    TransformerConfig: TransformerModel,
+    EmbeddingRepresentationConfig: EmbeddingRepresentation,
+}
+"""DLMKit's own networks and representation, which transformers' Auto classes do
+not know."""
+
+
+def class_of(config: PreTrainedConfig) -> type[PreTrainedModel]:
+    """The class that ``config`` belongs to."""
+    if (own := _OWN_NETWORKS.get(type(config))) is not None:
+        return own
+    registered = AutoModel._model_mapping[type(config)]
+    assert isinstance(registered, type)
+    return registered

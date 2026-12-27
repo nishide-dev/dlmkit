@@ -73,14 +73,14 @@ class PlugInParameterization(Parameterization):
     infinite values included; ``logits`` is the output as given).
 
     Uniform diffusion only. An absorbing process (one that satisfies
-    ``HasMaskingSchedule``) is refused with ``IncompatibleComponentsError``
-    when a model is assembled with it or a component is replaced (every
-    objective's check), when a sampler starts (every sampler's check), and
-    when a prediction is made. The first three apply to subclasses too (the
-    rule tests ``isinstance``); the last is in ``forward``, which a subclass
-    that overrides it replaces. Each prediction also checks that the process's
-    prior over the output's ``V`` tokens is uniform (``ValueError``
-    otherwise, such as for an output of another vocabulary size).
+    ``HasMaskingSchedule``) is refused with ``IncompatibleComponentsError`` when
+    a method is built with it (every objective's check), when a sampler starts
+    (every sampler's check), and when a prediction is made. The first three
+    apply to subclasses too (the rule tests ``isinstance``); the last is in
+    ``forward``, which a subclass that overrides it replaces. Each prediction
+    also checks that the process's prior over the output's ``V`` tokens is
+    uniform (``ValueError`` otherwise, such as for an output of another
+    vocabulary size).
 
     Declares ``provides = ("log_probs", "log_score", "logits")``, ``requires =
     (HasInterpolatingMarginal,)`` and ``guarantees = ("positionwise",)`` (each

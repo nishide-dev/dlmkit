@@ -18,7 +18,7 @@ class DenoisingModel(Protocol):
 
     The model holds the components and the network; the objective sees only
     these three members, so it does not depend on the model's class. Any
-    object with them can be trained by an objective: the composed model, or a
+    object with them can be trained by an objective: a bound method, or a
     small stand-in in a test.
 
     - ``process``: the forward process, which corrupts the data.
@@ -42,20 +42,19 @@ class DenoisingModel(Protocol):
 class Objective(Component, nn.Module, ABC):
     """The training algorithm of a method: draws times, corrupts, predicts, weights.
 
-    An objective reaches the other components through the model it is given
-    (a :class:`DenoisingModel`): it corrupts with ``model.process``, predicts
-    with ``model.predict`` and embeds with ``model.representation``. What it
-    needs of them it declares in the attributes below, and the model checks
-    them with :meth:`check` (through
-    :func:`dlmkit.protocols.check_components`) when it is assembled and
-    whenever one of its components is replaced. A check that the
-    declarations cannot express goes in an override of :meth:`check` that
-    calls ``super().check(...)`` first. Each is a tuple, so a single entry
-    needs a trailing comma (``("log_probs",)``). They are usually set on the
-    class; an objective whose needs depend on its configuration sets them on
-    the instance in ``__init__``. Do not annotate them ``ClassVar`` in a
-    subclass: they may be set on instances, and type checkers reject a class
-    variable that overrides them.
+    An objective reaches the other components through the model it is given (a
+    :class:`DenoisingModel`): it corrupts with ``model.process``, predicts with
+    ``model.predict`` and embeds with ``model.representation``. What it needs of
+    them it declares in the attributes below, which are checked with
+    :meth:`check` (through :func:`dlmkit.protocols.check_components`) when the
+    method is built and when it is bound to a model. A check that the
+    declarations cannot express goes in an override of :meth:`check` that calls
+    ``super().check(...)`` first. Each is a tuple, so a single entry needs a
+    trailing comma (``("log_probs",)``). They are usually set on the class; an
+    objective whose needs depend on its configuration sets them on the instance
+    in ``__init__``. Do not annotate them ``ClassVar`` in a subclass: they may
+    be set on instances, and type checkers reject a class variable that
+    overrides them.
 
     An objective that builds states of a subclass of ``DiffusionState`` with
     fields of its own (such as ``ELFState``) exposes that class as
@@ -80,9 +79,8 @@ class Objective(Component, nn.Module, ABC):
             :data:`dlmkit.protocols.PROCESS_CAPABILITIES`): an objective that
             corrupts with a time per position lists ``"positionwise_time"``.
 
-    The model checks the last two with
-    :func:`dlmkit.protocols.check_capabilities` when it is assembled and
-    whenever a component is replaced, after :meth:`check`.
+    Binding a method to a model checks the last two with
+    :func:`dlmkit.protocols.check_capabilities`, after :meth:`check`.
     """
 
     requires: tuple[type, ...] = ()

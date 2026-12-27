@@ -198,7 +198,7 @@ def balanced_subset(
 
 
 class SudokuCollator:
-    """Batch Sudoku puzzles for training the composed model on their blanks.
+    """Batch Sudoku puzzles for training a model on their blanks.
 
     Each example is a mapping with ``puzzle`` and ``solution`` (81-character
     strings, empty cells ``0`` or ``.``). The batch holds ``input_ids``, the
