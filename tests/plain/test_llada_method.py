@@ -37,9 +37,9 @@ from torch import Tensor, nn
 from transformers import DynamicCache
 from transformers.cache_utils import DynamicLayer
 
-from dlmkit._methods.method import BoundMethod
-from dlmkit._methods.presets import llada_method, llada_sampler
 from dlmkit.functional.block import block_causal_structure
+from dlmkit.methods.method import BoundMethod
+from dlmkit.methods.presets import llada_method, llada_sampler
 from dlmkit.models import DiffusionLanguageModel, LLaDAModel, llada_config
 from dlmkit.models import LLaDAConfig as PortConfig
 from dlmkit.models.llada._plain_configuration import LLaDAConfig

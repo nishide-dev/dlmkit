@@ -17,10 +17,10 @@ import torch
 from torch import Tensor
 from transformers import DynamicCache
 
-from dlmkit._methods.method import BoundMethod, DiffusionMethod
-from dlmkit._methods.presets import llada_method, mdlm_method
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.block import block_causal_structure
+from dlmkit.methods.method import BoundMethod, DiffusionMethod
+from dlmkit.methods.presets import llada_method, mdlm_method
 from dlmkit.models import (
     DDiTConfig,
     DDiTModel,

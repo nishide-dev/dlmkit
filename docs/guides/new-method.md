@@ -856,7 +856,7 @@ The model built above is a transformers model with the loss inside
 and with Lightning's `dlmkit.training.DiffusionLanguageModule` (extra
 `lightning`) as any preset does: build it with your component and pass it
 in. [Data and training](../concepts/data-and-training.md) has an example of
-each, with `DiffusionLanguageModelCollator`, the seeding callbacks and the
+each, with `DiffusionCollator`, the seeding callbacks and the
 moving average of the weights
 ([`Trainer`](../concepts/data-and-training.md#batches-and-the-collator),
 [Lightning](../concepts/data-and-training.md#lightning-extra-lightning)),

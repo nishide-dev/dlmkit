@@ -35,15 +35,15 @@ import torch
 from torch import Tensor
 from transformers import PreTrainedModel
 
-from dlmkit._methods.method import BoundMethod
-from dlmkit._methods.presets import (
+from dlmkit.evaluation import discrete_time_nelbo, score_entropy_nelbo
+from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import BoundMethod
+from dlmkit.methods.presets import (
     duo_method,
     duo_sampler,
     udlm_method,
     udlm_sampler,
 )
-from dlmkit.evaluation import discrete_time_nelbo, score_entropy_nelbo
-from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import (
     DDiTModel,
     DiffusionLanguageModel,

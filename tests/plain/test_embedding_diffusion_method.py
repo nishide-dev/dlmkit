@@ -37,13 +37,13 @@ import pytest
 import torch
 from torch import Tensor
 
-from dlmkit._methods.method import BoundMethod, DiffusionMethod
-from dlmkit._methods.presets import (
+from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import BoundMethod, DiffusionMethod
+from dlmkit.methods.presets import (
     gaussian_ancestral_sampler,
     gaussian_embedding_method,
     gaussian_ode_sampler,
 )
-from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import (
     DDiTConfig,
     DDiTModel,

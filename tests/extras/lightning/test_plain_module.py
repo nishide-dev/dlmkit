@@ -53,10 +53,10 @@ import torch
 from torch import Tensor, nn
 from transformers import PreTrainedModel
 
-from dlmkit._methods.method import DiffusionMethod
-from dlmkit._methods.presets import llada_method, mdlm_method
 from dlmkit.data import ShuffledBatches
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import DiffusionMethod
+from dlmkit.methods.presets import llada_method, mdlm_method
 from dlmkit.models import DiffusionLanguageModel
 from dlmkit.samplers import Sampler
 from dlmkit.training import (

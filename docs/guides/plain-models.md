@@ -2,7 +2,7 @@
 
 This guide uses the plain form of a model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, with the diffusion method held outside it. You register the classes, build and save a small network, bind it to LLaDA's method, predict, compute the loss, sample, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. The later sections do the same, where they differ, with Dream, Nemotron-Labs-Diffusion, transformers' DiffusionGemma, MDLM, BD3-LM, FLUNG 8B and Nemotron-Labs-Sigma. SEDD, UDLM, Duo, ELF and the diffusion over an embedding table have no section here: [their sections of the concept page](../concepts/plain-models.md#sedd) have an example each. The test-suite runs the code blocks of this page on the CPU and without downloads: the blocks of sections 1 to 6 and 9 to 15 in order, like the cells of a notebook, and each training block (sections 7 and 8, which need an extra) in a separate run after the blocks of sections 1 to 6.
 
-Status: implemented, not public. The plain-model API used here (the method and its presets, the publisher-named models and their registration, the wrapper of DiffusionGemma, the two training entry points) is in private modules (names starting with an underscore), and the imports below name those modules; the samplers, objectives, evaluation functions and exceptions are DLMKit's public ones. The plain-model API is not part of DLMKit's public API: their public names and places are decided in a later stage of this work, and they may change until then. [Plain models and methods](../concepts/plain-models.md) describes the design and what was checked.
+Status: implemented; not yet in a released version. The method and its presets are imported from `dlmkit.methods`, the models and the wrapper of DiffusionGemma from `dlmkit.models`, and the two training entry points from `dlmkit.training`. The registration and the classes `LLaDAConfig`, `DreamConfig` and `DreamModel` are imported from private modules (names starting with an underscore), because `dlmkit.models` still gives those three names to the classes of the composed models; those places will change. [Plain models and methods](../concepts/plain-models.md) describes the design and what was checked.
 
 ## 1. Register the classes and build a network
 
@@ -14,9 +14,9 @@ import tempfile
 import torch
 from transformers import AutoConfig, AutoModel
 
+from dlmkit.models import LLaDAModelLM
 from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.llada._plain_configuration import LLaDAConfig
-from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 
 register_plain_models()
 
@@ -55,7 +55,7 @@ A published LLaDA-8B checkpoint is read the same way, with `AutoModel.from_pretr
 The method is built in code: nothing about it was saved with the network. `llada_method` has the components of the composed preset `llada_config`; here its mask token is the small vocabulary's. `bind` checks the network against the method and returns the bound object, which predicts as a composed model does.
 
 ```python
-from dlmkit._methods.presets import llada_method
+from dlmkit.methods import llada_method
 from dlmkit.types import DiffusionState
 
 method = llada_method(mask_token_id=MASK)
@@ -92,7 +92,7 @@ model.zero_grad()
 Samplers take the bound object. `llada_sampler()` returns the sampler the composed preset stores (`LLaDASampler()`, 128 steps); a shorter one is enough here. LLaDA's network has no `generate`.
 
 ```python
-from dlmkit._methods.presets import llada_sampler
+from dlmkit.methods import llada_sampler
 from dlmkit.samplers import LLaDASampler
 
 assert llada_sampler().num_steps == 128
@@ -138,8 +138,8 @@ else:
 A network that does not fit a method is refused when it is bound, with the composed model's error. The binding check reads declarations only: it cannot tell which method the weights were trained with.
 
 ```python
-from dlmkit._methods.presets import mdlm_method
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods import mdlm_method
 
 try:
     mdlm_method(mask_token_id=100).bind(model)
@@ -179,10 +179,10 @@ from pathlib import Path
 
 import lightning as L
 
-from dlmkit.data import DiffusionLanguageModelCollator
-from dlmkit.training._lightning import DiffusionModule
+from dlmkit.data import DiffusionCollator
+from dlmkit.training import DiffusionModule
 
-collate = DiffusionLanguageModelCollator(pad_token_id=0)
+collate = DiffusionCollator(pad_token_id=0)
 batch = collate([{"input_ids": row} for row in clean.tolist()])
 module = DiffusionModule(model, method, seed=0, learning_rate=1e-3)
 with tempfile.TemporaryDirectory() as directory:
@@ -218,9 +218,8 @@ for name, value in module.model.state_dict().items():
 ```python extra=accelerate
 from transformers import TrainingArguments
 
-from dlmkit.data import DiffusionLanguageModelCollator
-from dlmkit.training import StepSeedCallback
-from dlmkit.training._plain_trainer import DiffusionTrainer
+from dlmkit.data import DiffusionCollator
+from dlmkit.training import DiffusionTrainer, StepSeedCallback
 
 examples = [{"input_ids": row} for row in clean.tolist()]
 with tempfile.TemporaryDirectory() as directory:
@@ -238,7 +237,7 @@ with tempfile.TemporaryDirectory() as directory:
         ),
         train_dataset=examples * 2,
         eval_dataset=examples,
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[StepSeedCallback()],
     )
     trainer.train()
@@ -253,7 +252,7 @@ The trainer refuses, when it is built, `compute_metrics`, `TrainingArguments.tor
 `DreamConfig` takes transformers' Qwen2 field names, which the publishers use. The classes have the same names as the port's in `dlmkit.models`, so import them from their own modules. The steps of sections 2 to 8 are the same, with `dream_method` and `dream_sampler` (`diffucoder_sampler` for DiffuCoder); training the class on a GPU or under mixed precision was not checked.
 
 ```python
-from dlmkit._methods.presets import dream_method, dream_sampler
+from dlmkit.methods import dream_method, dream_sampler
 from dlmkit.models.dream._plain_configuration import DreamConfig
 from dlmkit.models.dream._plain_modeling import DreamModel
 from dlmkit.samplers import DreamSampler
@@ -312,16 +311,8 @@ assert len(shared.layer_types) == 1
 `nemotron_diffusion_sampler()` has the values of the model card's example for the 8B Instruct model: blocks of 32, a threshold of 0.9 and the end-of-sequence id 11. The published **Base** models end at 2, and nothing warns about the wrong id, so pass the id of the model's configuration, as here. The output is padded after each row's end; `lengths` has the ends.
 
 ```python
-from dlmkit._methods.presets import (
-    nemotron_diffusion_method,
-    nemotron_diffusion_sampler,
-)
-from dlmkit.models.nemotron_diffusion._plain_configuration import (
-    NemotronLabsDiffusionConfig,
-)
-from dlmkit.models.nemotron_diffusion._plain_modeling import (
-    NemotronLabsDiffusionModel,
-)
+from dlmkit.methods import nemotron_diffusion_method, nemotron_diffusion_sampler
+from dlmkit.models import NemotronLabsDiffusionConfig, NemotronLabsDiffusionModel
 
 nemotron = NemotronLabsDiffusionModel(
     NemotronLabsDiffusionConfig(**sizes, head_dim=8, eos_token_id=2)
@@ -358,8 +349,8 @@ transformers has its own DiffusionGemma, so there is nothing to register: load t
 ```python
 from transformers import DiffusionGemmaConfig, DiffusionGemmaForBlockDiffusion
 
-from dlmkit._methods.presets import diffusion_gemma_method
-from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
+from dlmkit.methods import diffusion_gemma_method
+from dlmkit.models import DiffusionGemmaWrapper
 from dlmkit.samplers import DiffusionGemmaSampler
 
 heads = {"num_attention_heads": 2, "num_key_value_heads": 2, "head_dim": 8}
@@ -431,9 +422,8 @@ With `device_map`, put the token embeddings and `lm_head` on the device the mode
 `MDLMConfig` takes the field names of the published `config.json`, and `MDLM` holds the DDiT network under the published parameter names. The steps of sections 2 to 8 are the same, with `mdlm_method` and `mdlm_sampler`. Section 8's statements on GPU training and mixed precision do not carry over: the `MDLM` class was trained in tests on the CPU in float32 only, and the GPU runs with MDLM's method used DLMKit's own networks. `mdlm_method` has no default mask token.
 
 ```python
-from dlmkit._methods.presets import mdlm_sampler
-from dlmkit.models.ddit._plain_configuration import MDLMConfig
-from dlmkit.models.ddit._plain_modeling import MDLM
+from dlmkit.methods import mdlm_sampler
+from dlmkit.models import MDLM, MDLMConfig
 from dlmkit.samplers import MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
 
@@ -489,9 +479,8 @@ The network has no gradient checkpointing: enabling it raises `ValueError`.
 A BD3-LM checkpoint holds the block length of its method in its configuration and, unless its `var_min` is `False`, the range of training times in two scalar tensors. The method does not look inside a model, so read both from the model and pass them to the presets; `time_range()` returns `None` when `var_min` is `False`, and `bd3lm_method` takes that too. Read the range before casting the model: a cast can round the two scalars, so `time_range()` refuses them while they are not float32.
 
 ```python
-from dlmkit._methods.presets import bd3lm_method, bd3lm_sampler
-from dlmkit.models.ddit._plain_configuration import BD3LMConfig
-from dlmkit.models.ddit._plain_modeling import BD3LM
+from dlmkit.methods import bd3lm_method, bd3lm_sampler
+from dlmkit.models import BD3LM, BD3LMConfig
 
 bd3lm = BD3LM(
     BD3LMConfig(
@@ -538,9 +527,8 @@ A cast to a lower precision and back to float32 can round the range, and `time_r
 The model is for inference only: its method refuses the loss. The network reads a continuous state and also holds the embedding table whose rows give the clean states; the bound object finds it through the model's own declaration, so there is nothing to pass. The preset sampler `flung_8b_sampler()` has the published tokenizer's ids; the small vocabulary here needs its own.
 
 ```python
-from dlmkit._methods.presets import flung_8b_method, flung_8b_sampler
-from dlmkit.models.flung._plain_configuration import FlungConfig
-from dlmkit.models.flung._plain_modeling import FlungModel
+from dlmkit.methods import flung_8b_method, flung_8b_sampler
+from dlmkit.models import FlungConfig, FlungModel
 from dlmkit.samplers import FLUNGBlockSampler
 
 flung = FlungModel(FlungConfig(vocab_size=64, d_model=32, depth=2, n_heads=4))
@@ -576,12 +564,8 @@ The weights are licensed for non-commercial use only ([Licence](../models/flung-
 This model too is for inference only. A distilled checkpoint names the number of steps it was distilled for, `native_nfe`; read it from the configuration and pass it to `nemotron_sigma_distilled_sampler`, since the sampler refuses any other number. For the Base and Instruct checkpoints, which name none, use `nemotron_sigma_sampler()`.
 
 ```python
-from dlmkit._methods.presets import (
-    nemotron_sigma_distilled_sampler,
-    nemotron_sigma_method,
-)
-from dlmkit.models.nemotron_sigma._plain_configuration import NemotronLabsSigmaConfig
-from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
+from dlmkit.methods import nemotron_sigma_distilled_sampler, nemotron_sigma_method
+from dlmkit.models import NemotronLabsSigmaConfig, NemotronLabsSigmaModel
 from dlmkit.samplers import NemotronSigmaSampler
 
 sigma = NemotronLabsSigmaModel(

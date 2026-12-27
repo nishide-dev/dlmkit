@@ -23,8 +23,8 @@ nothing from a model, so the caller passes what a checkpoint holds.
 import math
 from collections.abc import Sequence
 
-from dlmkit._methods.method import DiffusionMethod
 from dlmkit.functional.gaussian import decodability_boundary
+from dlmkit.methods.method import DiffusionMethod
 from dlmkit.objectives import (
     BlockDiffusionObjective,
     ELFObjective,

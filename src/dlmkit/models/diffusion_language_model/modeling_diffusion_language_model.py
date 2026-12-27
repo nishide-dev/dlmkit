@@ -966,7 +966,7 @@ class DiffusionLanguageModel(OwnNamesOnSave):
         ``self_condition``, ``guidance_scale``); returns the prediction's
         fields. ``labels`` and ``generator`` belong to training and are
         refused here, so a batch from
-        :class:`~dlmkit.data.DiffusionLanguageModelCollator` (which always
+        :class:`~dlmkit.data.DiffusionCollator` (which always
         holds ``labels``) is not unpacked into a prediction call: pass
         ``input_ids`` or ``latents``, ``timestep``, an optional
         ``attention_mask`` and the state fields the network reads.

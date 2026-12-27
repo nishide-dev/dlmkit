@@ -1,4 +1,4 @@
-"""``DiffusionLanguageModelCollator`` with the rows of one ``datasets.Dataset``
+"""``DiffusionCollator`` with the rows of one ``datasets.Dataset``
 that holds examples of several forms.
 
 Such a dataset gives every row every column, with ``None`` where the example
@@ -13,7 +13,7 @@ import pytest
 import torch
 from torch.utils.data import DataLoader
 
-from dlmkit.data import DiffusionLanguageModelCollator
+from dlmkit.data import DiffusionCollator
 from tests.support.bits import assert_same_bits
 
 COLUMNS = ("input_ids", "labels", "prompt_ids", "completion_ids")
@@ -72,7 +72,7 @@ def test_the_rows_collate_as_the_examples(
     dataset = one_dataset(examples)
     if formatting == "torch":
         dataset = dataset.with_format("torch")
-    collate = DiffusionLanguageModelCollator(pad_token_id=0)
+    collate = DiffusionCollator(pad_token_id=0)
     rows = [dataset[i] for i in range(len(dataset))]
     assert all(any(row[name] is None for name in COLUMNS) for row in rows), (
         "every row of a mixed dataset has a column of None"
@@ -87,7 +87,7 @@ def test_a_data_loader_of_the_dataset_gives_the_examples_batches(
     # A DataLoader reads a datasets.Dataset batch by batch (its __getitems__),
     # as Trainer's loader and a Lightning module's loader do.
     examples = interleaved(forms)
-    collate = DiffusionLanguageModelCollator(pad_token_id=0)
+    collate = DiffusionCollator(pad_token_id=0)
     # datasets.Dataset is a map-style dataset by its methods, not a subclass
     # of torch's Dataset, which the DataLoader's annotation names.
     loader = DataLoader(
@@ -110,7 +110,7 @@ def test_a_column_of_none_for_every_row_is_absent(form: str) -> None:
     dataset = one_dataset(examples)
     absent = [name for name in COLUMNS if all(e.get(name) is None for e in examples)]
     assert absent and all(dataset.features[name].dtype == "null" for name in absent)
-    collate = DiffusionLanguageModelCollator(pad_token_id=0)
+    collate = DiffusionCollator(pad_token_id=0)
     assert_same_batch(collate(list(dataset)), collate(examples))
 
 
@@ -129,7 +129,7 @@ def test_the_rows_are_refused_as_the_examples(example: dict, message: str) -> No
     # message also names the keys given as None.
     examples = [*interleaved(("ids", "labelled", "prompt")), example]
     rows = list(one_dataset(examples))
-    collate = DiffusionLanguageModelCollator(pad_token_id=0)
+    collate = DiffusionCollator(pad_token_id=0)
     with pytest.raises(ValueError, match=message) as from_examples:
         collate(examples)
     with pytest.raises(ValueError, match=message) as from_rows:
@@ -140,7 +140,7 @@ def test_the_rows_are_refused_as_the_examples(example: dict, message: str) -> No
 def test_a_row_without_tokens_names_its_none_columns() -> None:
     rows = list(one_dataset([{"input_ids": [1, 2]}, {"labels": None}]))
     with pytest.raises(ValueError, match="example 1 needs input_ids") as refused:
-        DiffusionLanguageModelCollator(pad_token_id=0)(rows)
+        DiffusionCollator(pad_token_id=0)(rows)
     assert str(refused.value).endswith(
         "got []; None for ['completion_ids', 'input_ids', 'labels', 'prompt_ids']"
     )
@@ -152,7 +152,7 @@ def test_the_torch_format_of_a_none_inside_a_sequence_is_refused() -> None:
     dataset = datasets.Dataset.from_dict({"input_ids": [[1, 2], [3, None]]})
     row = dataset.with_format("torch")[1]
     assert torch.isnan(row["input_ids"]).any()
-    collate = DiffusionLanguageModelCollator(pad_token_id=0)
+    collate = DiffusionCollator(pad_token_id=0)
     with pytest.raises(ValueError, match="input_ids of example 0 must hold token ids"):
         collate([row])
     with pytest.raises(TypeError, match="input_ids of example 0 must hold token ids"):

@@ -4,7 +4,7 @@ gradients reach the adapters."""
 
 from peft import LoraConfig, get_peft_model
 
-from dlmkit._methods.method import unwrapped
+from dlmkit.methods.method import unwrapped
 from tests.support.bound_methods import check_routing, network
 
 

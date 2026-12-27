@@ -13,8 +13,8 @@ from typing import Any
 import torch
 from transformers import TrainerControl, TrainerState, TrainingArguments
 
-from dlmkit._methods.presets import mdlm_method
 from dlmkit.evaluation import evaluate
+from dlmkit.methods.presets import mdlm_method
 from dlmkit.training import EvaluationTrainerCallback, derive_seed
 from tests.plain.baseline import cases
 from tests.support.bound_methods import network

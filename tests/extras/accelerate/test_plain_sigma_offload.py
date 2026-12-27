@@ -18,8 +18,8 @@ import torch
 from accelerate import cpu_offload
 from transformers import DynamicCache
 
-from dlmkit._methods.presets import nemotron_sigma_method
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.presets import nemotron_sigma_method
 from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
 from dlmkit.samplers import NemotronSigmaSampler, SamplerOutput
 from tests.models.ports.test_nemotron_sigma_published import write_published

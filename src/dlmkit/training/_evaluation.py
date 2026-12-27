@@ -28,7 +28,7 @@ from dlmkit.exceptions import EvaluationContractError
 from dlmkit.training._seeds import derive_seed
 
 if TYPE_CHECKING:
-    from dlmkit._methods.method import DiffusionMethod
+    from dlmkit.methods.method import DiffusionMethod
     from dlmkit.samplers.base import SamplingModel
 
 logger = logging.getLogger("dlmkit.training")
@@ -391,7 +391,7 @@ class ScheduledEvaluation:
         too."""
         evaluated: nn.Module = model
         if method is not None:
-            from dlmkit._methods.method import DiffusionMethod
+            from dlmkit.methods.method import DiffusionMethod
 
             if not isinstance(method, DiffusionMethod):
                 raise TypeError(

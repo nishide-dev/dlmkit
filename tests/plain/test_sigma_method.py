@@ -30,14 +30,14 @@ import pytest
 import torch
 from torch import Tensor, nn
 
-from dlmkit._methods.method import BoundMethod
-from dlmkit._methods.presets import (
+from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import BoundMethod
+from dlmkit.methods.presets import (
     llada_method,
     nemotron_sigma_distilled_sampler,
     nemotron_sigma_method,
     nemotron_sigma_sampler,
 )
-from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import (
     DiffusionLanguageModel,
     NemotronSigmaConfig,

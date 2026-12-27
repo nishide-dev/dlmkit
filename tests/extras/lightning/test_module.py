@@ -17,7 +17,7 @@ from transformers.models.t5.configuration_t5 import T5Config
 from dlmkit.data import ShuffledBatches
 from dlmkit.models import DiffusionLanguageModel, elf_config, mdlm_config
 from dlmkit.training import (
-    DiffusionLanguageModelCollator,
+    DiffusionCollator,
     DiffusionLanguageModule,
     Muon,
     derive_seed,
@@ -425,7 +425,7 @@ def test_a_bf16_step_without_autocast(
 def test_prompt_completion_batches_keep_the_prompt_clean(
     make_trainer: Callable[..., L.Trainer], make_loader: Callable[..., Any]
 ) -> None:
-    collate = DiffusionLanguageModelCollator(pad_token_id=0)
+    collate = DiffusionCollator(pad_token_id=0)
     examples = [
         {"prompt_ids": [5, 6, 7], "completion_ids": [8, 9, 10, 11]},
         {"prompt_ids": [1, 2], "completion_ids": [3]},

@@ -159,7 +159,7 @@ from safetensors import safe_open
 from torch import Tensor
 from transformers import AutoModel, AutoTokenizer, PreTrainedTokenizerFast
 
-from dlmkit._methods.presets import llada_method, llada_sampler
+from dlmkit.methods.presets import llada_method, llada_sampler
 from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.samplers import Sampler, StepSampler

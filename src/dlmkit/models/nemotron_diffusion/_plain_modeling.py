@@ -26,9 +26,9 @@ from transformers.models.ministral3.modeling_ministral3 import (
     Ministral3PreTrainedModel,
 )
 
-from dlmkit._methods.presets import nemotron_diffusion_method
 from dlmkit._validation import positive_int
 from dlmkit.functional._stopping import eos_ids
+from dlmkit.methods.presets import nemotron_diffusion_method
 from dlmkit.models._network import DiffusionNetwork
 from dlmkit.models.nemotron_diffusion._network_call import (
     NemotronDiffusionNetworkCall,

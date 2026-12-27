@@ -19,10 +19,10 @@ from torch.distributed.distributed_c10d import (
 )
 from torch.nn.parallel import DataParallel, DistributedDataParallel
 
-from dlmkit._methods.method import BoundMethod, DiffusionMethod, unwrapped
-from dlmkit._methods.presets import mdlm_method
 from dlmkit.evaluation import HeldOutBatchOneLoss, masked_diffusion_nelbo
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import BoundMethod, DiffusionMethod, unwrapped
+from dlmkit.methods.presets import mdlm_method
 from dlmkit.models import DiffusionLanguageModel, TransformerModel
 from dlmkit.samplers import MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid

@@ -37,9 +37,9 @@ from lm_eval.api.instance import Instance
 from tokenizers import Tokenizer, models, pre_tokenizers
 from transformers import PreTrainedTokenizerFast
 
-from dlmkit._methods.method import BoundMethod
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.integrations.lm_eval import HarnessLM
+from dlmkit.methods.method import BoundMethod
 from dlmkit.models import DiffusionLanguageModel
 from dlmkit.samplers import (
     AnalyticScoreSampler,

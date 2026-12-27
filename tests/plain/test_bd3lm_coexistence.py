@@ -19,7 +19,7 @@ from transformers import AutoModel
 from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
 import dlmkit.models
-from dlmkit._methods.presets import bd3lm_method, bd3lm_sampler
+from dlmkit.methods.presets import bd3lm_method, bd3lm_sampler
 from dlmkit.models import DDiTModel, DiffusionLanguageModel
 from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
 from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM
@@ -76,7 +76,7 @@ def test_importing_dlmkit_registers_no_bd3lm() -> None:
     code = (
         "from transformers.models.auto.configuration_auto import CONFIG_MAPPING\n"
         "import dlmkit.models._plain_registry as registry\n"
-        "import dlmkit._methods.presets\n"
+        "import dlmkit.methods.presets\n"
         "print('bd3lm' in CONFIG_MAPPING)\n"
         "registry.register_plain_models()\n"
         "print('bd3lm' in CONFIG_MAPPING)\n"

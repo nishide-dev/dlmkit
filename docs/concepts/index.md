@@ -36,6 +36,8 @@ A method is expressed as a combination of the following components. The emphasis
 | Objective | The loss (MDLM, D3PM, score entropy, Gaussian `x_0`, ELF, block diffusion (since 0.2.0)) | `dlmkit.objectives` | Implemented |
 | Representation (optional) | A map between discrete tokens and a continuous space. A `PreTrainedModel` (the learnable embedding `EmbeddingRepresentation`; `ELFRepresentation`, with a frozen T5 encoder and a learnable unembedding) | `dlmkit.models` | Implemented |
 
+`dlmkit.methods` holds a process, a parameterization and an objective together outside the model (`DiffusionMethod`), with functions that return the method or the sampler of a model family ([Plain models and methods](plain-models.md)).
+
 The mathematics is in pure functions of `dlmkit.functional` (`masked`, `interpolating`, `uniform`, `gaussian`, and family-independent categorical sampling). The derivation of the discrete-diffusion formulas and their cross-check against the papers are in [discrete-diffusion.md](../discrete-diffusion.md), whose sections the code's docstrings cite; those of the continuous (Gaussian and ELF) components are in [continuous-diffusion.md](../continuous-diffusion.md).
 
 The names the components share are in four top-level modules, imported on first attribute access like the subpackages:
@@ -49,7 +51,7 @@ Module naming:
 
 - In the component packages (`objectives`, `samplers`, `processes`, `schedules`, `parameterizations`, `functional`), the public implementations are grouped by method or family in modules without an underscore, whose paths are public (`dlmkit.objectives.mdlm`, `dlmkit.samplers.llada`). Beside them are shared modules (`base.py`, `samplers/steps.py`) and underscore-prefixed private helpers (`functional/_categorical.py`, `samplers/_options.py`).
 - `models` has one subpackage per model (the networks, the representations and the composed model), `conversion.py` and `presets.py`, and underscore-prefixed private modules (`_saving.py` and others).
-- `data`, `training`, `evaluation` and `integrations` expose their public names from the package. Their implementation modules (underscore-prefixed, such as `dlmkit.data._packing`, and the internal subpackages `evaluation/tasks` and `evaluation/metrics`) may move without notice.
+- `data`, `training`, `evaluation`, `methods` and `integrations` expose their public names from the package. Their implementation modules (underscore-prefixed, such as `dlmkit.data._packing`, the internal subpackages `evaluation/tasks` and `evaluation/metrics`, and `methods/method.py` and `methods/presets.py`) may move without notice.
 
 A mention of a private module in these documents, or its use by the repository's own experiment scripts, does not make it public.
 

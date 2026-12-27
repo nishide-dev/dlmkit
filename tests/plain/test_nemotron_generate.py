@@ -34,9 +34,9 @@ from safetensors.torch import load_file
 from torch import Tensor
 from transformers import GenerationConfig, GenerationMixin
 
-from dlmkit._methods.method import BoundMethod
-from dlmkit._methods.presets import nemotron_diffusion_method
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import BoundMethod
+from dlmkit.methods.presets import nemotron_diffusion_method
 from dlmkit.models import NemotronDiffusionModel
 from dlmkit.models.nemotron_diffusion._plain_configuration import (
     NemotronLabsDiffusionConfig,
@@ -877,7 +877,7 @@ def test_generate_reads_nothing_of_the_generation_configuration(
 
 MODULES = (
     "dlmkit.models.nemotron_diffusion._plain_modeling",
-    "dlmkit._methods.presets",
+    "dlmkit.methods.presets",
     "dlmkit.samplers",
     "dlmkit.models._plain_registry",
 )

@@ -15,7 +15,7 @@ DLMKit neither holds nor distributes datasets. Data is referred to by Hub id and
 | `packing_map(block_size, *, column="input_ids", ...)` | `pack_documents` as a function for `datasets.Dataset.map(..., batched=True)`. It packs per batch, so the remainder is dropped per batch, and the result depends on `batch_size` |
 | `tokenize_documents(tokenizer, texts)` | Tokenisation without adding special tokens (a transformers tokenizer or a `tokenizers.Tokenizer`). The tokens a method adds are added by the packing functions |
 | `load_hub_dataset(repo_id, *, revision, split, **kwargs)` | Passes to `datasets.load_dataset`, requiring the revision to be a full commit id (extra `datasets`). The cache, streaming, tokens and so on are as in `datasets` |
-| `DiffusionLanguageModelCollator(pad_token_id)` | Right-pads examples into a training batch (["Batches and the collator"](#batches-and-the-collator)). Also available as `dlmkit.training.DiffusionLanguageModelCollator` |
+| `DiffusionCollator(pad_token_id)` | Right-pads examples into a training batch (["Batches and the collator"](#batches-and-the-collator)). Also available as `dlmkit.training.DiffusionCollator` |
 | `ShuffledBatches(dataset, batch_size, *, seed, collate_fn=None, drop_last=True)` (since 0.2.7) | Training batches of a map-style dataset in a seeded order per epoch, with the epoch and the position in its state (`state_dict`, `load_state_dict`), so that a resumed Lightning run reads the batches of an uninterrupted one (["Resumable training"](#resumable-training)) |
 | `text8_sequences(corpus, split, *, seq_len=256)`, `encode_text8`, `decode_text8`, `TEXT8_*` (since 0.1.2) | The text8 conventions. The 27 characters are ids 0–26 and the mask is 27 (vocabulary 28); the corpus is split in order into 90 million training, 5 million validation and 5 million test characters, and each split is cut into pieces of `seq_len` by `pack_documents` without adding anything (the remainder is dropped). Only the size of the corpus is checked; the content is checked by the caller against `TEXT8_SHA256`. The encoding is returned as `bytes` (one byte per character), using only the standard library |
 | `sudoku_symmetry(puzzle, solution, *, generator=None)` (since 0.1.2) | Draws one Sudoku symmetry (a transpose with probability 1/2, permutations of the bands and of the rows within a band, of the stacks and of the columns within a stack, a relabelling of the digits) and applies the same one to the puzzle and the solution (the augmentation of HRM, Wang et al. (2025)). The tests check that each map sends rows, columns and boxes to rows, columns and boxes, so a solved board maps to a solved board, and the given digits map to the same number of given digits |
@@ -37,7 +37,7 @@ MDLM's own data processing drops the remainder per group of documents (the group
 
 ### Why the collator is in `dlmkit.data`
 
-The collator (`DiffusionLanguageModelCollator`) depends on neither Lightning nor transformers, and it decides the form of the data (the dict of training inputs), so it is in `dlmkit.data` with the packing functions. The same class is also available from `dlmkit.training`.
+The collator (`DiffusionCollator`) depends on neither Lightning nor transformers, and it decides the form of the data (the dict of training inputs), so it is in `dlmkit.data` with the packing functions. The same class is also available from `dlmkit.training`.
 
 ## Training and integrations
 
@@ -49,7 +49,7 @@ The loss normalisation contract is the usual one. Each `forward` returns the mea
 
 ### Batches and the collator
 
-A training batch is the composed model's dict of training inputs: `input_ids`, and optionally `attention_mask` and `labels` (the three kinds of position of [Prediction and loss](model.md#prediction-and-loss)). `DiffusionLanguageModelCollator(pad_token_id)` (in `dlmkit.data`, also available from `dlmkit.training`; [Data](#data)) right-pads examples into a batch. It can be used both as `Trainer`'s `data_collator` and as `DataLoader`'s `collate_fn`.
+A training batch is the composed model's dict of training inputs: `input_ids`, and optionally `attention_mask` and `labels` (the three kinds of position of [Prediction and loss](model.md#prediction-and-loss)). `DiffusionCollator(pad_token_id)` (in `dlmkit.data`, also available from `dlmkit.training`; [Data](#data)) right-pads examples into a batch. It can be used both as `Trainer`'s `data_collator` and as `DataLoader`'s `collate_fn`.
 
 - An example is either `input_ids` (optionally with `labels` of the same length) or a pair of `prompt_ids` and `completion_ids`; the latter makes the prompt context (labels `-100`). An example with neither labels nor a prompt uses its own tokens as labels.
 - A key whose value is `None` counts as absent. One `datasets.Dataset` that holds examples of several forms gives every row every column, with `None` where the example has none; its rows give the batches of the same examples written without those keys, bit for bit. The rule holds for any mapping, so an example that was refused or failed only because of a key given as `None` is now read by its other keys: `input_ids` beside a `prompt_ids` or `completion_ids` of `None` (refused before as an incomplete prompt form) is a plain sequence, and `labels` of `None` (a `TypeError` before) are no labels. Refusals are the same as for the examples without those keys; the message of an example without token ids also names the keys given as `None` (a label-length mismatch gives the usual length error). `tests/extras/datasets/test_collator_datasets.py` checks each pair of forms and all three, through the collator and a `DataLoader`, and `tests/extras/accelerate/test_plain_trainer.py` through the composed model's `Trainer` and `DiffusionTrainer`.
@@ -76,7 +76,7 @@ from transformers import Trainer, TrainingArguments
 
 from dlmkit.models import DiffusionLanguageModel, mdlm_config
 from dlmkit.training import (
-    DiffusionLanguageModelCollator,
+    DiffusionCollator,
     EMATrainerCallback,
     StepSeedCallback,
 )
@@ -105,7 +105,7 @@ with tempfile.TemporaryDirectory() as directory:
         train_dataset=examples,
         # Always gives labels (-100 at padding and over the prompt), which
         # Trainer needs to report eval_loss; a custom collator should too.
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
         # Seeds each step from (seed, step, process); keeps a moving average.
         callbacks=[StepSeedCallback(), ema],
     )
@@ -124,7 +124,7 @@ The requirement: the rows of each training batch must be exchangeable, that is, 
 
 Settings that break the requirement:
 
-- A collator that sorts the rows of a batch (by length, say). `DiffusionLanguageModelCollator` keeps the order it is given.
+- A collator that sorts the rows of a batch (by length, say). `DiffusionCollator` keeps the order it is given.
 - `DataLoader(shuffle=False)`, a `SequentialSampler`, or `DistributedSampler(shuffle=False)`, over a dataset whose order is related to its content (sorted, grouped, or in corpus order).
 - A streaming or iterable dataset consumed in its own order: a `DataLoader` does not shuffle an `IterableDataset`, and `Trainer` (transformers 5.26.0) ignores its sampling strategy for one.
 - Length grouping in `TrainingArguments`: with transformers 5.26.0, `train_sampling_strategy="group_by_length"` sorts each group of batches by length, longest first, so the rows of a batch are in order of length; `"sequential"` keeps the dataset's order; the documented algorithm of `"batch_rebalance"` also sorts the samples by length (not run here).
@@ -280,7 +280,7 @@ import lightning as L
 
 from dlmkit.models import DiffusionLanguageModel, mdlm_config
 from dlmkit.training import (
-    DiffusionLanguageModelCollator,
+    DiffusionCollator,
     DiffusionLanguageModule,
     EMACallback,
 )
@@ -290,7 +290,7 @@ from dlmkit.training import (
 model = DiffusionLanguageModel(
     mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
 )
-collate = DiffusionLanguageModelCollator(pad_token_id=0)
+collate = DiffusionCollator(pad_token_id=0)
 batch = collate([{"input_ids": [5, 6, 7, 8, 9]}, {"input_ids": [1, 2, 3]}] * 2)
 module = DiffusionLanguageModule(model, seed=0, learning_rate=3e-4, warmup_steps=10)
 ema = EMACallback(decay=0.999)

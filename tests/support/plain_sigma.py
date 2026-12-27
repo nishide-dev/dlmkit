@@ -4,7 +4,7 @@ own tests (``tests/models/ports/test_nemotron_sigma.py``) drive."""
 from types import SimpleNamespace
 from typing import Any, cast
 
-from dlmkit._methods.method import BoundMethod, DiffusionMethod
+from dlmkit.methods.method import BoundMethod, DiffusionMethod
 from dlmkit.models import DiffusionLanguageModel
 from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
 from dlmkit.objectives import InferenceOnlyObjective

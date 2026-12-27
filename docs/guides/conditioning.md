@@ -367,7 +367,7 @@ the network reads (`state_type`), as before.
 So a batch key reaches the objective when the training framework puts it in
 the call:
 
-- **Collator.** `DiffusionLanguageModelCollator` keeps only `input_ids`,
+- **Collator.** `DiffusionCollator` keeps only `input_ids`,
   `attention_mask` and `labels` (the target tokens, not the class) and drops
   other keys. Wrap it and add the key to the batch it returns, as below.
   (transformers' `default_data_collator` renames a `label` key to `labels`,
@@ -391,9 +391,9 @@ the call:
 ```python extra=accelerate
 from transformers import Trainer, TrainingArguments
 
-from dlmkit.training import DiffusionLanguageModelCollator, StepSeedCallback
+from dlmkit.training import DiffusionCollator, StepSeedCallback
 
-collate = DiffusionLanguageModelCollator(pad_token_id=0)
+collate = DiffusionCollator(pad_token_id=0)
 
 
 def collate_with_label(examples):
@@ -434,9 +434,9 @@ with tempfile.TemporaryDirectory() as directory:
 ```python extra=lightning
 import lightning as L
 
-from dlmkit.training import DiffusionLanguageModelCollator, DiffusionLanguageModule
+from dlmkit.training import DiffusionCollator, DiffusionLanguageModule
 
-collate = DiffusionLanguageModelCollator(pad_token_id=0)
+collate = DiffusionCollator(pad_token_id=0)
 generator = torch.Generator().manual_seed(5)
 batches = []
 for _ in range(4):

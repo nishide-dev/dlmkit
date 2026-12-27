@@ -60,8 +60,8 @@ from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
     DiffusionGemmaPreTrainedModel,
 )
 
-from dlmkit._methods.method import BoundMethod, DiffusionMethod
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import BoundMethod, DiffusionMethod
 from dlmkit.models import DiffusionGemmaModel, DiffusionLanguageModel
 from dlmkit.models._network import NetworkOutput
 from dlmkit.models._prefix_cache import layer_lengths

@@ -14,7 +14,7 @@ from transformers.modeling_layers import GradientCheckpointingLayer
 
 from dlmkit.models import DiffusionLanguageModel, LLaDAConfig, llada_config, mdlm_config
 from dlmkit.training import (
-    DiffusionLanguageModelCollator,
+    DiffusionCollator,
     EMATrainerCallback,
     StepSeedCallback,
     derive_seed,
@@ -87,7 +87,7 @@ def train(path: Path, *, seed: int = 0, **options: Any) -> DiffusionLanguageMode
         model=trained,
         args=arguments(path, seed=seed, **options),
         train_dataset=dataset(),
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[StepSeedCallback()],
     ).train()
     return trained
@@ -100,7 +100,7 @@ def test_trainer_trains_and_save_model_reloads(tmp_path: Path) -> None:
         model=trained,
         args=arguments(tmp_path),
         train_dataset=dataset(),
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[StepSeedCallback()],
     )
     trainer.train()
@@ -142,7 +142,7 @@ def test_each_step_starts_from_the_seed_of_its_step(tmp_path: Path) -> None:
             remove_unused_columns=False,
         ),
         train_dataset=dataset(),
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[StepSeedCallback()],
     ).train()
     expected = []
@@ -162,7 +162,7 @@ def test_the_callback_seed_overrides_the_arguments(tmp_path: Path) -> None:
         model=trained,
         args=arguments(tmp_path / "b", seed=0),
         train_dataset=dataset(),
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[StepSeedCallback(seed=9)],
     ).train()
     assert not same(first, state(trained))
@@ -186,7 +186,7 @@ def test_prompt_completion_fine_tuning(tmp_path: Path) -> None:
         model=trained,
         args=arguments(tmp_path, max_steps=2, remove_unused_columns=False),
         train_dataset=Examples(examples),
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
     ).train()
     assert len(seen) == 2
     for input_ids, labels in seen:
@@ -215,7 +215,7 @@ def test_the_average_follows_every_optimizer_step(tmp_path: Path) -> None:
         model=trained,
         args=arguments(tmp_path, max_steps=3, gradient_accumulation_steps=2),
         train_dataset=dataset(),
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
         # The recorder runs after the average's update: both see the same weights.
         callbacks=[StepSeedCallback(), ema, recorder],
     ).train()
@@ -236,7 +236,7 @@ def test_ema_weights_swaps_the_average_in_and_back(tmp_path: Path) -> None:
         model=trained,
         args=arguments(tmp_path, max_steps=2),
         train_dataset=dataset(),
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[ema],
     ).train()
     training = state(trained)
@@ -259,7 +259,7 @@ def test_ema_weights_restores_a_model_moved_inside_the_block(tmp_path: Path) -> 
         model=trained,
         args=arguments(tmp_path, max_steps=2),
         train_dataset=dataset(),
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[ema],
     ).train()
     training = state(trained)
@@ -276,7 +276,7 @@ def test_a_failed_swap_leaves_every_weight_unchanged(tmp_path: Path) -> None:
         model=trained,
         args=arguments(tmp_path, max_steps=2),
         train_dataset=dataset(),
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[ema],
     ).train()
     assert ema.average is not None
@@ -298,7 +298,7 @@ def test_the_average_of_bf16_weights_is_kept_in_float32(tmp_path: Path) -> None:
         model=trained,
         args=arguments(tmp_path, max_steps=3, learning_rate=0.1),
         train_dataset=dataset(),
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[ema],
     ).train()
     assert ema.average is not None
@@ -322,7 +322,7 @@ def test_a_resumed_run_without_its_average_is_refused(tmp_path: Path) -> None:
             model=model(),
             args=arguments(tmp_path, max_steps=2, save_strategy="steps", save_steps=1),
             train_dataset=dataset(),
-            data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+            data_collator=DiffusionCollator(pad_token_id=0),
             callbacks=callbacks,
         )
 
@@ -345,7 +345,7 @@ def test_evaluate_reports_the_loss_of_plain_sequences(tmp_path: Path) -> None:
         model=model(),
         args=arguments(tmp_path),
         eval_dataset=dataset(8),
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
     )
     assert trainer.label_names == ["labels"]
     metrics = trainer.evaluate()
@@ -354,7 +354,7 @@ def test_evaluate_reports_the_loss_of_plain_sequences(tmp_path: Path) -> None:
 
 
 def test_labels_of_plain_sequences_leave_training_unchanged(tmp_path: Path) -> None:
-    collate = DiffusionLanguageModelCollator(pad_token_id=0)
+    collate = DiffusionCollator(pad_token_id=0)
 
     def without_labels(examples: list[dict[str, list[int]]]) -> dict[str, Tensor]:
         batch = collate(examples)
@@ -375,7 +375,7 @@ def test_labels_of_plain_sequences_leave_training_unchanged(tmp_path: Path) -> N
     assert same(weights[0], weights[1])
 
 
-class _Recording(DiffusionLanguageModelCollator):
+class _Recording(DiffusionCollator):
     """Records the input ids of every batch it makes."""
 
     def __init__(self) -> None:
@@ -443,7 +443,7 @@ def test_trainer_enables_gradient_checkpointing_through_the_composed_model(
         model=trained,
         args=arguments(tmp_path, activation_checkpointing=True),
         train_dataset=dataset(),
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[StepSeedCallback()],
     )
     trainer.train()

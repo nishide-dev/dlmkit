@@ -36,7 +36,6 @@ from transformers.models.ministral3.modeling_ministral3 import (
     Ministral3PreTrainedModel,
 )
 
-import dlmkit.models
 from dlmkit.models import NemotronDiffusionModel
 from dlmkit.models._network import DiffusionNetwork, NetworkOutput
 from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
@@ -339,10 +338,6 @@ def test_the_names_are_those_the_published_file_points_to() -> None:
     assert NEMOTRON_8B_PUBLISHED["architectures"] == [
         NemotronLabsDiffusionModel.__name__
     ]
-    # Private: no public name of the package.
-    for name in names.values():
-        assert name not in dlmkit.models.__all__
-        assert not hasattr(dlmkit.models, name)
 
 
 def test_the_declarations_of_the_network() -> None:

@@ -1128,7 +1128,7 @@ def test_a_process_that_imports_a_copy_of_the_library_is_recognised(
     )
     found = json.loads(done.stdout)
     if copied:
-        assert {"dlmkit", "dlmkit._methods.presets"} <= set(found)
+        assert {"dlmkit", "dlmkit.methods.presets"} <= set(found)
         assert all(name.split(".")[0] == "dlmkit" for name in found)
     else:
         assert found == []

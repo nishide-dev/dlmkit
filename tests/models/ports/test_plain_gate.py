@@ -42,7 +42,7 @@ from tokenizers import Tokenizer, models, pre_tokenizers
 from torch import Tensor
 from transformers import PreTrainedTokenizerFast
 
-from dlmkit._methods.method import BoundMethod, DiffusionMethod
+from dlmkit.methods.method import BoundMethod, DiffusionMethod
 from dlmkit.models import LLaDAModel
 from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM

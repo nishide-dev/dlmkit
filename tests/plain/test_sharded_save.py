@@ -23,8 +23,8 @@ import torch
 from safetensors.torch import load_file
 from transformers import PreTrainedModel
 
-from dlmkit._methods.method import DiffusionMethod
-from dlmkit._methods.presets import (
+from dlmkit.methods.method import DiffusionMethod
+from dlmkit.methods.presets import (
     diffusion_gemma_method,
     dream_method,
     llada_method,

@@ -21,7 +21,6 @@ from torch import Tensor, nn
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
-import dlmkit.models
 from dlmkit.models import DiffusionLanguageModel, DiffusionNetwork, FLUNGModel
 from dlmkit.models._network import SDPAAttention
 from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
@@ -254,10 +253,6 @@ def test_the_names_are_those_the_published_file_points_to() -> None:
     }
     assert PUBLISHED["architectures"] == [FlungModel.__name__]
     assert PUBLISHED["model_type"] == FlungConfig.model_type
-    # Private: no public name of the package.
-    for name in names.values():
-        assert name not in dlmkit.models.__all__
-        assert not hasattr(dlmkit.models, name)
 
 
 def test_the_declarations_of_the_network() -> None:

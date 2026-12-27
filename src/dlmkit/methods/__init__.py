@@ -1,0 +1,86 @@
+"""Diffusion methods held outside the model, the model bound to one, and the
+methods and samplers of the supported models.
+
+- :class:`DiffusionMethod`: a process, a parameterization and an objective.
+  ``method.loss(model, batch)`` is the training loss and ``method.bind(model)``
+  a :class:`BoundMethod`, which predicts and which the samplers and the
+  evaluation take.
+- ``*_method`` functions return the :class:`DiffusionMethod` of a model family,
+  ``*_sampler`` functions its sampler (``mdlm_method``, ``mdlm_sampler``).
+  Neither is saved with a model nor chosen for it: the caller builds both.
+
+The public names are imported from this package; its modules are internal.
+"""
+
+from dlmkit.methods.method import BoundMethod, DiffusionMethod
+from dlmkit.methods.presets import (
+    bd3lm_method,
+    bd3lm_sampler,
+    diffucoder_sampler,
+    diffusion_gemma_method,
+    diffusion_gemma_sampler,
+    dream_method,
+    dream_sampler,
+    duo_method,
+    duo_sampler,
+    elf_method,
+    elf_sampler,
+    flung_8b_method,
+    flung_8b_sampler,
+    flung_method,
+    flung_sampler,
+    gaussian_ancestral_sampler,
+    gaussian_embedding_method,
+    gaussian_ode_sampler,
+    llada_method,
+    llada_sampler,
+    mdlm_method,
+    mdlm_sampler,
+    nemotron_diffusion_method,
+    nemotron_diffusion_sampler,
+    nemotron_sigma_distilled_sampler,
+    nemotron_sigma_method,
+    nemotron_sigma_sampler,
+    sedd_method,
+    sedd_sampler,
+    sedd_uniform_method,
+    udlm_method,
+    udlm_sampler,
+)
+
+__all__ = [
+    "BoundMethod",
+    "DiffusionMethod",
+    "bd3lm_method",
+    "bd3lm_sampler",
+    "diffucoder_sampler",
+    "diffusion_gemma_method",
+    "diffusion_gemma_sampler",
+    "dream_method",
+    "dream_sampler",
+    "duo_method",
+    "duo_sampler",
+    "elf_method",
+    "elf_sampler",
+    "flung_8b_method",
+    "flung_8b_sampler",
+    "flung_method",
+    "flung_sampler",
+    "gaussian_ancestral_sampler",
+    "gaussian_embedding_method",
+    "gaussian_ode_sampler",
+    "llada_method",
+    "llada_sampler",
+    "mdlm_method",
+    "mdlm_sampler",
+    "nemotron_diffusion_method",
+    "nemotron_diffusion_sampler",
+    "nemotron_sigma_distilled_sampler",
+    "nemotron_sigma_method",
+    "nemotron_sigma_sampler",
+    "sedd_method",
+    "sedd_sampler",
+    "sedd_uniform_method",
+    "udlm_method",
+    "udlm_sampler",
+]

@@ -20,7 +20,7 @@ from accelerate.utils import convert_to_fp32  # noqa: E402
 from torch import Tensor, nn  # noqa: E402
 from transformers import Trainer, TrainerCallback, TrainingArguments  # noqa: E402
 
-from dlmkit._methods.method import DiffusionMethod  # noqa: E402
+from dlmkit.methods.method import DiffusionMethod  # noqa: E402
 from dlmkit.models._prediction import _objective_inputs  # noqa: E402
 from dlmkit.training._trainer import EvaluationTrainerCallback  # noqa: E402
 from dlmkit.types import LossOutput  # noqa: E402
@@ -44,7 +44,7 @@ def _owner(callback: EvaluationTrainerCallback) -> "DiffusionTrainer | None":
 class DiffusionTrainer(Trainer):
     """``Trainer`` for a plain model (a network such as
     :class:`~dlmkit.models.TransformerModel`) trained with a
-    :class:`~dlmkit._methods.method.DiffusionMethod`: the training of the
+    :class:`~dlmkit.methods.method.DiffusionMethod`: the training of the
     composed model with ``Trainer``, with the method held by the trainer.
 
     It changes ``Trainer`` through its own extension points only:

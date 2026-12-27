@@ -18,6 +18,7 @@ SUBPACKAGES = (
     "evaluation",
     "functional",
     "integrations",
+    "methods",
     "models",
     "objectives",
     "parameterizations",
@@ -40,6 +41,7 @@ if TYPE_CHECKING:
     from dlmkit import exceptions as exceptions
     from dlmkit import functional as functional
     from dlmkit import integrations as integrations
+    from dlmkit import methods as methods
     from dlmkit import models as models
     from dlmkit import objectives as objectives
     from dlmkit import parameterizations as parameterizations

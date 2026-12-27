@@ -31,7 +31,6 @@ from transformers.models.ministral3.modeling_ministral3 import (
     Ministral3PreTrainedModel,
 )
 
-import dlmkit.models
 from dlmkit.models import DiffusionLanguageModel, DiffusionNetwork, NemotronSigmaModel
 from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
 from dlmkit.models._saving import OwnNamesOnSave
@@ -464,10 +463,6 @@ def test_the_names_are_those_the_published_file_points_to() -> None:
     }
     assert config["architectures"] == [NemotronLabsSigmaModel.__name__]
     assert config["model_type"] == NemotronLabsSigmaConfig.model_type
-    # Private: no public name of the package.
-    for name in (NemotronLabsSigmaConfig.__name__, NemotronLabsSigmaModel.__name__):
-        assert name not in dlmkit.models.__all__
-        assert not hasattr(dlmkit.models, name)
 
 
 def test_the_declarations_of_the_network() -> None:

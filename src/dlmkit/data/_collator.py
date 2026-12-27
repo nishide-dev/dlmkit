@@ -27,7 +27,7 @@ def _ids(example: Mapping[str, Any], name: str, index: int) -> list[int]:
         ) from error
 
 
-class DiffusionLanguageModelCollator:
+class DiffusionCollator:
     """Pad examples into a batch of
     :class:`~dlmkit.models.DiffusionLanguageModel`'s training inputs.
 

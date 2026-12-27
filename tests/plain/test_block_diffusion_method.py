@@ -33,12 +33,6 @@ import torch
 from torch import Tensor, nn
 from transformers import DynamicCache
 
-from dlmkit._methods.method import BoundMethod, DiffusionMethod
-from dlmkit._methods.presets import (
-    llada_method,
-    mdlm_method,
-    nemotron_diffusion_method,
-)
 from dlmkit.evaluation import (
     LikelihoodBound,
     check_masked_bound,
@@ -49,6 +43,12 @@ from dlmkit.functional.block import (
     block_diffusion_structure,
     two_stream_position_ids,
     two_stream_structure,
+)
+from dlmkit.methods.method import BoundMethod, DiffusionMethod
+from dlmkit.methods.presets import (
+    llada_method,
+    mdlm_method,
+    nemotron_diffusion_method,
 )
 from dlmkit.models import (
     DiffusionLanguageModel,

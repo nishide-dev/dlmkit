@@ -61,8 +61,9 @@ import pytest
 import torch
 from torch import Tensor
 
-from dlmkit._methods.method import BoundMethod
-from dlmkit._methods.presets import (
+from dlmkit.functional.block import block_causal_structure
+from dlmkit.methods.method import BoundMethod
+from dlmkit.methods.presets import (
     duo_method,
     duo_sampler,
     sedd_method,
@@ -70,7 +71,6 @@ from dlmkit._methods.presets import (
     udlm_method,
     udlm_sampler,
 )
-from dlmkit.functional.block import block_causal_structure
 from dlmkit.models import (
     DiffusionLanguageModel,
     convert_checkpoint,

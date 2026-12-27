@@ -4,7 +4,8 @@ the sizes, batches, states, samplers and tasks.
 ``procedures.py`` runs its cases on these. The models are built elsewhere:
 ``cases.py`` builds the composed ones and ``weighted.py`` the publisher-named
 ones, and this module imports neither. As ``cases.py`` does, it uses only
-public names that existed at the commit pinned in ``baseline.json``
+public names that existed at the commit pinned in ``baseline.json`` (or, for a
+class renamed since, falls back to the name it had there)
 (``tests/plain/test_cases_imports.py``). No value is drawn from torch's
 default generator.
 
@@ -20,7 +21,7 @@ from typing import Any
 import torch
 from torch import Tensor
 
-from dlmkit.data import DiffusionLanguageModelCollator
+import dlmkit.data
 from dlmkit.evaluation import (
     CountdownPrompted,
     GenerationRequest,
@@ -54,6 +55,15 @@ from dlmkit.samplers import (
 )
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
+
+# The recorded procedure hashes of the first record set cover the text of
+# ``collator()``, which names the class as it was when the cases were recorded.
+# Recording runs this file with the library of a pinned commit, which has the
+# class under that name only.
+if "DiffusionCollator" in dlmkit.data.__all__:
+    from dlmkit.data import DiffusionCollator as DiffusionLanguageModelCollator
+else:
+    from dlmkit.data import DiffusionLanguageModelCollator
 
 VOCAB = 32
 MASK = VOCAB - 1

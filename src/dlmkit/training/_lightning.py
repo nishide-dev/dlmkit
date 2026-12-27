@@ -28,9 +28,9 @@ from lightning.pytorch.utilities.types import (  # noqa: E402
 )
 from torch import Tensor, nn  # noqa: E402
 
-from dlmkit._methods.method import DiffusionMethod  # noqa: E402
 from dlmkit.evaluation._runner import EvaluationResult  # noqa: E402
 from dlmkit.evaluation._tasks import Task  # noqa: E402
+from dlmkit.methods.method import DiffusionMethod  # noqa: E402
 from dlmkit.training._ema import (  # noqa: E402
     accumulator,
     accumulator_dtype,
@@ -104,7 +104,7 @@ class DiffusionLanguageModule(_SeededModule):
     ``forward``, synchronise the gradients. A batch is a mapping of the
     model's training inputs: ``input_ids``, and optionally ``attention_mask``
     and ``labels`` (``-100`` marks context, as in transformers; see
-    :class:`~dlmkit.training.DiffusionLanguageModelCollator`), and any further
+    :class:`~dlmkit.training.DiffusionCollator`), and any further
     input that the model's objective takes (such as a class label), which the
     model's ``forward`` passes to it. Each step logs the loss
     as ``<stage>/loss`` and every metric of the output as ``<stage>/<name>``

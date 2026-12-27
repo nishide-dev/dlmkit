@@ -32,7 +32,7 @@ DLMKit expresses this with the three kinds of position of a training batch
 | Context (the prompt) | `labels` -100 | No | Yes | No |
 | Target (the response) | `labels` equal to the tokens | Yes | Yes | Yes |
 
-`DiffusionLanguageModelCollator` builds such batches from examples of
+`DiffusionCollator` builds such batches from examples of
 `prompt_ids` and `completion_ids`, or of `input_ids` with `labels`. The
 objectives that keep context clean are `MDLMObjective` (the objective of
 `mdlm_config`, `llada_config` and `dream_config`), `BlockDiffusionObjective`,
@@ -218,7 +218,7 @@ import torch
 from dlmkit.models import DiffusionLanguageModel, llada_config
 from dlmkit.objectives import MDLMObjective
 from dlmkit.schedules import UniformTimeSampler
-from dlmkit.training import DiffusionLanguageModelCollator
+from dlmkit.training import DiffusionCollator
 
 TINY = dict(
     vocab_size=len(VOCABULARY),
@@ -242,7 +242,7 @@ def tiny_model() -> DiffusionLanguageModel:
 
 
 model = tiny_model()
-collate = DiffusionLanguageModelCollator(pad_token_id=tokenizer.pad_token_id)
+collate = DiffusionCollator(pad_token_id=tokenizer.pad_token_id)
 batch = collate([fill_with_eos(example), multi_turn])
 ```
 
@@ -280,7 +280,7 @@ assert torch.isfinite(loss)
 The composed model computes its loss in `forward`, so `Trainer` is used as
 it is (extra `accelerate`). What matters:
 
-- `data_collator=DiffusionLanguageModelCollator(...)`. It always returns
+- `data_collator=DiffusionCollator(...)`. It always returns
   `labels`, which `Trainer` needs to report `eval_loss`.
 - `remove_unused_columns=False` for examples of `prompt_ids` and
   `completion_ids`: `Trainer` drops the dataset columns that the model's

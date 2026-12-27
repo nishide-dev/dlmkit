@@ -31,9 +31,9 @@ from torch import Tensor, nn
 from transformers import DynamicCache
 from transformers.models.qwen2.modeling_qwen2 import Qwen2DecoderLayer
 
-from dlmkit._methods.method import BoundMethod
-from dlmkit._methods.presets import diffucoder_sampler, dream_method, dream_sampler
 from dlmkit.functional.block import block_causal_structure
+from dlmkit.methods.method import BoundMethod
+from dlmkit.methods.presets import diffucoder_sampler, dream_method, dream_sampler
 from dlmkit.models import DiffusionLanguageModel, diffucoder_config, dream_config
 from dlmkit.models import DreamConfig as PortConfig
 from dlmkit.models import DreamModel as PortModel

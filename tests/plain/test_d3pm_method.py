@@ -34,13 +34,13 @@ import pytest
 import torch
 from torch import Tensor
 
-from dlmkit._methods.method import BoundMethod, DiffusionMethod
-from dlmkit._methods.presets import mdlm_method
 from dlmkit.evaluation.metrics.discrete_time import (
     DiscreteTimeBound,
     discrete_time_nelbo,
 )
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import BoundMethod, DiffusionMethod
+from dlmkit.methods.presets import mdlm_method
 from dlmkit.models import DiffusionLanguageModel, TransformerConfig, TransformerModel
 from dlmkit.objectives import D3PMObjective
 from dlmkit.parameterizations import SoftmaxParameterization

@@ -219,7 +219,7 @@ from transformers import Trainer, TrainingArguments
 from dlmkit.evaluation import HeldOutBatchOneLoss
 from dlmkit.models import DiffusionLanguageModel, mdlm_config
 from dlmkit.training import (
-    DiffusionLanguageModelCollator,
+    DiffusionCollator,
     EMATrainerCallback,
     EvaluationTrainerCallback,
     StepSeedCallback,
@@ -253,7 +253,7 @@ with tempfile.TemporaryDirectory() as directory:
         model=model,
         args=arguments,
         train_dataset=[{"input_ids": ids} for ids in held_out * 4],
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[StepSeedCallback(), ema, evaluation],
     )
     trainer.train()

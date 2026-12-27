@@ -50,8 +50,8 @@ from safetensors.torch import load_file
 from torch import Tensor
 from transformers.models.t5.modeling_t5 import T5EncoderModel
 
-from dlmkit._methods.method import BoundMethod
-from dlmkit._methods.presets import elf_method, elf_sampler
+from dlmkit.methods.method import BoundMethod
+from dlmkit.methods.presets import elf_method, elf_sampler
 from dlmkit.models import DiffusionLanguageModel, convert_checkpoint
 from dlmkit.models._loading import _read
 from dlmkit.models._plain_registry import register_plain_models

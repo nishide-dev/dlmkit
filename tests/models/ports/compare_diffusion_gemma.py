@@ -102,7 +102,7 @@ from safetensors import safe_open
 from torch import Tensor
 from transformers import DynamicCache
 
-from dlmkit._methods.method import BoundMethod
+from dlmkit.methods.method import BoundMethod
 from dlmkit.models import (
     DiffusionGemmaModel,
     DiffusionLanguageModel,

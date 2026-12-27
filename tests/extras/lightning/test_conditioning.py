@@ -9,7 +9,7 @@ import lightning as L
 import torch
 from torch import Tensor
 
-from dlmkit.training import DiffusionLanguageModelCollator, DiffusionLanguageModule
+from dlmkit.training import DiffusionCollator, DiffusionLanguageModule
 from tests.support.conditioning import (
     conditional_model,
     letters,
@@ -18,7 +18,7 @@ from tests.support.conditioning import (
 
 
 def batches(count: int, size: int = 32) -> list[dict[str, Tensor]]:
-    collate = DiffusionLanguageModelCollator(pad_token_id=0)
+    collate = DiffusionCollator(pad_token_id=0)
     data = torch.Generator().manual_seed(0)
     out = []
     for _ in range(count):

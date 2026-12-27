@@ -46,6 +46,7 @@ import sys
 import tempfile
 from collections.abc import Callable
 from functools import cache
+from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -57,8 +58,6 @@ from torch import Tensor
 from transformers import DiffusionGemmaConfig as UpstreamGemmaConfig
 from transformers import DiffusionGemmaForBlockDiffusion
 
-from dlmkit._methods import presets
-from dlmkit._methods.method import BoundMethod, DiffusionMethod
 from dlmkit.models import (
     DDiTConfig,
     EmbeddingRepresentationConfig,
@@ -103,6 +102,18 @@ from dlmkit.processes import UniformDiffusion
 from dlmkit.schedules import LogLinearInterpolatingSchedule, UniformTimeSampler
 from dlmkit.types import LossOutput
 from tests.plain.baseline import inputs, procedures
+
+# Recording runs this file with the library of the pinned commit, where the
+# package of the methods was private.
+try:
+    from dlmkit.methods import presets
+    from dlmkit.methods.method import BoundMethod, DiffusionMethod
+except ModuleNotFoundError as error:
+    if error.name != "dlmkit.methods":
+        raise
+    presets = import_module("dlmkit._methods.presets")
+    BoundMethod = import_module("dlmkit._methods.method").BoundMethod
+    DiffusionMethod = import_module("dlmkit._methods.method").DiffusionMethod
 
 MANIFEST = "weighted.json"
 

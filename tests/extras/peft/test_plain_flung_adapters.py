@@ -20,9 +20,9 @@ from peft.tuners.lora import Linear as LoraLinear
 from torch import Tensor
 from transformers import DynamicCache
 
-from dlmkit._methods.method import BoundMethod
-from dlmkit._methods.presets import flung_8b_method
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import BoundMethod
+from dlmkit.methods.presets import flung_8b_method
 from dlmkit.models import DiffusionLanguageModel
 from dlmkit.models.flung._plain_modeling import FlungModel
 from dlmkit.types import DiffusionState, Prediction

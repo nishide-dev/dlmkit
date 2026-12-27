@@ -15,8 +15,8 @@ from torch import nn
 from torch.nn.parallel import DataParallel
 
 from dlmkit._devices import model_device
-from dlmkit._methods.presets import mdlm_method
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.presets import mdlm_method
 from dlmkit.models import TransformerModel
 from tests.plain.baseline import cases
 

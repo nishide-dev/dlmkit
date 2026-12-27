@@ -22,8 +22,8 @@ from transformers import AutoModel, PreTrainedModel
 from transformers.models.t5.configuration_t5 import T5Config
 from transformers.models.t5.modeling_t5 import T5EncoderModel
 
-from dlmkit._methods.method import DiffusionMethod
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import DiffusionMethod
 from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.conversion import _convert_elf
 from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model import (
