@@ -1017,6 +1017,7 @@ def test_the_sampler_on_the_bound_wrapper_is_upstream_generate(prompt: int) -> N
     """``DiffusionGemmaSampler`` on the bound wrapper gives transformers'
     ``generate``'s tokens and number of decoder calls, over three canvases
     with the cache (float64, SDPA attention, eager experts on both)."""
+    torch.manual_seed(0)
     model = port._model()
     network = cast(DiffusionGemmaModel, model.network)
     upstream, routed = _routed(network)
