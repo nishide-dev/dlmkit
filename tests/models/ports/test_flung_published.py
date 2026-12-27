@@ -44,9 +44,6 @@ from tests.models.ports import compare_flung_8b
 from tests.models.ports import flung_cases as cases
 
 # Not used here: tests of another directory import this name from this module.
-from tests.models.ports.composed_ports import (
-    flung_reference_network as reference_network,  # noqa: F401
-)
 from tests.models.ports.test_flung import (
     DTYPES,
     SETTINGS,

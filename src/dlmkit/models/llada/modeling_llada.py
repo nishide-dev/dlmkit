@@ -229,12 +229,9 @@ class LLaDAModel(SDPAAttention, LLaDARotary, DiffusionNetwork):
 
     The modules have transformers' Llama names (``model.embed_tokens``,
     ``model.layers.N.self_attn.q_proj``, ``model.layers.N.mlp.gate_proj``,
-    ``model.norm``, ``lm_head``); reading a published checkpoint
-    (``DiffusionLanguageModel.from_pretrained``) maps its names onto them, and
-    ``save_pretrained`` writes these names, so a saved port is read back
-    without a mapping. The module
-    docstring lists the numerical details reproduced from the published
-    network.
+    ``model.norm``, ``lm_head``), not the published checkpoint's, and
+    ``save_pretrained`` writes these names. The module docstring lists the
+    numerical details reproduced from the published network.
 
     The network is not conditioned on time: ``timestep`` is accepted, as by
     every network, and not read. Gradient checkpointing is supported

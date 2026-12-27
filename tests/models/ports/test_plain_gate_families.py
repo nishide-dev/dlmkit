@@ -63,6 +63,7 @@ from tests.models.ports.published_files import (
     read_by_the_loaders,
 )
 from tests.support import nemotron_reference as routine
+from tests.support.published_layouts import write_published
 
 cases = gate.cases
 DREAM = "dream-v0-instruct-7b"
@@ -388,7 +389,7 @@ def dream_files(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """A directory with the tiny Dream checkpoint (``weights``) and its
     ``references``."""
     root = tmp_path_factory.mktemp("dream")
-    dream_ports._write_published(root / "weights", "dream")
+    write_published(root / "weights", "dream")
     _dream_tokenizer(root / "weights")
     _write(root, DREAM, "cpu", _dream_reference(root / "weights"))
     return root
@@ -398,7 +399,7 @@ def dream_files(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def nemotron_files(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     root = tmp_path_factory.mktemp("nemotron")
     weights = root / "weights"
-    nemotron_ports._write_published(weights, torch_dtype="float32", eos_token_id=11)
+    write_published(weights, "nemotron", torch_dtype="float32", eos_token_id=11)
     _nemotron_tokenizer(weights)
     with pytest.MonkeyPatch.context() as patch, torch.random.fork_rng(devices=[]):
         threads = torch.get_num_threads()

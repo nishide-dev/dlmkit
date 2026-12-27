@@ -335,7 +335,7 @@ class HeldOutBatchOneLoss(ModelScoringTask):
         if getattr(model, "objective", None) is None:
             raise IncompatibleComponentsError(
                 f"{type(model).__name__} has no objective: HeldOutBatchOneLoss "
-                "evaluates the objective of a composed model"
+                "evaluates the objective of a model bound to a method"
             )
         from dlmkit.training import derive_seed
 

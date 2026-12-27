@@ -665,17 +665,3 @@ def test_padded_fixed_positions_are_never_remasked() -> None:
             assert torch.equal(state.x[:, :3], prompt)
         assert torch.equal(out.tokens[:, :3], prompt)
         assert not bool((out.tokens == model.mask).any())
-
-
-def test_the_step_form_declares_whether_it_edits_decoded_positions() -> None:
-    model = _tiny_model()
-    assert (
-        ReMDMSampler(LinearTimeGrid(4), eta=0.5)
-        .scheduler(model)
-        .edits_decoded_positions
-    )
-    assert (
-        not ReMDMSampler(LinearTimeGrid(4), eta=0.0)
-        .scheduler(model)
-        .edits_decoded_positions
-    )

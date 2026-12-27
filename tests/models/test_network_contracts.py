@@ -14,7 +14,7 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 from torch import nn
-from transformers import AutoModel, PreTrainedConfig, PreTrainedModel
+from transformers import PreTrainedConfig, PreTrainedModel
 from transformers.models.ministral3.modeling_ministral3 import Ministral3PreTrainedModel
 from transformers.models.qwen2.modeling_qwen2 import Qwen2PreTrainedModel
 
@@ -63,7 +63,7 @@ MODELS: dict[str, Callable[[], PreTrainedConfig]] = {
 
 def _build(config: PreTrainedConfig, **options: Any) -> PreTrainedModel:
     torch.manual_seed(0)
-    return AutoModel.from_config(config, **options)
+    return small_models.class_of(config)._from_config(config, **options)
 
 
 @pytest.mark.parametrize("name", sorted(SDPA_NETWORKS))
@@ -91,7 +91,7 @@ def test_loading_a_network_calling_sdpa_refuses_another_implementation(
     network = _build(SDPA_NETWORKS[name]())
     network.save_pretrained(tmp_path)
     with pytest.raises(ValueError, match="scaled_dot_product_attention"):
-        AutoModel.from_pretrained(tmp_path, attn_implementation=implementation)
+        type(network).from_pretrained(tmp_path, attn_implementation=implementation)
 
 
 @contextmanager

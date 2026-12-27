@@ -57,7 +57,7 @@ _REFUSED: dict[str, object] = {
     # Constants of the network: 256 time features, the rotary base.
     "time_embed_dim": 256,
     "rope_theta": 10000.0,
-    # The norm of the embedding rows, the preset's representation's.
+    # The norm of the embedding rows, 1.2 for the published model.
     "embed_scale": 1.2,
     # The end-of-text and padding token of the publisher's generation.
     "eos_token_id": 151643,
@@ -159,19 +159,18 @@ def network_sizes(config: Mapping[str, Any]) -> dict[str, int]:
       equal ``d_model`` (the state is not projected);
     - checked, and refused unless at the published value: ``rep_mode``
       ("embedding"), ``input_norm`` ("none"), ``mlp_type`` ("swiglu"),
-      ``linear_bias`` (False), ``self_conditioning`` and ``flow_map``
-      (True), ``attn_backend`` ("sdpa"), ``dropout`` (0),
-      ``tie_word_embeddings`` (False), ``time_embed_dim`` (256),
-      ``rope_theta`` (10000), ``embed_scale`` (1.2, the row norm of the
-      preset's representation), ``eos_token_id`` and ``pad_token_id``
-      (151643), ``sampler_fixed`` (the publisher's fixed generation
-      settings: blocks of 128, gamma 5, fresh noise, a linear grid ending at
-      0.01, the cut-off 0.001, no self-conditioning guidance, the velocity
-      residual's weight 1, the end-of-text and padding token 151643) and
-      ``generation_defaults`` (64 steps, an early stop after 4 unchanged
-      steps, temperature 0.3, top-p 0.9, 2048 new tokens, seed 1973); a
-      field that is absent takes its published value, as do
-      ``sampler_fixed`` and ``generation_defaults`` when null;
+      ``linear_bias`` (False), ``self_conditioning`` and ``flow_map`` (True),
+      ``attn_backend`` ("sdpa"), ``dropout`` (0), ``tie_word_embeddings``
+      (False), ``time_embed_dim`` (256), ``rope_theta`` (10000), ``embed_scale``
+      (1.2, the row norm of the embedding table), ``eos_token_id`` and
+      ``pad_token_id`` (151643), ``sampler_fixed`` (the publisher's fixed
+      generation settings: blocks of 128, gamma 5, fresh noise, a linear grid
+      ending at 0.01, the cut-off 0.001, no self-conditioning guidance, the
+      velocity residual's weight 1, the end-of-text and padding token 151643)
+      and ``generation_defaults`` (64 steps, an early stop after 4 unchanged
+      steps, temperature 0.3, top-p 0.9, 2048 new tokens, seed 1973); a field
+      that is absent takes its published value, as do ``sampler_fixed`` and
+      ``generation_defaults`` when null;
     - ignored: ``_name_or_path``, ``architectures``, ``auto_map``,
       ``model_type``, ``transformers_version`` (not part of the network),
       ``dtype``, ``torch_dtype`` (the dtype is chosen at loading),

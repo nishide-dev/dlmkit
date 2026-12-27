@@ -234,7 +234,7 @@ def test_a_decay_outside_the_unit_interval_is_rejected(decay: float) -> None:
 def test_the_callback_needs_the_module() -> None:
     callback = EMACallback()
     with (
-        pytest.raises(TypeError, match="DiffusionLanguageModule"),
+        pytest.raises(TypeError, match="DiffusionModule"),
         callback.ema_weights(L.LightningModule()),
     ):
         pass

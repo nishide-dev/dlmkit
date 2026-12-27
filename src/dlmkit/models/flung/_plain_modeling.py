@@ -207,8 +207,7 @@ class FlungModel(FLUNGNetworkCall, SDPAAttention, DiffusionNetwork):
     the clean states. ``forward`` reads states and not the table; the table's
     rows are the learned ones, before the normalisation with which a clean
     state is formed. ``token_representation`` declares how the table is read.
-    A new table is drawn from ``N(0, 1)``, as the embedding of
-    :func:`~dlmkit.models.flung_8b_config`.
+    A new table is drawn from ``N(0, 1)``.
 
     It does not hold the checkpoint's velocity head
     (``flow_velocity_head.{weight, bias}``), which the publisher's generation

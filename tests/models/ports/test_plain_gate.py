@@ -47,9 +47,10 @@ from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.samplers import StepSampler
 from tests.models.ports import plain_gate, weights_identity
 from tests.models.ports.generate_references import environment, summarise
-from tests.models.ports.test_ports import MASK, VOCAB, _write_published
+from tests.models.ports.test_ports import MASK, VOCAB
 from tests.models.ports.test_published_generation import LLADA_RUNS
 from tests.models.ports.test_published_ports import CPU_CASES, GPU_CASES
+from tests.support.published_layouts import write_published
 
 NAME = "llada-8b-instruct"
 REPOSITORY = plain_gate.KNOWN[NAME]["repository"]
@@ -158,7 +159,7 @@ def _cache(staging: Path, hub: Path, revision: str = REVISION) -> Path:
 
 
 def _staging(directory: Path) -> Path:
-    _write_published(directory, "llada")
+    write_published(directory, "llada")
     # Room for the routine's default run: a prompt and 128 tokens.
     config = json.loads((directory / "config.json").read_text())
     config["max_sequence_length"] = 256

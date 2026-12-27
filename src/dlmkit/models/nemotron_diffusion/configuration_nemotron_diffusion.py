@@ -30,9 +30,7 @@ class NemotronDiffusionConfig(Ministral3Config):
     A ``Ministral3Config`` (the published models are Ministral 3 networks
     trained further, and keep their architecture) with bidirectional
     attention and the mask token. The defaults are the size of the published
-    8B Instruct model (``nvidia/Nemotron-Labs-Diffusion-8B``);
-    ``DiffusionLanguageModel.from_pretrained`` builds this configuration
-    from a published ``config.json``.
+    8B Instruct model (``nvidia/Nemotron-Labs-Diffusion-8B``).
 
     Fields beyond ``Ministral3Config``:
 

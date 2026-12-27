@@ -45,7 +45,7 @@ There are three entry points for weights:
 
 ### Known checkpoints
 
-The table lists the 39 published checkpoints that DLMKit reads, each pinned to a full commit, with the class that holds the network and the method and the sampler that go with it. DLMKit does not choose them: the model that is loaded holds the network alone, and the caller builds the method and the sampler from `dlmkit.methods`. Take both from the row. A wrong choice is often not refused: another method can bind, and sampling then returns plausible tokens ([Binding](../concepts/methods.md#binding) says what is checked).
+The table lists the 39 published checkpoints that DLMKit reads, each pinned to a full commit, with the class of the model and the method and the sampler that go with it. DLMKit does not choose them: the model that is loaded holds the network (`ELF` also its frozen encoder and its unembedding) and no method, and the caller builds the method and the sampler from `dlmkit.methods`. Take both from the row. A wrong choice is often not refused: another method can bind, and sampling then returns plausible tokens ([Binding](../concepts/methods.md#binding) says what is checked).
 
 ```python downloads
 import torch
@@ -68,56 +68,56 @@ output = sampler.sample(
 )
 ```
 
-| Name | Repository | Pinned revision | Loaded with | Model | Method | Sampler | Composed model output-validated |
-|---|---|---|---|---|---|---|---|
-| `llada-8b-base` | `GSAI-ML/LLaDA-8B-Base` | `0f2787f2d87eac5eed8a087d5ecd24277e6255b2` | `AutoModel` | `LLaDAModelLM` | `llada_method()` | `llada_sampler()` | yes |
-| `llada-8b-instruct` | `GSAI-ML/LLaDA-8B-Instruct` | `08b83a6feb34df1a6011b80c3c00c7563e963b07` | `AutoModel` | `LLaDAModelLM` | `llada_method()` | `llada_sampler()` | yes |
-| `llada-1.5` | `GSAI-ML/LLaDA-1.5` | `84346fd91ba60252d260022201ad6fc5a3468fb2` | `AutoModel` | `LLaDAModelLM` | `llada_method()` | `llada_sampler()` | yes |
-| `dream-v0-base-7b` | `Dream-org/Dream-v0-Base-7B` | `6572adb5535263e4d1a337b56942ba48b6dee2a9` | `AutoModel` | `DreamModel` | `dream_method()` | `dream_sampler()` | yes |
-| `dream-v0-instruct-7b` | `Dream-org/Dream-v0-Instruct-7B` | `05334cb9faaf763692dcf9d8737c642be2b2a6ae` | `AutoModel` | `DreamModel` | `dream_method()` | `dream_sampler()` | yes |
-| `diffucoder-7b-base` | `apple/DiffuCoder-7B-Base` | `a2c33054cbe99b9ab7af074f09b1d13943157ff1` | `AutoModel` | `DreamModel` | `dream_method()` | `diffucoder_sampler()` | no |
-| `diffucoder-7b-instruct` | `apple/DiffuCoder-7B-Instruct` | `4fdd4580064ca5d11808069ce78f88d068753c96` | `AutoModel` | `DreamModel` | `dream_method()` | `diffucoder_sampler()` | no |
-| `diffucoder-7b-cpgrpo` | `apple/DiffuCoder-7B-cpGRPO` | `98bc42bfd871eeec92fd0a8439ab34f75b405204` | `AutoModel` | `DreamModel` | `dream_method()` | `diffucoder_sampler()` | yes |
-| `nemotron-labs-diffusion-3b-base` | `nvidia/Nemotron-Labs-Diffusion-3B-Base` | `4bd78816ba988ca8b71b8f432b00b682572b236c` | `AutoModel` | `NemotronLabsDiffusionModel` | `nemotron_diffusion_method()` | `nemotron_diffusion_sampler(eos_token_id=2, pad_token_id=2)` | no |
-| `nemotron-labs-diffusion-3b-instruct` | `nvidia/Nemotron-Labs-Diffusion-3B` | `0d51902da1f8869f83413ce642fab402fa5641e0` | `AutoModel` | `NemotronLabsDiffusionModel` | `nemotron_diffusion_method()` | `nemotron_diffusion_sampler()` | no |
-| `nemotron-labs-diffusion-8b-base` | `nvidia/Nemotron-Labs-Diffusion-8B-Base` | `59ff0ffee284112fc6ccf37493ced41a11031434` | `AutoModel` | `NemotronLabsDiffusionModel` | `nemotron_diffusion_method()` | `nemotron_diffusion_sampler(eos_token_id=2, pad_token_id=2)` | no |
-| `nemotron-labs-diffusion-8b-instruct` | `nvidia/Nemotron-Labs-Diffusion-8B` | `16c67f0560b912e93e0cabb6e0c4f5c3086d95fc` | `AutoModel` | `NemotronLabsDiffusionModel` | `nemotron_diffusion_method()` | `nemotron_diffusion_sampler()` | yes |
-| `nemotron-labs-diffusion-14b-base` | `nvidia/Nemotron-Labs-Diffusion-14B-Base` | `ca30a6db6274c0b01d4eb21e6f1cb28222ea0c63` | `AutoModel` | `NemotronLabsDiffusionModel` | `nemotron_diffusion_method()` | `nemotron_diffusion_sampler(eos_token_id=2, pad_token_id=2)` | no |
-| `nemotron-labs-diffusion-14b-instruct` | `nvidia/Nemotron-Labs-Diffusion-14B` | `f8c3e2c078e193599b8882d965b1001c456ba738` | `AutoModel` | `NemotronLabsDiffusionModel` | `nemotron_diffusion_method()` | `nemotron_diffusion_sampler()` | no |
-| `mdlm-owt` | `kuleshov-group/mdlm-owt` | `d0958fa851335ece6c15260ce0025f030673c0fb` | `AutoModel` | `MDLM` | `mdlm_method(mask_token_id=50257)` | `mdlm_sampler()` | - |
-| `bd3lm-owt-block-size4` | `kuleshov-group/bd3lm-owt-block_size4` | `6c644588fb54b81052e5bb9f059408a16d6d63ec` | `AutoModel` | `BD3LM` | `bd3lm_method(mask_token_id=50257, block_size=4, time_range=model.time_range())` | `bd3lm_sampler(block_size=4)` | yes |
-| `bd3lm-owt-block-size8` | `kuleshov-group/bd3lm-owt-block_size8` | `a3a72f0c67993b60a53fd09e85374b777b409f98` | `AutoModel` | `BD3LM` | `bd3lm_method(mask_token_id=50257, block_size=8, time_range=model.time_range())` | `bd3lm_sampler(block_size=8)` | yes |
-| `bd3lm-owt-block-size16` | `kuleshov-group/bd3lm-owt-block_size16` | `70129eacd09fe73158c81e46e9f4041d1c521ef6` | `AutoModel` | `BD3LM` | `bd3lm_method(mask_token_id=50257, block_size=16, time_range=model.time_range())` | `bd3lm_sampler(block_size=16)` | yes |
-| `bd3lm-owt-block-size1024-pretrain` | `kuleshov-group/bd3lm-owt-block_size1024-pretrain` | `745abdce30b29e338dc50467422cf70a4e69cfd0` | `AutoModel` | `BD3LM` | `bd3lm_method(mask_token_id=50257, block_size=1024, time_range=model.time_range())` | `bd3lm_sampler(block_size=1024)` | yes |
-| `sedd-small` | `louaaron/sedd-small` | `bf0d9f70a1617e52b452d181f6734cd7ecffc20b` | `convert_checkpoint` | `SEDD` | `sedd_method(mask_token_id=50257, time_range=None)` | `sedd_sampler()` | - |
-| `sedd-noeos-owt` | `kuleshov-group/sedd-noeos-owt` | `96e01180f8b5eb37515bc052911f0c05dd7e54f4` | `AutoModel` | `BD3LM` | `sedd_method(mask_token_id=50257, time_range=model.time_range())` | `sedd_sampler()` | - |
-| `udlm-lm1b` | `kuleshov-group/udlm-lm1b` | `00dfee2a0578719ea93739884173d4393906a8fd` | `AutoModel` | `UDLM` | `udlm_method(vocab_size=30522)` | `udlm_sampler()` | - |
-| `duo` | `s-sahoo/duo` | `ef8ad7a25a4bf9624306230913dd7ae5cb2a00bd` | `AutoModel` | `DUO` | `duo_method(vocab_size=50258)` | `duo_sampler()` | - |
-| `duo-distilled` | `s-sahoo/duo-distilled` | `08ee71faabfc0e2eaaa6cb1833ed3a486931ef2b` | `AutoModel` | `DUO` | `duo_method(vocab_size=50258)` | `duo_distilled_sampler()` | - |
-| `elf-b` | `embedded-language-flows/ELF-B-owt-torch` | `146f84133c1389bfd4ef47f14ec7a955da22faa7` | `convert_checkpoint` | `ELF` | `elf_method()` | `elf_sampler()` | - |
-| `diffusiongemma-26b-a4b-it` | `google/diffusiongemma-26B-A4B-it` | `f7f5b7f5fa82ffc52addd066915886d497f5517b` | `DiffusionGemmaWrapper` | `DiffusionGemmaForBlockDiffusion` | `diffusion_gemma_method()` | `diffusion_gemma_sampler()` | yes |
-| `flung-8b` | `black-forest-labs/flung-8b` | `38e2406e4850e04e78f2032a7ad4c07e57ce81fe` | `AutoModel` | `FlungModel` | `flung_8b_method()` | `flung_8b_sampler()` | yes |
-| `nemotron-labs-sigma-8b` | `nvidia/Nemotron-Labs-Sigma-8B` | `1ce07d33fb6af06b6d2bf8a60decd360f114caa8` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_sampler()` | no |
-| `nemotron-labs-sigma-8b-instruct` | `nvidia/Nemotron-Labs-Sigma-8B-instruct` | `cd032e1bb5e3890d285b0e30ea189ebd1f889f12` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_sampler()` | yes |
-| `nemotron-labs-sigma-3b` | `nvidia/Nemotron-Labs-Sigma-3B` | `a1ce62ecb9fcc25e5cfba7eff81e3e6ee5173ebd` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_sampler()` | no |
-| `nemotron-labs-sigma-3b-instruct` | `nvidia/Nemotron-Labs-Sigma-3B-instruct` | `82ec3a7ae90ae4b9d50311ae9cc055202b7d0f30` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_sampler()` | no |
-| `nemotron-labs-sigma-distill-8b-nfe2` | `nvidia/Nemotron-Labs-Sigma-distill-8B-nfe2` | `22b79cc558b90af79c259b811a56f28ee52addb3` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_distilled_sampler(steps=2)` | no |
-| `nemotron-labs-sigma-distill-8b-nfe4` | `nvidia/Nemotron-Labs-Sigma-distill-8B-nfe4` | `a0d7c889d6087e293857748b5a18c7ce37ed2f10` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_distilled_sampler(steps=4)` | yes |
-| `nemotron-labs-sigma-distill-8b-nfe8` | `nvidia/Nemotron-Labs-Sigma-distill-8B-nfe8` | `f97bbf6d2d333296241a5587cb03568f6a0e944a` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_distilled_sampler(steps=8)` | no |
-| `nemotron-labs-sigma-distill-8b-nfe16` | `nvidia/Nemotron-Labs-Sigma-distill-8B-nfe16` | `46fc66b26da987151c54697630c33d3ff4b8b4f9` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_distilled_sampler(steps=16)` | no |
-| `nemotron-labs-sigma-distill-3b-nfe2` | `nvidia/Nemotron-Labs-Sigma-distill-3B-nfe2` | `851fe8c57132f57efd2c90e9f0c787558cb47eeb` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_distilled_sampler(steps=2)` | no |
-| `nemotron-labs-sigma-distill-3b-nfe4` | `nvidia/Nemotron-Labs-Sigma-distill-3B-nfe4` | `c57bed9b80e3630c8f11f7c6e0df80884e9279b3` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_distilled_sampler(steps=4)` | no |
-| `nemotron-labs-sigma-distill-3b-nfe8` | `nvidia/Nemotron-Labs-Sigma-distill-3B-nfe8` | `7aba5fd3190b026e21ac7864d27010ac2b4590cd` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_distilled_sampler(steps=8)` | no |
-| `nemotron-labs-sigma-distill-3b-nfe16` | `nvidia/Nemotron-Labs-Sigma-distill-3B-nfe16` | `82add3b03306c79a5c339a51a8534abd3c96ab37` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_distilled_sampler(steps=16)` | no |
+| Name | Repository | Pinned revision | Loaded with | Model | Method | Sampler |
+|---|---|---|---|---|---|---|
+| `llada-8b-base` | `GSAI-ML/LLaDA-8B-Base` | `0f2787f2d87eac5eed8a087d5ecd24277e6255b2` | `AutoModel` | `LLaDAModelLM` | `llada_method()` | `llada_sampler()` |
+| `llada-8b-instruct` | `GSAI-ML/LLaDA-8B-Instruct` | `08b83a6feb34df1a6011b80c3c00c7563e963b07` | `AutoModel` | `LLaDAModelLM` | `llada_method()` | `llada_sampler()` |
+| `llada-1.5` | `GSAI-ML/LLaDA-1.5` | `84346fd91ba60252d260022201ad6fc5a3468fb2` | `AutoModel` | `LLaDAModelLM` | `llada_method()` | `llada_sampler()` |
+| `dream-v0-base-7b` | `Dream-org/Dream-v0-Base-7B` | `6572adb5535263e4d1a337b56942ba48b6dee2a9` | `AutoModel` | `DreamModel` | `dream_method()` | `dream_sampler()` |
+| `dream-v0-instruct-7b` | `Dream-org/Dream-v0-Instruct-7B` | `05334cb9faaf763692dcf9d8737c642be2b2a6ae` | `AutoModel` | `DreamModel` | `dream_method()` | `dream_sampler()` |
+| `diffucoder-7b-base` | `apple/DiffuCoder-7B-Base` | `a2c33054cbe99b9ab7af074f09b1d13943157ff1` | `AutoModel` | `DreamModel` | `dream_method()` | `diffucoder_sampler()` |
+| `diffucoder-7b-instruct` | `apple/DiffuCoder-7B-Instruct` | `4fdd4580064ca5d11808069ce78f88d068753c96` | `AutoModel` | `DreamModel` | `dream_method()` | `diffucoder_sampler()` |
+| `diffucoder-7b-cpgrpo` | `apple/DiffuCoder-7B-cpGRPO` | `98bc42bfd871eeec92fd0a8439ab34f75b405204` | `AutoModel` | `DreamModel` | `dream_method()` | `diffucoder_sampler()` |
+| `nemotron-labs-diffusion-3b-base` | `nvidia/Nemotron-Labs-Diffusion-3B-Base` | `4bd78816ba988ca8b71b8f432b00b682572b236c` | `AutoModel` | `NemotronLabsDiffusionModel` | `nemotron_diffusion_method()` | `nemotron_diffusion_sampler(eos_token_id=2, pad_token_id=2)` |
+| `nemotron-labs-diffusion-3b-instruct` | `nvidia/Nemotron-Labs-Diffusion-3B` | `0d51902da1f8869f83413ce642fab402fa5641e0` | `AutoModel` | `NemotronLabsDiffusionModel` | `nemotron_diffusion_method()` | `nemotron_diffusion_sampler()` |
+| `nemotron-labs-diffusion-8b-base` | `nvidia/Nemotron-Labs-Diffusion-8B-Base` | `59ff0ffee284112fc6ccf37493ced41a11031434` | `AutoModel` | `NemotronLabsDiffusionModel` | `nemotron_diffusion_method()` | `nemotron_diffusion_sampler(eos_token_id=2, pad_token_id=2)` |
+| `nemotron-labs-diffusion-8b-instruct` | `nvidia/Nemotron-Labs-Diffusion-8B` | `16c67f0560b912e93e0cabb6e0c4f5c3086d95fc` | `AutoModel` | `NemotronLabsDiffusionModel` | `nemotron_diffusion_method()` | `nemotron_diffusion_sampler()` |
+| `nemotron-labs-diffusion-14b-base` | `nvidia/Nemotron-Labs-Diffusion-14B-Base` | `ca30a6db6274c0b01d4eb21e6f1cb28222ea0c63` | `AutoModel` | `NemotronLabsDiffusionModel` | `nemotron_diffusion_method()` | `nemotron_diffusion_sampler(eos_token_id=2, pad_token_id=2)` |
+| `nemotron-labs-diffusion-14b-instruct` | `nvidia/Nemotron-Labs-Diffusion-14B` | `f8c3e2c078e193599b8882d965b1001c456ba738` | `AutoModel` | `NemotronLabsDiffusionModel` | `nemotron_diffusion_method()` | `nemotron_diffusion_sampler()` |
+| `mdlm-owt` | `kuleshov-group/mdlm-owt` | `d0958fa851335ece6c15260ce0025f030673c0fb` | `AutoModel` | `MDLM` | `mdlm_method(mask_token_id=50257)` | `mdlm_sampler()` |
+| `bd3lm-owt-block-size4` | `kuleshov-group/bd3lm-owt-block_size4` | `6c644588fb54b81052e5bb9f059408a16d6d63ec` | `AutoModel` | `BD3LM` | `bd3lm_method(mask_token_id=50257, block_size=4, time_range=model.time_range())` | `bd3lm_sampler(block_size=4)` |
+| `bd3lm-owt-block-size8` | `kuleshov-group/bd3lm-owt-block_size8` | `a3a72f0c67993b60a53fd09e85374b777b409f98` | `AutoModel` | `BD3LM` | `bd3lm_method(mask_token_id=50257, block_size=8, time_range=model.time_range())` | `bd3lm_sampler(block_size=8)` |
+| `bd3lm-owt-block-size16` | `kuleshov-group/bd3lm-owt-block_size16` | `70129eacd09fe73158c81e46e9f4041d1c521ef6` | `AutoModel` | `BD3LM` | `bd3lm_method(mask_token_id=50257, block_size=16, time_range=model.time_range())` | `bd3lm_sampler(block_size=16)` |
+| `bd3lm-owt-block-size1024-pretrain` | `kuleshov-group/bd3lm-owt-block_size1024-pretrain` | `745abdce30b29e338dc50467422cf70a4e69cfd0` | `AutoModel` | `BD3LM` | `bd3lm_method(mask_token_id=50257, block_size=1024, time_range=model.time_range())` | `bd3lm_sampler(block_size=1024)` |
+| `sedd-small` | `louaaron/sedd-small` | `bf0d9f70a1617e52b452d181f6734cd7ecffc20b` | `convert_checkpoint` | `SEDD` | `sedd_method(mask_token_id=50257, time_range=None)` | `sedd_sampler()` |
+| `sedd-noeos-owt` | `kuleshov-group/sedd-noeos-owt` | `96e01180f8b5eb37515bc052911f0c05dd7e54f4` | `AutoModel` | `BD3LM` | `sedd_method(mask_token_id=50257, time_range=model.time_range())` | `sedd_sampler()` |
+| `udlm-lm1b` | `kuleshov-group/udlm-lm1b` | `00dfee2a0578719ea93739884173d4393906a8fd` | `AutoModel` | `UDLM` | `udlm_method(vocab_size=30522)` | `udlm_sampler()` |
+| `duo` | `s-sahoo/duo` | `ef8ad7a25a4bf9624306230913dd7ae5cb2a00bd` | `AutoModel` | `DUO` | `duo_method(vocab_size=50258)` | `duo_sampler()` |
+| `duo-distilled` | `s-sahoo/duo-distilled` | `08ee71faabfc0e2eaaa6cb1833ed3a486931ef2b` | `AutoModel` | `DUO` | `duo_method(vocab_size=50258)` | `duo_distilled_sampler()` |
+| `elf-b` | `embedded-language-flows/ELF-B-owt-torch` | `146f84133c1389bfd4ef47f14ec7a955da22faa7` | `convert_checkpoint` | `ELF` | `elf_method()` | `elf_sampler()` |
+| `diffusiongemma-26b-a4b-it` | `google/diffusiongemma-26B-A4B-it` | `f7f5b7f5fa82ffc52addd066915886d497f5517b` | `DiffusionGemmaWrapper` | `DiffusionGemmaForBlockDiffusion` | `diffusion_gemma_method()` | `diffusion_gemma_sampler()` |
+| `flung-8b` | `black-forest-labs/flung-8b` | `38e2406e4850e04e78f2032a7ad4c07e57ce81fe` | `AutoModel` | `FlungModel` | `flung_8b_method()` | `flung_8b_sampler()` |
+| `nemotron-labs-sigma-8b` | `nvidia/Nemotron-Labs-Sigma-8B` | `1ce07d33fb6af06b6d2bf8a60decd360f114caa8` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_sampler()` |
+| `nemotron-labs-sigma-8b-instruct` | `nvidia/Nemotron-Labs-Sigma-8B-instruct` | `cd032e1bb5e3890d285b0e30ea189ebd1f889f12` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_sampler()` |
+| `nemotron-labs-sigma-3b` | `nvidia/Nemotron-Labs-Sigma-3B` | `a1ce62ecb9fcc25e5cfba7eff81e3e6ee5173ebd` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_sampler()` |
+| `nemotron-labs-sigma-3b-instruct` | `nvidia/Nemotron-Labs-Sigma-3B-instruct` | `82ec3a7ae90ae4b9d50311ae9cc055202b7d0f30` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_sampler()` |
+| `nemotron-labs-sigma-distill-8b-nfe2` | `nvidia/Nemotron-Labs-Sigma-distill-8B-nfe2` | `22b79cc558b90af79c259b811a56f28ee52addb3` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_distilled_sampler(steps=2)` |
+| `nemotron-labs-sigma-distill-8b-nfe4` | `nvidia/Nemotron-Labs-Sigma-distill-8B-nfe4` | `a0d7c889d6087e293857748b5a18c7ce37ed2f10` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_distilled_sampler(steps=4)` |
+| `nemotron-labs-sigma-distill-8b-nfe8` | `nvidia/Nemotron-Labs-Sigma-distill-8B-nfe8` | `f97bbf6d2d333296241a5587cb03568f6a0e944a` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_distilled_sampler(steps=8)` |
+| `nemotron-labs-sigma-distill-8b-nfe16` | `nvidia/Nemotron-Labs-Sigma-distill-8B-nfe16` | `46fc66b26da987151c54697630c33d3ff4b8b4f9` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_distilled_sampler(steps=16)` |
+| `nemotron-labs-sigma-distill-3b-nfe2` | `nvidia/Nemotron-Labs-Sigma-distill-3B-nfe2` | `851fe8c57132f57efd2c90e9f0c787558cb47eeb` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_distilled_sampler(steps=2)` |
+| `nemotron-labs-sigma-distill-3b-nfe4` | `nvidia/Nemotron-Labs-Sigma-distill-3B-nfe4` | `c57bed9b80e3630c8f11f7c6e0df80884e9279b3` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_distilled_sampler(steps=4)` |
+| `nemotron-labs-sigma-distill-3b-nfe8` | `nvidia/Nemotron-Labs-Sigma-distill-3B-nfe8` | `7aba5fd3190b026e21ac7864d27010ac2b4590cd` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_distilled_sampler(steps=8)` |
+| `nemotron-labs-sigma-distill-3b-nfe16` | `nvidia/Nemotron-Labs-Sigma-distill-3B-nfe16` | `82add3b03306c79a5c339a51a8534abd3c96ab37` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_distilled_sampler(steps=16)` |
 
 - **Loaded with.** `AutoModel`: `AutoModel.from_pretrained(repository, revision=...)` after `import dlmkit.models`. `DiffusionGemmaWrapper`: transformers' own `DiffusionGemmaForBlockDiffusion.from_pretrained(repository, revision=...)`, then `DiffusionGemmaWrapper(upstream)`; `AutoModel` would leave out the output layer. `convert_checkpoint`: `convert_checkpoint(name, directory)` on a local copy of the files, once ([below](#loading-published-weights-that-need-conversion)). Without `revision`, transformers reads the latest files.
-- **Model.** The publisher-named class. `DreamModel` is the one that `AutoModel` returns for these files, `dlmkit.models.dream._plain_modeling.DreamModel` ([Dream and DiffuCoder](llada-and-dream.md#the-dream-model)).
+- **Model.** The publisher-named class.
 - **Method and sampler.** The presets of `dlmkit.methods`; [their table](../concepts/methods.md#the-presets) gives the components and the settings of each. `model.time_range()` is read from the loaded model, before it is cast to another dtype. What the configurations of the files do not say, so that a wrong choice is not detected:
   - the mask token 50257 of MDLM, BD3-LM and SEDD (`bind` refuses only an id outside the vocabulary);
   - that a checkpoint is a DiffuCoder one: its class and the network's settings are Dream's, and only the sampler differs;
   - that `duo-distilled` is the distilled model: its class, settings and method are those of `duo`, and only the sampler differs.
 - **The end-of-sequence id** of the Nemotron-Labs-Diffusion Base models is 2, and the preset's default, 11, is that of the Instruct models ([why it matters](nemotron-labs-diffusion.md#the-end-of-sequence-id-of-the-base-models)).
-- **The last column** is not about the class of the row. It is about the model that DLMKit 0.3.0 and the development versions after it read with `DiffusionLanguageModel.from_pretrained`, which is being removed. "yes": the outputs of exactly these files, read that way, were compared with the publisher's and met the comparison's criterion ([Validation](../validation/overview.md)). "no": read, but the outputs were not compared. "-": not read that way. Which files were read into the classes of the rows, and what was compared, is in [The published weights](../validation/models-and-methods.md#the-published-weights); for a row that is not named there, no run with its class is recorded.
+- **What was compared.** Which files were read into the classes of the rows, and what was compared, is in [The published weights](../validation/models-and-methods.md#the-published-weights); for a row that is not named there, no run with its class is recorded.
 
 The table is the data of `tests/models/published_checkpoints.json`, and a test compares the two row by row. Other tests build the method and the sampler of every row and check that they accept a small random model of the class; they read no published file.
 

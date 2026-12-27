@@ -6,7 +6,7 @@ Status: implemented (first released in 0.1.0; later additions are noted where th
 
 ## The LLaDA model
 
-`LLaDAConfig` (in `dlmkit.models.llada._plain_configuration`, `model_type` `"llada"`) and `LLaDAModelLM` (in `dlmkit.models`) are the LLaDA network with the configuration fields and parameter names of the published LLaDA-8B checkpoints, so the published `config.json` and safetensors are read with `from_pretrained` as they are, and `save_pretrained` writes the same names. Its method is `llada_method()` and its sampler `llada_sampler()`; [Train and sample a model](../guides/train-and-sample.md) is an example from the network to training.
+`LLaDAConfig` (`model_type` `"llada"`) and `LLaDAModelLM`, both in `dlmkit.models`, are the LLaDA network with the configuration fields and parameter names of the published LLaDA-8B checkpoints, so the published `config.json` and safetensors are read with `from_pretrained` as they are, and `save_pretrained` writes the same names. Its method is `llada_method()` and its sampler `llada_sampler()`; [Train and sample a model](../guides/train-and-sample.md) is an example from the network to training.
 
 - **The fields.** The configuration stores the publishers' fields under their names (`d_model`, `n_layers`, `n_heads`, `n_kv_heads`, `mlp_hidden_size`, `mlp_ratio`, `embedding_size`, `vocab_size`, `max_sequence_length`, `rms_norm_eps`, `rope_theta`, `rope_full_precision`, `mask_token_id`, `pad_token_id`, `eos_token_id`, `init_std`), DLMKit's `exact_attention_kernel`, and `tie_word_embeddings` (only `False`). transformers' standard names (`hidden_size`, `num_hidden_layers`, `num_attention_heads`, `num_key_value_heads`, `max_position_embeddings`, `initializer_range`) read and write the same fields. Built in code, the defaults are the published 8B values.
 - **Refusals.** The publishers' fields fall in three groups: read; checked, and refused with `ValueError` unless at the value the network implements (for example `weight_tying=True` is refused); and ignored as irrelevant to the network (accepted at any value and kept). An argument that is none of these, nor one of transformers' configuration fields, nor DLMKit's own (`exact_attention_kernel`, `tie_word_embeddings`), is refused with `ValueError`. The arguments are checked when the configuration is built, and the fields `to_dict()` exposes are checked again when a network is built from it, so a configuration changed after it was built into a refused state builds no network. Fields that transformers removes from `to_dict()` (its transient fields) are outside that check, and nothing is checked for a configuration changed on a network already built. The configuration cannot tell a publisher's file from its own save, so a publisher's file that holds one of transformers' fields or of DLMKit's own fields (for example `exact_attention_kernel`, or `tie_word_embeddings: false`) is accepted without a message.
@@ -14,7 +14,7 @@ Status: implemented (first released in 0.1.0; later additions are noted where th
 
 ## The Dream model
 
-`DreamConfig` (`model_type` `"Dream"`) and `DreamModel`, for now in `dlmkit.models.dream._plain_configuration` and `dlmkit.models.dream._plain_modeling`, read the published Dream-7B and DiffuCoder-7B files as they are. The parameter names are transformers' Qwen2 names, which the publishers use. The method is `dream_method()` for both, and the sampler `dream_sampler()` or, for DiffuCoder, `diffucoder_sampler()`. [The guide](../guides/train-and-sample.md#9-dream-and-diffucoder) has an example.
+`DreamConfig` (`model_type` `"Dream"`) and `DreamModel`, both in `dlmkit.models`, read the published Dream-7B and DiffuCoder-7B files as they are. The parameter names are transformers' Qwen2 names, which the publishers use. The method is `dream_method()` for both, and the sampler `dream_sampler()` or, for DiffuCoder, `diffucoder_sampler()`. [The guide](../guides/train-and-sample.md#9-dream-and-diffucoder) has an example.
 
 - **The configuration.** A `Qwen2Config` with `mask_token_id`, `shift_logits` (the default `True` moves each output to the position it predicts) and `is_causal` (only `False`). As for LLaDA, the publishers' fields are read, refused unless at the published value, or ignored, and an unknown argument is refused. The published `rope_scaling` (`null`) is read and not saved: transformers deprecates the field, and warns when its `Trainer` resumes from a checkpoint whose `config.json` has it. The saved file keeps `rope_theta`.
 - **The precision.** `from_pretrained` loads in the dtype the file names, `bfloat16` for the published files but DiffuCoder-7B-Base's (`float16`), unless `dtype=` gives another.
@@ -74,8 +74,7 @@ A LLaDA network at a tiny size, with random weights, takes a training step like 
 import torch
 
 from dlmkit.methods import llada_method
-from dlmkit.models import LLaDAModelLM
-from dlmkit.models.llada._plain_configuration import LLaDAConfig
+from dlmkit.models import LLaDAConfig, LLaDAModelLM
 
 # LLaDA's network and training loss, at a tiny size with random weights;
 # nothing is downloaded.

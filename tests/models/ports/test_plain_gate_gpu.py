@@ -28,10 +28,9 @@ from dlmkit.models.nemotron_diffusion._plain_modeling import (
 )
 from tests.models.ports import plain_gate
 from tests.models.ports import plain_gate_families as gate
-from tests.models.ports import test_nemotron_diffusion as nemotron_ports
 from tests.models.ports import test_plain_gate_families as families
-from tests.models.ports import test_ports as dream_ports
 from tests.models.ports import test_published_generation as published_generation
+from tests.support.published_layouts import write_published
 
 cases = gate.cases
 DREAM, NEMOTRON, PASSED = families.DREAM, families.NEMOTRON, families.PASSED
@@ -92,7 +91,7 @@ def _dream_generation(weights: Path) -> dict[str, Any]:
 def dream_files(tmp_path_factory: pytest.TempPathFactory) -> Path:
     root = tmp_path_factory.mktemp("dream")
     weights = root / "weights"
-    dream_ports._write_published(weights, "dream")
+    write_published(weights, "dream")
     families._dream_tokenizer(weights)
     families._write(root, DREAM, "gpu", families._dream_reference(weights, MODE))
     families._write(root, DREAM, "generation", _dream_generation(weights))
@@ -103,7 +102,7 @@ def dream_files(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def nemotron_files(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     root = tmp_path_factory.mktemp("nemotron")
     weights = root / "weights"
-    nemotron_ports._write_published(weights, torch_dtype="float32", eos_token_id=11)
+    write_published(weights, "nemotron", torch_dtype="float32", eos_token_id=11)
     families._nemotron_tokenizer(weights)
     with pytest.MonkeyPatch.context() as patch, torch.random.fork_rng(devices=[]):
         threads = torch.get_num_threads()

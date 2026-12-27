@@ -950,7 +950,7 @@ def test_a_module_that_does_not_train_a_diffusion_model_is_refused(
         def configure_optimizers(self) -> torch.optim.Optimizer:
             return torch.optim.SGD(self.parameters(), lr=0.1)
 
-    with pytest.raises(TypeError, match="DiffusionLanguageModule"):
+    with pytest.raises(TypeError, match="DiffusionModule"):
         _fit_with(tmp_path, [_callback()], Other())
 
 

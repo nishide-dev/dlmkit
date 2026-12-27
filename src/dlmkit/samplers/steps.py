@@ -154,17 +154,6 @@ class StepScheduler(Protocol):
       ``BlockDiffusionScheduler`` has the rule when its sampler has
       ``eos_token_id``.
 
-    Optional, not read by :class:`StepSampler` nor by anything else in
-    DLMKit (they tell a caller with a loop of its own what the step form
-    needs of it):
-
-    - ``model_state_fields``: the fields of ``DiffusionState`` that
-      ``model_state`` sets beyond the tokens and the time (a tuple of
-      names).
-    - ``edits_decoded_positions = True``: a step may change a position that
-      was not a mask (``ReMDMScheduler`` with ``eta`` above 0 remasks decoded
-      tokens).
-
     State: a scheduler holds the state of one run (its step counter, and, for
     the built-in forms, Heun's first velocity or ELF's re-noised state), which
     ``set_timesteps`` resets entirely, also after a run that raised. One

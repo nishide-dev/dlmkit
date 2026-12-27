@@ -194,7 +194,7 @@ def _sampler_config(sampler: object) -> dict[str, Any]:
 
 
 _COMPONENTS = ("process", "parameterization", "objective")
-"""The components without weights of a composed model, recorded in clear."""
+"""The components without weights of a method, recorded in clear."""
 
 
 def _component(model: object, name: str) -> dict[str, Any] | None:

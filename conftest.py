@@ -44,27 +44,20 @@ that tests start are not judged by it.
 Strict baseline comparisons
 ---------------------------
 
-``tests/plain/test_baseline.py`` compares the current classes with the
+``tests/plain/test_weighted_baseline.py`` compares the current classes with the
 records made at a pinned commit, and skips a case when the environment
 differs from the recorded one. Where the comparisons are required, the
 environment variable ``DLMKIT_BASELINE_STRICT=1`` makes the controlling
 process fail the run unless every required baseline test ran and passed
 (none skipped, deselected, not collected or failed): the checks of the
-records' integrity (the parts against the manifest, the retirements, the
-set of cases, each part's provenance and environment, each case's procedure
-hash) and the comparison of each required case. The parts and cases come
-from the manifest ``tests/plain/baseline/baseline.json`` alone (every listed
-case that is not retired), never from the record files it protects. The
-manifest also lists, under ``comparisons``, tests elsewhere that compare
-another code path with a case's records; those of the required cases are
-required too. The second record set, whose initial weights need no composed
-model, has its own manifest there, ``weighted.json``, and its own tests,
-``tests/plain/test_weighted_baseline.py``: every one that its manifest implies
-is required as well. That manifest cannot list ``comparisons``: the other tests
-that compare with its records are named in ``WEIGHTED_COMPARISONS``
-below, and those of its required cases are required too. A missing or unreadable
-manifest of either set stops the run. Like
-the extras' variable, it is removed from the environment once read.
+records' integrity (the parts against the manifest, the set of cases) and the
+comparison of each required case. The cases come from the manifest
+``tests/plain/baseline/weighted.json`` alone (every listed case that is not
+retired), never from the record files it protects. That manifest describes the
+records only: the other tests that compare another code path, or further
+records, with a case are named in ``WEIGHTED_COMPARISONS`` below, and those of
+the required cases are required too. A missing or unreadable manifest stops the
+run. Like the extras' variable, it is removed from the environment once read.
 
 Temporary directories
 ---------------------
@@ -146,7 +139,6 @@ def _start_guard(config: pytest.Config) -> None:
 BASELINE_VARIABLE = "DLMKIT_BASELINE_STRICT"
 """Set to ``1`` to require every baseline test to run and pass."""
 BASELINE_DIRECTORY = Path(__file__).resolve().parent / "tests" / "plain" / "baseline"
-BASELINE_TESTS = "tests/plain/test_baseline.py::"
 WEIGHTED_TESTS = "tests/plain/test_weighted_baseline.py::"
 
 WEIGHTED_COMPARISONS = {
@@ -155,6 +147,14 @@ WEIGHTED_COMPARISONS = {
         f"::test_the_batches_reach_the_method_as_recorded[{model}-{form}]"
         for model in ("llada", "transformer")
         for form in ("dataset", "list")
+    ],
+    "evaluation": [
+        "tests/evaluation/test_plain_evaluation.py"
+        "::test_the_bound_evaluation_matches_the_baseline"
+    ],
+    "llada_evaluation": [
+        "tests/evaluation/test_plain_evaluation.py"
+        "::test_the_bound_llada_evaluation_matches_the_baseline"
     ],
     **{
         case: [f"{WEIGHTED_TESTS}{test}_the_weighted_baseline[{case}]"]
@@ -178,10 +178,11 @@ WEIGHTED_COMPARISONS = {
         for case in cases
     },
 }
-"""The tests that compare with the second record set beside the one comparison of
-each case, by its case: what the trainer passes on, and the outputs of a case
-computed by another path. They are named here because its manifest describes the
-records only."""
+"""The tests that a strict run requires beside the one comparison of each case, by
+its case: what the trainer passes on, the whole evaluation records (their
+conditions included, which the case leaves out), and the outputs of a case
+computed by another path. They are named here because the manifest describes
+its records only."""
 
 
 def _required_cases(manifest: dict[str, Any]) -> list[str]:
@@ -204,10 +205,10 @@ def _manifest(path: Path) -> dict[str, Any]:
 
 
 def required_weighted_tests(directory: Path) -> set[str]:
-    """The node ids of the tests of the second record set that a strict run
-    requires, from its manifest: the integrity checks, the comparison of each
-    required case, and the tests that ``WEIGHTED_COMPARISONS`` names for those
-    cases. That manifest cannot list other comparisons."""
+    """The node ids of the baseline tests that a strict run requires, from its manifest:
+    the integrity checks, the comparison of each required case, and the tests that
+    ``WEIGHTED_COMPARISONS`` names for those cases. The manifest cannot list other
+    comparisons."""
     manifest = _manifest(directory / "weighted.json")
     if "comparisons" in manifest:
         raise pytest.UsageError("weighted.json cannot list comparisons")
@@ -219,49 +220,6 @@ def required_weighted_tests(directory: Path) -> set[str]:
     names += [f"test_the_outputs_match_the_weighted_baseline[{case}]" for case in cases]
     others = [id for case in cases for id in WEIGHTED_COMPARISONS.get(case, [])]
     return {WEIGHTED_TESTS + name for name in names} | set(others)
-
-
-def required_baseline_tests(directory: Path) -> set[str]:
-    """The node ids of the baseline tests that a strict run requires, from
-    the manifest: the integrity checks, per listed part and per required
-    case, and the comparison of each required case."""
-    manifest = _manifest(directory / "baseline.json")
-    parts = [part["name"] for part in manifest["parts"]]
-    cases = _required_cases(manifest)
-    names = [
-        "test_the_record_parts_match_the_manifest",
-        "test_retirements_are_justified",
-        "test_every_case_is_recorded_once_and_compared_unless_retired",
-    ]
-    names += [f"test_a_record_file_names_its_commit_and_tensors[{p}]" for p in parts]
-    names += [f"test_a_record_file_holds_the_environment[{p}]" for p in parts]
-    names += [f"test_the_procedure_of_a_case_is_the_recorded_one[{c}]" for c in cases]
-    names += [f"test_the_current_classes_match_the_baseline[{c}]" for c in cases]
-    return {BASELINE_TESTS + name for name in names} | set(
-        required_comparisons(manifest)
-    )
-
-
-def required_comparisons(manifest: dict[str, Any]) -> list[str]:
-    """The node ids that the manifest lists under ``comparisons`` (tests
-    elsewhere that compare another code path with a case's records) for
-    the cases that are not retired."""
-    comparisons = manifest.get("comparisons", {})
-    if not isinstance(comparisons, dict) or not all(
-        isinstance(ids, list) and all(isinstance(i, str) for i in ids)
-        for ids in comparisons.values()
-    ):
-        raise ValueError(
-            f"comparisons in {BASELINE_DIRECTORY.name}/baseline.json must map "
-            "cases to lists of node ids"
-        )
-    retired = {entry.get("case") for entry in manifest["retired"]}
-    return [
-        node_id
-        for case, node_ids in comparisons.items()
-        if case not in retired
-        for node_id in node_ids
-    ]
 
 
 class _BaselineGuard:
@@ -285,8 +243,7 @@ def _start_baseline_guard() -> None:
     if value not in ("", "0", "1"):
         raise pytest.UsageError(f"{BASELINE_VARIABLE} must be 0 or 1, got {value!r}")
     if value == "1":
-        required = required_baseline_tests(BASELINE_DIRECTORY)
-        required |= required_weighted_tests(BASELINE_DIRECTORY)
+        required = required_weighted_tests(BASELINE_DIRECTORY)
         _baseline.append(_BaselineGuard(required))
 
 

@@ -129,9 +129,17 @@ class DreamConfig(Qwen2Config):
     published Dream-7B and DiffuCoder-7B models.
 
     A ``Qwen2Config``, whose field names are the publishers', with
-    ``mask_token_id`` and DLMKit's ``shift_logits`` (the output is moved to
-    the position it predicts, as :class:`~dlmkit.models.DreamConfig`
-    describes) and ``is_causal`` (only False: attention is bidirectional).
+    ``mask_token_id`` and DLMKit's ``shift_logits`` and ``is_causal`` (only
+    False: attention is bidirectional).
+
+    The published network's output at position ``i`` is its prediction for
+    position ``i + 1`` (the convention it inherits from autoregressive
+    initialisation). With ``shift_logits`` every row is moved one position to
+    the right, so that the output at ``i`` is the prediction for ``i`` as
+    every DLMKit network's is. Each row's first valid position receives the
+    network's own output there (position 0 without padding, as in the
+    publishers' generation routine; the first token after left padding,
+    rather than the output of a padded query).
 
     transformers keeps the rotary embedding in ``rope_parameters`` and a type
     per layer in ``layer_types``, and its network reads them there. The

@@ -243,10 +243,8 @@ def test_the_declarations_of_the_network(tmp_path: Path, name: str) -> None:
 def test_each_file_is_read_into_its_own_model(tmp_path: Path) -> None:
     for name in FILES:
         udlm_duo.write(tmp_path / name, name)
-    udlm_duo.network("duo").save_pretrained(tmp_path / "today")
     for name in FILES:
         assert type(checks.load(tmp_path / name)) is udlm_duo.CLASSES[name]
-    assert type(checks.load(tmp_path / "today")) is DDiTModel
 
 
 @pytest.mark.parametrize("trust_remote_code", [None, False, True])

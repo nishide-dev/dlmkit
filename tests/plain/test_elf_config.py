@@ -14,7 +14,6 @@ import yaml
 from transformers import AutoConfig, AutoModel
 from transformers.models.t5.configuration_t5 import T5Config
 
-import dlmkit.models
 from dlmkit.models.elf._frozen_encoder import (
     T5_SMALL_ENCODER,
     T5_SMALL_REVISION,
@@ -311,8 +310,7 @@ def test_an_encoder_given_to_from_pretrained_is_converted(tmp_path: Path) -> Non
 
 
 def test_scalars_and_sizes_are_stored_as_floats_and_integers() -> None:
-    """As the composed model's configurations store them, whether given as
-    arguments or set later."""
+    """Whether given as arguments or set later."""
     given: dict[str, Any] = {
         "latent_mean": Decimal("0.5"),
         "latent_std": Decimal("0.25"),
@@ -365,12 +363,9 @@ def test_an_override_with_a_refused_value_builds_no_model(tmp_path: Path) -> Non
         ELFConfig.from_pretrained(tmp_path / "changed")
 
 
-# --- the two configurations of one name --------------------------------------------
+# --- registration ----------------------------------------------------------------
 
 
-def test_each_elf_configuration_builds_its_own_model() -> None:
-    today = dlmkit.models.ELFConfig
-    assert today is not ELFConfig and today.__name__ == ELFConfig.__name__
+def test_the_configuration_builds_its_model() -> None:
     with torch.device("meta"):
         assert type(AutoModel.from_config(_small())) is ELF
-        assert type(AutoModel.from_config(today())) is dlmkit.models.ELFModel

@@ -278,14 +278,25 @@ class LLaDAConfig(PreTrainedConfig):
     ``max_sequence_length``, ``rms_norm_eps``, ``rope_theta``,
     ``rope_full_precision``, ``mask_token_id``, ``pad_token_id``,
     ``eos_token_id``, ``init_std``; and DLMKit's ``exact_attention_kernel``
-    (the attention calls exclude torch's memory-efficient backend, as
-    :class:`~dlmkit.models.LLaDAConfig` describes) and
-    ``tie_word_embeddings`` (only False). transformers' standard names read
+    (below) and ``tie_word_embeddings`` (only False). transformers' standard names read
     and write them through ``attribute_map`` (``hidden_size``,
     ``num_hidden_layers``, ``num_attention_heads``, ``num_key_value_heads``,
     ``max_position_embeddings``, ``initializer_range``); a standard name and
     its field given together with different values are refused.
     ``intermediate_size`` is a property that is not saved.
+
+    ``exact_attention_kernel`` (True by default) excludes torch's
+    memory-efficient attention backend from the network's attention calls, as
+    the publishers' network does (it disables that backend for the whole
+    process when it is built). With padding, another backend is otherwise
+    chosen and the bfloat16 logits differ from the publishers' in the last
+    bits. The network sets torch's process-wide backend flags with
+    ``torch.nn.attention.sdpa_kernel`` for the duration of each attention call
+    and restores them afterwards; meanwhile other threads of the process see
+    the restricted setting, so with this option the model must not run
+    concurrently with other attention calls in the same process. False: the
+    attention calls leave the flags alone (results may differ from the
+    publishers' in the last bits).
 
     Built in code (no ``model_type`` among the arguments, as transformers
     builds it with ``cls()``), the fields take the published 8B values by

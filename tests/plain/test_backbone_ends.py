@@ -19,7 +19,7 @@ More of the ends is covered elsewhere: ``tests/models/test_user_network.py``
 (a network of your own on the public base), ``test_network_self_condition.py``
 and ``test_structured_attention.py`` in ``tests/models`` (self-conditioning,
 position ids, overrides of the three-argument ``run_ends``) and the recorded
-baseline in ``tests/plain/test_baseline.py``.
+baseline in ``tests/plain/test_weighted_baseline.py``.
 """
 
 import ast

@@ -23,7 +23,6 @@ from transformers import AutoModel, DynamicCache
 from transformers.cache_utils import DynamicLayer
 from transformers.models.qwen2.modeling_qwen2 import Qwen2Model, Qwen2PreTrainedModel
 
-import dlmkit.models
 from dlmkit.models._network import DiffusionNetwork
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.dream._network_call import DreamNetworkCall
@@ -290,9 +289,3 @@ def test_the_embeddings_are_the_published_modules() -> None:
     assert model.get_output_embeddings() is model.lm_head
     assert model.vocab_size == 64
     assert model.lm_head.weight is not model.model.embed_tokens.weight
-
-
-def test_the_public_names_are_still_the_ports() -> None:
-    assert dlmkit.models.DreamModel is not DreamModel
-    assert dlmkit.models.DreamConfig is not DreamConfig
-    assert dlmkit.models.DreamConfig.model_type == "dlmkit_dream"

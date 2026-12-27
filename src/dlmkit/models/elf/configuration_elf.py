@@ -80,8 +80,8 @@ class ELFRepresentationConfig(PreTrainedConfig):
     ``None``: ``save_pretrained`` writes it and ``from_pretrained`` reads it)
     or referenced: ``encoder_source`` names the pretrained T5 (a Hub
     repository or a local directory) and ``encoder_revision`` its revision;
-    then the encoder's weights are not saved, and ``from_pretrained`` of the
-    composed model reads them from that source.
+    then the encoder's weights are not saved, and ``from_pretrained``
+    reads them from that source.
 
     Args:
         encoder: The T5 configuration of the encoder (a ``T5Config`` or the

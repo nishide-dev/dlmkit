@@ -1,11 +1,11 @@
 """The prediction and the loss of a diffusion language model, as functions.
 
-:class:`~dlmkit.models.DiffusionLanguageModel` calls them from ``predict``,
-``_predict_cached``, ``forward`` and the prediction through ``forward``. The
-prediction reads the network, the parameterization, the process and the time
-input from a :class:`PredictionParts` at the points where it uses them, and
-calls the network and the cached path through it, so that a caller can route
-the network's call through a wrapper and keep its own dispatch.
+:class:`~dlmkit.methods.BoundMethod` calls them from ``predict``,
+``predict_cached`` and ``forward``. The prediction reads the network, the
+parameterization, the process and the time input from a :class:`PredictionParts`
+at the points where it uses them, and calls the network and the cached path
+through it, so that a caller can route the network's call through a wrapper and
+keep its own dispatch.
 
 :func:`check_parts` and :func:`check_network` check that the parts fit
 together, and ``COMPONENTS`` and ``TIME_INPUTS`` name what a method is made of.
@@ -171,7 +171,7 @@ def _check_cache_components(
 ) -> None:
     """Refuse a cached call for parts whose computation is not declared to be
     per position, or whose inputs the cache cannot cut (see
-    :meth:`DiffusionLanguageModel.predict`)."""
+    :meth:`BoundMethod.predict <dlmkit.methods.BoundMethod.predict>`)."""
     declaration, why = _effective_capabilities(network, "forward")
     if not (isinstance(declaration, tuple) and "prefix_cache" in declaration):
         raise IncompatibleComponentsError(
@@ -231,12 +231,11 @@ def _check_boundary(allowed: Tensor, start: int, what: str) -> None:
 
 
 TIME_INPUTS = ("t", "total_noise")
-"""What the network may be conditioned on
-(``DiffusionLanguageModelConfig.time_input``)."""
+"""What the network may be conditioned on (``DiffusionMethod(...,
+time_input=...)``)."""
 
 COMPONENTS = ("process", "parameterization", "objective")
-"""The components without weights that the configuration holds by registry
-configuration, and that ``DiffusionLanguageModel.swap`` replaces."""
+"""The components of a method, which ``DiffusionMethod.swap`` replaces."""
 
 
 def check_parts(
@@ -247,7 +246,7 @@ def check_parts(
     objective: Objective,
     time_input: str,
 ) -> None:
-    """The first part of the composed model's check, which needs no network:
+    """The check of a method when it is built, which needs no network:
     :func:`dlmkit.protocols.check_components`, then for ``time_input =
     "total_noise"`` a process that satisfies ``HasInterpolatingMarginal``
     and a total noise at ``t = 1`` that is finite in float64 and in float32
@@ -289,11 +288,23 @@ def check_network(
     process: object,
     objective: Objective,
 ) -> None:
-    """The second part of the composed model's check: the checks against the
-    network (and the process's capability declaration), which read
-    declarations only. In the order that
-    :func:`~dlmkit.models.diffusion_language_model.modeling_diffusion_language_model.check_assembly`
-    describes.
+    """The check of a method against a network, when it is bound: it reads
+    declarations only.
+
+    In this order: the settings that two parts hold each, when both expose
+    them: the network's ``vocab_size`` equals the process's and contains its
+    ``mask_token_id``, the network's ``embedding_dim`` equals the
+    representation's, and the network's ``vocab_size`` equals the
+    representation's (a network that reads continuous states and returns
+    logits over the representation's tokens); that the network and the
+    objective read and build the same ``state_type`` (when either has one);
+    that the network's ``state_inputs`` maps no field to an argument that the
+    prediction fills itself (``input_ids``, ``latents``, ``timestep``,
+    ``attention_mask``, ``position_ids``); that the process's class-level
+    ``capabilities`` declaration, when it has one that holds, is a tuple of
+    names of :data:`dlmkit.protocols.PROCESS_CAPABILITIES`, whatever the
+    objective requires; last, the capabilities the objective requires of the
+    network and the process (:func:`dlmkit.protocols.check_capabilities`).
 
     Raises:
         IncompatibleComponentsError: If the parts do not fit.
@@ -394,8 +405,9 @@ def predict(
     cache: DynamicCache | None = None,
     commit_until: int | None = None,
 ) -> Prediction:
-    """The prediction for ``state`` as :meth:`DiffusionLanguageModel.predict`
-    describes it, from the ``parts`` read where they are used."""
+    """The prediction for ``state`` as :meth:`BoundMethod.predict
+    <dlmkit.methods.BoundMethod.predict>` describes it, from the ``parts`` read
+    where they are used."""
     network = parts.network
     state_type = getattr(network, "state_type", DiffusionState)
     if not isinstance(state, state_type):
@@ -591,8 +603,8 @@ def objective_loss(
     state_fields: dict[str, Tensor],
 ) -> LossOutput:
     """The output of ``model.objective`` on a training batch, as
-    :meth:`DiffusionLanguageModel.forward` describes it without
-    ``timestep``; ``model`` is what the objective receives (and predicts
+    :meth:`BoundMethod.forward <dlmkit.methods.BoundMethod.forward>`
+    describes it; ``model`` is what the objective receives (and predicts
     with), and its ``objective`` is read at each use."""
     parameters = inspect.signature(model.objective.forward).parameters
     _check_objective_inputs(type(model.objective).__name__, parameters, state_fields)
@@ -616,25 +628,6 @@ def objective_loss(
             target_mask=target_mask,
             **state_fields,
         )
-
-
-def prediction_state(
-    network: nn.Module,
-    input_ids: Tensor | None,
-    latents: Tensor | None,
-    timestep: Tensor,
-    mask: Tensor | None,
-    state_fields: dict[str, Tensor],
-) -> DiffusionState:
-    """The state of :meth:`DiffusionLanguageModel.forward` with ``timestep``:
-    of the class ``network`` reads, built from the inputs."""
-    reads_tokens = getattr(network, "reads_tokens", True)
-    x = input_ids if reads_tokens else latents
-    if x is None:
-        name = "input_ids" if reads_tokens else "latents"
-        raise ValueError(f"{type(network).__name__} reads {name}; give it")
-    state_type = getattr(network, "state_type", DiffusionState)
-    return state_type(x=x, t=timestep, attention_mask=mask, **state_fields)
 
 
 _KEYWORD_KINDS = (
@@ -680,8 +673,7 @@ def _check_objective_inputs(
     raise TypeError(
         f"{objective}.forward does not take {', '.join(map(repr, refused))}: in "
         "training, a keyword that the model's forward does not name goes to the "
-        f"objective, and {objective}.forward {takes} (with timestep, a prediction "
-        "reads such keywords as fields of the state the network reads)"
+        f"objective, and {objective}.forward {takes}"
     )
 
 

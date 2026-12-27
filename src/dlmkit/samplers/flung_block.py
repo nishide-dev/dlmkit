@@ -270,7 +270,8 @@ def _prompt_length(canvas: Canvas) -> int:
 class FLUNGBlockSampler(Sampler):
     """The generation routine of the published FLUNG 8B weights
     (``black-forest-labs/flung-8b``) on top of the cached ``model.predict``,
-    for :func:`~dlmkit.models.flung_8b_config` (its default sampler).
+    for :func:`~dlmkit.methods.flung_8b_method`
+    (:func:`~dlmkit.methods.flung_8b_sampler` returns it).
 
     One row: a prompt of ``P`` tokens (or none) and a reply of at most
     ``max_new_tokens`` tokens within a context of 16,384 positions, so the

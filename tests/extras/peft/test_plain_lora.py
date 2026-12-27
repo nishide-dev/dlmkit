@@ -21,7 +21,7 @@ process, float32:
 Reloading, for every model: the base model saved with ``save_pretrained``
 and the adapters with ``PeftModel.save_pretrained`` (seeded random adapters,
 and adapters trained for three steps with ``DiffusionTrainer``), read back
-with ``PeftModel.from_pretrained(AutoModel.from_pretrained(...), ...)``,
+with ``PeftModel.from_pretrained(type(model).from_pretrained(...), ...)``,
 give the same adapters and, in eval mode, every field of the bound
 prediction bit for bit, each call given its own copy of the state;
 the adapters of the publisher-named models are saved under the publishers'
@@ -39,7 +39,7 @@ seeded generator are within the empirical ``MERGE_RTOL`` of the adapted model's
 move each field of the prediction and each loss by more than ten times that. The
 adapters' initial values are drawn from the seeded CPU default generator. The
 merged model saved with ``save_pretrained`` reads back with
-``AutoModel.from_pretrained`` with no missing, unexpected or mismatched key, and
+``from_pretrained`` of its class with no missing, unexpected or mismatched key, and
 its weights and prediction are bit for bit the merged model's.
 
 Warnings are errors in every test but those that run Lightning (see
@@ -62,7 +62,7 @@ from peft import LoraConfig, PeftModel, get_peft_model
 from peft.tuners.lora import Linear as LoraLinear
 from safetensors.torch import load_file
 from torch import Tensor, nn
-from transformers import AutoModel, PreTrainedModel, TrainerCallback
+from transformers import PreTrainedModel, TrainerCallback
 
 from dlmkit.methods.method import DiffusionMethod
 from dlmkit.models.ddit._plain_configuration import MDLMConfig
@@ -415,7 +415,7 @@ def test_saved_adapters_reload_to_the_same_predictions(
         assert set(saved) == published_adapter_names(kind, 2)
 
     reloaded = PeftModel.from_pretrained(
-        AutoModel.from_pretrained(tmp_path / "base"), tmp_path / "adapter"
+        type(model).from_pretrained(tmp_path / "base"), tmp_path / "adapter"
     ).eval()
     inner = reloaded.get_base_model()
     assert type(inner) is type(model)
@@ -426,7 +426,7 @@ def test_saved_adapters_reload_to_the_same_predictions(
     for name, value in adapters(reloaded).items():
         assert_same(value, expected[name], name)
 
-    base = AutoModel.from_pretrained(tmp_path / "base").eval()
+    base = type(model).from_pretrained(tmp_path / "base").eval()
     bound, before, unadapted = (
         copy.deepcopy(method).bind(each) for each in (reloaded, peft_model, base)
     )
@@ -720,7 +720,7 @@ def test_merged_adapters_match_the_adapted_model_within_thresholds(
     # The merged model saves and reads back.
     assert isinstance(merged, PreTrainedModel)
     merged.save_pretrained(tmp_path / "merged")
-    reloaded, info = AutoModel.from_pretrained(
+    reloaded, info = type(merged).from_pretrained(
         tmp_path / "merged", output_loading_info=True
     )
     for key in ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs"):

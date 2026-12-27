@@ -6,7 +6,7 @@ Status: implemented; not yet in a released version.
 
 ## The model
 
-`ELFConfig` (for now in `dlmkit.models.elf._plain_configuration`, `model_type` `"elf"`, DLMKit's name) and `ELF` (in `dlmkit.models`) hold ELF's network, its frozen T5 encoder and its unembedding in one model. `elf_method()` and `elf_sampler()` return [its components and its sampler](../concepts/methods.md#the-presets).
+`ELFConfig` (`model_type` `"elf"`, DLMKit's name) and `ELF`, both in `dlmkit.models`, hold ELF's network, its frozen T5 encoder and its unembedding in one model. `elf_method()` and `elf_sampler()` return [its components and its sampler](../concepts/methods.md#the-presets).
 
 - **The names.** 165 of the 167 tensors keep the publisher's names. `proj_kernel` and `unembed_kernel`, stored as `(in, out)`, become `decode_proj.weight` and `unembedding.weight`, transposed: the weights of two linear layers, which can take LoRA adapters. Their biases stay `proj_bias` and `unembed_bias`, parameters of the model itself, so the two layers have no bias of their own and are called with it.
 - **The representation.** The model has `encode(input_ids, attention_mask)`, `unembed_logits` and `unembed`, and `token_representation` declares them, in a view of the model made at each access. That is what `ELFObjective` requires, so a method with it binds to the model. `forward` runs the network only, not the encoder. The view has the `vocab_size` of the unembedding; the model itself has none (`config.vocab_size` states it).
@@ -21,8 +21,7 @@ The example is small and has random weights, a random encoder included:
 import torch
 
 from dlmkit.methods import elf_method, elf_sampler
-from dlmkit.models import ELF
-from dlmkit.models.elf._plain_configuration import ELFConfig
+from dlmkit.models import ELF, ELFConfig
 from dlmkit.samplers import ELFSampler
 
 config = ELFConfig(  # small, with random weights: no file is read

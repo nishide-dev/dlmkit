@@ -43,11 +43,9 @@ transformers' ``Ministral3ForCausalLM``):
 
 The autoregressive mode of the same weights is this network under a causal
 attention structure (a causal ``attention_mask``), as the publishers switch the
-attention of their one model.
-The published checkpoint names the backbone ``encoder`` and the output layer
-``diffusion_head``; they are renamed on loading (``NEMOTRON_DIFFUSION_KEY_MAPPING``
-of the published format, ``dlmkit.models.nemotron_diffusion.published``). No
-code of the publishers is copied (``docs/licensing.md``).
+attention of their one model. The published checkpoint names the backbone
+``encoder`` and the output layer ``diffusion_head``; here they are ``model`` and
+``lm_head``. No code of the publishers is copied (``docs/licensing.md``).
 """
 
 from torch import nn

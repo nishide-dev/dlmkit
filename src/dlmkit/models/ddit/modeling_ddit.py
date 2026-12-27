@@ -1,10 +1,9 @@
 """The DDiT network: the DiT shared by the MDLM and SEDD reference
 implementations (Sahoo et al., 2024; Lou et al., 2024).
 
-Its parameter names and shapes are those of the reference DiT ("DDiT"), so
-that the published checkpoints line up with it after renaming a few keys
-(``dlmkit.models.conversion``); the code is written from the specification
-below, not from the reference code.
+Its parameter names and shapes are those of the reference DiT ("DDiT"), so that
+the published checkpoints line up with it after renaming a few keys; the code is
+written from the specification below, not from the reference code.
 
 Specification (H = hidden size, C = condition width, d = H / heads):
 

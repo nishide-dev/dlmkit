@@ -122,7 +122,7 @@ class BlockDiffusionObjective(Objective):
       times are drawn only in ``[beta, omega]``, with the weight of the
       schedule at the drawn time. Times are mask rates only for the linear
       schedule ``alpha_t = 1 - t`` (``LogLinearInterpolatingSchedule(eps=0)``,
-      the schedule of ``bd3lm_config``), for which the weight is ``1 / t``;
+      the schedule of ``bd3lm_method``), for which the weight is ``1 / t``;
       what follows is for that schedule. For ``beta < omega`` the loss
       estimates ``1 / (omega - beta)`` times the part of the eq. 8 integral
       over mask rates in ``[beta, omega]``: the interior, renormalised by
@@ -229,20 +229,19 @@ class BlockDiffusionObjective(Objective):
       estimates (the expectation is linear in the blocks' terms; a shared
       time only correlates them). With ``resample`` the corruption is
       conditioned as described below, for either value.
-    - ``ar_weight`` and ``diffusion_weight``: the loss is
-      ``diffusion_weight * diffusion_loss + ar_weight * ar_loss``.
-      ``diffusion_loss`` is the loss above (per scored token). ``ar_loss``,
-      computed only when ``ar_weight > 0``, is the next-token cross-entropy
-      of the clean half's ``logits`` (in float32): the output at
-      clean position ``j - 1`` predicts the token at ``j``, counted at the
-      positions ``j >= 1`` that are scored (valid and not context) and whose
-      previous position ``j - 1`` is valid (context may be conditioned on,
-      padding is not); its mean is over the counted positions. It needs
-      ``clean_stream="causal"`` (under the block-causal clean stream a
+    - ``ar_weight`` and ``diffusion_weight``: the loss is ``diffusion_weight *
+      diffusion_loss + ar_weight * ar_loss``. ``diffusion_loss`` is the loss
+      above (per scored token). ``ar_loss``, computed only when ``ar_weight >
+      0``, is the next-token cross-entropy of the clean half's ``logits`` (in
+      float32): the output at clean position ``j - 1`` predicts the token at
+      ``j``, counted at the positions ``j >= 1`` that are scored (valid and not
+      context) and whose previous position ``j - 1`` is valid (context may be
+      conditioned on, padding is not); its mean is over the counted positions.
+      It needs ``clean_stream="causal"`` (under the block-causal clean stream a
       clean position sees the later positions of its block) and a
-      parameterization that provides ``logits`` (``requires_prediction``
-      is then ``("log_probs", "logits")``, so ``SUBSParameterization`` is
-      refused at assembly). The two terms share the one forward pass.
+      parameterization that provides ``logits`` (``requires_prediction`` is then
+      ``("log_probs", "logits")``, so ``SUBSParameterization`` is refused when
+      the method is bound). The two terms share the one forward pass.
 
     Nemotron-Labs-Diffusion's training recipe (its technical report's ``L =
     L_AR + 0.3 L_diff``) is the combination ``BlockDiffusionObjective(
@@ -618,11 +617,11 @@ def two_stream_state(
         TypeError, ValueError: From ``DiffusionState``'s own checks, for a
             structure that is not ``torch.bool`` or not ``[B or 1, 1, 2L, 2L]``.
 
-    The structure is not changed for padding here. When the model combines
-    it with ``attention_mask``
-    (:meth:`dlmkit.models.DiffusionLanguageModel.predict`), no valid query
-    attends to a padded key, while a padded query still attends to its own
-    key, so that no attention row is empty.
+    The structure is not changed for padding here. When the model combines it
+    with ``attention_mask`` (:meth:`BoundMethod.predict
+    <dlmkit.methods.BoundMethod.predict>`), no valid query attends to a padded
+    key, while a padded query still attends to its own key, so that no attention
+    row is empty.
     """
     if xt.dim() != 2 or xt.shape != x0.shape:
         raise ValueError(

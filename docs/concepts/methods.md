@@ -2,9 +2,9 @@
 
 This page describes how DLMKit is put together: a model is a transformers model (a `PreTrainedModel` with its own configuration and weights), under the publisher's names where a publisher released it, and the diffusion method (the process, the parameterization and the objective) is an object outside it, given to the model when it is used. It covers the method and its presets, binding, swapping, saving, the model families, training with Lightning and with transformers' `Trainer`, evaluation, and known limitations. [Train and sample a model](../guides/train-and-sample.md) is the step-by-step version, [The networks](model.md) how a network is called, and [What the tests compare](../validation/models-and-methods.md) what was checked and what was not.
 
-Status: implemented; not yet in a released version. The names are public in three places: `dlmkit.methods` has `DiffusionMethod`, `BoundMethod` and the functions that return a method or a sampler, `dlmkit.models` the models and `DiffusionGemmaWrapper`, and `dlmkit.training` `DiffusionModule` and `DiffusionTrainer`. Four classes are for now imported from private modules, because `dlmkit.models` still gives their names to other classes: `LLaDAConfig` (`dlmkit.models.llada._plain_configuration`), `DreamConfig` and `DreamModel` (`dlmkit.models.dream._plain_configuration` and `._plain_modeling`) and `ELFConfig` (`dlmkit.models.elf._plain_configuration`). They will be public names of `dlmkit.models` before the next release.
+Status: implemented; not yet in a released version. The names are public in three places: `dlmkit.methods` has `DiffusionMethod`, `BoundMethod` and the functions that return a method or a sampler, `dlmkit.models` the models and `DiffusionGemmaWrapper`, and `dlmkit.training` `DiffusionModule` and `DiffusionTrainer`.
 
-Up to 0.3.0, one `DiffusionLanguageModel` held the network and the components together. That class is still in the development version and is removed before the next release; these pages do not describe it.
+Up to 0.3.0, one `DiffusionLanguageModel` held the network and the components together. That class is removed; the release notes (`docs/releases/unreleased.md` in the repository) say what replaces each of its names.
 
 ## What a model holds, and what a method holds
 
@@ -128,8 +128,7 @@ import torch
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods import llada_method, mdlm_method
-from dlmkit.models import LLaDAModelLM
-from dlmkit.models.llada._plain_configuration import LLaDAConfig
+from dlmkit.models import LLaDAConfig, LLaDAModelLM
 from dlmkit.objectives import D3PMObjective
 
 config = LLaDAConfig(
@@ -214,7 +213,7 @@ D3PM needs no class of its own: a `DiffusionMethod` with `D3PMObjective` is test
 
 ### Registration with transformers' Auto classes
 
-`import dlmkit.models` registers the classes of every family of the table but DiffusionGemma with `AutoConfig` and `AutoModel` for this process, and DLMKit's own networks (whose `model_type`s start with `dlmkit_`) with them. The families' are the twelve `model_type`s `"llada"`, `"Dream"`, `"nemotron_labs_diffusion"`, `"mdlm"`, `"udlm"`, `"DUO"`, `"bd3lm"`, `"sedd"`, `"elf"`, `"flung"`, `"dlmkit_embedding_diffusion"` and `"nemotron_labs_sigma"`. `import dlmkit` alone registers nothing. If another class is already registered under one of the `model_type`s that DLMKit registers, the import raises `ValueError` with the names of both classes and registers nothing: transformers' own `register` replaces a registration made by another library without an error, so DLMKit looks first. Importing again, or reloading `dlmkit.models`, raises nothing. Removing DLMKit's modules from `sys.modules` and importing them again in the same process defines new classes, and raises the same error. The import does not see a library that registers the same `model_type` after it. `from_pretrained` of a model class does not use the registration. DiffusionGemma is registered by transformers, and DLMKit adds nothing to that.
+`import dlmkit.models` registers the classes of every family of the table but DiffusionGemma with `AutoConfig` and `AutoModel` for this process, and nothing else. They are the twelve `model_type`s `"llada"`, `"Dream"`, `"nemotron_labs_diffusion"`, `"mdlm"`, `"udlm"`, `"DUO"`, `"bd3lm"`, `"sedd"`, `"elf"`, `"flung"`, `"dlmkit_embedding_diffusion"` and `"nemotron_labs_sigma"`. DLMKit's other networks, such as `DDiTModel` and `TransformerModel`, are read with `from_pretrained` of their own class. `import dlmkit` alone registers nothing. If another class is already registered under one of the `model_type`s that DLMKit registers, the import raises `ValueError` with the names of both classes and registers nothing: transformers' own `register` replaces a registration made by another library without an error, so DLMKit looks first. Importing again, or reloading `dlmkit.models`, raises nothing. Removing DLMKit's modules from `sys.modules` and importing them again in the same process defines new classes, and raises the same error. The import does not see a library that registers the same `model_type` after it. `from_pretrained` of a model class does not use the registration. DiffusionGemma is registered by transformers, and DLMKit adds nothing to that.
 
 ## Training
 

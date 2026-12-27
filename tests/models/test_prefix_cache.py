@@ -644,10 +644,15 @@ def _interrupt_in_block(model: BoundMethod) -> Any:
     return _block(model, 1).register_forward_hook(hook)
 
 
+def _drop_the_provided_field(model: BoundMethod) -> Any:
+    return model.parameterization.register_forward_hook(lambda *_: Prediction())
+
+
 FAILURES: dict[str, tuple[Callable[[BoundMethod], Any], type[BaseException]]] = {
     "first_layer": (_fail_in_block(0), _Boom),
     "middle_layer": (_fail_in_block(1), _Boom),
     "parameterization": (_fail_in_parameterization, _Boom),
+    "missing_provided_field": (_drop_the_provided_field, IncompatibleComponentsError),
     "interrupt": (_interrupt_in_block, KeyboardInterrupt),
 }
 
@@ -698,15 +703,16 @@ def test_a_cache_emptied_by_a_failure_keeps_its_batch_size() -> None:
         model.predict(_causal_state(6, batch=2), cache=cache)
 
 
+@pytest.mark.parametrize("failure", [RuntimeError("cannot crop"), KeyboardInterrupt()])
 def test_a_failed_restore_is_noted_on_the_error(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, failure: BaseException
 ) -> None:
     model = _block_model()
     cache = _cache_of(model, 2)
     handle = _fail_in_parameterization(model)
 
     def broken(self: DynamicLayer, tokens_to_remove: int) -> None:
-        raise RuntimeError("cannot crop")
+        raise failure
 
     monkeypatch.setattr(DynamicLayer, "crop", broken)
     with torch.no_grad(), pytest.raises(_Boom) as info:

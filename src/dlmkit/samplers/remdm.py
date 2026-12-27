@@ -466,10 +466,8 @@ class ReMDMScheduler(BoundScheduler):
     (with the loop, the new grid must still satisfy the loop's rules). It
     takes the fixed positions (``fixed_positions``), which are never
     remasked; the generic loop passes them, and without them every decoded
-    position may be remasked. With ``eta`` above 0 it declares
-    ``edits_decoded_positions = True`` (a step may remask a decoded token),
-    for a caller with a loop of its own that takes a decoded token as final;
-    the generic loop does not read it. ``step`` takes
+    position may be remasked. With ``eta`` above 0 a
+    step may remask a decoded token. ``step`` takes
     ``log_probs`` and counts its calls: the ``k``-th call after
     ``set_timesteps`` is step ``k``.
     """
@@ -481,8 +479,6 @@ class ReMDMScheduler(BoundScheduler):
     def __init__(self, sampler: ReMDMSampler, model: SamplingModel) -> None:
         super().__init__(sampler, model)
         self._sampler = sampler
-        # A step may change a decoded token (remask it) when eta is above 0.
-        self.edits_decoded_positions = sampler.eta > 0
         self._plan: _Plan | None = None
         self._remaskable: Tensor | None = None
 

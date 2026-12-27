@@ -1,9 +1,8 @@
 """Training with Lightning or with transformers' ``Trainer``.
 
-- :class:`DiffusionLanguageModule` (extra ``lightning``): the Lightning module, with
-  per-step seeds derived from ``(seed, step, rank)``, AdamW or Muon, warmup,
-  for a composed model; :class:`DiffusionModule` is the one for a model with a
-  :class:`dlmkit.methods.DiffusionMethod`;
+- :class:`DiffusionModule` (extra ``lightning``): the Lightning module for a
+  model with a :class:`dlmkit.methods.DiffusionMethod`, with per-step seeds
+  derived from ``(seed, step, rank)``, AdamW or Muon, and warmup;
   :class:`EMACallback` keeps an exponential moving average of the weights;
   :class:`EvaluationCallback` evaluates tasks on a schedule of optimizer
   steps.
@@ -35,9 +34,6 @@ if TYPE_CHECKING:
     from dlmkit.data._collator import (
         DiffusionCollator as DiffusionCollator,
     )
-    from dlmkit.training._lightning import (
-        DiffusionLanguageModule as DiffusionLanguageModule,
-    )
     from dlmkit.training._lightning import DiffusionModule as DiffusionModule
     from dlmkit.training._lightning import EMACallback as EMACallback
     from dlmkit.training._lightning import (
@@ -55,7 +51,6 @@ if TYPE_CHECKING:
 
 _DEFINED_IN = {
     "DiffusionCollator": "dlmkit.data._collator",
-    "DiffusionLanguageModule": "dlmkit.training._lightning",
     "DiffusionModule": "dlmkit.training._lightning",
     "DiffusionTrainer": "dlmkit.training._plain_trainer",
     "EMACallback": "dlmkit.training._lightning",
@@ -71,7 +66,6 @@ _DEFINED_IN = {
 
 __all__ = [
     "DiffusionCollator",
-    "DiffusionLanguageModule",
     "DiffusionModule",
     "DiffusionTrainer",
     "EMACallback",

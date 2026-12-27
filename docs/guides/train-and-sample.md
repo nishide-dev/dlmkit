@@ -2,7 +2,7 @@
 
 This guide goes through DLMKit's main steps with one model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, and the diffusion method held outside it. You build and save a small network, bind it to LLaDA's method, predict, compute the loss, sample, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. The later sections do the same, where they differ, with Dream, Nemotron-Labs-Diffusion, transformers' DiffusionGemma, MDLM, BD3-LM, FLUNG 8B and Nemotron-Labs-Sigma. SEDD, UDLM, Duo, ELF and the diffusion over an embedding table have no section here: their pages ([SEDD](../models/mdlm-and-sedd.md#sedd), [UDLM and Duo](../models/udlm-and-duo.md#the-model), [ELF](../models/elf.md#the-model), [Diffusion over an embedding table](../models/embedding-diffusion.md)) have an example each. The test-suite runs the code blocks of this page on the CPU and without downloads: the blocks of sections 1 to 6 and 9 to 15 in order, like the cells of a notebook, and each training block (sections 7 and 8, which need an extra) in a separate run after the blocks of sections 1 to 6.
 
-Status: implemented; not yet in a released version. The method and its presets are imported from `dlmkit.methods`, the models and the wrapper of DiffusionGemma from `dlmkit.models`, and the two training entry points from `dlmkit.training`. The classes `LLaDAConfig`, `DreamConfig` and `DreamModel` are imported from private modules (names starting with an underscore), because `dlmkit.models` still gives those three names to other classes; they will be public names before the next release. [Models and methods](../concepts/methods.md) describes the design, and [What the tests compare](../validation/models-and-methods.md) what was checked.
+Status: implemented; not yet in a released version. The method and its presets are imported from `dlmkit.methods`, the models and the wrapper of DiffusionGemma from `dlmkit.models`, and the two training entry points from `dlmkit.training`. [Models and methods](../concepts/methods.md) describes the design, and [What the tests compare](../validation/models-and-methods.md) what was checked.
 
 ## 1. Build a network
 
@@ -14,8 +14,7 @@ import tempfile
 import torch
 from transformers import AutoConfig, AutoModel
 
-from dlmkit.models import LLaDAModelLM
-from dlmkit.models.llada._plain_configuration import LLaDAConfig
+from dlmkit.models import LLaDAConfig, LLaDAModelLM
 
 MASK = 63  # the last id of a vocabulary of 64
 config = LLaDAConfig(
@@ -246,12 +245,11 @@ The trainer refuses, when it is built, `compute_metrics`, `TrainingArguments.tor
 
 ## 9. Dream and DiffuCoder
 
-`DreamConfig` takes transformers' Qwen2 field names, which the publishers use. For now the two classes are imported from their own modules. The steps of sections 2 to 8 are the same, with `dream_method` and `dream_sampler` (`diffucoder_sampler` for DiffuCoder); training the class on a GPU or under mixed precision was not checked.
+`DreamConfig` takes transformers' Qwen2 field names, which the publishers use. The steps of sections 2 to 8 are the same, with `dream_method` and `dream_sampler` (`diffucoder_sampler` for DiffuCoder); training the class on a GPU or under mixed precision was not checked.
 
 ```python
 from dlmkit.methods import dream_method, dream_sampler
-from dlmkit.models.dream._plain_configuration import DreamConfig
-from dlmkit.models.dream._plain_modeling import DreamModel
+from dlmkit.models import DreamConfig, DreamModel
 from dlmkit.samplers import DreamSampler
 
 sizes = {

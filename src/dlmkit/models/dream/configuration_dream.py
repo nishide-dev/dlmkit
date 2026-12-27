@@ -8,16 +8,14 @@ from dlmkit.models._config import refuse_causal
 
 
 class DreamConfig(Qwen2Config):
-    """The configuration of :class:`~dlmkit.models.DreamModel`, DLMKit's port
-    of the Dream network (Ye et al., 2025, "Dream 7B: Diffusion Large
+    """The configuration of :class:`~dlmkit.models.dream.modeling_dream.DreamModel`,
+    DLMKit's port of the Dream network (Ye et al., 2025, "Dream 7B: Diffusion Large
     Language Models").
 
     A ``Qwen2Config`` (Dream is initialised from Qwen2.5 and keeps its
     architecture) with bidirectional attention and two fields of its own. The
     defaults are the size of the published Dream-7B models
-    (``Dream-org/Dream-v0-Base-7B`` and ``Dream-org/Dream-v0-Instruct-7B``);
-    ``DiffusionLanguageModel.from_pretrained`` builds this configuration
-    from a published ``config.json``.
+    (``Dream-org/Dream-v0-Base-7B`` and ``Dream-org/Dream-v0-Instruct-7B``).
 
     Fields beyond ``Qwen2Config``:
 

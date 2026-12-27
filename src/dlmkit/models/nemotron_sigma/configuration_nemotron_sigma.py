@@ -16,8 +16,7 @@ class NemotronSigmaConfig(NemotronSigmaNetworkConfig):
     token embedding. The defaults are the published 8B Base network
     (``nvidia/Nemotron-Labs-Sigma-8B``): 131,072 tokens, width 4096, MLP
     width 14336, 34 layers, 32 heads, 8 key-value heads of 128, 4096
-    positions, an embedding width of 16. ``DiffusionLanguageModel.from_pretrained``
-    builds this configuration from a published ``config.json``.
+    positions, an embedding width of 16.
 
     Fields beyond ``Ministral3Config``:
 

@@ -1,11 +1,10 @@
 """What the cases of the baseline take, whichever class of model runs them:
 the sizes, batches, states, samplers and tasks.
 
-``procedures.py`` runs its cases on these. The models are built elsewhere:
-``cases.py`` builds the composed ones and ``weighted.py`` the publisher-named
-ones, and this module imports neither. As ``cases.py`` does, it uses only
-public names that existed at the commit pinned in ``baseline.json`` (or, for a
-class renamed since, falls back to the name it had there)
+``procedures.py`` runs its cases on these. The models are built elsewhere
+(``weighted.py``), which this module does not import. It uses only public names
+that existed at the commit pinned in ``weighted.json`` (or, for a class renamed
+since, falls back to the name it had there)
 (``tests/plain/test_cases_imports.py``). No value is drawn from torch's
 default generator.
 
@@ -630,7 +629,7 @@ def flung_row_states(
 ABSENT = VOCAB
 """An end token outside the vocabulary, which no run generates."""
 FREQUENT = 29
-"""The token that the small FLUNG model of ``record.py`` generates most: a
+"""The token that the small FLUNG model of the cases generates most: a
 run that ends at it ends early."""
 
 

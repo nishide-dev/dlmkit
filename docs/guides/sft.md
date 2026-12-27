@@ -219,8 +219,7 @@ instead of `1 / t` and divides by the number of masked tokens;
 import torch
 
 from dlmkit.methods import llada_method
-from dlmkit.models import LLaDAModelLM
-from dlmkit.models.llada._plain_configuration import LLaDAConfig
+from dlmkit.models import LLaDAConfig, LLaDAModelLM
 from dlmkit.objectives import MDLMObjective
 from dlmkit.schedules import UniformTimeSampler
 from dlmkit.training import DiffusionCollator

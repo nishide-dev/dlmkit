@@ -326,7 +326,7 @@ def test_incompatible_models_are_rejected_before_any_call(
     assert not states
 
 
-def test_presets_name_their_default_sampler() -> None:
+def test_the_sampler_presets_of_mdlm_and_sedd() -> None:
     assert to_config(mdlm_sampler()) == to_config(
         MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5), final_step="argmax")
     )

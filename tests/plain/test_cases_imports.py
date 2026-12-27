@@ -1,15 +1,14 @@
-"""The spelling of the imports of the baseline's cases and procedure.
+"""The spelling of the imports of the baseline's inputs and procedures.
 
-``tests/plain/baseline/cases.py`` and ``record.py``, and the modules they share
-with the second record set, run at the pinned commit, so they should use only
-names that existed there, and the comparison should not route its expected
-values through code that later changes add.
+``tests/plain/baseline/inputs.py`` and ``procedures.py`` run at the pinned
+commit too, so they should use only names that existed there, and the comparison
+should not route its expected values through code that later changes add.
 This test checks a convention on the import statements only: each module
-imported is torch, safetensors, transformers, lightning, the standard
-library, one of those four modules (not ``weighted``), the test helper that
-restores the task registry (which changes no output), or a DLMKit module
+imported is torch, safetensors, transformers, the standard library, one of
+these two modules (not ``weighted``, which builds the models), the test helper
+that restores the task registry (which changes no output), or a DLMKit module
 without a part or imported name that starts with an underscore or names a
-module the rebuilt foundation adds (``methods``, ``_prediction``,
+module of the models and their methods (``methods``, ``_prediction``,
 ``_plain_*``). It does not check that the names existed at the pinned
 commit (recording there fails if not), attribute access, ``getattr`` or
 dynamic imports; and a public name may itself route through new shared
@@ -23,11 +22,11 @@ from pathlib import Path
 import pytest
 
 BASELINE = Path(__file__).resolve().parent / "baseline"
-FILES = ("cases.py", "inputs.py", "procedures.py", "record.py")
-SHARED = {"cases", "inputs", "procedures"}
-LIBRARIES = {"torch", "safetensors", "transformers", "lightning"}
+FILES = ("inputs.py", "procedures.py")
+SHARED = {"inputs", "procedures"}
+LIBRARIES = {"torch", "safetensors", "transformers"}
 NEW_MODULES = ("methods", "_prediction", "_plain_")
-"""Parts of module names that only the new code has."""
+"""Parts of the names of the modules that hold the models and their methods."""
 
 
 def _imports(path: Path) -> list[tuple[str, list[str]]]:
@@ -46,7 +45,7 @@ def _imports(path: Path) -> list[tuple[str, list[str]]]:
 def _problems(module: str, names: list[str]) -> list[str]:
     parts = module.split(".")
     if any(marker in part for part in parts for marker in NEW_MODULES):
-        return [f"{module}: new code"]
+        return [f"{module}: a model or a method"]
     if parts[0] == "dlmkit":
         private = [part for part in parts if part.startswith("_")]
         private += [name for name in names if name.startswith("_")]
@@ -75,13 +74,13 @@ def test_the_baseline_imports_only_public_names(name: str) -> None:
 @pytest.mark.parametrize(
     ("module", "names", "allowed"),
     [
-        ("dlmkit.models", ["llada_config"], True),
+        ("dlmkit.models", ["TransformerConfig"], True),
         ("dlmkit.methods", [], False),
         ("dlmkit.models._prediction", [], False),
         ("dlmkit.models.llada._plain_modeling", [], False),
         ("dlmkit._optional", [], False),
         ("dlmkit.models", ["_loading"], False),
-        ("tests.plain.baseline", ["cases"], True),
+        ("tests.plain.baseline", ["inputs"], True),
         ("tests.plain.baseline", ["weighted"], False),
         ("tests.support.auto_registry", [], False),
         ("tests.support.task_registry", ["restored_task_registry"], True),

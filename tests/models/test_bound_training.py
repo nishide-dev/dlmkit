@@ -53,7 +53,7 @@ def test_the_loss_refuses_what_is_not_a_training_batch() -> None:
     ids = _batch()["input_ids"]
     with pytest.raises(ValueError, match="clean sequences"):
         model()
-    with pytest.raises(TypeError, match="prediction"):
+    with pytest.raises(TypeError, match="does not take 'decode'"):
         model(input_ids=ids, decode=torch.zeros(2, dtype=torch.bool))
     with pytest.raises(TypeError, match="latents belong to a prediction"):
         model(input_ids=ids, latents=torch.zeros(2, 12, 8))

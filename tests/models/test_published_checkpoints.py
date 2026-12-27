@@ -27,7 +27,6 @@ from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 import dlmkit.methods
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import DiffusionGemmaWrapper, convert_checkpoint
-from dlmkit.models._published import published_formats
 from tests.models import test_udlm_duo
 from tests.models.ports import test_diffusion_gemma as gemma
 from tests.support.published_checkpoints import CHECKPOINTS, made
@@ -204,47 +203,58 @@ def test_the_values_no_model_checks() -> None:
     assert steps == [1024, 8]
 
 
-# The method and the sampler that go with each preset of the composed models.
-COMPOSED: dict[str, tuple[str, set[str]]] = {
-    "llada": ("llada_method", {"llada_sampler"}),
-    "dream": ("dream_method", {"dream_sampler"}),
-    "diffucoder": ("dream_method", {"diffucoder_sampler"}),
-    "nemotron_diffusion": (
-        "nemotron_diffusion_method",
+# The method and the samplers of the checkpoints of each class.
+PRESETS: dict[str, tuple[set[str], set[str]]] = {
+    "LLaDAModelLM": ({"llada_method"}, {"llada_sampler"}),
+    "DreamModel": ({"dream_method"}, {"dream_sampler", "diffucoder_sampler"}),
+    "NemotronLabsDiffusionModel": (
+        {"nemotron_diffusion_method"},
         {"nemotron_diffusion_sampler"},
     ),
-    "bd3lm": ("bd3lm_method", {"bd3lm_sampler"}),
-    "diffusion_gemma": ("diffusion_gemma_method", {"diffusion_gemma_sampler"}),
-    "flung_8b": ("flung_8b_method", {"flung_8b_sampler"}),
-    "nemotron_sigma": (
-        "nemotron_sigma_method",
+    "MDLM": ({"mdlm_method"}, {"mdlm_sampler"}),
+    # The class also reads SEDD's checkpoint without an end-of-sequence id.
+    "BD3LM": ({"bd3lm_method", "sedd_method"}, {"bd3lm_sampler", "sedd_sampler"}),
+    "SEDD": ({"sedd_method"}, {"sedd_sampler"}),
+    "UDLM": ({"udlm_method"}, {"udlm_sampler"}),
+    "DUO": ({"duo_method"}, {"duo_sampler", "duo_distilled_sampler"}),
+    "ELF": ({"elf_method"}, {"elf_sampler"}),
+    "DiffusionGemmaForBlockDiffusion": (
+        {"diffusion_gemma_method"},
+        {"diffusion_gemma_sampler"},
+    ),
+    "FlungModel": ({"flung_8b_method"}, {"flung_8b_sampler"}),
+    "NemotronLabsSigmaModel": (
+        {"nemotron_sigma_method"},
         {"nemotron_sigma_sampler", "nemotron_sigma_distilled_sampler"},
     ),
 }
 
 
-def test_the_rows_that_from_pretrained_knows_are_its_own_data() -> None:
-    """The 32 checkpoints that ``DiffusionLanguageModel.from_pretrained``
-    knows, in its order: the name, the repository, the revision, whether the
-    outputs were validated, and the family of its preset."""
-    known = [
-        checkpoint for fmt in published_formats() for checkpoint in fmt.checkpoints
-    ]
-    rows = [r for r in CHECKPOINTS if r["composed_output_validated"] is not None]
-    assert len(known) == 32
-    assert [
-        (r["name"], r["repository"], r["revision"], r["composed_output_validated"])
-        for r in rows
-    ] == [(c.name, c.repository, c.revision, c.validated) for c in known]
-    for row, checkpoint in zip(rows, known, strict=True):
-        method, samplers = COMPOSED[checkpoint.preset]
-        assert row["method"]["function"] == method, checkpoint.name
-        assert row["sampler"]["function"] in samplers, checkpoint.name
+def test_the_rows_name_the_presets_of_their_class() -> None:
+    """Every one of :data:`PRESETS` is used by a row of its class, and no
+    other."""
+    used: dict[str, tuple[set[str], set[str]]] = {}
+    for row in CHECKPOINTS:
+        methods, samplers = used.setdefault(row["model"], (set(), set()))
+        methods.add(row["method"]["function"])
+        samplers.add(row["sampler"]["function"])
+    assert used == PRESETS
 
 
-def test_the_other_rows_are_pinned_where_their_files_were_recorded() -> None:
-    """The other seven: the revisions of the recorded reference outputs and of
-    the published files that the tests of UDLM and Duo name."""
+RECORDED_FILES = (
+    "mdlm-owt",
+    "sedd-small",
+    "sedd-noeos-owt",
+    "udlm-lm1b",
+    "duo",
+    "duo-distilled",
+    "elf-b",
+)
+
+
+def test_the_rows_are_pinned_where_their_files_were_recorded() -> None:
+    """:data:`RECORDED_FILES`: the revisions of the recorded reference outputs and
+    of the published files that the tests of UDLM and Duo name."""
     golden = Path(__file__).resolve().parents[1] / "golden/published/manifest.json"
     recorded: dict[str, str] = {}
 
@@ -259,10 +269,9 @@ def test_the_other_rows_are_pinned_where_their_files_were_recorded() -> None:
 
     visit(json.loads(golden.read_text(encoding="utf-8")))
     recorded |= {c[0]: c[1] for c in test_udlm_duo.CHECKPOINTS.values()}
-    others = [r for r in CHECKPOINTS if r["composed_output_validated"] is None]
-    assert len(others) == 7
-    for row in others:
-        assert recorded[row["repository"]] == row["revision"], row["name"]
+    for name in RECORDED_FILES:
+        row = ROWS[name]
+        assert recorded[row["repository"]] == row["revision"], name
 
 
 def test_every_preset_of_a_published_model_is_used() -> None:

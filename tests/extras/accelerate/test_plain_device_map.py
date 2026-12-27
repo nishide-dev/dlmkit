@@ -2,7 +2,7 @@
 same checkpoint read without one: DLMKit's Transformer, the publisher-named
 LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, FLUNG 8B and
 Nemotron-Labs-Sigma, SEDD (in both layouts), UDLM, Duo,
-``EmbeddingDiffusionModel`` (Gaussian and ``flung_config``'s) and ELF (its
+``EmbeddingDiffusionModel`` (Gaussian and FLUNG's flow) and ELF (its
 encoder in memory), each with its method, from
 ``tests/support/bound_families.py``.
 

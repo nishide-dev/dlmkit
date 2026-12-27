@@ -201,7 +201,7 @@ class ELF(FrozenEncoderModel, SDPAAttention, DiffusionNetwork):
 
     def _init_weights(self, module: nn.Module) -> None:
         """The layers' own rules, and for the model's own parameters those of
-        the composed network and representation."""
+        ELF's initialisation."""
         super()._init_weights(module)
         if isinstance(module, ELF):
             for tokens in (

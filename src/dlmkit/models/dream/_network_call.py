@@ -1,14 +1,13 @@
 """The network call of the Dream networks (private).
 
-The capabilities, ``forward`` and the cached call of
-:class:`~dlmkit.models.DreamModel`, unchanged, so that the Dream network
-classes share one copy of the computation. The class
-that takes them holds transformers' ``Qwen2Model`` as ``model`` and the
-output layer as ``lm_head``, and a configuration with Dream's fields
-(``shift_logits`` among them). The conventions the call follows are listed in
-the module docstring of ``dlmkit.models.dream.modeling_dream``. The call reads
-the backbone's output by name, so it asks for one (``return_dict=True``)
-whatever the configuration's ``return_dict`` says.
+The capabilities, ``forward`` and the cached call, so that the Dream network
+classes share one copy of the computation. The class that takes them holds
+transformers' ``Qwen2Model`` as ``model`` and the output layer as ``lm_head``,
+and a configuration with Dream's fields (``shift_logits`` among them). The
+conventions the call follows are listed in the module docstring of
+``dlmkit.models.dream.modeling_dream``. The call reads the backbone's output by
+name, so it asks for one (``return_dict=True``) whatever the configuration's
+``return_dict`` says.
 """
 
 from typing import Any

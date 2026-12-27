@@ -1,6 +1,6 @@
 # Training, fine-tuning and integrations
 
-**Which model the results are about.** The numbers and the runs made by hand on this page were obtained with the `DiffusionLanguageModel` of the release or commit they name, a class that is being removed. What the tests in the repository compare now is in [What the tests compare](models-and-methods.md).
+**Which model the results are about.** The numbers and the runs made by hand on this page were obtained with the `DiffusionLanguageModel` of the release or commit they name, a class that has since been removed. What the tests in the repository compare now is in [What the tests compare](models-and-methods.md).
 
 Behavioural tests on small random models, in CI without downloads: training with the Lightning module (loss decrease, bitwise reproducibility from a seed, per-step seeds, bfloat16 steps), DDP on the CPU (two processes, gloo: identical gradients and weights), `Trainer` without a subclass, bitwise resumption from a checkpoint with gradient accumulation and dropout (with Lightning and `ShuffledBatches`, and with `Trainer`, in the middle and at the end of an epoch: the same batches and weights as an uninterrupted run; [Resumable training](../concepts/data-and-training.md#resumable-training)), EMA, LoRA through PEFT (adapter save and reload bit for bit, `merge_and_unload`), `device_map` offloading to CPU and disk (bit for bit), torchao int8 loading, and the lm-evaluation-harness bridge (with lm-eval 0.4.13, on the CPU).
 

@@ -47,22 +47,22 @@ def _check_rope(rope: object, max_position_embeddings: int) -> None:
     nominal factor 16, and transformers' YaRN at the ratio factor; they
     agree, at 1, only when the two are equal)."""
     if not isinstance(rope, Mapping):
-        raise ValueError("NemotronSigmaConfig needs rope_parameters as a mapping")
+        raise ValueError("NemotronLabsSigmaConfig needs rope_parameters as a mapping")
     kind = rope.get("rope_type", rope.get("type"))
     if kind != "yarn":
         raise ValueError(
-            f"NemotronSigmaConfig implements the published YaRN rotary embedding "
+            f"NemotronLabsSigmaConfig implements the published YaRN rotary embedding "
             f"only; got rope_type {kind!r}"
         )
     original = rope.get("original_max_position_embeddings")
     if not isinstance(original, int) or original <= 0:
         raise ValueError(
-            "NemotronSigmaConfig needs a positive integer "
+            "NemotronLabsSigmaConfig needs a positive integer "
             f"original_max_position_embeddings in rope_parameters, got {original!r}"
         )
     if max_position_embeddings > original:
         raise ValueError(
-            f"NemotronSigmaConfig takes max_position_embeddings up to "
+            f"NemotronLabsSigmaConfig takes max_position_embeddings up to "
             f"original_max_position_embeddings ({original}), got "
             f"{max_position_embeddings}: beyond it the published network scales "
             "each query by its slot in the cache and Ministral 3 by its position "
@@ -83,23 +83,23 @@ def _check_rope(rope: object, max_position_embeddings: int) -> None:
         )
     if rope.get("attention_factor") is not None:
         raise ValueError(
-            "NemotronSigmaConfig does not take an attention_factor: the published "
+            "NemotronLabsSigmaConfig does not take an attention_factor: the published "
             "network derives it from mscale and mscale_all_dim"
         )
     if rope.get("truncate", True) is not True:
         raise ValueError(
-            "NemotronSigmaConfig takes truncate true only (the published one)"
+            "NemotronLabsSigmaConfig takes truncate true only (the published one)"
         )
     if rope.get("mscale") != rope.get("mscale_all_dim"):
         raise ValueError(
-            "NemotronSigmaConfig takes mscale equal to mscale_all_dim only, the "
+            "NemotronLabsSigmaConfig takes mscale equal to mscale_all_dim only, the "
             "published values, under which the published network and "
             "transformers' YaRN both scale the cosines and sines by 1; got "
             f"{rope.get('mscale')!r} and {rope.get('mscale_all_dim')!r}"
         )
     if rope.get("llama_4_scaling_beta") is None:
         raise ValueError(
-            "NemotronSigmaConfig needs llama_4_scaling_beta in rope_parameters "
+            "NemotronLabsSigmaConfig needs llama_4_scaling_beta in rope_parameters "
             "(the published network's query scaling)"
         )
 
@@ -122,20 +122,20 @@ def _check_generation(
     )
     if native_family is not None and family is None:
         raise ValueError(
-            "NemotronSigmaConfig takes native_family None or "
+            "NemotronLabsSigmaConfig takes native_family None or "
             f"{' or '.join(map(repr, NATIVE_FAMILIES))}, got {native_family!r}"
         )
     if family is None:
         if native_nfe is not None:
             raise ValueError(
-                "NemotronSigmaConfig takes native_nfe only with native_family, got "
+                "NemotronLabsSigmaConfig takes native_nfe only with native_family, got "
                 f"native_nfe {native_nfe!r} without it"
             )
         steps = None
     else:
         if native_nfe is None:
             raise ValueError(
-                f"NemotronSigmaConfig needs native_nfe with native_family "
+                f"NemotronLabsSigmaConfig needs native_nfe with native_family "
                 f"{native_family!r}: the number of steps its generation is "
                 "trained for"
             )
@@ -146,7 +146,7 @@ def _check_generation(
         sampling_gamma_bounds, Sequence
     ):
         raise TypeError(
-            "NemotronSigmaConfig takes sampling_gamma_bounds as a pair (clean end, "
+            "NemotronLabsSigmaConfig takes sampling_gamma_bounds as a pair (clean end, "
             f"noisy end) or None, got {sampling_gamma_bounds!r}"
         )
     ends = list(sampling_gamma_bounds)
@@ -159,7 +159,7 @@ def _check_generation(
         or not ends[0] < ends[1]
     ):
         raise ValueError(
-            "NemotronSigmaConfig takes sampling_gamma_bounds as two finite reals "
+            "NemotronLabsSigmaConfig takes sampling_gamma_bounds as two finite reals "
             f"with the clean end below the noisy one, got {sampling_gamma_bounds!r}"
         )
     return family, steps, [float(end) for end in ends]
@@ -173,10 +173,9 @@ class NemotronSigmaNetworkConfig(Ministral3Config):
     ``sampling_gamma_bounds``). The defaults are the published 8B Base
     network's.
 
-    Not registered with ``AutoConfig``: the publisher-named model builds it
-    from its own configuration, and
-    :class:`~dlmkit.models.NemotronSigmaConfig`, the registered class of this
-    ``model_type``, derives from it. The messages name that class.
+    Not registered with ``AutoConfig``:
+    :class:`~dlmkit.models.NemotronLabsSigmaConfig` builds it from the
+    publisher's fields, and the messages name that class.
 
     Raises:
         TypeError: If ``embed_dim`` or ``native_nfe`` is not an integer, or
@@ -209,9 +208,9 @@ class NemotronSigmaNetworkConfig(Ministral3Config):
     sampling_gamma_bounds: list[float] | None = None
 
     def __post_init__(self, **kwargs: Any) -> None:
-        refuse_causal("NemotronSigmaConfig", self.is_causal)
+        refuse_causal("NemotronLabsSigmaConfig", self.is_causal)
         refuse_tied_embeddings(
-            "NemotronSigmaConfig", {"tie_word_embeddings": self.tie_word_embeddings}
+            "NemotronLabsSigmaConfig", {"tie_word_embeddings": self.tie_word_embeddings}
         )
         self.embed_dim = positive_int("embed_dim", self.embed_dim)
         self.native_family, self.native_nfe, self.sampling_gamma_bounds = (

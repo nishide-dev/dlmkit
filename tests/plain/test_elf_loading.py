@@ -8,6 +8,7 @@ checkpoint's tensors themselves (``tests/support/elf_checkpoint.py``), without
 the conversion and without a save.
 """
 
+import logging
 import re
 from collections.abc import Callable
 from functools import partial
@@ -332,6 +333,38 @@ def test_the_encoder_stays_frozen(published: Any) -> None:
     # Without the encoder's dropout, whatever the model's mode.
     ids, mask = layout.tokens()
     assert_same_bits(states, model.eval().encode(ids, mask), "states")
+
+
+def test_the_encoding_does_not_depend_on_the_encoders_return_dict(
+    published: Any,
+) -> None:
+    """transformers' T5 encoder returns a tuple under ``return_dict=False``."""
+    model = convert_elf_checkpoint(published.directory)
+    ids, mask = layout.tokens()
+    expected = model.encode(ids, mask)
+    model.encoder.config.return_dict = False
+    assert isinstance(model.encoder(input_ids=ids), tuple)
+    assert_same_bits(model.encode(ids, mask), expected, "states")
+
+
+def test_reading_a_save_without_the_encoder_logs_no_warning(
+    published: Any,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The encoder's tied embedding is absent from the file by design;
+    transformers would otherwise log it as a corrupted checkpoint."""
+    convert_elf_checkpoint(published.directory).save_pretrained(tmp_path / "saved")
+    # transformers logs to its own handler and does not propagate to the root
+    # logger, where caplog listens.
+    monkeypatch.setattr(logging.getLogger("transformers"), "propagate", True)
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="transformers"):
+        model = ELF.from_pretrained(tmp_path / "saved")
+    assert [r.getMessage() for r in caplog.records] == []
+    layout.assert_same_encoder(model, published.encoder)
+    assert model.encoder.shared.weight is model.encoder.encoder.embed_tokens.weight
 
 
 def test_the_hub_options_reach_the_referenced_encoder(

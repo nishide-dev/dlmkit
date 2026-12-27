@@ -18,7 +18,7 @@ The extras ([Installation](index.md#installation)) install other packages under 
 
 ## Weights DLMKit can load
 
-DLMKit does not distribute weights. `DiffusionLanguageModel.from_pretrained`, `convert_checkpoint` and `load_scorer` read files downloaded from the Hub into the user's environment, or local copies of them. Whoever downloads and uses weights is bound by their licence. The licences below are those the publishers state on their model cards or repositories; check the current terms before use.
+DLMKit does not distribute weights. `AutoModel.from_pretrained`, `convert_checkpoint` and `load_scorer` read files downloaded from the Hub into the user's environment, or local copies of them. Whoever downloads and uses weights is bound by their licence. The licences below are those the publishers state on their model cards or repositories; check the current terms before use.
 
 | Weights | Licence as stated by the publisher | What it asks of a user |
 |---|---|---|

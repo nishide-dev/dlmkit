@@ -35,12 +35,6 @@ from dlmkit.schedules import (
 from tests.models.ports.complete_loading import read_complete
 
 # Not used here: tests outside this directory import these names from this module.
-from tests.models.ports.composed_ports import (
-    nemotron_network as _network,  # noqa: F401
-)
-from tests.models.ports.composed_ports import (
-    write_nemotron_published as _write_published,  # noqa: F401
-)
 from tests.support.published_checkpoints import CHECKPOINTS
 from tests.support.published_layouts import (
     NEMOTRON_8B_PUBLISHED,

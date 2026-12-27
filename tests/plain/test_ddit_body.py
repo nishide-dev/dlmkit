@@ -330,18 +330,11 @@ def test_a_bd3lm_file_that_says_it_stores_no_range_has_none(tmp_path: Path) -> N
 # --- the thin classes --------------------------------------------------------------
 
 
-def test_the_thin_classes_coexist_with_dlmkits_own(tmp_path: Path) -> None:
-    """Each file is read with its own class."""
-    networks = {name: files.write(tmp_path / name, name) for name in ("mdlm", "bd3lm")}
-    networks["mdlm"][1].save_pretrained(tmp_path / "today")
-    for name, expected in (
-        ("mdlm", MDLM),
-        ("bd3lm", BD3LM),
-        ("today", DDiTModel),
-    ):
+def test_the_thin_classes_read_their_own_files(tmp_path: Path) -> None:
+    for name, expected in (("mdlm", MDLM), ("bd3lm", BD3LM)):
+        _, network = files.write(tmp_path / name, name)
         model = checks.load(tmp_path / name)
         assert type(model) is expected
-        network = networks["mdlm" if name == "today" else name][1]
         checks.assert_same_predictions(
             model, network, files.VOCAB, time_conditioning=False
         )

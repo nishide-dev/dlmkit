@@ -67,9 +67,9 @@ def test_a_registration_inside_is_gone_after_an_exception() -> None:
 def test_the_registrations_made_before_are_kept() -> None:
     before_configs = dict(CONFIG_MAPPING._extra_content)
     before_models = dict(AutoModel._model_mapping._extra_content)
-    assert "dlmkit_transformer" in before_configs
+    assert "mdlm" in before_configs
     with restored_auto_registry():
         _register(*_classes())
-        del CONFIG_MAPPING._extra_content["dlmkit_transformer"]
+        del CONFIG_MAPPING._extra_content["mdlm"]
     assert CONFIG_MAPPING._extra_content == before_configs
     assert AutoModel._model_mapping._extra_content == before_models

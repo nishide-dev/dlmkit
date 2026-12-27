@@ -399,7 +399,7 @@ class ScheduledEvaluation:
                 )
             evaluated = method.bind(model)
         device = evaluation_device(evaluated)
-        sampling_model: SamplingModel = evaluated  # ty: ignore[invalid-assignment]  # a composed or bound model is a SamplingModel; nn.Module is not typed as one
+        sampling_model: SamplingModel = evaluated  # ty: ignore[invalid-assignment]  # a bound method is a SamplingModel; nn.Module is not typed as one
         results: dict[str, tuple[EvaluationResult, int, float]] = {}
         with isolated(evaluated, optimizers):
             for label, task in self.tasks.items():

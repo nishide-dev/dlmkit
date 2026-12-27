@@ -9,8 +9,8 @@ method's definition, as pure functions.
 - :func:`packing_map`: :func:`pack_documents` as a batched
   ``datasets.Dataset.map`` function.
 - :func:`tokenize_documents`: token ids without special tokens.
-- :class:`DiffusionCollator`: pads examples into a training batch of the
-  composed model (also reachable as ``dlmkit.training.DiffusionCollator``).
+- :class:`DiffusionCollator`: pads examples into a training batch (also
+  reachable as ``dlmkit.training.DiffusionCollator``).
 - :class:`ShuffledBatches`: training batches in a seeded order per epoch,
   whose position is saved and restored (exact resumption with Lightning).
 - :func:`load_hub_dataset` (extra ``datasets``): a Hub dataset at a fixed

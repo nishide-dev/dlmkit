@@ -3,8 +3,8 @@ and the scheduled evaluation of the training callbacks.
 
 Two references:
 
-- the baseline recorded at the pinned commit (``tests/plain/baseline``,
-  cases ``evaluation`` and ``llada_evaluation``): every field of every record
+- the evaluation records of an earlier commit (:data:`RECORDS`, two files in
+  ``tests/plain/baseline`` that nothing makes again): every field of every record
   but the three that name another model there (``class``, ``config_sha256``,
   ``weights_sha256`` of ``conditions["model"]``), and every per-example
   value; compared only where the environment is the recorded one (else
@@ -174,7 +174,6 @@ def method_identity(method: DiffusionMethod, *, hashed: bool) -> dict[str, Any]:
 def assert_bound_identity(
     identity: dict[str, Any],
     bound: BoundMethod,
-    composed: None = None,
     *,
     hashed: bool,
 ) -> None:
@@ -184,9 +183,7 @@ def assert_bound_identity(
     hash, the components have the method's classes, and the parameters and
     buffers are counted. The hashes of tensors and the counts are computed
     here. The hash of the configuration is of the text that the configuration
-    itself writes, as in the record: a wrong text would not be seen.
-    ``composed`` is not read; callers in other modules still pass ``None`` for
-    it."""
+    itself writes, as in the record: a wrong text would not be seen."""
     inner = bound.network
     cls = type(inner)
     assert identity["class"] == f"{cls.__module__}.{cls.__qualname__}"
@@ -959,16 +956,34 @@ def test_a_write_to_a_method_buffer_trips_the_tripwire() -> None:
         evaluation.run(bound.model, 1, optimizers=[], training={}, method=method)
 
 
-# --- the baseline recorded at the pinned commit -------------------------------------
+# --- the evaluation records of an earlier commit ------------------------------------
+
+
+RECORDS = {
+    "evaluation": (
+        "466115ab400e-1.json",
+        "f148e642aab61cc5f22ad7d8f0bc08e58178b41e8d8b5b5f4daaa22b16dfd1d4",
+    ),
+    "llada_evaluation": (
+        "466115ab400e-2.json",
+        "c21eb2a5f7c67c7f6178616fb354ea656f08ae4a8fb12113c381102e31a12dfe",
+    ),
+}
+"""The file that holds each case, and its SHA-256. The model evaluated there held
+its components itself and is gone, so the files cannot be recorded again; their
+other cases are not read. The current baseline (``weighted.py``) has cases of
+the same names that keep only what an evaluation computes; these records keep
+the conditions too."""
 
 
 def _compare_records_with_baseline(case: str, values: dict[str, Any]) -> None:
     """``values`` (the case's values computed here) against the recorded
     ones, as JSON values, without the identity fields; skipped where the
     environment differs from the recorded one."""
-    manifest = json.loads((procedures.HERE / "baseline.json").read_text())
-    (part,) = [p["name"] for p in manifest["parts"] if case in p["cases"]]
-    file = json.loads((procedures.HERE / f"{part}.json").read_text())
+    name, digest = RECORDS[case]
+    text = (procedures.HERE / name).read_bytes()
+    assert hashlib.sha256(text).hexdigest() == digest
+    file = json.loads(text)
     with procedures.one_thread():
         here = procedures.environment()
     recorded = file["provenance"]["environment"]

@@ -1,6 +1,6 @@
 # Validation by use
 
-**Which model the results are about.** The runs on this page were made with the `DiffusionLanguageModel` of the release or commit they name, a class that is being removed. They were not repeated with the models under the publishers' names; what was compared with those is in [What the tests compare](models-and-methods.md).
+**Which model the results are about.** The runs on this page were made with the `DiffusionLanguageModel` of the release or commit they name, a class that has since been removed. They were not repeated with the models under the publishers' names; what was compared with those is in [What the tests compare](models-and-methods.md).
 
 Each comparison below had its target, its tolerance or band and its criterion written down and committed before its main runs; for the QLoRA comparison, this was after an exploratory timing and reload probe, which informed the step count and the zero tolerance of the reload check. The bands and verdicts were not changed after the results. Notes added after registration are marked as such. Every run used one GPU locally, not CI, and one training seed per configuration unless stated. The runs used code from before the renames of 0.1.2 (all or part of them) and have not been repeated since.
 
