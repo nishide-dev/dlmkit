@@ -57,7 +57,6 @@ from dlmkit.objectives import GaussianCrossEntropyObjective
 from dlmkit.registry import from_config, to_config
 from dlmkit.samplers import FLUNGSampler, Sampler, StepSampler
 from dlmkit.schedules import LinearTimeGrid, LogitNormalMixtureTimeSampler
-from dlmkit.types import DiffusionState
 from tests.plain.baseline import cases, record
 from tests.plain.test_embedding_diffusion_loading import (
     assert_same_tensors,
@@ -78,6 +77,8 @@ from tests.plain.test_transformer_mdlm import (
     assert_same_prediction,
 )
 from tests.support.copies import on_copies
+from tests.support.states import FLOW_STATES as STATES
+from tests.support.states import flow_state as state_of
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -418,23 +419,6 @@ def test_a_model_without_the_table_is_refused() -> None:
 
 
 # --- predictions ----------------------------------------------------------------------
-
-STATES = ("whole", "padded", "estimate", "padded_estimate", "structure")
-
-
-def state_of(name: str) -> DiffusionState:
-    states = cases.continuous_states(3, 10, cases.FLOW_WIDTH, seed=70)
-    if name != "structure":
-        return states[name]
-    given = states["estimate"]
-    causal = torch.ones(10, 10, dtype=torch.bool).tril()
-    return DiffusionState(
-        x=given.x,
-        t=given.t,
-        self_condition=given.self_condition,
-        attention_structure=causal[None, None],
-        position_ids=torch.arange(10)[None] + 2,
-    )
 
 
 @pytest.mark.parametrize("dtype", list(DTYPES))

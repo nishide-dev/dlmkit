@@ -68,18 +68,23 @@ from dlmkit.processes import MaskedDiffusion
 from dlmkit.registry import to_config
 from dlmkit.samplers import NemotronDiffusionSampler, SamplerOutput
 from dlmkit.schedules import LogLinearInterpolatingSchedule, UniformTimeSampler
-from dlmkit.types import DiffusionState, Prediction
+from dlmkit.types import DiffusionState
 from tests.models.ports.test_nemotron_diffusion import _write_published
 from tests.plain.baseline import cases, record
 from tests.plain.test_transformer_mdlm import _compare_with_baseline
 from tests.support import nemotron_routine as routine
-from tests.support.bits import assert_same_bits
 from tests.support.causal_lm import ministral3_causal_lm
+from tests.support.comparisons import (  # noqa: F401
+    FIELDS,
+    assert_same,
+    assert_same_prediction,
+)
+from tests.support.comparisons import assert_same_samples as _assert_same_samples
 from tests.support.nemotron_routine import Bias, Rule
+from tests.support.states import nemotron_states as states
 
 pytestmark = pytest.mark.filterwarnings("error")
 
-FIELDS = ("log_probs", "x0", "log_score", "logits")
 DTYPES = {
     "float64": torch.float64,
     "float32": torch.float32,
@@ -170,23 +175,6 @@ def pair(
     return composed, bound_of(composed)
 
 
-def assert_same(actual: Tensor | None, expected: Tensor | None, what: str) -> None:
-    if expected is None:
-        assert actual is None, what
-        return
-    assert actual is not None, what
-    assert_same_bits(actual, expected, what)
-    # Equal bits let a NaN match a NaN with the same payload; none of these
-    # comparisons expects a NaN, so a NaN on both sides must still fail.
-    if expected.is_floating_point():
-        assert not bool(expected.isnan().any()), f"{what}: NaN"
-
-
-def assert_same_prediction(actual: Prediction, expected: Prediction) -> None:
-    for name in FIELDS:
-        assert_same(getattr(actual, name), getattr(expected, name), name)
-
-
 def test_the_pair_holds_the_same_weights_and_the_presets_components() -> None:
     composed, bound = pair()
     assert port_of(composed).dtype == plain_of(bound).dtype == torch.float32
@@ -233,39 +221,6 @@ def test_the_new_class_declares_what_the_port_declares() -> None:
 
 
 # --- predictions without a cache -------------------------------------------------
-
-
-def _valid(length: int) -> Tensor:
-    padding = torch.ones(3, length, dtype=torch.bool)
-    padding[0, :3] = False  # left padding
-    padding[1, -4:] = False  # right padding
-    return padding
-
-
-def states(length: int = 12) -> dict[str, DiffusionState]:
-    plain = cases.masked_state(cases.tokens(3, length, seed=20), seed=21)
-    positions = torch.arange(length)[None]
-    given: dict[str, dict[str, Any]] = {
-        "bidirectional": {},
-        "padded": {"attention_mask": _valid(length)},
-        "causal": {
-            "attention_structure": cases.causal(length),
-            "position_ids": positions,
-        },
-        "causal_prefix_and_block": {
-            "attention_structure": cases.prefix_block(8, length),
-            "position_ids": positions,
-        },
-        "causal_and_padded": {
-            "attention_mask": _valid(length),
-            "attention_structure": cases.causal(length),
-        },
-        "far_positions": {"position_ids": positions * 9},
-    }
-    return {
-        name: DiffusionState(x=plain.x, t=plain.t, **fields)
-        for name, fields in given.items()
-    }
 
 
 @pytest.mark.parametrize("attention", ["sdpa", "eager"])
@@ -666,18 +621,6 @@ def _sample(
         generator=generator,
     )
     return out, generator.get_state()
-
-
-def _assert_same_samples(
-    actual: tuple[SamplerOutput, Tensor], expected: tuple[SamplerOutput, Tensor]
-) -> None:
-    (mine, my_state), (theirs, their_state) = actual, expected
-    assert mine.keys() == theirs.keys()
-    assert_same(mine.tokens, theirs.tokens, "tokens")
-    assert mine.nfe == theirs.nfe
-    assert_same(mine.num_masked, theirs.num_masked, "num_masked")
-    assert_same(mine.lengths, theirs.lengths, "lengths")
-    assert torch.equal(my_state, their_state)
 
 
 @pytest.mark.parametrize("seed", [50, 51, 52])

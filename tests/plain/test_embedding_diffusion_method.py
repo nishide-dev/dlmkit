@@ -77,6 +77,8 @@ from tests.plain.test_transformer_mdlm import (
 from tests.support.copies import on_copies
 from tests.support.golden_models import golden_model
 from tests.support.golden_samplers import SAMPLERS, run
+from tests.support.states import GAUSSIAN_STATES as STATES
+from tests.support.states import gaussian_state as state_of
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -181,22 +183,6 @@ def test_a_model_without_the_table_is_refused_with_the_composed_message() -> Non
 
 
 # --- predictions -----------------------------------------------------------------
-
-STATES = ("whole", "padded", "structure")
-
-
-def state_of(name: str, seed: int = 40) -> DiffusionState:
-    states = cases.continuous_states(3, 10, cases.EMBEDDING_WIDTH, seed=seed)
-    if name == "structure":
-        whole = states["whole"]
-        causal = torch.ones(10, 10, dtype=torch.bool).tril()
-        return DiffusionState(
-            x=whole.x,
-            t=whole.t,
-            attention_structure=causal[None, None],
-            position_ids=torch.arange(10)[None] + 2,
-        )
-    return states[name]
 
 
 @pytest.mark.parametrize("dtype", list(DTYPES))

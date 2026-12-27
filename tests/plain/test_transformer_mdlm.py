@@ -48,11 +48,16 @@ from dlmkit.models import DiffusionLanguageModel, TransformerConfig, Transformer
 from dlmkit.objectives import D3PMObjective, MDLMObjective
 from dlmkit.samplers import Sampler, StepSampler
 from dlmkit.schedules import UniformTimeSampler
-from dlmkit.types import DiffusionState, Prediction
+from dlmkit.types import DiffusionState
 from tests.golden import golden
 from tests.golden.golden import GoldenCase
 from tests.plain.baseline import cases, manifest, record
-from tests.support.bits import assert_same_bits, same_values
+from tests.support.bits import same_values
+from tests.support.comparisons import (  # noqa: F401
+    FIELDS,
+    assert_same,
+    assert_same_prediction,
+)
 from tests.support.golden_models import (
     CASES,
     VOCAB,
@@ -60,8 +65,7 @@ from tests.support.golden_models import (
     golden_model,
 )
 from tests.support.golden_samplers import CALL_OPTIONS, SAMPLERS, run
-
-FIELDS = ("log_probs", "x0", "log_score", "logits")
+from tests.support.states import transformer_states as states
 
 
 def network_weights(composed: DiffusionLanguageModel) -> dict[str, Tensor]:
@@ -83,46 +87,7 @@ def pair(
     return composed, mdlm_method(mask_token_id=cases.MASK).bind(network)
 
 
-def assert_same(actual: Tensor | None, expected: Tensor | None, what: str) -> None:
-    if expected is None:
-        assert actual is None, what
-        return
-    assert actual is not None, what
-    assert_same_bits(actual, expected, what)
-    # Equal bits let a NaN match a NaN with the same payload; none of these
-    # comparisons expects a NaN, and the composed and the plain path share
-    # the prediction and loss code, so a NaN on both sides must still fail.
-    if expected.is_floating_point() or expected.is_complex():
-        assert not bool(expected.isnan().any()), f"{what}: NaN"
-
-
-def assert_same_prediction(actual: Prediction, expected: Prediction) -> None:
-    for field in FIELDS:
-        assert_same(getattr(actual, field), getattr(expected, field), field)
-
-
 # --- the composed model in the same process --------------------------------------
-
-
-def states() -> dict[str, DiffusionState]:
-    clean = cases.tokens(3, 10, seed=10)
-    plain = cases.masked_state(clean, seed=11)
-    mask = torch.ones(3, 10, dtype=torch.bool)
-    mask[1, 7:] = False
-    length = 8
-    return {
-        "plain": plain,
-        "padded": DiffusionState(x=plain.x, t=plain.t, attention_mask=mask),
-        "column_time": DiffusionState(x=plain.x, t=plain.t[:, None]),
-        "structure": DiffusionState(
-            x=plain.x[:, :length],
-            t=plain.t,
-            attention_structure=torch.ones(length, length, dtype=torch.bool).tril()[
-                None, None
-            ],
-            position_ids=torch.arange(length)[None] + 2,
-        ),
-    }
 
 
 @pytest.mark.parametrize("name", ["plain", "padded", "column_time", "structure"])

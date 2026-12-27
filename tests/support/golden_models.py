@@ -1,24 +1,20 @@
-"""The models of the golden outputs, built in the new API: the tiny cases
-(tests/golden/tiny) and the published weights (tests/golden/published).
+"""The composed models of the golden outputs: the tiny cases (tests/golden/tiny)
+and the published weights (tests/golden/published). The sizes and the places of
+the files are those of ``tests/support/golden_methods.py``.
 
 Shared by the tests of the networks and of the samplers.
 """
 
-import os
 from collections.abc import Callable, Mapping
-from pathlib import Path
 from typing import Any
 
-import pytest
 import torch
 from torch import Tensor
 
 from dlmkit.models import (
-    DDiTConfig,
     DiffusionLanguageModel,
     DiffusionLanguageModelConfig,
     EmbeddingRepresentationConfig,
-    TransformerConfig,
     elf_config,
     mdlm_config,
     sedd_config,
@@ -37,29 +33,17 @@ from dlmkit.schedules import (
     LogLinearInterpolatingSchedule,
 )
 from tests.golden.golden import GoldenCase
-
-VOCAB = 64
-SIZES: dict[str, Any] = {"hidden_size": 32, "num_layers": 2, "num_heads": 2}
-TINY_T5 = {
-    "model_type": "t5",
-    "vocab_size": VOCAB,
-    "d_model": 16,
-    "d_kv": 4,
-    "d_ff": 32,
-    "num_layers": 2,
-    "num_heads": 4,
-    "dropout_rate": 0.0,
-}
-
-
-def _ddit(time_conditioning: bool, **ends: Any) -> DDiTConfig:
-    return DDiTConfig(
-        **ends, **SIZES, cond_dim=16, dropout=0.0, time_conditioning=time_conditioning
-    )
-
-
-def _transformer(**ends: Any) -> TransformerConfig:
-    return TransformerConfig(**ends, **SIZES)
+from tests.support.golden_methods import (  # noqa: F401 - re-exported
+    ELF_ENCODER,
+    SIZES,
+    TINY_T5,
+    VOCAB,
+    WEIGHTS,
+    WEIGHTS_VARIABLE,
+    _ddit,
+    _transformer,
+    _weights,
+)
 
 
 def _uniform(network: Any) -> DiffusionLanguageModelConfig:
@@ -159,44 +143,6 @@ def golden_model(case: GoldenCase) -> DiffusionLanguageModel:
     model = DiffusionLanguageModel(CASES[case.name]())
     model.load_state_dict(convert_recorded_state_dict(case.state_dict), strict=True)
     return model.eval()
-
-
-# The published weights, in the layout the goldens' generator read them:
-# ``pretrained/`` in the Hugging Face cache layout, and the ELF files beside it.
-WEIGHTS_VARIABLE = "DLMKIT_PUBLISHED_WEIGHTS"
-
-
-def _snapshot(repository: str, revision: str) -> str:
-    owner, name = repository.split("/")
-    return f"pretrained/models--{owner}--{name}/snapshots/{revision}"
-
-
-# Where the goldens' generator read each model's files, relative to the
-# weights directory.
-WEIGHTS = {
-    "mdlm-owt": _snapshot(
-        "kuleshov-group/mdlm-owt", "d0958fa851335ece6c15260ce0025f030673c0fb"
-    ),
-    "sedd-small": _snapshot(
-        "louaaron/sedd-small", "bf0d9f70a1617e52b452d181f6734cd7ecffc20b"
-    ),
-    "sedd-noeos-owt": _snapshot(
-        "kuleshov-group/sedd-noeos-owt", "96e01180f8b5eb37515bc052911f0c05dd7e54f4"
-    ),
-    "elf-b": "elf_weights_check/ELF-B-owt-torch-146f841/checkpoint_95085",
-}
-ELF_ENCODER = "elf_data_encoder_check/t5-small-df1b051"
-
-
-def _weights(name: str) -> Path:
-    directory = os.environ.get(WEIGHTS_VARIABLE, "")
-    if not directory:
-        pytest.skip(f"{WEIGHTS_VARIABLE} is not set (the published weights)")
-    path = Path(directory).expanduser() / WEIGHTS[name]
-    if not path.exists():
-        # Configured but incomplete: a failure, not a run without comparisons.
-        pytest.fail(f"{WEIGHTS[name]} is not in {WEIGHTS_VARIABLE} ({directory})")
-    return path
 
 
 def published_model(name: str) -> DiffusionLanguageModel:
