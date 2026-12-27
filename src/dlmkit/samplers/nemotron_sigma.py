@@ -256,7 +256,8 @@ def _prompt_length(canvas: Canvas) -> int:
 class NemotronSigmaSampler(Sampler):
     """The generation of the published Nemotron-Labs-Sigma weights
     (``nvidia/Nemotron-Labs-Sigma-*``) on top of the cached ``model.predict``,
-    for :func:`~dlmkit.models.nemotron_sigma_config` (its default sampler).
+    for :func:`~dlmkit.methods.nemotron_sigma_method`
+    (:func:`~dlmkit.methods.nemotron_sigma_sampler` returns it).
 
     One row: a prompt of ``P >= 1`` tokens and ``N = max_new_tokens`` new
     ones, so ``seq_len`` must be ``P + N``. The new tokens are made in ``n =
