@@ -593,7 +593,7 @@ def test_a_log_snr_that_is_not_finite_at_a_noisy_position_is_refused() -> None:
 def _short_context_network(max_positions: int, original: int) -> NemotronSigmaModel:
     """A one-layer network of ``BASE``'s sizes whose YaRN has the original
     context ``original``."""
-    from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
+    from dlmkit.models.nemotron_sigma._network_configuration import (
         published_rope,
     )
 
@@ -652,7 +652,7 @@ def test_the_configuration_keeps_the_context_within_the_original_one(
 ) -> None:
     """Beyond YaRN's original context the published network scales a query
     by its slot in the cache and Ministral 3 by its position id."""
-    from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
+    from dlmkit.models.nemotron_sigma._network_configuration import (
         published_rope,
     )
 
@@ -821,7 +821,7 @@ def test_the_configuration_refuses_what_the_network_does_not_compute(
 
 
 def test_the_configuration_refuses_another_yarn_factor() -> None:
-    from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
+    from dlmkit.models.nemotron_sigma._network_configuration import (
         published_rope,
     )
 
