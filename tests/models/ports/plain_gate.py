@@ -105,6 +105,11 @@ or ``not_reached``. The verdict of the run is ``fail`` if a comparison
 fails, else ``not_run`` if one did not run, else ``pass``; the exit
 status is 0 only for ``pass`` and 1 otherwise.
 
+A ``pass`` means that the model matches the publisher's references under
+these criteria, and nothing more. There is no control by a second
+implementation, no call is repeated to see whether it gives the same bits
+again, and the method's prediction and loss are not judged.
+
 What the result file holds. Not written: exception messages (only the
 type and a fixed description), the text of the loading's error messages
 (only their count), and names in the references that are not planned cases

@@ -74,7 +74,10 @@ The comparisons, with the criteria the existing tests register
   routine's returned ids and count.
 
 The references hold no loss and no prediction of the method, so neither is
-compared.
+compared. There is no control by a second implementation and no call is
+repeated to see whether it gives the same bits again: as in
+``plain_gate.py``, a ``pass`` means that the model matches the publisher's
+references under these criteria, and nothing more.
 
 The strict check of the generation set is not a rerun of the registered
 comparison. That tool reads the routine's whole logits tensors, which are
