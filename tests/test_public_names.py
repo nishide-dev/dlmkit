@@ -279,6 +279,7 @@ PUBLIC = {
         "diffusion_gemma_sampler",
         "dream_method",
         "dream_sampler",
+        "duo_distilled_sampler",
         "duo_method",
         "duo_sampler",
         "elf_method",

@@ -50,6 +50,7 @@ No method object is saved with the model, and no method is chosen for it automat
 | `sedd_sampler()` | `AnalyticScoreSampler(LinearTimeGrid(1024, t_end=1e-5), final_step="denoise")` | `sedd_config`'s `sampler`, for both processes |
 | `udlm_sampler()` | `InterpolatingAncestralSampler(LinearTimeGrid(128, t_end=1e-5), final_step="stop")` | `udlm_config`'s `sampler` |
 | `duo_sampler()` | `InterpolatingAncestralSampler(LinearTimeGrid(1024, t_end=1e-5), sampling_dtype="float64", final_step="denoise")` | `duo_config`'s `sampler` |
+| `duo_distilled_sampler()` | `InterpolatingAncestralSampler(LinearTimeGrid(8, t_end=1e-5), sampling_dtype="float64", final_step="greedy")` | No composed preset stores one: the few-step setting of `duo-distilled` |
 | `llada_sampler()` | `LLaDASampler()` | `llada_config`'s `sampler` |
 | `dream_sampler()` | `DreamSampler()` | `dream_config`'s `sampler` |
 | `diffucoder_sampler()` | `DreamSampler(eps=1e-12)` | `diffucoder_config`'s `sampler` |
@@ -138,6 +139,8 @@ assert not hasattr(model, "generate") and not hasattr(method.bind(model), "gener
 
 ## The families
 
+The published checkpoints one by one, each with its pinned revision, its method and its sampler, are in [Known checkpoints](../models/loading.md#known-checkpoints).
+
 | Family | The model, and how the published files are read | Method | Sampler | Training |
 |---|---|---|---|---|
 | LLaDA | `LLaDAModelLM`, with `from_pretrained` | `llada_method()` | `llada_sampler()` | Yes |
@@ -147,7 +150,7 @@ assert not hasattr(model, "generate") and not hasattr(method.bind(model), "gener
 | BD3-LM | `BD3LM`, with `from_pretrained` | `bd3lm_method(...)`, with the values the checkpoint holds ([below](#bd3-lm)) | `bd3lm_sampler(block_size=...)` | Yes |
 | SEDD | `SEDD`, converted once with `convert_checkpoint("sedd-small", ...)`; or `BD3LM`, with `from_pretrained`, for `sedd-noeos-owt` ([below](#sedd)) | `sedd_method(mask_token_id=..., time_range=...)`, or `sedd_uniform_method(vocab_size=...)` | `sedd_sampler()` | Yes, with `SEDD`; not tried with `BD3LM` in the layout of `sedd-noeos-owt` |
 | UDLM | `UDLM`, with `from_pretrained` | `udlm_method(vocab_size=...)` | `udlm_sampler()` | Yes |
-| Duo | `DUO`, with `from_pretrained` | `duo_method(vocab_size=...)` | `duo_sampler()`, or for `duo-distilled` the few-step setting ([below](#udlm-and-duo)) | The loss was compared; the entry points and LoRA were tried with UDLM only, whose network and method are the same |
+| Duo | `DUO`, with `from_pretrained` | `duo_method(vocab_size=...)` | `duo_sampler()`, or `duo_distilled_sampler()` for `duo-distilled` | The loss was compared; the entry points and LoRA were tried with UDLM only, whose network and method are the same |
 | ELF | `ELF`, converted once with `convert_checkpoint("elf-b", ...)` ([below](#elf-under-the-publishers-names)) | `elf_method()` | `elf_sampler()` | Yes; under DDP `DiffusionTrainer` needs a setting ([below](#known-limitations)) |
 | FLUNG 8B | `FlungModel`, with `from_pretrained` | `flung_8b_method()` | `flung_8b_sampler()` | No: inference only, the loss raises `ValueError` |
 | Nemotron-Labs-Sigma | `NemotronLabsSigmaModel`, with `from_pretrained` | `nemotron_sigma_method()` | `nemotron_sigma_sampler()`, or `nemotron_sigma_distilled_sampler(steps)` for a distilled checkpoint | No: inference only, the loss raises `ValueError` |
@@ -342,15 +345,13 @@ assert output.nfe == 9 and not (output.tokens == 63).any()
 - **The rotary frequencies** are computed as `1 / 10000^(2j / d)` in float32, as in the presets `udlm_config` and `duo_config`.
 - **A Duo file read with `BD3LM`.** After `import dlmkit.models`, `AutoConfig` and `AutoModel` give Duo's classes. `BD3LM.from_pretrained` on the same file is not refused, because `BD3LMConfig` accepts every field the file has: transformers warns that the model types differ, the resulting network does not read the time, and the two scalars of the range of training times, which the file does not hold, are reported in `missing_keys`. Use `DUO` or `AutoModel`.
 - **The method.** `udlm_method(vocab_size=30522)` and `duo_method(vocab_size=50258)` for the published files: `model.config.vocab_size`. The two have the same components, as `udlm_config` and `duo_config` do; the presets differ in the sampler. The files hold no value of the method. Binding a network of another vocabulary raises `IncompatibleComponentsError`.
-- **The sampler.** `udlm_sampler()` takes 128 steps in the model's precision and stops at `t = 1e-5`. `duo_sampler()` takes 1,024 steps in float64 and one more call at `1e-5`, from which it draws. No preset gives the few-step setting of `duo-distilled`, as `duo_config` gives none: build it as in the example. Its last step, `"greedy"`, has no step form.
+- **The sampler.** `udlm_sampler()` takes 128 steps in the model's precision and stops at `t = 1e-5`. `duo_sampler()` takes 1,024 steps in float64 and one more call at `1e-5`, from which it draws. `duo_distilled_sampler()` is the few-step setting of `duo-distilled`: 8 steps in float64 and one more call, whose most likely token is taken at every position (`"greedy"`, which has no step form). The files do not say which of the two a checkpoint needs, and neither sampler refuses the other's checkpoint.
 
 ```python
 import torch
 
-from dlmkit.methods import duo_method, duo_sampler
+from dlmkit.methods import duo_distilled_sampler, duo_method, duo_sampler
 from dlmkit.models import DUO, DUOConfig
-from dlmkit.samplers import InterpolatingAncestralSampler
-from dlmkit.schedules import LinearTimeGrid
 
 torch.manual_seed(0)
 duo = DUO(
@@ -369,10 +370,7 @@ loss = method.loss(duo, batch, generator=torch.Generator().manual_seed(0)).loss
 assert loss.ndim == 0 and torch.isfinite(loss)
 
 assert duo_sampler().time_grid.num_steps == 1024
-few_steps = InterpolatingAncestralSampler(  # the setting of duo-distilled
-    LinearTimeGrid(8, t_end=1e-5), sampling_dtype="float64", final_step="greedy"
-)
-output = few_steps.sample(
+output = duo_distilled_sampler().sample(
     method.bind(duo),
     batch_size=2,
     seq_len=16,
