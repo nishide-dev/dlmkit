@@ -26,6 +26,12 @@ pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.3.0"
 pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.3.0"
 ```
 
+このページとドキュメントの例は、まだリリースしていない開発版のものである。`v0.3.0` には `dlmkit.methods` がないので、これらの例は動かない。例を動かすには、開発版(リポジトリの既定のブランチ)をインストールする。
+
+```bash
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git"
+```
+
 オプションの機能は extra で追加する。extra には `accelerate`、`lightning`、`peft`、`datasets`、`diffusers`、`lm-eval`、`mauve` があり、それぞれで使えるようになる機能は [Installation](index.md#installation) に書いてある。extra `mauve` が入れる `mauve-text` のライセンスは GPL-3.0 である([Licensing](licensing.md#optional-dependencies))。
 
 ## クイックスタート

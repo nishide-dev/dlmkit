@@ -151,7 +151,7 @@ Tokenizers and chat templates are transformers' own, used as they are; DLMKit ad
 | MDLM, BD3-LM, SEDD, Duo | GPT-2's (`GPT2TokenizerFast`, `openai-community/gpt2`); the repositories of BD3-LM and Duo ship none |
 | UDLM | `google-bert/bert-base-uncased` ([The tokenizers](udlm-and-duo.md#the-tokenizers)) |
 
-For LLaDA, Dream, DiffuCoder and Nemotron-Labs-Diffusion, `apply_chat_template` applies the publisher's template and gives the same token sequence as the publisher's tokenizer (the tests marked `published_ports`). For FLUNG 8B it gave the publisher's token ids for the six prompts and four passages of the comparison on the published weights, and has not been checked on other texts.
+For LLaDA, Dream, DiffuCoder and Nemotron-Labs-Diffusion, `apply_chat_template` applies the publisher's template. It gave the token ids of the publisher's tokenizer for two one-message questions in English, on LLaDA-8B-Base, LLaDA-8B-Instruct, LLaDA 1.5, Dream-v0-Base-7B, Dream-v0-Instruct-7B, DiffuCoder-7B-cpGRPO and Nemotron-Labs-Diffusion 8B Instruct (tests marked `published_ports`, which need the files). Other texts, conversations of several messages and the other checkpoints have not been checked, among them DiffuCoder-7B-Base and -Instruct, whose weights were not downloaded. For FLUNG 8B it gave the publisher's token ids for the six prompts and four passages of the comparison on the published weights, and has not been checked on other texts.
 
 - LLaDA's mask token (126336) is in the vocabulary as `<|mdm_mask|>`, but it is not the tokenizer's `mask_token`; it is referred to by `mask_token_id` in the configuration.
 - The mask token of Dream and DiffuCoder is `<|mask|>` (151666), which is the tokenizer's `mask_token`.

@@ -57,6 +57,8 @@ The two scalars (present when `config.var_min` is `True`) belong to the model it
 
 The publishers' repositories `kuleshov-group/bd3lm-owt-block_size4`, `_size8`, `_size16` and `_size1024-pretrain` hold a `config.json` with `model_type` `"bd3lm"` and `architectures` `["BD3LM"]`, the network code (not run by DLMKit) and one `model.safetensors` in float32 (about 170 million parameters). Their network is the DiT of MDLM without time conditioning, so the format lives with DDiT (`dlmkit/models/ddit/published.py`) and reads it into `DDiTModel`; the method is `bd3lm_config` (["Block diffusion (BD3-LMs)"](../concepts/block-diffusion.md)).
 
+**This section describes the reading of `DiffusionLanguageModel.from_pretrained`**, the model of 0.3.0, which is being removed: the names of `checkpoint_origin`, the renaming, the ignored tensors, the checks and the options of the preset below are its own. `BD3LM.from_pretrained` is another path ([The model](#the-model), [the loading rules](mdlm-and-sedd.md#the-shared-configuration-and-loading-rules)): it keeps the published names, the rotary buffer and the two scalars, does not compare the stored frequencies with the formula, and reports a missing bound in `missing_keys` instead of refusing the file. The repositories, the revisions, the values the files hold and the tokenizer are the same for both.
+
 | Name (`checkpoint_origin.checkpoint`) | Repository | Pinned revision | Block size | Stored time range |
 |---|---|---|---|---|
 | `bd3lm-owt-block-size4` | `kuleshov-group/bd3lm-owt-block_size4` | `6c644588fb54b81052e5bb9f059408a16d6d63ec` | 4 | `[0.45, 0.95]` |
