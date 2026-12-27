@@ -3,7 +3,7 @@ return value, computed by DLMKit's sampler.
 
 The expected ids (prompt included, cut one past the first end-of-sequence
 token) and number of calls are those of the reference of the publishers'
-routine (``tests/support/nemotron_routine.py``), which has its own loop and
+routine (``tests/support/nemotron_reference.py``), which has its own loop and
 calls transformers' backbone itself. The reference was written from a
 description in words: agreement with it says nothing about the publishers'
 own code, its outputs or the published weights, none of which is used here.
@@ -37,7 +37,6 @@ from transformers import GenerationConfig, GenerationMixin
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import nemotron_diffusion_method
-from dlmkit.models import NemotronDiffusionModel
 from dlmkit.models.nemotron_diffusion._plain_configuration import (
     NemotronLabsDiffusionConfig,
 )
@@ -46,19 +45,12 @@ from dlmkit.models.nemotron_diffusion._plain_modeling import (
 )
 from dlmkit.samplers import NemotronDiffusionSampler
 from dlmkit.types import DiffusionState
-from tests.models.ports import test_nemotron_diffusion as ports
 from tests.models.test_tied_embeddings import _transformers_warnings
 from tests.plain.test_nemotron_loading import _load, _published
-from tests.plain.test_nemotron_method import (
-    assert_same,
-    assert_same_prediction,
-    bound_of,
-    plain_of,
-    port_config,
-    port_of,
-)
-from tests.support import nemotron_routine as routine
-from tests.support.nemotron_routine import MASK, Bias, Rule
+from tests.support import nemotron_reference as routine
+from tests.support import published_layouts
+from tests.support.comparisons import assert_same, assert_same_prediction
+from tests.support.nemotron_reference import MASK, Bias, Rule
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -77,15 +69,21 @@ def _default_generator() -> Iterator[None]:
 
 def networks(
     eos: int | list[int] | None = BASE_EOS, dtype: torch.dtype = torch.float64
-) -> tuple[NemotronDiffusionModel, NemotronLabsDiffusionModel]:
-    """The network the reference drives, and the publisher-named one with the
-    same weights, both with ``eos`` in their configuration."""
-    composed = routine.model(dtype)
-    port_config(port_of(composed)).eos_token_id = eos
-    network = plain_of(bound_of(composed))
-    assert network.config.eos_token_id == eos
-    assert network.config.mask_token_id == MASK
-    return port_of(composed), network
+) -> tuple[NemotronLabsDiffusionModel, NemotronLabsDiffusionModel]:
+    """The network the reference drives and the one that generates: two objects
+    with the same weights, both with ``eos`` in their configuration."""
+
+    def network() -> NemotronLabsDiffusionModel:
+        given = routine.network_of(routine.bound(dtype))
+        config = routine.network_config()
+        config.eos_token_id = eos
+        built = NemotronLabsDiffusionModel(config).to(dtype).eval()
+        built.load_state_dict(given.state_dict(), strict=True)
+        assert built.config.eos_token_id == eos
+        assert built.config.mask_token_id == MASK
+        return built
+
+    return network(), network()
 
 
 def prompt_of(length: int = PROMPT, seed: int = 0) -> Tensor:
@@ -99,7 +97,7 @@ def bias_of(*rules: Rule, eos: int = BASE_EOS) -> Bias:
 
 
 def compare(
-    pair: tuple[NemotronDiffusionModel, NemotronLabsDiffusionModel],
+    pair: tuple[NemotronLabsDiffusionModel, NemotronLabsDiffusionModel],
     prompt: Tensor,
     new: int,
     block: int,
@@ -113,10 +111,10 @@ def compare(
     """``generate`` and the reference, each from torch's default generator
     seeded alike, give the same ids and number of calls. ``eos`` is the
     reference's; ``generate`` gets only ``options`` and ``given``."""
-    port, network = pair
+    driven, network = pair
     torch.manual_seed(seed)
     expected = routine.reference(
-        port, prompt, new, block, eos_token_id=eos, bias=bias, **options
+        driven, prompt, new, block, eos_token_id=eos, bias=bias, **options
     )
     handle = None if bias is None else routine.install(network, bias)
     try:
@@ -470,7 +468,7 @@ def test_the_draws_that_differ_from_the_routines(
     EOS, ``generate`` drew more than the reference: it went on to the full
     length. At temperature 0 neither draws."""
     seed = 1
-    (port, network), prompt = networks(), prompt_of()
+    (driven, network), prompt = networks(), prompt_of()
     rules = (
         Rule(causal=False, position=PROMPT + 1, token=MASK, strength=20.0),
         Rule(causal=False, position=PROMPT + 2, token=BASE_EOS),
@@ -480,7 +478,7 @@ def test_the_draws_that_differ_from_the_routines(
     arguments = (prompt, 3 * BLOCK, BLOCK)
     torch.manual_seed(seed)
     expected = routine.reference(
-        port, *arguments, temperature=temperature, eos_token_id=BASE_EOS, bias=theirs
+        driven, *arguments, temperature=temperature, eos_token_id=BASE_EOS, bias=theirs
     )
     routine_state = torch.get_rng_state()
     handle = routine.install(network, mine)
@@ -689,12 +687,15 @@ def test_the_call_of_the_model_card_runs_on_a_small_published_checkpoint(
     its tokenizer's, on a small random checkpoint in the published layout.
     The card's own run (the published weights in bfloat16 on a GPU) is not
     this one."""
-    _, port = _published(tmp_path)
+    _, driven = _published(tmp_path)
     network = _load(tmp_path)
-    assert (ports.MASK, network.config.mask_token_id) == (MASK, MASK)
+    assert (published_layouts.NEMOTRON_MASK, network.config.mask_token_id) == (
+        MASK,
+        MASK,
+    )
     prompt = prompt_of(5)
     expected = routine.reference(
-        port, prompt, 512, 32, threshold=0.9, eos_token_id=BASE_EOS
+        driven, prompt, 512, 32, threshold=0.9, eos_token_id=BASE_EOS
     )
     ids, nfe = network.generate(
         prompt,
@@ -854,7 +855,7 @@ def test_generate_reads_nothing_of_the_generation_configuration(
     configuration's and the rest are the arguments of ``generate``, as in the
     publishers' routine."""
     published = tmp_path / "published"
-    _, port = _published(published)
+    _, driven = _published(published)
     (published / "generation_config.json").write_text(json.dumps(PUBLISHED_GENERATION))
     network = _load(published)
     assert network.config.eos_token_id == BASE_EOS
@@ -863,7 +864,7 @@ def test_generate_reads_nothing_of_the_generation_configuration(
     network.generation_config.temperature = 0.5
     rule = Rule(causal=False, position=PROMPT + 5, token=BASE_EOS)
     expected = compare(
-        (port, network),
+        (driven, network),
         prompt_of(),
         3 * BLOCK,
         BLOCK,

@@ -4,32 +4,24 @@
 ``DiffusionGemmaWrapper`` holds, at a tiny size with random weights on the
 CPU.
 
-The other sides of the comparisons:
-
-- the composed DiffusionGemma model in the same process, with the same
-  weights. Both sides run one copy of the routing (the shared network call)
-  and of the prediction, on separate modules and caches, so equality shows
-  that the wrapper gives that code the right modules, not that the routing is
-  right;
-- transformers' own calls: the calls its generation makes
-  (``_publisher_call`` of the port's tests) and its ``generate``, which use
-  none of that code;
-- the baseline recorded at the pinned commit from the composed model, cases
-  ``diffusion_gemma`` and ``diffusion_gemma_sampler``, compared only where the
-  environment is the recorded one (else skipped as not run).
+The other side of the comparisons is transformers' own calls: the calls its
+generation makes (``_publisher_call`` of the port's tests) and its
+``generate``, which use none of DLMKit's code.
+``tests/plain/test_weighted_baseline.py`` compares the predictions, the caches
+and the samples with the recorded baseline, cases ``diffusion_gemma`` and
+``diffusion_gemma_sampler``.
 
 Both sides of every comparison run the same attention and experts
 implementations, which each test names and asserts: SDPA attention with the
-eager experts (which take float64) unless it says otherwise, and
-transformers' defaults (SDPA, ``"grouped_mm"``) for the baseline. Logits and
-cached keys and values are compared bit for bit (``tests/support/bits.py``)
-for these configurations and seeds, with one intra-op thread.
+eager experts (which take float64) unless it says otherwise. Logits and cached
+keys and values are compared bit for bit (``tests/support/bits.py``) for these
+configurations and seeds, with one intra-op thread.
 """
 
 import copy
 import inspect
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -49,11 +41,6 @@ from dlmkit.methods.presets import (
     diffusion_gemma_sampler,
     llada_method,
 )
-from dlmkit.models import (
-    DiffusionGemmaModel,
-    DiffusionLanguageModel,
-    diffusion_gemma_config,
-)
 from dlmkit.models._prefix_cache import layer_lengths
 from dlmkit.models.diffusion_gemma._network_call import DiffusionGemmaNetworkCall
 from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
@@ -65,13 +52,12 @@ from dlmkit.samplers import DiffusionGemmaSampler, SamplerOutput
 from dlmkit.types import DiffusionState
 from tests.models.ports import test_diffusion_gemma as port
 from tests.plain import test_diffusion_gemma_upstream as probe
-from tests.plain.baseline import cases, record
 from tests.plain.test_diffusion_gemma_network_call import (
     DAMAGES,
     check_a_wrong_number_of_kept_keys_is_refused,
 )
-from tests.plain.test_transformer_mdlm import _compare_with_baseline
 from tests.samplers import test_diffusion_gemma_sampler as port_sampler
+from tests.support import small_diffusion_gemma as small
 from tests.support.bits import assert_same_bits
 
 # Every warning fails these tests.
@@ -96,35 +82,21 @@ def _own_global_generator() -> Iterator[None]:
         yield
 
 
-# --- the pair: the composed model and the bound wrapper --------------------------
-
-
-def upstream_of(network: DiffusionGemmaModel) -> DiffusionGemmaForBlockDiffusion:
-    """transformers' model with the composed network's weights and its
-    attention and experts implementations (the vision tower keeps random
-    weights)."""
-    upstream = port._publisher(network)
-    upstream.set_attn_implementation(network.config._attn_implementation)
-    upstream.set_experts_implementation(network.config._experts_implementation)
-    return upstream
+# --- transformers' model and the bound wrapper around it --------------------------
 
 
 def pair(
     dtype: torch.dtype = torch.float64,
     attention: str = "sdpa",
     experts: str = "eager",
-) -> tuple[DiffusionLanguageModel, DiffusionGemmaForBlockDiffusion, BoundMethod]:
-    """The port's composed model, transformers' model with its network's
-    weights, and the wrapper around the latter bound to the method."""
-    model = port._model(dtype)
-    network = cast(DiffusionGemmaModel, model.network)
-    network.set_attn_implementation(attention)
-    network.set_experts_implementation(experts)
-    upstream = upstream_of(network)
+) -> tuple[DiffusionGemmaForBlockDiffusion, BoundMethod]:
+    """transformers' model and the wrapper around it bound to the method."""
+    upstream = small.upstream(dtype)
+    upstream.set_attn_implementation(attention)
+    upstream.set_experts_implementation(experts)
     bound = diffusion_gemma_method(vocab_size=V).bind(DiffusionGemmaWrapper(upstream))
-    for module in (network, bound.network):
-        assert probe._implementations(module) == (attention, experts)
-    return model, upstream, bound
+    assert probe._implementations(bound.network) == (attention, experts)
+    return upstream, bound
 
 
 def wrapper_of(bound: BoundMethod) -> DiffusionGemmaWrapper:
@@ -147,20 +119,21 @@ def assert_same_prediction(actual: Any, expected: Any, what: str) -> None:
 # --- the wrapper -----------------------------------------------------------------
 
 
-def test_the_wrapper_declares_what_the_composed_network_declares() -> None:
-    model, upstream, bound = pair()
-    network, wrapper = cast(DiffusionGemmaModel, model.network), wrapper_of(bound)
-    for name in (
-        "capabilities",
-        "cache_layer_types",
-        "vocab_size",
-        "reads_tokens",
-        "reads_time",
-        "state_type",
-        "dtype",
-    ):
-        assert getattr(wrapper, name) == getattr(network, name), name
-    assert dict(wrapper.state_inputs) == dict(network.state_inputs) == {}
+def test_the_wrappers_declarations() -> None:
+    upstream, bound = pair()
+    wrapper = wrapper_of(bound)
+    assert set(wrapper.capabilities) == {
+        "attention_structure",
+        "position_ids",
+        "positionwise_time",
+        "prefix_cache",
+        "self_condition",
+    }
+    assert wrapper.vocab_size == V
+    assert wrapper.reads_tokens is True and wrapper.reads_time is True
+    assert wrapper.state_type is DiffusionState
+    assert wrapper.dtype == torch.float64
+    assert dict(wrapper.state_inputs) == {}
     assert wrapper.config is upstream.config
     assert bound.config is upstream.config
     embedding = upstream.model.decoder.embed_tokens
@@ -179,7 +152,7 @@ def test_the_wrapper_is_a_module_that_holds_only_the_upstream_object() -> None:
     """An ``nn.Module`` without parameters, buffers or a saving of its own:
     its ``state_dict`` names the upstream object's tensors, the same ones,
     under ``upstream.``."""
-    upstream = port._publisher(port._network())
+    upstream = small.upstream()
     wrapper = DiffusionGemmaWrapper(upstream)
     assert dict(wrapper.named_children()) == {"upstream": upstream}
     assert not wrapper._parameters and not wrapper._buffers
@@ -196,13 +169,12 @@ def test_the_call_is_the_shared_one() -> None:
     for name in ("cache_layer_types", "capabilities", "new_cache", "forward"):
         shared = vars(DiffusionGemmaNetworkCall)[name]
         assert vars(DiffusionGemmaWrapper)[name] is shared, name
-        assert vars(DiffusionGemmaModel)[name] is shared, name
 
 
 @pytest.mark.parametrize("training", [False, True])
 def test_the_wrapper_takes_the_upstream_objects_mode(training: bool) -> None:
     """So that the bound object's own mode is the model's."""
-    upstream = port._publisher(port._network()).train(training)
+    upstream = small.upstream().train(training)
     wrapper = DiffusionGemmaWrapper(upstream)
     assert wrapper.training is training
     assert diffusion_gemma_method(vocab_size=V).bind(wrapper).training is training
@@ -215,25 +187,19 @@ def test_the_wrapper_takes_the_upstream_objects_mode(training: bool) -> None:
     ids=["bidirectional-all", "not-causal"],
 )
 def test_an_encoder_that_is_not_causal_is_refused(text: dict[str, Any]) -> None:
-    """transformers builds the model; the wrapper refuses it with the
-    composed network's message."""
+    """transformers builds the model; the wrapper refuses it."""
     upstream = DiffusionGemmaForBlockDiffusion(probe._upstream_config(**text))
     with pytest.raises(ValueError, match=r"causal encoder") as raised:
         DiffusionGemmaWrapper(upstream)
-    with pytest.raises(ValueError, match=r"causal encoder") as composed:
-        port._config(**text)
-    assert str(raised.value).startswith("DiffusionGemmaWrapper needs a causal")
-    assert str(raised.value) == str(composed.value).replace(
-        "DiffusionGemmaConfig", "DiffusionGemmaWrapper"
-    )
+    message = str(raised.value)
+    assert message.startswith("DiffusionGemmaWrapper needs a causal")
 
 
 def test_another_object_is_refused() -> None:
-    network = port._network()
-    upstream = port._publisher(network)
+    upstream = small.upstream()
     holder = nn.Module()
     holder.model = upstream
-    for other in (upstream.model, network, holder):
+    for other in (upstream.model, DiffusionGemmaWrapper(upstream), holder):
         with pytest.raises(TypeError, match=r"DiffusionGemmaForBlockDiffusion") as e:
             DiffusionGemmaWrapper(cast(Any, other))
         assert type(other).__name__ in str(e.value)
@@ -292,15 +258,16 @@ def test_a_checkpoint_without_the_encoders_layer_scalars_is_reported_not_repaire
 # --- the method and the sampler --------------------------------------------------
 
 
-def test_the_method_has_the_composed_presets_process_and_parameterization() -> None:
-    """The components of ``diffusion_gemma_config``, but for the objective:
-    ``InferenceOnlyObjective``, which refuses the loss itself, where the
-    composed preset holds ``D3PMObjective``, whose state the network
-    refuses."""
+def test_the_methods_components() -> None:
+    """The objective is ``InferenceOnlyObjective``, which refuses the loss
+    itself."""
     method = diffusion_gemma_method()
-    config = diffusion_gemma_config()
-    assert to_config(method.process) == config.process
-    assert to_config(method.parameterization) == config.parameterization
+    assert to_config(method.process) == {
+        "type": "uniform",
+        "schedule": {"type": "log_linear", "eps": 0.0},
+        "vocab_size": 262144,
+    }
+    assert to_config(method.parameterization) == {"type": "softmax"}
     assert isinstance(method.process, UniformDiffusion)
     assert method.process.vocab_size == DIFFUSION_GEMMA_VOCAB_SIZE == 262144
     assert isinstance(method.parameterization, SoftmaxParameterization)
@@ -337,7 +304,7 @@ def test_the_sampler_is_the_routine_with_its_published_settings() -> None:
 def watched() -> Iterator[tuple[BoundMethod, list[str]]]:
     """A bound wrapper whose upstream encoder and decoder record their
     calls."""
-    _, _, bound = pair()
+    _, bound = pair()
     wrapper = wrapper_of(bound)
     calls: list[str] = []
     handles = [
@@ -383,7 +350,7 @@ def test_the_upstream_model_without_the_wrapper_is_refused_before_it_runs(
     objective computes nothing and requires nothing); the prediction of the
     network's one state, with and without a cache, and the sampler refuse
     them before the model runs, the sampler before any draw."""
-    upstream = port._publisher(port._network())
+    upstream = small.upstream()
     calls: list[str] = []
     for part in (upstream, upstream.model.encoder, upstream.model.decoder):
         part.register_forward_pre_hook(lambda *_: calls.append("forward"))
@@ -417,7 +384,7 @@ def test_the_upstream_model_without_the_wrapper_is_refused_before_it_runs(
 
 
 def test_a_vocabulary_or_a_method_that_does_not_fit_is_refused_at_bind() -> None:
-    wrapper = DiffusionGemmaWrapper(port._publisher(port._network()))
+    wrapper = DiffusionGemmaWrapper(small.upstream())
     with pytest.raises(IncompatibleComponentsError, match=r"vocab_size 97"):
         diffusion_gemma_method().bind(wrapper)
     with pytest.raises(IncompatibleComponentsError, match=r"outside \[0, 97\)"):
@@ -433,16 +400,17 @@ def test_a_vocabulary_or_a_method_that_does_not_fit_is_refused_at_bind() -> None
 def test_uncached_predictions(
     prompt: int, dtype: torch.dtype, experts: str, attention: str
 ) -> None:
-    """Without a cache: the composed model's prediction, and the logits of
-    transformers' generation calls at every position (for the clean ones its
-    encoder's last hidden state through its output layer and soft cap)."""
-    model, upstream, bound = pair(dtype, attention, experts)
+    """Without a cache: the logits of transformers' generation calls at every
+    position (for the clean ones its encoder's last hidden state through its
+    output layer and soft cap), and their log-softmax."""
+    upstream, bound = pair(dtype, attention, experts)
     tokens = port._tokens(2, prompt + C, seed=63)
     state = port._state(tokens, prompt)
     with torch.no_grad():
         mine = bound.predict(state)
-        assert_same_prediction(mine, model.predict(state), "composed")
     logits = cast(Tensor, mine.logits)
+    assert_same_bits(cast(Tensor, mine.log_probs), logits.log_softmax(-1), "log_probs")
+    assert mine.x0 is None and mine.log_score is None
     encoder, canvas = port._publisher_call(
         upstream,
         port._publisher_cache(upstream),
@@ -465,12 +433,10 @@ def test_cached_canvases(
 ) -> None:
     """Three canvases on the wrapper's cache, each committing its clean
     prefix, the second with an estimate: the predictions and what the caches
-    hold are the composed model's and those of transformers' generation
-    calls."""
-    model, upstream, bound = pair(dtype, attention, experts)
-    network = cast(DiffusionGemmaModel, model.network)
+    hold are those of transformers' generation calls."""
+    upstream, bound = pair(dtype, attention, experts)
     tokens = port._tokens(2, prompt + 3 * canvas, seed=64)
-    ours, theirs = wrapper_of(bound).new_cache(), network.new_cache()
+    ours = wrapper_of(bound).new_cache()
     reference = port._publisher_cache(upstream)
     for index in range(3):
         clean = prompt + index * canvas
@@ -491,24 +457,20 @@ def test_cached_canvases(
         state = port._state(tokens[:, :end], clean, condition)
         with torch.no_grad():
             mine = bound.predict(state, cache=ours, commit_until=clean)
-            composed = model.predict(state, cache=theirs, commit_until=clean)
-        assert_same_prediction(mine, composed, f"canvas {index}")
         logits, written = cast(Tensor, mine.logits), clean - past
         assert_same_bits(logits[:, :written], encoder, f"clean {index}")
         assert_same_bits(logits[:, written:], canvas_logits, f"canvas {index}")
         assert layer_lengths(ours) == [clean] * LAYERS
-        held = probe._snapshot(ours)
-        probe._assert_unchanged_pair(held, probe._snapshot(theirs))
-        probe._assert_unchanged_pair(held, probe._snapshot(reference))
+        probe._assert_unchanged_pair(probe._snapshot(ours), probe._snapshot(reference))
 
 
 @pytest.mark.parametrize("form", ["none", "every", "mixed"])
 @pytest.mark.parametrize("dtype", probe.DTYPES, ids=str)
 def test_the_self_conditioning_forms(form: str, dtype: torch.dtype) -> None:
     """Through ``predict``: no estimate (``-inf`` rows), one in every row, and
-    a batch that mixes them, against the composed model and transformers'
-    calls given the forms written here."""
-    model, upstream, bound = pair(dtype)
+    a batch that mixes them, against transformers' calls given the forms
+    written here."""
+    upstream, bound = pair(dtype)
     tokens = port._tokens(2, 5 + C, seed=66)
     condition = probe._conditions(dtype)[form]
     options: dict[str, Any] = {}
@@ -527,30 +489,29 @@ def test_the_self_conditioning_forms(form: str, dtype: torch.dtype) -> None:
     state = port._state(tokens, 5, condition)
     with torch.no_grad():
         mine = bound.predict(state)
-        assert_same_prediction(mine, model.predict(state), form)
     assert_same_bits(cast(Tensor, mine.logits)[:, 5:], canvas, form)
 
 
 @pytest.mark.parametrize("prompt", [5, 13], ids=["inside", "beyond"])
 def test_calls_that_write_nothing_leave_the_cache_unchanged(prompt: int) -> None:
     """Repeated reads with and without an estimate, and a refused commit of
-    the canvas: every layer's length, keys and values keep their bits."""
-    model, _, bound = pair()
+    the canvas: every layer's length, keys and values keep their bits, and a
+    read gives what it gave before, the call without a cache (float64)."""
+    _, bound = pair()
     tokens = port._tokens(2, prompt + C, seed=67)
     estimate = torch.randn(
         2, prompt + C, V, generator=torch.Generator().manual_seed(68)
     ).to(torch.float64)
     ours = wrapper_of(bound).new_cache()
-    theirs = cast(DiffusionGemmaModel, model.network).new_cache()
     with torch.no_grad():
-        for one, cache in ((bound, ours), (model, theirs)):
-            one.predict(port._state(tokens, prompt), cache=cache, commit_until=prompt)
+        bound.predict(port._state(tokens, prompt), cache=ours, commit_until=prompt)
         before = probe._snapshot(ours)
         for condition in (None, estimate, None, estimate):
             state = port._state(tokens, prompt, condition)
             mine = bound.predict(state, cache=ours)
             probe._assert_unchanged(ours, before)
-            assert_same_prediction(mine, model.predict(state, cache=theirs), "read")
+            logits = cast(Tensor, bound.predict(state).logits)
+            assert_same_bits(cast(Tensor, mine.logits), logits[:, prompt:], "read")
         with pytest.raises(ValueError, match=r"fewer than the commit point"):
             bound.predict(
                 port._state(tokens, prompt), cache=ours, commit_until=prompt + C
@@ -562,11 +523,10 @@ def test_calls_that_write_nothing_leave_the_cache_unchanged(prompt: int) -> None
 
 
 @pytest.mark.parametrize("name", list(port.REFUSALS))
-def test_a_state_of_another_form_is_refused_as_by_the_composed_network(
+def test_a_state_of_another_form_is_refused(
     watched: tuple[BoundMethod, list[str]], name: str
 ) -> None:
-    """Before the upstream encoder or decoder runs, with the composed
-    network's message."""
+    """Before the upstream encoder or decoder runs."""
     bound, calls = watched
     match, inputs = port.REFUSALS[name]
     arguments: dict[str, Any] = {
@@ -576,12 +536,8 @@ def test_a_state_of_another_form_is_refused_as_by_the_composed_network(
         "position_ids": torch.arange(port.L)[None],
         **inputs(),
     }
-    messages = []
-    for network in (wrapper_of(bound), port._network()):
-        with torch.no_grad(), pytest.raises(ValueError, match=match) as raised:
-            network(**arguments)
-        messages.append(str(raised.value))
-    assert messages[0] == messages[1]
+    with torch.no_grad(), pytest.raises(ValueError, match=match):
+        wrapper_of(bound)(**arguments)
     assert calls == []
 
 
@@ -605,11 +561,11 @@ def test_a_cache_of_another_form_is_refused_before_any_write(
 def test_a_time_per_row_and_a_cache_under_another_rotary_embedding_are_refused() -> (
     None
 ):
-    _, _, bound = pair()
+    _, bound = pair()
     tokens = port._tokens(2, 5 + C, seed=71)
     with torch.no_grad(), pytest.raises(ValueError, match=r"one time per position"):
         bound.predict(DiffusionState(x=tokens, t=torch.full((2,), 0.5)))
-    upstream = port._publisher(port._network(rope_parameters=port.OTHER_ROPE))
+    upstream = small.upstream(rope_parameters=port.OTHER_ROPE)
     other = diffusion_gemma_method(vocab_size=V).bind(DiffusionGemmaWrapper(upstream))
     wrapper = wrapper_of(other)
     assert "prefix_cache" not in wrapper.capabilities
@@ -631,7 +587,7 @@ def test_a_time_per_row_and_a_cache_under_another_rotary_embedding_are_refused()
 def test_writes_that_are_not_committed(clean: int, commit: int | None) -> None:
     """Below the window the rest is cut back; past it transformers' ``crop``
     refuses, and the error carries the note to discard the cache."""
-    _, _, bound = pair()
+    _, bound = pair()
     cache = wrapper_of(bound).new_cache()
     state = port._state(port._tokens(2, clean + C, seed=72), clean)
     with torch.no_grad():
@@ -649,7 +605,7 @@ def test_writes_that_are_not_committed(clean: int, commit: int | None) -> None:
 def test_a_failure_after_the_write(clean: int, monkeypatch: pytest.MonkeyPatch) -> None:
     """Below the window the cache is back bit for bit; past it the error
     carries the note."""
-    _, _, bound = pair()
+    _, bound = pair()
     wrapper = wrapper_of(bound)
     tokens = port._tokens(2, clean + C, seed=73)
     cache = wrapper.new_cache()
@@ -675,7 +631,7 @@ def test_a_write_of_the_wrong_length_is_refused_and_undone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """An encoder that writes into another cache than the one it is given."""
-    _, _, bound = pair()
+    _, bound = pair()
     wrapper = wrapper_of(bound)
     tokens = port._tokens(2, 13 + C, seed=74)
     cache = wrapper.new_cache()
@@ -699,7 +655,7 @@ def test_a_write_of_the_wrong_length_is_refused_and_undone(
 @pytest.mark.parametrize("clean", [5, 13], ids=["below-window", "past-window"])
 @pytest.mark.parametrize("name", list(DAMAGES))
 def test_a_wrong_number_of_kept_keys_is_refused(clean: int, name: str) -> None:
-    _, _, bound = pair()
+    _, bound = pair()
     check_a_wrong_number_of_kept_keys_is_refused(bound, clean, name)
 
 
@@ -731,12 +687,12 @@ def _an_eos_of_the_first_row(tokens: Tensor, prompt: int) -> int:
 @pytest.mark.parametrize("prompt", [5, 13], ids=["inside", "beyond"])
 def test_the_samples(prompt: int, rule: str, use_cache: bool) -> None:
     """Three canvases in float64: the tokens and the number of calls are
-    those of transformers' ``generate``, and with the lengths and the
-    generator's state afterwards those of the composed model."""
-    model, upstream, bound = pair()
+    those of transformers' ``generate``, and the lengths end at the first EOS
+    token of each row."""
+    upstream, bound = pair()
     prompt_ids = port._tokens(2, prompt, seed=75)
     options = port_sampler._options(6, use_cache=use_cache)
-    free, _ = _sample(model, prompt_ids, 3, 76, options)
+    free, _ = _sample(bound, prompt_ids, 3, 76, options)
     if rule == "one-row-ends":
         options["eos_token_id"] = [
             _an_eos_of_the_first_row(free.tokens, prompt),
@@ -746,17 +702,22 @@ def test_the_samples(prompt: int, rule: str, use_cache: bool) -> None:
         ends = free.tokens[:, prompt : prompt + C].flatten().tolist()
         options["eos_token_id"] = sorted(set(ends))
     mine, state = _sample(bound, prompt_ids, 3, 76, options)
-    composed, composed_state = _sample(model, prompt_ids, 3, 76, options)
+    other = options | {"use_cache": not use_cache}
+    again, again_state = _sample(bound, prompt_ids, 3, 76, other)
     expected, calls, _ = port_sampler._routine(upstream, prompt_ids, 3, 76, options)
     assert torch.equal(mine.tokens, expected)
-    assert mine.nfe == calls == composed.nfe == (6 if rule == "every-row-ends" else 18)
-    assert torch.equal(mine.tokens, composed.tokens)
-    assert torch.equal(state, composed_state)
+    assert mine.nfe == calls == again.nfe == (6 if rule == "every-row-ends" else 18)
+    assert torch.equal(mine.tokens, again.tokens)
+    assert torch.equal(state, again_state)
     if rule == "no-eos":
-        assert mine.lengths is None and composed.lengths is None
+        assert mine.lengths is None
         return
-    assert mine.lengths is not None and composed.lengths is not None
-    assert torch.equal(mine.lengths, composed.lengths)
+    assert mine.lengths is not None
+    ends = torch.tensor(options["eos_token_id"])
+    for row, length in zip(mine.tokens, mine.lengths.tolist(), strict=True):
+        found = torch.isin(row[prompt:], ends).nonzero()
+        first = prompt + int(found[0]) + 1 if len(found) else len(row)
+        assert length == first
     full = prompt + 3 * C
     assert (int(mine.lengths[0]) < full, int(mine.lengths[1]) < full) == (
         True,
@@ -767,16 +728,13 @@ def test_the_samples(prompt: int, rule: str, use_cache: bool) -> None:
 @pytest.mark.parametrize("experts", ["grouped_mm", "eager"])
 def test_the_samples_in_bfloat16(experts: str) -> None:
     """With the cache, past the window: ``generate``'s tokens and calls."""
-    model, upstream, bound = pair(torch.bfloat16, experts=experts)
+    upstream, bound = pair(torch.bfloat16, experts=experts)
     prompt_ids = port._tokens(2, 5, seed=75)
     options = port_sampler._options(6)
-    mine, state = _sample(bound, prompt_ids, 3, 77, options)
-    composed, composed_state = _sample(model, prompt_ids, 3, 77, options)
+    mine, _ = _sample(bound, prompt_ids, 3, 77, options)
     expected, calls, _ = port_sampler._routine(upstream, prompt_ids, 3, 77, options)
     assert torch.equal(mine.tokens, expected)
-    assert torch.equal(mine.tokens, composed.tokens)
-    assert mine.nfe == calls == composed.nfe
-    assert torch.equal(state, composed_state)
+    assert mine.nfe == calls
 
 
 # --- the upstream object under the wrapper ---------------------------------------
@@ -788,7 +746,7 @@ def test_upstream_is_untouched_by_wrapping_binding_predicting_and_sampling() -> 
     the cache, a refused loss and a failed write among them) every submodule
     has the same attributes, hooks, parameters and buffers as the same
     objects, the same mode and bits, and the configurations the same values."""
-    upstream = port._publisher(port._network())
+    upstream = small.upstream()
     prompt = port._tokens(2, 5, seed=78)
     expected = probe._generate(upstream, prompt)
     attributes = probe._attributes(upstream)
@@ -847,7 +805,7 @@ def test_the_upstream_object_saves_and_reloads_after_the_wrapper_was_used(
     tensors of a save from before the wrapping, read back with nothing
     missing, unexpected or mismatched, on which a new wrapper predicts the
     same bits. Float32, SDPA attention, eager experts."""
-    _, upstream, _ = pair(torch.float32)
+    upstream, _ = pair(torch.float32)
     upstream.save_pretrained(tmp_path / "before")
     bound = diffusion_gemma_method(vocab_size=V).bind(DiffusionGemmaWrapper(upstream))
     state = port._state(port._tokens(2, 13 + C, seed=81), 13)
@@ -875,45 +833,3 @@ def test_the_upstream_object_saves_and_reloads_after_the_wrapper_was_used(
         assert probe._implementations(one.network) == ("sdpa", "eager")
     with torch.no_grad():
         assert_same_prediction(again.predict(state), expected, "reloaded")
-
-
-# --- the baseline recorded at the pinned commit -----------------------------------
-
-BASELINE: dict[str, tuple[int, Callable[[Any], record.Outputs]]] = probe.PROCEDURES
-"""The seed of each case's model and its recorded procedure, for a composed
-model or a bound object."""
-
-
-def _baseline_pair(case: str) -> tuple[DiffusionLanguageModel, BoundMethod]:
-    """The case's composed model and the bound wrapper with its weights, both
-    with the implementations the baseline was recorded with: transformers'
-    defaults."""
-    model, probed = probe._baseline_pair(BASELINE[case][0])
-    wrapper = DiffusionGemmaWrapper(cast(Any, probed.network).upstream)
-    bound = diffusion_gemma_method(vocab_size=cases.VOCAB).bind(wrapper)
-    for network in (model.network, wrapper):
-        assert probe._implementations(network) == ("sdpa", "grouped_mm")
-    return model, bound
-
-
-@pytest.mark.parametrize("case", list(BASELINE))
-def test_the_baseline_procedures_are_the_composed_models(case: str) -> None:
-    """In this process, so in any environment. The samples hold the tokens,
-    the number of calls, the lengths and the generator's state."""
-    procedure = BASELINE[case][1]
-    model, bound = _baseline_pair(case)
-    with record.one_thread():
-        composed, mine = procedure(model.eval()), procedure(bound.eval())
-    assert sorted(mine.tensors) == sorted(composed.tensors)
-    for key, value in composed.tensors.items():
-        assert_same_bits(mine.tensors[key], value, key)
-    assert mine.values == composed.values
-
-
-@pytest.mark.recorded_environment
-@pytest.mark.parametrize("case", list(BASELINE))
-def test_the_bound_wrapper_matches_the_baseline(case: str) -> None:
-    _, bound = _baseline_pair(case)
-    with record.one_thread():
-        outputs = BASELINE[case][1](bound.eval())
-    _compare_with_baseline(case, outputs)

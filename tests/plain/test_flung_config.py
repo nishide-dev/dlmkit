@@ -1,11 +1,9 @@
 """The configuration of FLUNG 8B under the publisher's names.
 
 Its arguments fall in three groups: the publisher's fields (read, checked and
-refused unless at the implemented value, or ignored, by the conversion of a
-published configuration); the arguments transformers adds while loading; and
-everything else, refused. The same dictionaries go to the conversion
-(``flung_config_from_published``) and to the new class through a file read by
-``AutoConfig.from_pretrained``.
+refused unless at the implemented value, or ignored); the arguments
+transformers adds while loading; and everything else, refused. The files are
+read by ``AutoConfig.from_pretrained``.
 """
 
 import json
@@ -17,7 +15,6 @@ import pytest
 import torch
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
-from dlmkit.models import FLUNGConfig
 from dlmkit.models.flung._plain_configuration import (
     _IGNORED,
     _READ,
@@ -26,7 +23,6 @@ from dlmkit.models.flung._plain_configuration import (
     FlungConfig,
 )
 from dlmkit.models.flung._plain_modeling import FlungModel
-from dlmkit.models.flung.published import flung_config_from_published
 from tests.models.ports import flung_cases as cases
 from tests.models.ports.test_flung_published import (
     PUBLISHED,
@@ -44,7 +40,7 @@ def _from_file(directory: Path, config: dict[str, Any]) -> Any:
 
 
 def _sizes(config: Any) -> dict[str, int]:
-    """The network's sizes, by the standard names both classes read."""
+    """The network's sizes, by the standard names."""
     return {
         name: getattr(config, name)
         for name in (
@@ -57,11 +53,25 @@ def _sizes(config: Any) -> dict[str, int]:
     }
 
 
+def _sizes_of(file: dict[str, Any]) -> dict[str, int]:
+    """``_sizes`` for a published file: the MLP is 8/3 of the width rounded up
+    to a multiple of 64, and a field the file lacks has the 8B's value."""
+    published = {**PUBLISHED, **file}
+    width = published["d_model"]
+    return {
+        "vocab_size": published["vocab_size"],
+        "hidden_size": width,
+        "num_hidden_layers": published["depth"],
+        "num_attention_heads": published["n_heads"],
+        "intermediate_size": 64 * -(-int(width * published["swiglu_mult"]) // 64),
+    }
+
+
 def _comparable(config: Any) -> dict[str, Any]:
     return {**config.to_dict(), "_name_or_path": None}
 
 
-# --- refused as the conversion refuses -----------------------------------------
+# --- what is refused -------------------------------------------------------------
 
 REFUSED_VALUES: list[tuple[str, object]] = [
     ("rep_mode", "simplex"),
@@ -90,15 +100,25 @@ def test_the_refused_values_cover_every_checked_field() -> None:
 
 
 @pytest.mark.parametrize(("key", "value"), REFUSED_VALUES)
-def test_a_value_the_conversion_refuses_is_refused_with_the_same_message(
+def test_a_value_that_is_not_implemented_is_refused_with_its_message(
     tmp_path: Path, key: str, value: object
 ) -> None:
     config = {**published_config(), key: value}
-    with pytest.raises(ValueError, match=key) as today:
-        flung_config_from_published(config)
-    with pytest.raises(ValueError, match=key) as new:
+    with pytest.raises(ValueError, match=key) as error:
         _from_file(tmp_path, config)
-    assert str(new.value) == str(today.value)
+    # The implemented value is the published one.
+    message = f"has {key} = {value!r}; the port implements only {PUBLISHED.get(key)!r}"
+    if key == "embed_rep_dim":
+        message = (
+            "has embed_rep_dim = 32 and d_model = 64; the port implements only a "
+            "state as wide as the hidden states (no input projection)"
+        )
+    elif key == "new_option":
+        message = (
+            "has fields the port does not know: ['new_option']; they may change "
+            "the network"
+        )
+    assert str(error.value) == f"the published configuration {message}"
     with pytest.raises(ValueError, match=key):
         FlungConfig(**{key: value})
 
@@ -114,15 +134,13 @@ def test_a_value_the_conversion_refuses_is_refused_with_the_same_message(
         ({"swiglu_mult": 0.0}, ValueError, "intermediate_size"),
     ],
 )
-def test_a_size_out_of_range_is_refused_by_both(
+def test_a_size_out_of_range_is_refused(
     tmp_path: Path,
     fields: dict[str, Any],
     error: type[Exception],
     match: str,
 ) -> None:
     config = {**published_config(), **fields}
-    with pytest.raises(error, match=match):
-        flung_config_from_published(config)
     with pytest.raises(error, match=match):
         _from_file(tmp_path, config)
 
@@ -131,13 +149,13 @@ def test_a_size_out_of_range_is_refused_by_both(
 
 
 @pytest.mark.parametrize("published", ["tiny", "8b"])
-def test_the_published_files_are_accepted_by_both_with_the_same_network(
+def test_the_published_files_are_accepted_with_their_values(
     tmp_path: Path, published: str
 ) -> None:
     config = published_config() if published == "tiny" else PUBLISHED
     new = _from_file(tmp_path, config)
     assert type(new) is FlungConfig
-    assert _sizes(new) == _sizes(flung_config_from_published(config))
+    assert _sizes(new) == _sizes_of(config)
     # The file's dtype is transformers' to read.
     assert new.dtype == torch.bfloat16
     # Every other field of the file is kept under its name and value.
@@ -162,11 +180,10 @@ def test_the_published_files_are_accepted_by_both_with_the_same_network(
         ("return_dict", False),
     ],
 )
-def test_an_ignored_field_takes_any_value_in_both(
+def test_an_ignored_field_takes_any_value(
     tmp_path: Path, key: str, value: object
 ) -> None:
     config = {**published_config(), key: value}
-    flung_config_from_published(config)
     new = _from_file(tmp_path, config)
     assert getattr(new, key) == value
     assert _sizes(new) == _sizes(FlungConfig.from_dict(published_config()))
@@ -179,7 +196,6 @@ def test_a_null_generation_field_stands_for_the_published_values(
     tmp_path: Path, key: str
 ) -> None:
     config = {**published_config(), key: None}
-    flung_config_from_published(config)
     new = _from_file(tmp_path / "file", config)
     FlungModel(new).config.save_pretrained(tmp_path / "saved")
     assert _comparable(AutoConfig.from_pretrained(tmp_path / "saved")) == (
@@ -188,11 +204,9 @@ def test_a_null_generation_field_stands_for_the_published_values(
 
 
 @pytest.mark.parametrize("key", sorted(PUBLISHER_FIELDS - {"model_type"}))
-def test_an_absent_field_takes_the_conversions_value(tmp_path: Path, key: str) -> None:
+def test_an_absent_field_takes_the_published_value(tmp_path: Path, key: str) -> None:
     config = {k: v for k, v in PUBLISHED.items() if k != key}
-    assert _sizes(_from_file(tmp_path, config)) == (
-        _sizes(flung_config_from_published(config))
-    )
+    assert _sizes(_from_file(tmp_path, config)) == _sizes_of({})
 
 
 def test_an_absent_embedding_width_of_a_file_is_the_publishers_default(
@@ -201,15 +215,13 @@ def test_an_absent_embedding_width_of_a_file_is_the_publishers_default(
     """3584 whatever ``d_model`` is, in a file; ``d_model`` in code."""
     config = {k: v for k, v in published_config().items() if k != "embed_rep_dim"}
     with pytest.raises(ValueError, match="embed_rep_dim = 3584"):
-        flung_config_from_published(config)
-    with pytest.raises(ValueError, match="embed_rep_dim = 3584"):
         _from_file(tmp_path, config)
     assert FlungConfig(d_model=128, n_heads=2).embed_rep_dim == 128
 
 
 # As of the locked transformers: what the loading adds that the published file
 # has not.
-ACCEPTED_ONLY_BY_THE_NEW_CLASS: dict[str, Any] = {
+ADDED_WHILE_LOADING: dict[str, Any] = {
     "attn_implementation": "sdpa",
     "experts_implementation": None,
     "fusion_config": {"patch_embeddings": True},
@@ -220,18 +232,14 @@ ACCEPTED_ONLY_BY_THE_NEW_CLASS: dict[str, Any] = {
 
 
 def test_the_listed_keys_are_the_transformers_fields() -> None:
-    assert set(ACCEPTED_ONLY_BY_THE_NEW_CLASS) == TRANSFORMERS_FIELDS
+    assert set(ADDED_WHILE_LOADING) == TRANSFORMERS_FIELDS
     assert not PUBLISHER_FIELDS & TRANSFORMERS_FIELDS
     assert set(PreTrainedConfig().to_dict()) <= PUBLISHER_FIELDS | TRANSFORMERS_FIELDS
 
 
-@pytest.mark.parametrize("key", sorted(ACCEPTED_ONLY_BY_THE_NEW_CLASS))
-def test_a_loading_field_is_refused_by_the_conversion_and_accepted(
-    tmp_path: Path, key: str
-) -> None:
-    config = {**published_config(), key: ACCEPTED_ONLY_BY_THE_NEW_CLASS[key]}
-    with pytest.raises(ValueError, match="does not know"):
-        flung_config_from_published(config)
+@pytest.mark.parametrize("key", sorted(ADDED_WHILE_LOADING))
+def test_a_loading_field_is_accepted(tmp_path: Path, key: str) -> None:
+    config = {**published_config(), key: ADDED_WHILE_LOADING[key]}
     FlungModel(_from_file(tmp_path, config))
 
 
@@ -281,8 +289,13 @@ def test_the_defaults_are_the_published_values(tmp_path: Path) -> None:
     config = FlungConfig()
     for key in _READ | {"embed_rep_dim", "tie_word_embeddings"}:
         assert getattr(config, key) == PUBLISHED[key], key
-    assert _sizes(config) == _sizes(FLUNGConfig())
-    assert config.intermediate_size == 9600
+    assert _sizes(config) == {
+        "vocab_size": 151936,
+        "hidden_size": 3584,
+        "num_hidden_layers": 34,
+        "num_attention_heads": 56,
+        "intermediate_size": 9600,
+    }
     config.save_pretrained(tmp_path)
     assert _comparable(FlungConfig.from_pretrained(tmp_path)) == _comparable(config)
 
@@ -350,4 +363,10 @@ def test_another_attention_implementation_is_refused(tmp_path: Path) -> None:
 def test_the_sizes_of_every_recorded_setting_are_read() -> None:
     for setting in cases.SETTINGS:
         config = FlungConfig.from_dict(published_config(setting))
-        assert _sizes(config) == _sizes(FLUNGConfig(**setting.sizes()))
+        assert _sizes(config) == {
+            "vocab_size": setting.vocab,
+            "hidden_size": setting.hidden,
+            "num_hidden_layers": setting.layers,
+            "num_attention_heads": setting.heads,
+            "intermediate_size": setting.sizes()["intermediate_size"],
+        }

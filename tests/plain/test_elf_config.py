@@ -23,7 +23,7 @@ from dlmkit.models.elf._frozen_encoder import (
 from dlmkit.models.elf._plain_configuration import ELFConfig
 from dlmkit.models.elf._plain_conversion import elf_config_from_published
 from dlmkit.models.elf._plain_modeling import ELF
-from tests.plain import elf_layout as layout
+from tests.support import elf_checkpoint as layout
 
 Register = Callable[[Callable[[], object]], None]
 

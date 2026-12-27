@@ -8,7 +8,7 @@ tests of their own (``test_mdlm_*.py``, ``test_bd3lm_*.py``,
 layout with four tokens per block, and trial classes over the same body
 (``tests/plain/ddit_layouts``) read the layouts of SEDD, UDLM and Duo, which
 shows that the body takes them unchanged. The trial SEDD layouts have the
-rotary expression of ``sedd_config``'s default (``negative_power``), where
+rotary expression of ``DDiTModel``'s default (``negative_power``), where
 ``SEDD`` and ``BD3LM``, which reads the time with one block only, compute the
 publishers' (``reciprocal``). The files are small, with random weights; their
 names are those of the published files (``tests/plain/ddit_layouts/files.py``
@@ -27,17 +27,14 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 from transformers import AutoConfig, AutoModel, DynamicCache, PreTrainedModel
-from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
-from dlmkit.models import DDiTModel, DiffusionLanguageModel
+from dlmkit.models import DDiTModel
 from dlmkit.models.ddit._plain_modeling import (
     BD3LM,
     MDLM,
     DDiTBody,
     VocabEmbedding,
 )
-from dlmkit.registry import to_config
-from dlmkit.schedules import ClippedUniformTimeSampler
 from tests.plain.ddit_layouts import checks, files
 from tests.plain.ddit_layouts.trial_modeling import (
     CLIPPING,
@@ -334,17 +331,9 @@ def test_a_bd3lm_file_that_says_it_stores_no_range_has_none(tmp_path: Path) -> N
 
 
 def test_the_thin_classes_coexist_with_dlmkits_own(tmp_path: Path) -> None:
-    """Each file is read with its own class. The composed model read from the
-    BD3-LM file has the same network output, process, objective (its block
-    size and time distribution included) and sampler as one read with only
-    the ``dlmkit_*`` types registered."""
+    """Each file is read with its own class."""
     networks = {name: files.write(tmp_path / name, name) for name in ("mdlm", "bd3lm")}
     networks["mdlm"][1].save_pretrained(tmp_path / "today")
-    with restored_auto_registry():
-        types = CONFIG_MAPPING._extra_content
-        for model_type in [name for name in types if not name.startswith("dlmkit_")]:
-            del AutoModel._model_mapping._extra_content[types.pop(model_type)]
-        before = DiffusionLanguageModel.from_pretrained(tmp_path / "bd3lm")
     for name, expected in (
         ("mdlm", MDLM),
         ("bd3lm", BD3LM),
@@ -356,19 +345,6 @@ def test_the_thin_classes_coexist_with_dlmkits_own(tmp_path: Path) -> None:
         checks.assert_same_predictions(
             model, network, files.VOCAB, time_conditioning=False
         )
-    composed = DiffusionLanguageModel.from_pretrained(tmp_path / "bd3lm")
-    assert type(composed.network) is type(before.network) is DDiTModel
-    checks.assert_same_predictions(
-        composed.network, before.network, files.VOCAB, time_conditioning=False
-    )
-    objective = to_config(composed.objective)
-    assert objective == to_config(before.objective)
-    assert objective["block_size"] == 4
-    assert objective["time_sampler"] == to_config(
-        ClippedUniformTimeSampler(*files.STORED_RANGE)
-    )
-    assert to_config(composed.process) == to_config(before.process)
-    assert composed.config.sampler == before.config.sampler
 
 
 def test_the_thin_configuration_keeps_the_published_fields(tmp_path: Path) -> None:

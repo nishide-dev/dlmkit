@@ -219,6 +219,22 @@ def test_the_second_record_sets_comparisons_are_required_here() -> None:
         for model in ("llada", "transformer")
         for form in ("dataset", "list")
     } <= required
+    weighted = "tests/plain/test_weighted_baseline.py::"
+    others = {
+        f"{weighted}{test}_the_weighted_baseline[{case}]"
+        for test, case in (
+            ("test_the_step_form_matches", "transformer_mdlm_sampler"),
+            ("test_the_step_form_matches", "llada_sampler"),
+            ("test_the_step_form_matches", "llada_sampler_more"),
+            ("test_the_checkpointed_losses_match", "llada_block"),
+            ("test_the_checkpointed_losses_match", "nemotron_block"),
+            ("test_the_checkpointed_losses_match", "nemotron_block_causal"),
+            ("test_sedd_in_bd3lms_layout_matches", "sedd"),
+            ("test_sedd_in_bd3lms_layout_matches", "sedd_sampler"),
+            ("test_sedd_in_bd3lms_layout_matches", "sedd_bound"),
+        )
+    }
+    assert others <= required
     manifest = json.loads((module.BASELINE_DIRECTORY / "weighted.json").read_text())
     assert set(module.WEIGHTED_COMPARISONS) <= set(module._required_cases(manifest))
 

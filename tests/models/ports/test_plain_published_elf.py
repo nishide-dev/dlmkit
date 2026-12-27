@@ -59,12 +59,12 @@ from tests.models.ports.test_plain_published_score_ddit import check_digests
 from tests.models.ports.test_published_ports import (
     one_thread,  # noqa: F401 (a fixture)
 )
-from tests.plain import elf_layout as layout
 from tests.plain.ddit_layouts import checks
 from tests.plain.test_elf_loading import (
     _assert_the_published_tensors,
     _without_encoder,
 )
+from tests.support import elf_checkpoint as layout
 from tests.support import golden_methods
 from tests.support.bits import same_bits
 from tests.support.comparisons import assert_same, assert_same_prediction

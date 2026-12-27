@@ -1,10 +1,9 @@
 """``DiffusionMethod``: the components of a method outside the model, the
 checks when it is bound and when a component is swapped, and the presets.
 
-The presets give the components and the sampler of today's ``mdlm_config``
-and ``llada_config`` (compared through their configurations), without a
-network: the mask token of MDLM has no default, since it came from the
-network's vocabulary."""
+The components and the samplers of the presets are compared through their
+configurations. The mask token of MDLM has no default: it is the last id of
+the network's vocabulary, which the method does not know."""
 
 import contextlib
 import copy
@@ -22,18 +21,7 @@ from dlmkit.methods.presets import (
     mdlm_method,
     mdlm_sampler,
 )
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    DiffusionLanguageModelConfig,
-    TransformerConfig,
-    TransformerModel,
-    _prediction,
-    llada_config,
-    mdlm_config,
-)
-from dlmkit.models.diffusion_language_model import (
-    modeling_diffusion_language_model as composed_module,
-)
+from dlmkit.models import TransformerConfig, TransformerModel, _prediction
 from dlmkit.objectives import (
     D3PMObjective,
     GaussianCrossEntropyObjective,
@@ -182,21 +170,13 @@ def test_bind_and_loss_check_the_network_on_every_call(
         assert arguments["objective"] is method.objective
 
 
-def test_the_check_is_the_composed_models() -> None:
-    # bind runs the composed model's check: what the composed model refuses
-    # at construction (here a mask token outside the network's vocabulary),
-    # bind refuses with the same message.
-    config = mdlm_config(
-        network=TransformerConfig(
-            vocab_size=MASK, hidden_size=16, num_layers=1, num_heads=2
-        ),
-        mask_token_id=MASK,
-    )
-    with pytest.raises(IncompatibleComponentsError) as composed:
-        DiffusionLanguageModel(config)
-    with pytest.raises(IncompatibleComponentsError) as bound:
+def test_bind_refuses_a_mask_token_outside_the_vocabulary() -> None:
+    with pytest.raises(IncompatibleComponentsError) as refused:
         mdlm_method(mask_token_id=MASK).bind(network(vocab_size=MASK))
-    assert str(bound.value) == str(composed.value)
+    assert str(refused.value) == (
+        "MaskedDiffusion has mask_token_id 31, outside [0, 31) given by "
+        "TransformerModel's vocab_size"
+    )
 
 
 def test_loss_is_the_bound_objects_output() -> None:
@@ -228,22 +208,18 @@ def test_a_method_that_needs_a_representation_is_refused_at_bind() -> None:
 def test_an_inference_only_method_predicts_and_refuses_the_loss() -> None:
     method = mdlm_method(mask_token_id=MASK, objective=InferenceOnlyObjective())
     model = network()
-    composed = DiffusionLanguageModel(
-        mdlm_config(network=model.config, objective=InferenceOnlyObjective())
-    )
-    composed.network.load_state_dict(model.state_dict())
     bound = method.bind(model)
     with torch.no_grad():
         prediction = bound.predict(state())
-        expected = composed.predict(state())
+        expected = mdlm_method(mask_token_id=MASK).bind(model).predict(state())
     assert prediction.log_probs is not None and expected.log_probs is not None
     assert torch.equal(prediction.log_probs, expected.log_probs)
-    with pytest.raises(ValueError) as composed_error:
-        composed(**batch(), generator=torch.Generator().manual_seed(0))
-    with pytest.raises(ValueError) as bound_error:
+    with pytest.raises(ValueError) as refused:
         method.loss(model, batch(), generator=torch.Generator().manual_seed(0))
-    assert str(bound_error.value) == str(composed_error.value)
-    assert "inference only" in str(bound_error.value)
+    assert str(refused.value) == (
+        "this model is for inference only: its objective (InferenceOnlyObjective) "
+        "computes no loss; build the model with another objective to train it"
+    )
 
 
 # --- swap -------------------------------------------------------------------------
@@ -372,12 +348,11 @@ def test_a_swapped_method_binds_with_the_new_components() -> None:
     method = mdlm_method(mask_token_id=MASK)
     model = network()
     swapped = method.swap(objective=MDLMObjective())
-    composed = DiffusionLanguageModel(
-        mdlm_config(network=model.config, objective=MDLMObjective())
-    )
-    composed.network.load_state_dict(model.state_dict())
+    built = mdlm_method(mask_token_id=MASK, objective=MDLMObjective())
     out = swapped.loss(model, batch(), generator=torch.Generator().manual_seed(2))
-    expected = composed(**batch(), generator=torch.Generator().manual_seed(2))
+    expected = built.loss(model, batch(), generator=torch.Generator().manual_seed(2))
+    preset = method.loss(model, batch(), generator=torch.Generator().manual_seed(2))
+    assert not torch.equal(out.loss, preset.loss)
     assert torch.equal(out.loss, expected.loss)
 
 
@@ -389,35 +364,64 @@ def test_mdlm_method_needs_the_mask_token() -> None:
         mdlm_method()  # ty: ignore[missing-argument] - missing on purpose
 
 
-def test_mdlm_method_has_the_components_of_mdlm_config() -> None:
-    config = mdlm_config(vocab_size=VOCAB)
+def _masked_diffusion(
+    mask_token_id: int, eps: float, parameterization: str, *, stratified: bool
+) -> dict[str, Any]:
+    """MDLM's objective on absorbing diffusion."""
+    return {
+        "process": {
+            "type": "masked",
+            "schedule": {"type": "log_linear", "eps": eps},
+            "mask_token_id": mask_token_id,
+        },
+        "parameterization": {"type": parameterization},
+        "objective": {
+            "type": "mdlm",
+            "time_sampler": {
+                "type": "uniform",
+                "eps": 1e-3,
+                "low_discrepancy": stratified,
+                "independent_strata": stratified,
+            },
+            "normalization": "token",
+        },
+    }
+
+
+def test_mdlm_methods_components() -> None:
     method = mdlm_method(mask_token_id=MASK)
-    assert _configs(method) == {name: getattr(config, name) for name in PARTS}
-    assert method.time_input == config.time_input == "t"
+    assert _configs(method) == _masked_diffusion(MASK, 1e-3, "subs", stratified=True)
+    assert method.time_input == "t"
 
 
 def test_mdlm_method_takes_a_schedule_and_an_objective() -> None:
     schedule = LogLinearInterpolatingSchedule(eps=1e-4)
     objective = MDLMObjective(UniformTimeSampler(eps=1e-4))
-    config = mdlm_config(vocab_size=VOCAB, schedule=schedule, objective=objective)
     method = mdlm_method(mask_token_id=MASK, schedule=schedule, objective=objective)
-    assert _configs(method) == {name: getattr(config, name) for name in PARTS}
+    expected = _masked_diffusion(MASK, 1e-4, "subs", stratified=True)
+    assert _configs(method) == expected | {"objective": to_config(objective)}
     assert method.objective is objective
 
 
-def test_llada_method_has_the_components_of_llada_config() -> None:
-    config = llada_config()
+def test_llada_methods_components() -> None:
     method = llada_method()
-    assert _configs(method) == {name: getattr(config, name) for name in PARTS}
-    assert method.time_input == config.time_input == "t"
+    expected = _masked_diffusion(126336, 0.0, "softmax", stratified=False)
+    assert _configs(method) == expected
+    assert method.time_input == "t"
     other = llada_method(mask_token_id=5, objective=MDLMObjective())
     assert to_config(other.process)["mask_token_id"] == 5
     assert to_config(other.objective) == to_config(MDLMObjective())
 
 
-def test_the_preset_samplers_are_the_configurations_samplers() -> None:
-    assert to_config(mdlm_sampler()) == mdlm_config(vocab_size=VOCAB).sampler
-    assert to_config(llada_sampler()) == llada_config().sampler
+def test_the_preset_samplers() -> None:
+    assert to_config(llada_sampler()) == {
+        "type": "llada",
+        "num_steps": 128,
+        "block_length": None,
+        "temperature": 0.0,
+        "remasking": "low_confidence",
+        "cfg_scale": 0.0,
+    }
     assert to_config(mdlm_sampler()) == to_config(
         MaskedAncestralSampler(LinearTimeGrid(1000, t_end=1e-5), final_step="argmax")
     )
@@ -470,19 +474,19 @@ class CountingObjective(MDLMObjective):
         super().check(**components)
 
 
-def test_construction_refuses_what_the_composed_model_refuses() -> None:
-    # The absorbing D3PM objective needs a schedule with eps = 0.
-    with pytest.raises(IncompatibleComponentsError, match="eps = 0") as composed:
-        DiffusionLanguageModel(
-            mdlm_config(network=network().config, objective=D3PMObjective(16))
-        )
-    with pytest.raises(IncompatibleComponentsError) as method:
+def test_construction_refuses_an_objective_that_does_not_fit_the_schedule() -> None:
+    with pytest.raises(IncompatibleComponentsError) as refused:
         DiffusionMethod(
             MaskedDiffusion(LogLinearInterpolatingSchedule(eps=1e-3), MASK),
             SUBSParameterization(),
             D3PMObjective(16),
         )
-    assert str(method.value) == str(composed.value)
+    assert str(refused.value) == (
+        "D3PMObjective with the absorbing process MaskedDiffusion requires a "
+        "schedule with eps = 0, but its LogLinearInterpolatingSchedule has eps = "
+        "0.001: the prior term KL(q(x_1 | x_0) || pi) is infinite when x_0 "
+        "survives to t = 1; use LogLinearInterpolatingSchedule(eps=0)"
+    )
 
 
 def test_construction_refuses_an_infinite_total_noise() -> None:
@@ -490,30 +494,22 @@ def test_construction_refuses_an_infinite_total_noise() -> None:
         total_noise_method(eps=0.0)
 
 
-def test_a_component_error_comes_before_a_network_error_as_in_the_composed_model() -> (
-    None
-):
+def test_a_component_error_comes_before_a_network_error() -> None:
     # Both an infinite total noise and a mask token outside the network's
-    # vocabulary: the composed model reports the total noise; the method
-    # refuses it at construction, before any network.
-    config = DiffusionLanguageModelConfig(
-        network=network(vocab_size=MASK).config,
-        process=MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), MASK),
-        parameterization=SUBSParameterization(),
-        objective=MDLMObjective(),
-        time_input="total_noise",
-    )
-    with pytest.raises(IncompatibleComponentsError) as composed:
-        DiffusionLanguageModel(config)
-    with pytest.raises(IncompatibleComponentsError) as method:
+    # vocabulary: the method refuses the total noise at construction, before
+    # any network.
+    with pytest.raises(IncompatibleComponentsError) as refused:
         DiffusionMethod(
             MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), MASK),
             SUBSParameterization(),
             MDLMObjective(),
             time_input="total_noise",
-        )
-    assert "finite total noise" in str(composed.value)
-    assert str(method.value) == str(composed.value)
+        ).bind(network(vocab_size=MASK))
+    assert str(refused.value) == (
+        "time_input 'total_noise' needs a finite total noise at t = 1, but the "
+        "schedule of MaskedDiffusion gives inf in float64 (inf in float32); use an "
+        "eps above 0 that float64 resolves, such as 1e-3"
+    )
 
 
 def test_the_objective_is_checked_once_at_construction() -> None:
@@ -634,7 +630,7 @@ def test_the_total_noise_check_runs_on_the_schedules_device(
     assert all(p.device.type == "cpu" for p in model.parameters())
 
 
-def test_the_composed_check_is_the_parts_check_then_the_network_check(
+def test_construction_checks_the_parts_and_bind_the_network(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[tuple[str, dict[str, Any]]] = []
@@ -650,14 +646,14 @@ def test_the_composed_check_is_the_parts_check_then_the_network_check(
     assert [name for name, _ in calls] == ["check_parts"]  # its construction
     calls.clear()
     model = network()
-    composed_module.check_assembly(
-        network=model,
-        representation=None,
-        process=method.process,
-        parameterization=method.parameterization,
-        objective=method.objective,
+    built = DiffusionMethod(
+        method.process,
+        method.parameterization,
+        method.objective,
         time_input="total_noise",
     )
+    assert [name for name, _ in calls] == ["check_parts"]
+    built.bind(model)
     assert [name for name, _ in calls] == ["check_parts", "check_network"]
     assert calls[0][1] == {
         "representation": None,
@@ -672,12 +668,3 @@ def test_the_composed_check_is_the_parts_check_then_the_network_check(
         "process": method.process,
         "objective": method.objective,
     }
-    # The method runs the first at construction, the second at bind.
-    calls.clear()
-    DiffusionMethod(
-        method.process,
-        method.parameterization,
-        method.objective,
-        time_input="total_noise",
-    ).bind(model)
-    assert [name for name, _ in calls] == ["check_parts", "check_network"]

@@ -50,7 +50,6 @@ from tests.models.ports.complete_loading import (
 # Not used here: tests outside this directory import these names from this module.
 from tests.models.ports.composed_ports import dream_config as _dream  # noqa: F401
 from tests.models.ports.composed_ports import llada_config as _llada  # noqa: F401
-from tests.models.ports.composed_ports import rename as _rename  # noqa: F401
 from tests.models.ports.composed_ports import (
     write_published as _write_published,  # noqa: F401
 )
@@ -60,14 +59,6 @@ from tests.support.published_layouts import (
     LLADA_8B_PUBLISHED,
     tiny_model,
     write_published,
-)
-
-# Not used here: tests of other directories import these names from this module.
-from tests.support.published_layouts import (
-    tiny_dream_published as _tiny_dream_published,  # noqa: F401
-)
-from tests.support.published_layouts import (
-    tiny_llada_published as _tiny_llada_published,  # noqa: F401
 )
 
 PORTS = {row["name"]: row for row in CHECKPOINTS}

@@ -44,9 +44,6 @@ from dlmkit.objectives import BlockDiffusionObjective
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.samplers import BlockDiffusionSampler
 from dlmkit.types import DiffusionState, Prediction
-
-# The builder of the replaced model, which ``tests/plain/`` imports from here.
-from tests.models.ports.composed_ports import llada_cache_model as _model  # noqa: F401
 from tests.samplers.test_block_diffusion_cache import _Calls
 from tests.support.published_layouts import tiny_llada_published
 

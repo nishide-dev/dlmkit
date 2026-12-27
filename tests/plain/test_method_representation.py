@@ -5,19 +5,14 @@ declares (its ``token_representation``).
 A method holds no representation; the embedding table is the model's. So
 construction (and ``swap``) checks the components among themselves, with the
 objective's representation requirement left out, and ``bind`` checks that
-requirement against the representation the model declares, with the
-composed model's check and message. Compared against:
+requirement against the representation the model declares.
 
-- the composed model's check in the same process (``check_parts``, which a
-  method ran at construction before, and ``check_assembly``): the same
-  message for the same objective and representation;
-- the composed model of the baseline's Gaussian embedding diffusion in the
-  same process, with the same weights: the loss and the gradients, bit for
-  bit, through a test-only network that holds the table and declares it (not
-  a model of the library).
+The messages are written out here. The loss and the gradients of the
+baseline's Gaussian embedding diffusion through a test-only network that holds
+the table and declares it (not a model of the library) are, bit for bit, those
+of ``EmbeddingDiffusionModel`` with the same weights.
 """
 
-import copy
 from typing import Any, cast
 
 import pytest
@@ -27,19 +22,15 @@ from torch.nn import DataParallel
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import DiffusionMethod
-from dlmkit.methods.presets import flung_8b_method
+from dlmkit.methods.presets import flung_8b_method, gaussian_embedding_method
 from dlmkit.models import (
     DDiTModel,
-    DiffusionLanguageModel,
     EmbeddingRepresentation,
     EmbeddingRepresentationConfig,
     TransformerConfig,
     TransformerModel,
-    _prediction,
 )
-from dlmkit.models.diffusion_language_model import (
-    modeling_diffusion_language_model as composed_module,
-)
+from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
 from dlmkit.models.flung._plain_configuration import FlungConfig
 from dlmkit.models.flung._plain_modeling import FlungModel
 from dlmkit.objectives import (
@@ -57,14 +48,14 @@ from dlmkit.parameterizations import (
 from dlmkit.processes import GaussianDiffusion, GenerativeProcess, MaskedDiffusion
 from dlmkit.protocols import HasEncodingWithMask, HasTokenEncoding, HasUnembedding
 from dlmkit.schedules import CosineGaussianSchedule, LinearGaussianSchedule
-from tests.plain.baseline import cases
-from tests.plain.test_nemotron_method import assert_same
+from tests.plain.baseline import inputs, weighted
 from tests.support.bound_methods import TableSchedule
+from tests.support.comparisons import assert_same
 from tests.support.copies import on_copies
 
 pytestmark = pytest.mark.filterwarnings("error")
 
-WIDTH = cases.EMBEDDING_WIDTH
+WIDTH = inputs.EMBEDDING_WIDTH
 
 
 Parts = tuple[GenerativeProcess, Parameterization, Objective]
@@ -112,7 +103,7 @@ def method_of(name: str) -> DiffusionMethod:
 
 
 # The refusal of a model without a representation, by objective: the message
-# that construction raised before the check moved to bind.
+# with which ``bind`` refuses it.
 WITHOUT = {
     "gaussian_x0": "GaussianX0Objective requires a representation satisfying "
     "HasTokenEncoding, but the model has none",
@@ -180,7 +171,7 @@ def with_table(
 def representation(embedding_dim: int = WIDTH) -> EmbeddingRepresentation:
     torch.manual_seed(1)
     return EmbeddingRepresentation(
-        EmbeddingRepresentationConfig(cases.VOCAB, embedding_dim)
+        EmbeddingRepresentationConfig(inputs.VOCAB, embedding_dim)
     )
 
 
@@ -194,25 +185,9 @@ def refused(method: DiffusionMethod, model: nn.Module) -> str:
     """The message with which ``bind`` refuses ``model``, the same as
     ``loss``'s."""
     message = refusal(lambda: method.bind(model))
-    batch = {"input_ids": cases.tokens(2, 6, seed=0)}
+    batch = {"input_ids": inputs.tokens(2, 6, seed=0)}
     assert refusal(lambda: method.loss(model, batch)) == message
     return message
-
-
-def composed_refusal(
-    method: DiffusionMethod, network: nn.Module, table: nn.Module | None
-) -> str:
-    """The message of the composed model's check of the same parts."""
-    return refusal(
-        lambda: composed_module.check_assembly(
-            network=network,
-            representation=table,
-            process=method.process,
-            parameterization=method.parameterization,
-            objective=method.objective,
-            time_input=method.time_input,
-        )
-    )
 
 
 # --- construction ---------------------------------------------------------------
@@ -301,17 +276,6 @@ def test_bind_refuses_a_model_that_declares_no_representation(name: str) -> None
     model = state_network()
     message = refused(method, model)
     assert message == WITHOUT[name]
-    # The message of the composed model's check of the parts without a
-    # representation, which construction ran before.
-    assert message == refusal(
-        lambda: _prediction.check_parts(
-            representation=None,
-            process=method.process,
-            parameterization=method.parameterization,
-            objective=method.objective,
-            time_input=method.time_input,
-        )
-    )
     # Through a wrapper, the declarations of the model inside.
     assert refused(method, DataParallel(model)) == message
 
@@ -326,8 +290,7 @@ def test_a_declaration_of_none_is_no_representation() -> None:
 
 def test_bind_refuses_a_declared_representation_that_lacks_what_is_required() -> None:
     # FLUNG 8B's declaration reads the table (encode) and does not round
-    # (no decode_logits), which the composed preset's objective needs; its
-    # representation in the composed model has both.
+    # (no decode_logits), which this objective needs.
     method = flung_8b_method().swap(objective=GaussianCrossEntropyObjective())
     model = small_flung()
     message = refused(method, model)
@@ -336,7 +299,6 @@ def test_bind_refuses_a_declared_representation_that_lacks_what_is_required() ->
         "HasTokenEncoding, but FlungTokenRepresentation does not: "
     )
     assert "method 'decode_logits' is missing" in message
-    assert message == composed_refusal(method, model, model.token_representation)
 
 
 def test_elf_refuses_a_representation_without_its_unembedding() -> None:
@@ -348,11 +310,10 @@ def test_elf_refuses_a_representation_without_its_unembedding() -> None:
         "ELFObjective requires a representation satisfying HasUnembedding, "
         "but EmbeddingRepresentation does not: "
     )
-    assert message == composed_refusal(method, model, table)
 
 
 def test_bind_checks_the_declared_representation_against_the_network() -> None:
-    # The network's width against the table's, as the composed model does.
+    # The network's width against the table's.
     method = method_of("gaussian_x0")
     table = representation(embedding_dim=4)
     model = with_table(table)
@@ -361,7 +322,6 @@ def test_bind_checks_the_declared_representation_against_the_network() -> None:
         f"_TransformerWithTable has embedding_dim {WIDTH} but "
         "EmbeddingRepresentation has embedding_dim 4; they must be equal"
     )
-    assert message == composed_refusal(method, model, table)
 
 
 def test_bind_accepts_a_model_that_declares_the_representation() -> None:
@@ -406,7 +366,6 @@ def test_bind_refuses_what_an_undeclared_check_refuses() -> None:
     model = with_table(table)
     message = refused(method, model)
     assert message == "_RefusesATable refuses EmbeddingRepresentation"
-    assert message == composed_refusal(method, model, table)
     # Without a declaration, construction has made the same check already: it
     # is not made again.
     seen = len(objective.seen)
@@ -420,7 +379,7 @@ def test_the_check_at_bind_runs_on_the_schedules_device() -> None:
     # meta device stands in for an accelerator.
     objective = _RefusesATable()
     method = DiffusionMethod(
-        MaskedDiffusion(TableSchedule().to("meta"), cases.MASK),
+        MaskedDiffusion(TableSchedule().to("meta"), inputs.MASK),
         SoftmaxParameterization(),
         objective,
     )
@@ -440,13 +399,13 @@ def test_the_declaration_is_read_through_a_compiled_wrapper() -> None:
     assert refused(method, without) == WITHOUT["gaussian_x0"]
 
 
-# --- the loss, against the composed model -------------------------------------------
+# --- the loss, against the library's model with a table -----------------------------
 
 
-def plain_of(composed: DiffusionLanguageModel) -> nn.Module:
-    """The composed model's network and representation, copied, with the
-    table declared."""
-    network = composed.network
+def holding(model: EmbeddingDiffusionModel) -> nn.Module:
+    """The network and the table of ``model``, copied, with the table
+    declared."""
+    network = model.network
     plain: TransformerModel | DDiTModel
     if isinstance(network, TransformerModel):
         plain = _TransformerWithTable(network.config)
@@ -454,25 +413,25 @@ def plain_of(composed: DiffusionLanguageModel) -> nn.Module:
         assert isinstance(network, DDiTModel)
         plain = _DDiTWithTable(network.config)
     plain.load_state_dict(network.state_dict())
-    assert composed.representation is not None
-    config = cast(EmbeddingRepresentationConfig, composed.representation.config)
-    table = EmbeddingRepresentation(config)
-    table.load_state_dict(composed.representation.state_dict())
+    table = EmbeddingRepresentation(model.representation.config)
+    table.load_state_dict(model.representation.state_dict())
     plain.table = table
-    return plain.train(composed.training)
+    return plain.train(model.training)
 
 
 @pytest.mark.parametrize("prediction", ["x0", "velocity"])
-def test_the_loss_and_its_gradients_are_the_composed_models(prediction: str) -> None:
-    composed = cases.gaussian(34, prediction)
-    components = (composed.process, composed.parameterization, composed.objective)
-    method = DiffusionMethod(*copy.deepcopy(components))
-    plain = plain_of(composed)
+def test_the_loss_and_its_gradients_are_those_of_the_embedding_model(
+    prediction: str,
+) -> None:
+    bound = weighted.gaussian(34, prediction)
+    model = cast(EmbeddingDiffusionModel, bound.network)
+    method = gaussian_embedding_method(prediction=prediction)
+    plain = holding(model)
     network_class = TransformerModel if prediction == "x0" else DDiTModel
     assert isinstance(plain, network_class)
     expected, actual = on_copies(
-        cases.whole_batches()[0],
-        lambda own: composed(**own, generator=torch.Generator().manual_seed(5)),
+        inputs.whole_batches()[0],
+        lambda own: bound(**own, generator=torch.Generator().manual_seed(5)),
         lambda own: method.loss(plain, own, torch.Generator().manual_seed(5)),
     )
     assert_same(actual.loss, expected.loss, "loss")
@@ -481,16 +440,14 @@ def test_the_loss_and_its_gradients_are_the_composed_models(prediction: str) -> 
         assert_same(actual.metrics[key], value, key)
     expected.loss.backward()
     actual.loss.backward()
-    theirs = dict(composed.named_parameters())
+    theirs = dict(model.named_parameters())
     mine = dict(plain.named_parameters())
-    names = {name: f"network.{name}" for name in mine if not name.startswith("table.")}
-    names.update(
-        {
-            name: "representation." + name.removeprefix("table.")
-            for name in mine
-            if name.startswith("table.")
-        }
-    )
+    names = {
+        name: "representation." + name.removeprefix("table.")
+        if name.startswith("table.")
+        else f"network.{name}"
+        for name in mine
+    }
     assert sorted(names.values()) == sorted(theirs)
     table_gradient = cast(Tensor, cast(Any, plain).table.embedding.weight.grad)
     assert bool(table_gradient.abs().sum() > 0)

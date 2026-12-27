@@ -1,28 +1,28 @@
 """MDLM through ``mdlm_method`` and ``mdlm_sampler`` bound to the
-publisher-named ``MDLM`` reproduces the composed MDLM model over
-``DDiTModel``, against three references:
+publisher-named ``MDLM``, against two references:
 
-- the composed model in the same process with the same weights under the
-  mapped names, bit for bit: every field of the prediction, with padding,
-  structures, positions and a time per position, and the predictions with the
-  cache of a clean prefix and what the cache holds, in float64, float32 and
-  bfloat16 on the CPU; the loss, the metrics and the gradients; the tokens,
-  the number of network calls and the generator afterwards of
-  ``MaskedAncestralSampler`` and ``ReMDMSampler``, in the loop form and the
-  step form. The two models share the prediction, the loss and the network's
-  call, so a regression of that shared code does not show here;
-- the baseline recorded at the pinned commit (``tests/plain/baseline``),
-  cases ``ddit_mdlm`` and ``ddit_mdlm_sampler``, bit for bit, compared only
-  where the environment is the recorded one (else skipped as not run);
+- the same method over DLMKit's own ``DDiTModel`` in the same process with
+  the same weights under the mapped names, bit for bit: every field of the
+  prediction, with padding, structures, positions and a time per position, and
+  the predictions with the cache of a clean prefix and what the cache holds,
+  in float64, float32 and bfloat16 on the CPU; the loss, the metrics and the
+  gradients; the tokens, the number of network calls and the generator
+  afterwards of ``MaskedAncestralSampler`` and ``ReMDMSampler``, in the loop
+  form and the step form. The two share the method, so a regression of its
+  code does not show here;
 - the golden outputs of the earlier implementation
   (``tests/golden/tiny/mdlm_ddit``): the predictions, the losses of MDLM's
   objective and the samples, compared by the goldens' own rule. They hold no
   ``ReMDMSampler``, and the case with time conditioning is not compared: the
   class refuses that network.
 
-One difference from the composed preset is pinned: the published
-configuration states the context (``model_length``), which bounds the
-samplers' canvas, and the preset's network states none.
+``tests/plain/test_weighted_baseline.py`` compares the prediction, the loss,
+the gradients and the samples with the recorded baseline, cases ``ddit_mdlm``
+and ``ddit_mdlm_sampler``.
+
+One difference from ``DDiTModel`` is pinned: the published configuration
+states the context (``model_length``), which bounds the samplers' canvas, and
+``DDiTModel``'s states none.
 
 The network has no gradient checkpointing: enabling it is refused.
 """
@@ -40,34 +40,35 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.block import block_causal_structure
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import mdlm_method, mdlm_sampler
-from dlmkit.models import DDiTModel, DiffusionLanguageModel, mdlm_config
+from dlmkit.models import DDiTModel
 from dlmkit.models.ddit._plain_configuration import MDLMConfig
 from dlmkit.models.ddit._plain_modeling import MDLM
 from dlmkit.objectives import D3PMObjective
-from dlmkit.processes import MaskedDiffusion
 from dlmkit.registry import to_config
 from dlmkit.samplers import MaskedAncestralSampler, Sampler, StepSampler
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
 from tests.golden import golden
 from tests.golden.golden import GoldenCase
-from tests.plain.baseline import cases, record
+from tests.plain.baseline import inputs, procedures, weighted
 from tests.plain.ddit_layouts import files
-from tests.plain.test_llada_method import (
-    Call,
-    _run_alike,
-    assert_same,
-    assert_same_prediction,
-    states,
-)
 from tests.plain.test_transformer_mdlm import (
     GOLDEN_LOSSES,
     GOLDEN_SAMPLERS,
     _collated_labels,
-    _compare_with_baseline,
 )
-from tests.support.golden_models import golden_model
+from tests.support.bound_families import with_dropout
+from tests.support.comparisons import assert_same, assert_same_prediction
+from tests.support.ddit_reference import (
+    Call,
+    assert_same_calls,
+    assert_same_training,
+    load_from_ddit,
+    over_ddit,
+)
+from tests.support.golden_methods import golden_method
 from tests.support.golden_samplers import CALL_OPTIONS, SAMPLERS, run
+from tests.support.states import llada_states as states
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -78,68 +79,48 @@ DTYPES = {
 }
 
 
-# --- the pair: the composed model and the bound plain model ---------------------
-
-
-def plain_network(composed: DiffusionLanguageModel) -> MDLM:
-    """The plain network with the weights, the dtype and the mode of the
-    composed model's network."""
-    today = composed.network
-    assert isinstance(today, DDiTModel)
-    config = today.config
-    network = MDLM(
-        MDLMConfig(
-            vocab_size=config.vocab_size,
-            hidden_dim=config.hidden_size,
-            n_blocks=config.num_layers,
-            n_heads=config.num_heads,
-            cond_dim=config.cond_dim,
-            dropout=config.dropout,
-        )
-    ).to(next(today.parameters()).dtype)
-    missing, unexpected = network.load_state_dict(
-        {files.published_name(n): value for n, value in today.state_dict().items()},
-        strict=False,
-    )
-    # The network computes the frequencies; today's holds no such tensor.
-    assert missing == ["backbone.rotary_emb.inv_freq"] and not unexpected
-    return network.train(composed.training)
-
-
-def bound_of(composed: DiffusionLanguageModel) -> BoundMethod:
-    process = composed.process
-    assert isinstance(process, MaskedDiffusion)
-    bound = mdlm_method(mask_token_id=process.mask_token_id).bind(
-        plain_network(composed)
-    )
-    return bound.to(next(composed.parameters()).dtype).train(composed.training)
+# --- the pair: the method over DDiTModel and over MDLM --------------------------
 
 
 def pair(
     seed: int = 9, dtype: torch.dtype = torch.float32, dropout: float = 0.0
-) -> tuple[DiffusionLanguageModel, BoundMethod]:
-    """``mdlm_config`` over the baseline's small DDiT with seeded weights,
-    and the plain network with the same weights bound to ``mdlm_method``."""
-    network = cases.ddit_network("negative_power")
-    network.dropout = dropout
-    composed = DiffusionLanguageModel(mdlm_config(network=network))
-    cases.randomize(composed, seed)
-    composed = composed.to(dtype)
-    return composed, bound_of(composed)
+) -> tuple[BoundMethod, BoundMethod]:
+    """The method over ``DDiTModel`` and over ``MDLM``, with the weights of
+    ``weighted.ddit_mdlm``."""
+    bound = with_dropout(weighted.ddit_mdlm(seed), dropout).to(dtype)
+    return over_ddit(bound), bound
 
 
-def test_the_method_and_the_sampler_are_the_composed_presets() -> None:
-    composed, bound = pair()
-    for mine, theirs in (
-        (bound.process, composed.process),
-        (bound.parameterization, composed.parameterization),
-        (bound.objective, composed.objective),
-    ):
-        assert mine is not theirs
-        assert type(mine) is type(theirs)
-        assert to_config(mine) == to_config(theirs)
-    assert bound.time_input == composed.config.time_input
-    assert to_config(mdlm_sampler()) == composed.config.sampler
+def test_the_method_and_the_samplers_components() -> None:
+    bound = weighted.ddit_mdlm(9)
+    assert to_config(bound.process) == {
+        "type": "masked",
+        "schedule": {"type": "log_linear", "eps": 1e-3},
+        "mask_token_id": inputs.MASK,
+    }
+    assert to_config(bound.parameterization) == {"type": "subs"}
+    assert to_config(bound.objective) == {
+        "type": "mdlm",
+        "time_sampler": {
+            "type": "uniform",
+            "eps": 1e-3,
+            "low_discrepancy": True,
+            "independent_strata": True,
+        },
+        "normalization": "token",
+    }
+    assert bound.time_input == "t"
+    assert to_config(mdlm_sampler()) == {
+        "type": "masked_ancestral",
+        "time_grid": {
+            "type": "linear_time_grid",
+            "num_steps": 1000,
+            "t_start": 1.0,
+            "t_end": 1e-5,
+        },
+        "sampling_dtype": None,
+        "final_step": "argmax",
+    }
     assert type(bound.network) is MDLM
 
 
@@ -148,38 +129,42 @@ def test_the_method_and_the_sampler_are_the_composed_presets() -> None:
 
 @pytest.mark.parametrize("dtype", list(DTYPES))
 @pytest.mark.parametrize("name", list(states()))
-def test_the_prediction_is_the_composed_models(name: str, dtype: str) -> None:
-    composed, bound = pair(dtype=DTYPES[dtype])
+def test_the_prediction_is_that_over_the_ddit_model(name: str, dtype: str) -> None:
+    reference, bound = pair(dtype=DTYPES[dtype])
     state = states()[name]
     with torch.no_grad():
         assert_same_prediction(
-            bound.eval().predict(state), composed.eval().predict(state)
+            bound.eval().predict(state), reference.eval().predict(state)
         )
 
 
 @pytest.mark.parametrize("dtype", list(DTYPES))
-def test_block_by_block_cached_predictions_are_the_composed_models(dtype: str) -> None:
+def test_block_by_block_cached_predictions_are_those_over_the_ddit_model(
+    dtype: str,
+) -> None:
     """Each cached call is followed by the uncached call on the same state."""
-    composed, bound = pair(dtype=DTYPES[dtype])
+    reference, bound = pair(dtype=DTYPES[dtype])
     calls: list[Call] = []
-    for state in cases.block_states(cases.tokens(2, 12, seed=30), cases.BLOCK, seed=31):
-        prefix = state.x.shape[1] - cases.BLOCK
+    for state in inputs.block_states(
+        inputs.tokens(2, 12, seed=30), inputs.BLOCK, seed=31
+    ):
+        prefix = state.x.shape[1] - inputs.BLOCK
         calls += [(state, True, prefix), (state, False, None)]
-    _run_alike(composed.eval(), bound.eval(), calls)
+    assert_same_calls(bound.eval(), reference.eval(), calls)
 
 
 @pytest.mark.parametrize(
     "structured", [True, False], ids=["structure", "bidirectional"]
 )
 @pytest.mark.parametrize("dtype", list(DTYPES))
-def test_padding_and_own_positions_with_the_cache_are_the_composed_models(
+def test_padding_and_own_positions_with_the_cache_are_those_over_the_ddit_model(
     dtype: str, structured: bool
 ) -> None:
     """A causal structure keeps a growing prefix; without a structure only
     the whole state can be kept."""
-    composed, bound = pair(dtype=DTYPES[dtype])
+    reference, bound = pair(dtype=DTYPES[dtype])
     length = 12
-    padded = cases.padded_state(cases.tokens(2, length, seed=32), [3, 0], seed=33)
+    padded = inputs.padded_state(inputs.tokens(2, length, seed=32), [3, 0], seed=33)
     state = DiffusionState(
         x=padded.x,
         t=padded.t,
@@ -191,15 +176,15 @@ def test_padding_and_own_positions_with_the_cache_are_the_composed_models(
     )
     kept = (4, 8, None) if structured else (None, length)
     calls: list[Call] = [(state, False, None), *((state, True, k) for k in kept)]
-    _run_alike(composed.eval(), bound.eval(), calls)
+    assert_same_calls(bound.eval(), reference.eval(), calls)
 
 
 def test_a_bidirectional_prefix_is_refused_by_the_cache_alike() -> None:
-    composed, bound = pair()
-    plain = cases.masked_state(cases.tokens(2, 8, seed=34), seed=35)
+    reference, bound = pair()
+    plain = inputs.masked_state(inputs.tokens(2, 8, seed=34), seed=35)
     state = DiffusionState(x=plain.x, t=plain.t, position_ids=torch.arange(8)[None])
     messages = set()
-    for model in (composed.eval(), bound.eval()):
+    for model in (reference.eval(), bound.eval()):
         cache = DynamicCache()
         with torch.no_grad(), pytest.raises(ValueError, match="row 0") as refused:
             model.predict(state, cache=cache, commit_until=3)
@@ -211,67 +196,31 @@ def test_a_bidirectional_prefix_is_refused_by_the_cache_alike() -> None:
 # --- the loss, the metrics and the gradients --------------------------------------
 
 
-def _gradients(bound: BoundMethod) -> dict[str, Tensor | None]:
-    """The gradients of the plain network by the published names."""
-    return {name: p.grad for name, p in bound.network.named_parameters()}
-
-
-def _compare_losses(
-    composed: DiffusionLanguageModel, bound: BoundMethod, batch: dict[str, Tensor]
-) -> None:
-    composed.train()
-    bound.train()
-    generators = (record.seeded(12), record.seeded(12))
-    # Dropout draws from the global generator, seeded alike.
-    torch.manual_seed(5)
-    expected = composed(**batch, generator=generators[0])
-    expected.loss.backward()
-    torch.manual_seed(5)
-    actual = bound.method.loss(bound.model, batch, generator=generators[1])
-    actual.loss.backward()
-    assert torch.equal(generators[1].get_state(), generators[0].get_state())
-    assert_same(actual.loss, expected.loss, "loss")
-    assert expected.metrics is not None and actual.metrics is not None
-    assert actual.metrics.keys() == expected.metrics.keys()
-    for name, value in expected.metrics.items():
-        assert_same(actual.metrics[name], value, name)
-    mine = _gradients(bound)
-    theirs = {
-        files.published_name(name): p.grad
-        for name, p in composed.network.named_parameters()
-    }
-    assert mine.keys() == theirs.keys()
-    for name, gradient in theirs.items():
-        assert gradient is not None, name
-        assert_same(mine[name], gradient, name)
-
-
 @pytest.mark.parametrize("dropout", [0.0, 0.3])
 @pytest.mark.parametrize("index", [0, 1])
 @pytest.mark.parametrize("dtype", list(DTYPES))
-def test_the_loss_metrics_and_gradients_are_the_composed_models(
+def test_the_loss_metrics_and_gradients_are_those_over_the_ddit_model(
     dtype: str, index: int, dropout: float
 ) -> None:
-    composed, bound = pair(dtype=DTYPES[dtype], dropout=dropout)
-    _compare_losses(composed, bound, cases.batches()[index])
+    reference, bound = pair(dtype=DTYPES[dtype], dropout=dropout)
+    assert_same_training(bound, reference, inputs.batches()[index], seed=12)
 
 
 def test_a_network_read_from_a_published_file_predicts_and_trains_alike(
     tmp_path: Path,
 ) -> None:
     _, today = files.write(tmp_path, "mdlm")
-    composed = DiffusionLanguageModel(mdlm_config(network=today.config))
-    composed.network.load_state_dict(today.state_dict(), strict=True)
     network = MDLM.from_pretrained(tmp_path)
     bound = mdlm_method(mask_token_id=network.config.vocab_size - 1).bind(network)
-    clean = cases.tokens(2, 12, seed=36) % (files.VOCAB - 1)
+    reference = bound.method.bind(today)
+    clean = inputs.tokens(2, 12, seed=36) % (files.VOCAB - 1)
     x = clean.masked_fill(torch.arange(12) % 3 == 0, files.VOCAB - 1)
     state = DiffusionState(x=x, t=torch.tensor([0.3, 0.6]))
     with torch.no_grad():
         assert_same_prediction(
-            bound.eval().predict(state), composed.eval().predict(state)
+            bound.eval().predict(state), reference.eval().predict(state)
         )
-    _compare_losses(composed, bound, {"input_ids": clean})
+    assert_same_training(bound, reference, {"input_ids": clean}, seed=12)
 
 
 # --- gradient checkpointing: refused ----------------------------------------------
@@ -296,18 +245,18 @@ def _enable_by_the_older_name(model: MDLM) -> None:
 def test_enabling_gradient_checkpointing_is_refused(
     enable: Callable[[MDLM], None],
 ) -> None:
-    """As over the composed model, transformers raises ``ValueError``; here
-    the message names the class. Nothing is enabled, and the loss and the
-    gradients afterwards are those of the composed model."""
-    composed, bound = pair()
+    """As over ``DDiTModel``, transformers raises ``ValueError``; here the
+    message names the class. Nothing is enabled, and the loss and the
+    gradients afterwards are those over ``DDiTModel``."""
+    reference, bound = pair()
     network = cast(MDLM, bound.network)
     with pytest.raises(ValueError, match=r"MDLM does not support .*checkpointing"):
         enable(network)
-    with pytest.raises(ValueError, match="not compatible with gradient checkpointing"):
-        composed.activation_checkpointing_enable()
+    with pytest.raises(ValueError, match="DDiTModel does not support activation"):
+        cast(Any, reference.network).activation_checkpointing_enable()
     assert not network.is_activation_checkpointing
     assert not any(hasattr(m, "gradient_checkpointing") for m in network.modules())
-    _compare_losses(composed, bound, cases.batches()[0])
+    assert_same_training(bound, reference, inputs.batches()[0], seed=12)
 
 
 def test_a_configuration_asking_for_gradient_checkpointing_is_refused() -> None:
@@ -323,7 +272,7 @@ def test_a_configuration_asking_for_gradient_checkpointing_is_refused() -> None:
 
 SAMPLER_CALLS: dict[str, dict[str, Any]] = {
     "unconditional": {"batch_size": 2, "seq_len": 14},
-    "prompted": {"prompt_ids": cases.tokens(2, 3, seed=37), "seq_len": 14},
+    "prompted": {"prompt_ids": inputs.tokens(2, 3, seed=37), "seq_len": 14},
 }
 
 
@@ -336,7 +285,7 @@ def _sample(
     sample = sampler.sample
     if form == "step":
         sample = StepSampler(sampler.scheduler(model)).sample
-    generator = record.seeded(38)
+    generator = procedures.seeded(38)
     try:
         output = sample(model, generator=generator, **options)
     finally:
@@ -355,112 +304,52 @@ def _assert_same_samples(actual: Any, expected: Any) -> None:
 
 @pytest.mark.parametrize("form", ["loop", "step"])
 @pytest.mark.parametrize("call", list(SAMPLER_CALLS))
-@pytest.mark.parametrize("label", list(cases.ddit_mdlm_samplers()))
-def test_the_sampler_gives_the_composed_models_samples(
+@pytest.mark.parametrize("label", list(inputs.ddit_mdlm_samplers()))
+def test_the_sampler_gives_the_samples_over_the_ddit_model(
     label: str, call: str, form: str
 ) -> None:
-    composed, bound = pair(seed=10)
-    sampler = cases.ddit_mdlm_samplers()[label]
+    reference, bound = pair(seed=10)
+    sampler = inputs.ddit_mdlm_samplers()[label]
     options = SAMPLER_CALLS[call]
     actual = _sample(sampler, bound, form, **options)
-    _assert_same_samples(actual, _sample(sampler, composed, form, **options))
+    _assert_same_samples(actual, _sample(sampler, reference, form, **options))
     # 8 steps, and one more prediction for the argmax of the last step.
     assert actual[2] == (9 if sampler.final_step == "argmax" else 8)
 
 
-def test_the_preset_sampler_gives_the_composed_models_samples() -> None:
-    composed, bound = pair(seed=10)
+def test_the_preset_sampler_gives_the_samples_over_the_ddit_model() -> None:
+    reference, bound = pair(seed=10)
     options = {"batch_size": 2, "seq_len": 8}
     actual = _sample(mdlm_sampler(), bound, "loop", **options)
-    _assert_same_samples(actual, _sample(mdlm_sampler(), composed, "loop", **options))
+    _assert_same_samples(actual, _sample(mdlm_sampler(), reference, "loop", **options))
     assert actual[2] == 1001
 
 
 def test_the_samplers_canvas_is_bounded_by_the_published_context() -> None:
     """``model_length`` is read as ``max_position_embeddings``, the length
-    samplers bound their canvas by. ``mdlm_config``'s network states none, so
-    the composed model samples a longer canvas; given the same bound, it
-    refuses it with the same message. The network itself is not bounded."""
-    composed, bound = pair()
+    samplers bound their canvas by. ``DDiTModel``'s states none, so over it a
+    longer canvas is sampled; given the same bound, it is refused with the
+    same message. The network itself is not bounded."""
+    reference, bound = pair()
     config = cast(MDLM, bound.network).config
     assert config.max_position_embeddings == 1024
-    assert not hasattr(composed.network.config, "max_position_embeddings")
+    assert not hasattr(reference.network.config, "max_position_embeddings")
     config.model_length = 8
     sampler = MaskedAncestralSampler(LinearTimeGrid(num_steps=2))
     options = {"batch_size": 1, "seq_len": 9}
-    assert _sample(sampler, composed, "loop", **options)[2] == 2
-    composed.network.config.max_position_embeddings = 8
+    assert _sample(sampler, reference, "loop", **options)[2] == 2
+    cast(Any, reference.network.config).max_position_embeddings = 8
     messages = set()
-    for model in (composed, bound):
+    for model in (reference, bound):
         with pytest.raises(ValueError, match="max_position_embeddings") as refused:
             _sample(sampler, model, "loop", **options)
         messages.add(str(refused.value))
     assert len(messages) == 1
-    state = cases.masked_state(cases.tokens(2, 9, seed=39), seed=40)
+    state = inputs.masked_state(inputs.tokens(2, 9, seed=39), seed=40)
     with torch.no_grad():
         assert_same_prediction(
-            bound.eval().predict(state), composed.eval().predict(state)
+            bound.eval().predict(state), reference.eval().predict(state)
         )
-
-
-# --- the baseline recorded at the pinned commit -----------------------------------
-
-
-def _add_plain_training(outputs: record.Outputs, bound: BoundMethod, seed: int) -> None:
-    """``record.add_training`` of the two batches with the bound object; the
-    gradients are named as the composed model's (``network.`` and the name of
-    ``DDiTModel``)."""
-    today = DDiTModel(cases.ddit_network("negative_power"))
-    names = {files.published_name(name): name for name, _ in today.named_parameters()}
-    bound.train()
-    for index, batch in enumerate(cases.batches()):
-        bound.zero_grad(set_to_none=True)
-        output = bound(**batch, generator=record.seeded(seed + index))
-        outputs.add(
-            f"train/{index}/output", {"loss": output.loss, "metrics": output.metrics}
-        )
-        output.loss.backward()
-        gradients = _gradients(bound)
-        assert gradients.keys() == names.keys()
-        without = []
-        for published, name in names.items():
-            gradient = gradients[published]
-            if gradient is None:
-                without.append(f"network.{name}")
-            else:
-                outputs.tensors[f"train/{index}/grad/network.{name}"] = gradient.clone()
-        outputs.values[f"train/{index}/without_gradient"] = without
-
-
-@pytest.mark.recorded_environment
-def test_the_bound_predictions_losses_and_gradients_match_the_baseline() -> None:
-    # The procedure of record.ddit_mdlm, with the bound object.
-    with record.one_thread():
-        outputs = record.Outputs()
-        _, bound = pair(seed=9)
-        bound.eval()
-        with torch.no_grad():
-            state = cases.masked_state(cases.tokens(2, 12, seed=160), seed=161)
-            record.add_prediction(outputs, "predict", bound.predict(state))
-            padded = cases.padded_state(cases.tokens(2, 12, seed=162), [3, 0], seed=163)
-            record.add_prediction(outputs, "padded", bound.predict(padded))
-            record.add_block_predictions(outputs, cast(Any, bound), seed=164)
-        _add_plain_training(outputs, bound, seed=166)
-    _compare_with_baseline("ddit_mdlm", record.finish(outputs))
-
-
-@pytest.mark.recorded_environment
-def test_the_bound_samples_match_the_baseline() -> None:
-    # The procedure of record.ddit_mdlm_sampler, with the bound object.
-    with record.one_thread():
-        outputs = record.Outputs()
-        _, bound = pair(seed=10)
-        samplers: dict[str, Any] = dict(cases.ddit_mdlm_samplers())
-        prompt = cases.tokens(2, 3, seed=168)
-        record.add_canvas_samples(
-            outputs, cast(Any, bound), samplers, prompt, seq_len=14, seed=180
-        )
-    _compare_with_baseline("ddit_mdlm_sampler", record.finish(outputs))
 
 
 # --- the goldens of the earlier implementation ------------------------------------
@@ -471,7 +360,22 @@ GOLDEN = "mdlm_ddit"
 def golden_bound(case: GoldenCase) -> BoundMethod:
     """The plain network with the case's recorded weights, bound to
     ``mdlm_method``, in eval mode."""
-    return bound_of(golden_model(case)).eval()
+    recorded = golden_method(case)
+    today = recorded.network
+    assert isinstance(today, DDiTModel)
+    config = today.config
+    network = MDLM(
+        MDLMConfig(
+            vocab_size=config.vocab_size,
+            hidden_dim=config.hidden_size,
+            n_blocks=config.num_layers,
+            n_heads=config.num_heads,
+            cond_dim=config.cond_dim,
+            dropout=config.dropout,
+        )
+    )
+    load_from_ddit(network, today)
+    return recorded.method.bind(network).eval()
 
 
 def test_the_golden_scope_is_the_recorded_one() -> None:
@@ -523,7 +427,7 @@ def test_the_golden_losses(golden_case, label: str, labelled: bool) -> None:
     for key in ("plain", "padded"):
         batch = case.with_prefix(f"batch/{key}")
         input_ids, attention_mask = batch["input_ids"], batch.get("attention_mask")
-        generator = record.seeded(3)
+        generator = procedures.seeded(3)
         out = bound(
             input_ids=input_ids,
             attention_mask=attention_mask,

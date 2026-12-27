@@ -12,7 +12,6 @@ from transformers import AutoConfig, AutoModel
 
 from dlmkit.models.ddit._plain_configuration import BD3LMConfig
 from dlmkit.models.ddit._plain_modeling import BD3LM
-from dlmkit.models.ddit.published import bd3lm_network_from_published
 from tests.plain.ddit_layouts import files
 
 # The fields of the published files; the sizes are small.
@@ -107,13 +106,6 @@ def test_a_field_the_network_does_not_implement_is_refused(
         setattr(config, name, value)
     with pytest.raises(error, match=match):
         BD3LM(config)
-
-
-@pytest.mark.parametrize("field", ["adaln", "causal", "time_conditioning"])
-def test_the_composed_reading_refuses_the_same_flags(field: str) -> None:
-    changed = PUBLISHED | {field: not PUBLISHED[field]}
-    with pytest.raises(ValueError, match=field):
-        bd3lm_network_from_published(changed)
 
 
 def test_an_override_at_loading_is_checked(tmp_path: Path) -> None:

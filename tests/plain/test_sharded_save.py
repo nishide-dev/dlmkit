@@ -13,8 +13,6 @@ predicts as the saved one. Nothing is pushed to the Hub.
 
 import copy
 import json
-from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -23,28 +21,13 @@ import torch
 from safetensors.torch import load_file
 from transformers import PreTrainedModel
 
-from dlmkit.methods.method import DiffusionMethod
-from dlmkit.methods.presets import (
-    diffusion_gemma_method,
-    dream_method,
-    llada_method,
-    mdlm_method,
-    nemotron_diffusion_method,
-)
+from dlmkit.methods.presets import diffusion_gemma_method
 from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
-from dlmkit.models.llada._plain_modeling import LLaDAModelLM
-from dlmkit.types import DiffusionState
 from tests.plain import test_diffusion_gemma_method as gemma
-from tests.plain import test_dream_method as dream
-from tests.plain import test_llada_method as llada
-from tests.plain import test_mdlm_method as published_mdlm
-from tests.plain import test_nemotron_method as nemotron
-from tests.plain import test_transformer_mdlm as mdlm
-from tests.plain.baseline import cases
-from tests.support import published_families as families
-from tests.support import score_and_embedding_families as scored
+from tests.support import bound_families
+from tests.support import small_diffusion_gemma as small
 from tests.support.bits import assert_same_bits
-from tests.support.bound_methods import network
+from tests.support.comparisons import FIELDS, assert_same, assert_same_prediction
 from tests.support.copies import on_copies
 
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
@@ -53,70 +36,28 @@ INDEX = "model.safetensors.index.json"
 pytestmark = pytest.mark.filterwarnings("error")
 
 
-def transformer() -> tuple[PreTrainedModel, DiffusionMethod]:
-    return network(dropout=0.0).eval(), mdlm_method(mask_token_id=cases.MASK)
-
-
-def plain_llada() -> tuple[PreTrainedModel, DiffusionMethod]:
-    _, bound = llada.pair()
-    model = bound.network
-    assert isinstance(model, LLaDAModelLM)
-    return model.eval(), llada_method(mask_token_id=cases.MASK)
-
-
-def plain_dream() -> tuple[PreTrainedModel, DiffusionMethod]:
-    _, bound = dream.pair()
-    return dream.plain_of(bound).eval(), dream_method(mask_token_id=cases.MASK)
-
-
-def plain_nemotron() -> tuple[PreTrainedModel, DiffusionMethod]:
-    _, bound = nemotron.pair()
-    method = nemotron_diffusion_method(mask_token_id=cases.MASK)
-    return nemotron.plain_of(bound).eval(), method
-
-
-def published(
-    pair: Callable[[], families.Pair],
-) -> tuple[PreTrainedModel, DiffusionMethod]:
-    """The plain model of a pair, and its method."""
-    _, bound = pair()
-    model = bound.network
-    assert isinstance(model, PreTrainedModel)
-    return model.eval(), bound.method
-
-
-MODELS: dict[str, Callable[[], tuple[PreTrainedModel, DiffusionMethod]]] = {
-    "transformer": transformer,
-    "llada": plain_llada,
-    "dream": plain_dream,
-    "nemotron": plain_nemotron,
-    "mdlm": lambda: published(published_mdlm.pair),
-    "bd3lm": lambda: published(families.bd3lm_pair),
-    "flung": lambda: published(families.flung_pair),
-    "sigma": lambda: published(families.sigma_pair),
-    **{kind: partial(published, f.pair) for kind, f in scored.FAMILIES.items()},
+SEEDS: dict[str, int] = {
+    "transformer": 4,
+    **dict.fromkeys(("llada", "dream", "nemotron", "flung", "sigma"), 1),
+    **dict.fromkeys(("mdlm", "bd3lm", "udlm", "duo"), 9),
+    **dict.fromkeys(("sedd", "sedd_uniform", "sedd_noeos"), 9),
+    **dict.fromkeys(("gaussian", "gaussian_velocity"), 34),
+    "embedding_flow": 38,
+    "elf": 40,
 }
-
-STATES: dict[str, Callable[[], dict[str, DiffusionState]]] = {
-    "transformer": mdlm.states,
-    "llada": llada.states,
-    "dream": dream.shifted_states,
-    "nemotron": nemotron.states,
-    "mdlm": llada.states,
-    "bd3lm": llada.states,
-    "flung": families.flung_states,
-    "sigma": families.sigma_states,
-    **{kind: f.states for kind, f in scored.FAMILIES.items()},
-}
+"""The families of ``tests/support/bound_families.py`` that are saved, with the
+seed of their weights."""
 
 
 def size_in_bytes(model: PreTrainedModel) -> int:
     return sum(t.numel() * t.element_size() for t in model.state_dict().values())
 
 
-@pytest.mark.parametrize("kind", sorted(MODELS))
+@pytest.mark.parametrize("kind", sorted(SEEDS))
 def test_a_sharded_save_reads_back_whole(kind: str, tmp_path: Path) -> None:
-    model, method = MODELS[kind]()
+    reference = bound_families.bound(kind, SEEDS[kind]).eval()
+    model = reference.network
+    assert isinstance(model, PreTrainedModel)
     total = size_in_bytes(model)
     model.save_pretrained(tmp_path / "saved", max_shard_size=total // 3)
 
@@ -148,19 +89,18 @@ def test_a_sharded_save_reads_back_whole(kind: str, tmp_path: Path) -> None:
     assert sorted(again.state_dict()) == sorted(expected)
     assert sorted(stored) == sorted(expected.keys() - tied)
     for name, value in expected.items():
-        mdlm.assert_same(again.state_dict()[name], value, name)
+        assert_same(again.state_dict()[name], value, name)
         if name not in tied:
-            mdlm.assert_same(stored[name], value, name)
+            assert_same(stored[name], value, name)
 
-    bound, reference = method.bind(again), copy.deepcopy(method).bind(model)
+    bound = copy.deepcopy(reference.method).bind(again)
+    states = bound_families.FAMILIES[kind].states
     # Each call is given its own copy of the state.
-    for (name, state), again in zip(
-        STATES[kind]().items(), STATES[kind]().values(), strict=True
-    ):
+    for (name, state), same in zip(states().items(), states().values(), strict=True):
         with torch.no_grad():
-            actual, wanted = bound.predict(state), reference.predict(again)
-        for field in mdlm.FIELDS:
-            mdlm.assert_same(
+            actual, wanted = bound.predict(state), reference.predict(same)
+        for field in FIELDS:
+            assert_same(
                 getattr(actual, field), getattr(wanted, field), f"{name}: {field}"
             )
 
@@ -174,7 +114,7 @@ def test_a_sharded_save_of_the_upstream_diffusion_gemma_reads_back_whole(
     one tensor again after the reading: the encoder's and the decoder's
     weights, and the output layer's and the embedding's. The vision tower
     comes back too."""
-    _, upstream, bound = gemma.pair(torch.float32)
+    upstream, bound = gemma.pair(torch.float32)
     wrapper = gemma.wrapper_of(bound)
     assert wrapper.upstream is upstream
     model = wrapper.upstream
@@ -210,15 +150,15 @@ def test_a_sharded_save_of_the_upstream_diffusion_gemma_reads_back_whole(
         assert_same_bits(value, expected[name], name)
     assert tied_groups(again) == groups
 
-    reloaded = diffusion_gemma_method(vocab_size=gemma.V).bind(
+    reloaded = diffusion_gemma_method(vocab_size=small.V).bind(
         DiffusionGemmaWrapper(again)
     )
     for prompt in (5, 13):  # inside the window and beyond it
-        tokens = gemma.port._tokens(2, prompt + gemma.C, seed=81)
-        state = gemma.port._state(tokens, prompt)
+        tokens = small.tokens(2, prompt + small.C, seed=81)
+        state = small.state(tokens, prompt)
         with torch.no_grad():
             actual, wanted = on_copies(state, reloaded.predict, bound.predict)
-        gemma.assert_same_prediction(actual, wanted, f"prompt {prompt}")
+        assert_same_prediction(actual, wanted, f"prompt {prompt}")
 
 
 def tied_groups(model: PreTrainedModel) -> dict[str, frozenset[str]]:

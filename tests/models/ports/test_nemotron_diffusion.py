@@ -35,11 +35,9 @@ from dlmkit.schedules import (
 from tests.models.ports.complete_loading import read_complete
 
 # Not used here: tests outside this directory import these names from this module.
-from tests.models.ports.composed_ports import nemotron_config as _config  # noqa: F401
 from tests.models.ports.composed_ports import (
     nemotron_network as _network,  # noqa: F401
 )
-from tests.models.ports.composed_ports import rename as _rename  # noqa: F401
 from tests.models.ports.composed_ports import (
     write_nemotron_published as _write_published,  # noqa: F401
 )
@@ -48,11 +46,6 @@ from tests.support.published_layouts import (
     NEMOTRON_8B_PUBLISHED,
     tiny_model,
     write_published,
-)
-
-# Not used here: tests of other directories import this name from this module.
-from tests.support.published_layouts import (
-    tiny_nemotron_published as _tiny_published,  # noqa: F401
 )
 
 PORTS = {row["name"]: row for row in CHECKPOINTS}

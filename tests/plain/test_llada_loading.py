@@ -3,10 +3,9 @@
 A small checkpoint in the published layout (``config.json`` and safetensors
 under the publishers' tensor names) is read with ``from_pretrained`` alone:
 no renaming, no conversion. The loading information is checked explicitly
-to be empty, the tensors are the published ones and hold the values of the
-network with transformers' Llama names given the same weights, the default
-save writes the published names and values, and reading the save back is
-again empty and equal.
+to be empty, the tensors are the published ones, the default save writes the
+published names and values, and reading the save back is again empty and
+equal.
 """
 
 from pathlib import Path
@@ -16,19 +15,16 @@ import pytest
 import torch
 from safetensors.torch import load_file
 from transformers import AutoModel, PreTrainedModel
+from transformers.cache_utils import DynamicLayer
 
-from dlmkit.models import LLaDAModel
 from dlmkit.models._network import DiffusionNetwork
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.llada._plain_configuration import LLaDAConfig
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.models.llada._rotary import LLaDARotary
-from dlmkit.models.llada.published import LLADA_KEY_MAPPING
-from tests.models.ports.test_ports import (
-    _llada_published_names,
-    _rename,
-    _write_published,
-)
+from dlmkit.types import DiffusionState
+from tests.models.ports.test_ports import _llada_published_names
+from tests.support.published_layouts import write_published
 
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
 
@@ -49,21 +45,18 @@ def _load_auto(directory: Path) -> LLaDAModelLM:
 def test_a_published_checkpoint_loads_with_nothing_missing_unexpected_or_mismatched(
     tmp_path: Path,
 ) -> None:
-    state, reference = _write_published(tmp_path / "published", "llada")
+    state, _ = write_published(tmp_path / "published", "llada")
     model = _load_auto(tmp_path / "published")
     assert type(model.config) is LLaDAConfig
     # The tensors are the published ones, under the published names.
     names = _llada_published_names(model.config.n_layers)
     assert sorted(model.state_dict()) == sorted(names) == sorted(state)
-    reference_state = reference.state_dict()
     for name, value in model.state_dict().items():
         assert torch.equal(value, state[name]), name
-        # The value of the network with Llama names under the mapped name.
-        assert torch.equal(value, reference_state[_rename(name, LLADA_KEY_MAPPING)])
 
 
 def test_the_class_itself_loads_the_checkpoint(tmp_path: Path) -> None:
-    state, _ = _write_published(tmp_path / "published", "llada")
+    state, _ = write_published(tmp_path / "published", "llada")
     # transformers' annotation (the model alone) does not describe the pair.
     model, info = cast(
         tuple[LLaDAModelLM, dict[str, Any]],
@@ -81,7 +74,7 @@ def test_the_save_writes_the_published_names_and_values(
     """The base class of the networks makes ``save_original_format`` False by
     default; with no renaming at loading, the save writes the published
     names whatever its value (and by default)."""
-    state, _ = _write_published(tmp_path / "published", "llada")
+    state, _ = write_published(tmp_path / "published", "llada")
     model = _load_auto(tmp_path / "published")
     if original_format is None:
         model.save_pretrained(tmp_path / "saved")
@@ -97,7 +90,7 @@ def test_the_save_writes_the_published_names_and_values(
 def test_a_saved_model_reads_back_with_nothing_missing_and_the_same_values(
     tmp_path: Path,
 ) -> None:
-    _write_published(tmp_path / "published", "llada")
+    write_published(tmp_path / "published", "llada")
     model = _load_auto(tmp_path / "published")
     model.save_pretrained(tmp_path / "saved")
     again = _load_auto(tmp_path / "saved")
@@ -128,9 +121,14 @@ def test_the_declarations_of_the_network() -> None:
     assert LLaDAModelLM.supports_gradient_checkpointing is True
     assert LLaDAModelLM._init_weights is PreTrainedModel._init_weights
     assert LLaDAModelLM.reads_time is False
-    assert LLaDAModelLM.capabilities == LLaDAModel.capabilities
-    assert LLaDAModelLM.state_type is LLaDAModel.state_type
-    assert LLaDAModelLM.cache_layer_types == LLaDAModel.cache_layer_types
+    assert LLaDAModelLM.capabilities == (
+        "attention_structure",
+        "position_ids",
+        "positionwise_time",
+        "prefix_cache",
+    )
+    assert LLaDAModelLM.state_type is DiffusionState
+    assert LLaDAModelLM.cache_layer_types == (DynamicLayer,)
 
 
 def test_the_network_does_not_generate() -> None:
@@ -156,10 +154,7 @@ def test_the_embeddings_are_the_published_modules() -> None:
     assert model.get_input_embeddings().weight.shape == (96, 32)
 
 
-def test_the_llama_named_network_takes_its_rotary_table_from_the_shared_mixin() -> None:
-    # The rotary table was moved, not changed: both networks use one code.
-    assert issubclass(LLaDAModel, LLaDARotary)
+def test_the_network_takes_its_rotary_table_from_the_mixin() -> None:
     for name in ("_cpu_rotary", "rotary_table", "rotary_at"):
-        assert getattr(LLaDAModel, name) is getattr(LLaDARotary, name)
         assert getattr(LLaDAModelLM, name) is getattr(LLaDARotary, name)
-        assert name not in LLaDAModel.__dict__
+        assert name not in LLaDAModelLM.__dict__

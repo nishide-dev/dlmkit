@@ -72,12 +72,9 @@ from dlmkit.objectives import InferenceOnlyObjective
 from dlmkit.types import DiffusionState
 from tests.models.ports import sigma_cases as cases
 
-# Not used here: tests of another directory import these names from this module.
+# Not used here: tests of another directory import this name from this module.
 from tests.models.ports.composed_ports import (
     sigma_network_config as network_config,  # noqa: F401
-)
-from tests.models.ports.composed_ports import (
-    sigma_rope_factor as rope_factor,  # noqa: F401
 )
 from tests.support.state_fields import check_clean_tokens_rule, check_log_snr_rule
 

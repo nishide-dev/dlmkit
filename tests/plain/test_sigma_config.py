@@ -1,10 +1,8 @@
 """The configuration of Nemotron-Labs-Sigma under the publisher's names.
 
 Its arguments fall in three groups: the publisher's fields (read, checked and
-refused unless at the published values, or ignored, by the conversion of a
-published configuration); the arguments transformers adds while loading; and
-everything else, refused. The same dictionaries go to the conversion
-(``nemotron_sigma_config_from_published``) and to the new class through a file
+refused unless at the published values, or ignored); the arguments
+transformers adds while loading; and everything else, refused. The files are
 read by ``AutoConfig.from_pretrained``.
 """
 
@@ -18,7 +16,6 @@ import pytest
 import torch
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
-from dlmkit.models import NemotronSigmaConfig
 from dlmkit.models.nemotron_sigma._network_configuration import (
     NemotronSigmaNetworkConfig,
 )
@@ -30,11 +27,7 @@ from dlmkit.models.nemotron_sigma._plain_configuration import (
     NemotronLabsSigmaConfig,
 )
 from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
-from dlmkit.models.nemotron_sigma.published import (
-    nemotron_sigma_config_from_published,
-)
 from tests.models.ports import sigma_cases as cases
-from tests.models.ports import test_nemotron_sigma as port
 from tests.models.ports.test_nemotron_sigma_published import (
     _PINNED_OWN,
     _PINNED_SHARED,
@@ -61,60 +54,141 @@ def _saved(config: Any, directory: Path) -> dict[str, Any]:
     return json.loads((directory / "config.json").read_text())
 
 
+def _network_fields(file: dict[str, Any]) -> dict[str, Any]:
+    """The configuration of the backbone for a published file: transformers'
+    ``Ministral3Config`` with the file's values (a size that the file lacks
+    has the 8B's). The YaRN factor of the computation is the ratio of the two
+    contexts, not the factor of the file."""
+    published = {**_PINNED_SHARED, **_PINNED_OWN["nemotron-labs-sigma-8b"], **file}
+    sizes = {
+        name: published[name]
+        for name in (
+            "vocab_size",
+            "hidden_size",
+            "intermediate_size",
+            "num_hidden_layers",
+            "num_attention_heads",
+            "num_key_value_heads",
+            "head_dim",
+            "max_position_embeddings",
+            "rms_norm_eps",
+            "pad_token_id",
+            "bos_token_id",
+            "eos_token_id",
+            "embed_dim",
+        )
+    }
+    rope = {key: value for key, value in ROPE.items() if key != "type"}
+    rope["factor"] = published["max_position_embeddings"] / 16384
+    return {
+        **PreTrainedConfig().to_dict(),
+        **sizes,
+        "hidden_act": "silu",
+        "initializer_range": 0.02,
+        "use_cache": False,
+        "tie_word_embeddings": False,
+        "rope_parameters": rope,
+        "sliding_window": None,
+        "attention_dropout": 0.0,
+        "is_causal": False,
+        **{
+            name: published.get(name)
+            for name in ("native_family", "native_nfe", "sampling_gamma_bounds")
+        },
+        "model_type": "dlmkit_nemotron_sigma",
+    }
+
+
 def _comparable(config: Any) -> dict[str, Any]:
     return {**config.to_dict(), "_name_or_path": None}
 
 
-# --- refused as the conversion refuses -----------------------------------------
+# --- what is refused -------------------------------------------------------------
 
-REFUSED_VALUES: list[tuple[str, object]] = [
-    ("hidden_act", "gelu"),
-    ("replaid_selfcond", False),
-    ("replaid_disable_output_prior", True),
-    ("replaid_disable_time_conditioning", True),
-    ("tie_word_embeddings", True),
-    ("rope_parameters", {**ROPE, "beta_fast": 16.0}),
+
+def _only(implemented: object) -> str:
+    return f"; the port implements only {implemented}"
+
+
+_PARAMETERIZATION = _only(
+    "'projected_bernstein' (the ends of the noise level stored as one pair, "
+    "gamma_bounds.endpoint_values)"
+)
+_UNKNOWN = "; they may change the network"
+
+# The field, the value, and what the message says after naming the two.
+REFUSED_VALUES: list[tuple[str, object, str]] = [
+    ("hidden_act", "gelu", _only("'silu'")),
+    ("replaid_selfcond", False, _only("True")),
+    ("replaid_disable_output_prior", True, _only("False")),
+    ("replaid_disable_time_conditioning", True, _only("False")),
+    ("tie_word_embeddings", True, _only("False")),
+    ("rope_parameters", {**ROPE, "beta_fast": 16.0}, _only(ROPE)),
     # The factor of the computation is not the file's.
-    ("rope_parameters", {**ROPE, "factor": 0.25}),
-    ("rope_scaling", {**ROPE, "factor": 8.0}),
-    ("rope_scaling", None),
-    ("rope_theta", 10000.0),
-    ("schedule_parameterization", "legacy"),
-    ("schedule_parameterization", None),
-    ("schedule_degree", 16),
-    ("block_size", 64),
-    ("native_family", "other"),
-    ("native_nfe", 3),
-    # A number of steps without the family.
-    ("native_nfe", 4),
-    ("sampling_gamma_bounds", [-2.0, 5.0]),
-    ("phased_dmd_training_config", {"steps": 1}),
-    ("include_ar_head", "yes"),
-    ("max_position_embeddings", 32768),
+    ("rope_parameters", {**ROPE, "factor": 0.25}, _only(ROPE)),
+    ("rope_scaling", {**ROPE, "factor": 8.0}, _only(ROPE)),
+    ("rope_scaling", None, _only(ROPE)),
+    ("rope_theta", 10000.0, _only("1000000.0")),
+    ("schedule_parameterization", "legacy", _PARAMETERIZATION),
+    ("schedule_parameterization", None, _PARAMETERIZATION),
+    ("schedule_degree", 16, _only("32")),
+    ("block_size", 64, _only("32")),
+    ("native_family", "other", "; the port accepts only 'phased_dmd'"),
+    ("native_nfe", 3, "; the port accepts only 2 or 4 or 8 or 16"),
+    (
+        "sampling_gamma_bounds",
+        [-2.0, 5.0],
+        "; the port accepts only None or [-3.0, 6.0]",
+    ),
+    ("phased_dmd_training_config", {"steps": 1}, "; the port accepts only None"),
+    ("include_ar_head", "yes", "; the port accepts only True or False"),
+    (
+        "max_position_embeddings",
+        32768,
+        "; the port implements at most 16384 (beyond it, the published network "
+        "scales the queries by the position in its cache, and transformers' by "
+        "the position id)",
+    ),
     # Fields of transformers' Ministral 3 that the published files lack.
-    ("attention_dropout", 0.1),
-    ("sliding_window", 4096),
-    ("is_causal", True),
-    ("unknown_field", 1),
+    ("attention_dropout", 0.1, _UNKNOWN),
+    ("sliding_window", 4096, _UNKNOWN),
+    ("is_causal", True, _UNKNOWN),
+    ("unknown_field", 1, _UNKNOWN),
 ]
 
 
 def test_the_refused_values_cover_every_checked_field() -> None:
-    assert set(_REFUSED) <= {key for key, _ in REFUSED_VALUES}
+    assert set(_REFUSED) <= {key for key, _, _ in REFUSED_VALUES}
 
 
-@pytest.mark.parametrize(("key", "value"), REFUSED_VALUES)
-def test_a_value_the_conversion_refuses_is_refused_with_the_same_message(
-    tmp_path: Path, key: str, value: object
+@pytest.mark.parametrize(("key", "value", "reason"), REFUSED_VALUES)
+def test_a_value_that_is_not_implemented_is_refused_with_its_message(
+    tmp_path: Path, key: str, value: object, reason: str
 ) -> None:
-    config = _tiny(**{key: value})
-    with pytest.raises(ValueError, match=key) as today:
-        nemotron_sigma_config_from_published(copy.deepcopy(config))
-    with pytest.raises(ValueError, match=key) as new:
-        _from_file(tmp_path, config)
-    assert str(new.value) == str(today.value)
+    named = f"{key} = {value!r}"
+    if reason == _UNKNOWN:
+        named = f"fields the port does not know: ['{key}']"
+    with pytest.raises(ValueError, match=key) as error:
+        _from_file(tmp_path, _tiny(**{key: value}))
+    assert str(error.value) == f"the published configuration has {named}{reason}"
     with pytest.raises(ValueError, match=key):
         NemotronLabsSigmaConfig(**{key: value})
+
+
+NFE_WITHOUT_FAMILY = (
+    "NemotronSigmaConfig takes native_nfe only with native_family, got "
+    "native_nfe 4 without it"
+)
+
+
+def test_a_number_of_steps_without_the_family_is_refused_with_its_message(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError, match="native_nfe") as error:
+        _from_file(tmp_path, _tiny(native_nfe=4))
+    assert str(error.value) == NFE_WITHOUT_FAMILY
+    with pytest.raises(ValueError, match="native_nfe"):
+        NemotronLabsSigmaConfig(native_nfe=4)
 
 
 @pytest.mark.parametrize("missing", ["native_nfe", "native_family"])
@@ -161,7 +235,7 @@ def test_the_field_that_trainer_writes_is_refused(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("name", sorted(_PINNED_OWN))
-def test_the_published_files_give_the_conversions_network_and_keep_their_fields(
+def test_the_published_files_give_their_network_and_keep_their_fields(
     tmp_path: Path, name: str
 ) -> None:
     published = {**_PINNED_SHARED, **_PINNED_OWN[name]}
@@ -169,12 +243,9 @@ def test_the_published_files_give_the_conversions_network_and_keep_their_fields(
     assert type(new) is NemotronLabsSigmaConfig
     computed = new.network_config()
     assert type(computed) is NemotronSigmaNetworkConfig
-    assert computed.to_dict() == (
-        nemotron_sigma_config_from_published(copy.deepcopy(published)).to_dict()
-    )
+    assert computed.to_dict() == _network_fields(published)
     # The file's nominal factor is kept; the computation's is the ratio.
     assert new.rope_parameters["factor"] == 16.0
-    assert port.rope_factor(computed) == published["max_position_embeddings"] / 16384
     assert new.dtype == torch.bfloat16
 
     saved = _saved(new, tmp_path / "saved")
@@ -209,7 +280,7 @@ def test_an_ignored_field_is_kept_and_changes_nothing(
 ) -> None:
     new = _from_file(tmp_path, _tiny(**{key: value}))
     assert getattr(new, key) == value
-    assert new.network_config().to_dict() == port.network_config().to_dict()
+    assert new.network_config().to_dict() == _network_fields(_tiny())
     # Nor the initialisation of new weights.
     models = []
     for config in (new, NemotronLabsSigmaConfig.from_dict(_tiny())):
@@ -222,17 +293,15 @@ def test_an_ignored_field_is_kept_and_changes_nothing(
 @pytest.mark.parametrize(
     "key", sorted(PUBLISHER_FIELDS - {"model_type", "schedule_parameterization"})
 )
-def test_an_absent_field_takes_the_conversions_value(tmp_path: Path, key: str) -> None:
+def test_an_absent_field_takes_the_published_value(tmp_path: Path, key: str) -> None:
     published = {**_PINNED_SHARED, **_PINNED_OWN["nemotron-labs-sigma-3b-instruct"]}
     published.pop(key, None)
     new = _from_file(tmp_path, published)
-    assert new.network_config().to_dict() == (
-        nemotron_sigma_config_from_published(copy.deepcopy(published)).to_dict()
-    )
+    assert new.network_config().to_dict() == _network_fields(published)
 
 
 # What the loading adds that the published files have not.
-ACCEPTED_ONLY_BY_THE_NEW_CLASS: dict[str, Any] = {
+ADDED_WHILE_LOADING: dict[str, Any] = {
     "experts_implementation": None,
     "id2label": {"0": "LABEL_0", "1": "LABEL_1"},
     "name_or_path": "somewhere",
@@ -244,16 +313,12 @@ ACCEPTED_ONLY_BY_THE_NEW_CLASS: dict[str, Any] = {
 def test_the_fields_of_transformers_are_not_the_publishers() -> None:
     assert not PUBLISHER_FIELDS & TRANSFORMERS_FIELDS
     assert set(PreTrainedConfig().to_dict()) <= PUBLISHER_FIELDS | TRANSFORMERS_FIELDS
-    assert set(ACCEPTED_ONLY_BY_THE_NEW_CLASS) <= TRANSFORMERS_FIELDS
+    assert set(ADDED_WHILE_LOADING) <= TRANSFORMERS_FIELDS
 
 
-@pytest.mark.parametrize("key", sorted(ACCEPTED_ONLY_BY_THE_NEW_CLASS))
-def test_a_loading_field_is_refused_by_the_conversion_and_accepted(
-    tmp_path: Path, key: str
-) -> None:
-    config = _tiny(**{key: ACCEPTED_ONLY_BY_THE_NEW_CLASS[key]})
-    with pytest.raises(ValueError, match="does not know"):
-        nemotron_sigma_config_from_published(copy.deepcopy(config))
+@pytest.mark.parametrize("key", sorted(ADDED_WHILE_LOADING))
+def test_a_loading_field_is_accepted(tmp_path: Path, key: str) -> None:
+    config = _tiny(**{key: ADDED_WHILE_LOADING[key]})
     NemotronLabsSigmaModel(_from_file(tmp_path, config))
 
 
@@ -265,7 +330,7 @@ def test_the_defaults_are_the_published_8b_values(tmp_path: Path) -> None:
     published = {**_PINNED_SHARED, **_PINNED_OWN["nemotron-labs-sigma-8b"]}
     for key in (_READ | set(_REFUSED)) - {"rope_scaling", "rope_theta"}:
         assert getattr(config, key) == published.get(key), key
-    assert config.network_config().to_dict() == NemotronSigmaConfig().to_dict()
+    assert config.network_config().to_dict() == _network_fields({})
     config.save_pretrained(tmp_path)
     again = NemotronLabsSigmaConfig.from_pretrained(tmp_path)
     assert _comparable(again) == _comparable(config)

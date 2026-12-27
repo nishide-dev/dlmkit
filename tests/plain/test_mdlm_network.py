@@ -27,7 +27,7 @@ from tests.plain.ddit_layouts.trial_modeling import (
     TrialPrefixedDDiTConfig,
 )
 from tests.support.bits import assert_same_bits, same_bits
-from tests.support.golden_models import golden_model
+from tests.support.golden_methods import golden_method
 
 
 def _pair(directory: Path, dtype: torch.dtype) -> tuple[MDLM, DDiTModel]:
@@ -140,7 +140,7 @@ GOLDEN: dict[str, type[nn.Module]] = {
 @pytest.mark.parametrize("name", list(GOLDEN))
 def test_the_golden_network_outputs(golden_case, name: str, key: str) -> None:
     case = golden_case(name)
-    today = golden_model(case).network
+    today = golden_method(case).network
     assert isinstance(today, DDiTModel)
     config = today.config
     sizes: dict[str, Any] = {

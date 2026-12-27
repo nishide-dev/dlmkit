@@ -4,21 +4,21 @@ sizes with seeded random weights, on the CPU.
 The model is loaded from a file in the published layout and called directly,
 as the publisher's generation routine calls its network: each call continues
 one cache, with no mask. The logits, the keys and values each call computes
-and the memory layouts at the attention must equal, bit for bit,
+and the memory layouts at the attention must equal, bit for bit, the
+references recorded from the publisher's own network
+(``tests/models/ports/test_flung.py`` describes them and how they were
+recorded), with float32 weights without autocast and bf16 weights under the
+bf16 autocast, one intra-op thread.
 
-- those of the composed port's network (``FLUNGModel``, loaded from the same
-  file) given the same calls in the same process, and
-- the references recorded from the publisher's own network
-  (``tests/models/ports/test_flung.py`` describes them and how they were
-  recorded), with float32 weights without autocast and bf16 weights under the
-  bf16 autocast, one intra-op thread.
-
-Further calls (a structured mask, a padding mask, no optional input) are
-compared with the composed port's network only.
+Further calls (a structured mask, a padding mask, a single time, no optional
+input), which the references do not have, are compared with other calls of the
+network that must give the same values.
 """
 
+import itertools
 import platform
 from collections.abc import Iterator
+from functools import partial
 from importlib import metadata
 from pathlib import Path
 from typing import Any
@@ -28,7 +28,6 @@ import torch
 from torch import Tensor, nn
 from transformers import DynamicCache
 
-from dlmkit.models import DiffusionLanguageModel
 from dlmkit.models.flung._plain_configuration import FlungConfig
 from dlmkit.models.flung._plain_modeling import FlungModel
 from tests.models.ports import flung_cases as cases
@@ -66,13 +65,6 @@ class _RecordedNames(nn.Module):
         )
 
 
-def _pair(directory: Path) -> tuple[FlungModel, nn.Module]:
-    """The plain model and the composed port's network of one file."""
-    plain = FlungModel.from_pretrained(directory)
-    composed = DiffusionLanguageModel.from_pretrained(directory)
-    return plain.eval(), composed.network.eval()
-
-
 def _call(network: nn.Module, call: cases.Call, **options: Any) -> Tensor:
     with torch.no_grad():
         return network(
@@ -86,11 +78,11 @@ def _call(network: nn.Module, call: cases.Call, **options: Any) -> Tensor:
 
 
 def _routine(
-    network: nn.Module, dtype: torch.dtype, setting: cases.Setting
+    network: FlungModel, dtype: torch.dtype, setting: cases.Setting
 ) -> dict[str, dict[str, Any]]:
     """The routine's calls with one cache, each as the references record it."""
     cache = DynamicCache()
-    named = _RecordedNames(network) if isinstance(network, FlungModel) else network
+    named = _RecordedNames(network)
     results: dict[str, dict[str, Any]] = {}
     with _autocast(dtype), _attention_layouts(named, setting.layers) as attention:
         for call in cases.calls(dtype, setting):
@@ -123,30 +115,17 @@ def _logits(recorded: dict[str, Any]) -> dict[str, Any]:
 
 
 def _rows(
-    network: nn.Module, dtype: torch.dtype, setting: cases.Setting
+    network: FlungModel, dtype: torch.dtype, setting: cases.Setting
 ) -> dict[str, Any]:
     """The whole-state call with one time per row, as the references record
     it."""
-    named = _RecordedNames(network) if isinstance(network, FlungModel) else network
+    named = _RecordedNames(network)
     with _autocast(dtype), _attention_layouts(named, setting.layers) as attention:
         logits = _call(network, cases.row_time_call(dtype, setting))
     return {
         "logits": {**_described(logits), "argmax": logits.argmax(-1).tolist()},
         "attention": list(attention),
     }
-
-
-@pytest.mark.parametrize("name", sorted(DTYPES))
-@pytest.mark.parametrize("setting", sorted(SETTINGS))
-def test_the_calls_give_the_composed_networks_values_and_layouts(
-    tmp_path: Path, setting: str, name: str
-) -> None:
-    dtype, sizes = DTYPES[name], SETTINGS[setting]
-    write_published(tmp_path, dtype, sizes)
-    plain, composed = _pair(tmp_path)
-    assert plain.dtype == dtype
-    assert _routine(plain, dtype, sizes) == _routine(composed, dtype, sizes)
-    assert _rows(plain, dtype, sizes) == _rows(composed, dtype, sizes)
 
 
 def _environment() -> dict[str, Any]:
@@ -216,12 +195,12 @@ def test_the_calls_give_the_publishers_values_and_layouts(
 
 
 @pytest.mark.parametrize("name", ["float64", *sorted(DTYPES)])
-def test_the_other_forms_of_the_call_give_the_composed_networks_logits(
+def test_the_other_forms_of_the_call_agree_with_equivalent_calls(
     tmp_path: Path, name: str
 ) -> None:
     dtype = getattr(torch, name)
     write_published(tmp_path)
-    plain, composed = (network.to(dtype) for network in _pair(tmp_path))
+    network = FlungModel.from_pretrained(tmp_path).to(dtype).eval()
     x = cases.row_time_call().x.to(dtype)
     batch, length = x.shape[:2]
     padding = torch.ones(batch, length, dtype=torch.bool)
@@ -245,16 +224,46 @@ def test_the_other_forms_of_the_call_give_the_composed_networks_logits(
             ),
         },
     }
-    outputs = []
-    for form, options in calls.items():
-        with torch.no_grad():
-            logits = plain(latents=x, **options).logits
-            assert torch.equal(logits, composed(latents=x, **options).logits), form
-        assert logits.dtype == dtype
-        outputs.append(logits)
+    with torch.no_grad():
+        outputs = {
+            form: network(latents=x, **options).logits
+            for form, options in calls.items()
+        }
+        # A single time is one per row, at every row.
+        assert torch.equal(
+            outputs["one_time"],
+            network(
+                latents=x,
+                timestep=torch.full((batch,), 0.5),
+                target_time=torch.full((batch,), 0.2),
+            ).logits,
+        )
+        # The rounding of a call depends on its shape: bfloat16's unit is
+        # 2**-8, and a few such units accumulate over the layers.
+        close = partial(torch.testing.assert_close, rtol=None, atol=None)
+        if dtype == torch.bfloat16:
+            close = partial(torch.testing.assert_close, rtol=0.0, atol=0.05)
+        # Without a time, the call is that of the time 0 at every position.
+        zeros = torch.zeros(batch, length)
+        close(outputs["clean"], network(latents=x, timestep=zeros).logits)
+        # The valid positions are those of the row alone, without its padding.
+        alone = network(
+            latents=x[1:2, :-5],
+            timestep=torch.tensor([0.5]),
+            target_time=torch.tensor([0.25]),
+        ).logits
+        close(outputs["padding"][1:2, :-5], alone)
+        # The first chunk attends to itself only.
+        first = network(
+            latents=x[:, :10],
+            timestep=time[:, :10],
+            self_condition=x.flip(1)[:, :10],
+        ).logits
+        close(outputs["structure"][:, :10], first)
+    assert {logits.dtype for logits in outputs.values()} == {dtype}
     # The forms are different computations.
-    for index, logits in enumerate(outputs):
-        assert not any(torch.equal(logits, other) for other in outputs[:index])
+    for one, two in itertools.combinations(outputs.values(), 2):
+        assert not torch.equal(one, two)
 
 
 def test_the_errors_of_the_call_name_the_class() -> None:

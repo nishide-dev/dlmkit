@@ -60,8 +60,8 @@ another code path with a case's records; those of the required cases are
 required too. The second record set, whose initial weights need no composed
 model, has its own manifest there, ``weighted.json``, and its own tests,
 ``tests/plain/test_weighted_baseline.py``: every one that its manifest implies
-is required as well. That manifest cannot list ``comparisons``: the few tests
-elsewhere that compare with its records are named in ``WEIGHTED_COMPARISONS``
+is required as well. That manifest cannot list ``comparisons``: the other tests
+that compare with its records are named in ``WEIGHTED_COMPARISONS``
 below, and those of its required cases are required too. A missing or unreadable
 manifest of either set stops the run. Like
 the extras' variable, it is removed from the environment once read.
@@ -156,9 +156,32 @@ WEIGHTED_COMPARISONS = {
         for model in ("llada", "transformer")
         for form in ("dataset", "list")
     ],
+    **{
+        case: [f"{WEIGHTED_TESTS}{test}_the_weighted_baseline[{case}]"]
+        for test, cases in {
+            "test_the_step_form_matches": (
+                "transformer_mdlm_sampler",
+                "llada_sampler",
+                "llada_sampler_more",
+            ),
+            "test_the_checkpointed_losses_match": (
+                "llada_block",
+                "nemotron_block",
+                "nemotron_block_causal",
+            ),
+            "test_sedd_in_bd3lms_layout_matches": (
+                "sedd",
+                "sedd_sampler",
+                "sedd_bound",
+            ),
+        }.items()
+        for case in cases
+    },
 }
-"""The tests elsewhere that compare with the second record set, by its case.
-They are named here because its manifest describes the records only."""
+"""The tests that compare with the second record set beside the one comparison of
+each case, by its case: what the trainer passes on, and the outputs of a case
+computed by another path. They are named here because its manifest describes the
+records only."""
 
 
 def _required_cases(manifest: dict[str, Any]) -> list[str]:
@@ -194,8 +217,8 @@ def required_weighted_tests(directory: Path) -> set[str]:
         "test_every_case_has_a_weighted_record",
     ]
     names += [f"test_the_outputs_match_the_weighted_baseline[{case}]" for case in cases]
-    elsewhere = [id for case in cases for id in WEIGHTED_COMPARISONS.get(case, [])]
-    return {WEIGHTED_TESTS + name for name in names} | set(elsewhere)
+    others = [id for case in cases for id in WEIGHTED_COMPARISONS.get(case, [])]
+    return {WEIGHTED_TESTS + name for name in names} | set(others)
 
 
 def required_baseline_tests(directory: Path) -> set[str]:

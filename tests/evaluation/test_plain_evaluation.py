@@ -59,7 +59,6 @@ from dlmkit.exceptions import EvaluationContractError
 from dlmkit.methods.method import BoundMethod, DiffusionMethod
 from dlmkit.methods.presets import mdlm_method
 from dlmkit.models import TransformerModel
-from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 from dlmkit.registry import to_config
 from dlmkit.samplers import (
     DiffusionGemmaSampler,
@@ -412,18 +411,6 @@ def family_prompted_task() -> CountdownPrompted:
         gen_length=12,
         system_prompt="Solve.",
     )
-
-
-def diffusion_gemma_pair(seed: int) -> tuple[Any, BoundMethod]:
-    """For the harness adapter's tests only, which still compare two models:
-    the replaced model of the baseline's DiffusionGemma cases, and
-    transformers' model with its weights bound to ``diffusion_gemma_method``."""
-    from dlmkit.methods.presets import diffusion_gemma_method
-    from tests.plain import test_diffusion_gemma_upstream as diffusion_gemma
-
-    composed, probed = diffusion_gemma._baseline_pair(seed)
-    wrapper = DiffusionGemmaWrapper(cast(Any, probed.network).upstream)
-    return composed, diffusion_gemma_method(vocab_size=inputs.VOCAB).bind(wrapper)
 
 
 ENDS = [inputs.EOS, *range(3, 12)]

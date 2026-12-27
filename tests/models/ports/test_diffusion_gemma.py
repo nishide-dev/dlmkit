@@ -61,14 +61,6 @@ from dlmkit.models import DiffusionGemmaWrapper
 from dlmkit.models._prefix_cache import layer_lengths
 from dlmkit.models.diffusion_gemma._network_call import DiffusionGemmaNetworkCall
 from dlmkit.types import DiffusionState
-
-# Not used here: tests outside this directory import these names from this module.
-from tests.models.ports.composed_ports import gemma_config as _config  # noqa: F401
-from tests.models.ports.composed_ports import gemma_model as _model  # noqa: F401
-from tests.models.ports.composed_ports import gemma_network as _network  # noqa: F401
-from tests.models.ports.composed_ports import (
-    gemma_publisher as _publisher,  # noqa: F401
-)
 from tests.support import small_diffusion_gemma
 from tests.support.small_diffusion_gemma import (
     LAYER_TYPES,
@@ -78,7 +70,6 @@ from tests.support.small_diffusion_gemma import (
 )
 from tests.support.small_diffusion_gemma import TEXT as TEXT
 from tests.support.small_diffusion_gemma import VISION as VISION
-from tests.support.small_diffusion_gemma import perturb as _perturb  # noqa: F401
 from tests.support.small_diffusion_gemma import state as _state
 from tests.support.small_diffusion_gemma import structure as _structure
 from tests.support.small_diffusion_gemma import time as _time

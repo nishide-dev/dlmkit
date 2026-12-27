@@ -1,23 +1,14 @@
 """Nemotron-Labs-Sigma through ``nemotron_sigma_method`` and
 ``NemotronSigmaSampler`` bound to the publisher-named
 ``NemotronLabsSigmaModel``, at small sizes with seeded random weights, on the
-CPU with one intra-op thread. Every comparison is bit for bit:
+CPU with one intra-op thread: whole runs of the sampler are compared bit for
+bit with the references recorded from the publisher's own ``generate``
+(``tests/models/ports/test_nemotron_sigma_generation.py`` describes them),
+where the environment is the recorded one (else skipped as not run).
 
-- with the composed model of ``nemotron_sigma_config`` in the same process,
-  with the same weights: the predictions of the calls of a generation and what
-  the cache holds, and whole runs of the sampler (every step's state, logits
-  and estimates, the backbone's inputs and outputs, the cache after each
-  write, the tokens, the number of calls and the generator afterwards). The
-  two networks share one implementation of the call, and the two models one of
-  the prediction and one sampler, so a regression of that shared code does not
-  show here;
-- with the baseline recorded at the pinned commit (``tests/plain/baseline``),
-  cases ``sigma`` and ``sigma_sampler``;
-- with the references recorded from the publisher's own ``generate``
-  (``tests/models/ports/test_nemotron_sigma_generation.py`` describes them).
-
-The last two are compared only where the environment is the recorded one (else
-skipped as not run). The method computes no loss: the refusal is tested.
+``tests/plain/test_weighted_baseline.py`` compares the predictions of the calls
+of a generation and the samples with the recorded baseline (cases ``sigma`` and
+``sigma_sampler``). The method computes no loss: the refusal is tested.
 """
 
 import re
@@ -37,24 +28,14 @@ from dlmkit.methods.presets import (
     nemotron_sigma_method,
     nemotron_sigma_sampler,
 )
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    NemotronSigmaConfig,
-    NemotronSigmaModel,
-    nemotron_sigma_config,
-)
-from dlmkit.models.nemotron_sigma._plain_configuration import NemotronLabsSigmaConfig
 from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
-from dlmkit.models.nemotron_sigma.published import nemotron_sigma_method_options
 from dlmkit.registry import to_config
-from dlmkit.samplers import NemotronSigmaSampler, nemotron_sigma
-from tests.models.ports import composed_ports, sigma_cases
+from dlmkit.samplers import NemotronSigmaSampler, SamplerOutput, nemotron_sigma
+from tests.models.ports import sigma_cases
 from tests.models.ports import test_nemotron_sigma_generation as generation
-from tests.models.ports.test_nemotron_sigma_published import DISTILLED, write_published
-from tests.plain.baseline import cases, inputs, record
+from tests.models.ports.test_nemotron_sigma_published import write_published
+from tests.plain.baseline import inputs, procedures, weighted
 from tests.plain.test_sigma_network import _skip_in_another_environment
-from tests.plain.test_transformer_mdlm import _compare_with_baseline
-from tests.support.bits import assert_same_bits
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -63,253 +44,119 @@ DTYPES = {
     "float32": torch.float32,
     "bfloat16": torch.bfloat16,
 }
-READ = ("vocab_size", "embed_dim", "native_family", "native_nfe")
-"""The fields of the network's configuration that the sampler reads, but for
-``sampling_gamma_bounds`` and the rotary embedding's original context."""
 
 
 @pytest.fixture(autouse=True)
 def _one_thread() -> Iterator[None]:
-    with record.one_thread():
+    with procedures.one_thread():
         yield
-
-
-# --- the pair: the composed model and the bound plain model ---------------------
-
-
-def plain_config(port: NemotronSigmaConfig) -> NemotronLabsSigmaConfig:
-    """The port's sizes, token ids and distilled settings under the
-    publisher's names (``sampling_gamma_bounds`` apart: the publisher's
-    configuration takes only the published pair)."""
-    names = (
-        *READ,
-        "hidden_size",
-        "intermediate_size",
-        "num_hidden_layers",
-        "num_attention_heads",
-        "num_key_value_heads",
-        "head_dim",
-        "max_position_embeddings",
-        "rms_norm_eps",
-        "pad_token_id",
-        "bos_token_id",
-        "eos_token_id",
-    )
-    return NemotronLabsSigmaConfig(**{name: getattr(port, name) for name in names})
-
-
-def bound_of(composed: DiffusionLanguageModel) -> BoundMethod:
-    """The plain network with the composed model's weights under the
-    published names, in its dtype and mode, bound to the preset's method."""
-    port = cast(NemotronSigmaModel, composed.network)
-    config = cast(NemotronSigmaConfig, port.config)
-    network = NemotronLabsSigmaModel(plain_config(config))
-    # Set on the built network, where nothing refuses the recorded case's pair.
-    network.config.sampling_gamma_bounds = config.sampling_gamma_bounds
-    cast(nn.Module, network).to(port.dtype)
-    network.load_state_dict(
-        {sigma_cases.published_name(k): v for k, v in port.state_dict().items()},
-        strict=True,
-    )
-    return nemotron_sigma_method().bind(network).train(composed.training)
-
-
-def assert_same_outputs(mine: record.Outputs, theirs: record.Outputs) -> None:
-    assert mine.tensors and sorted(mine.tensors) == sorted(theirs.tensors)
-    for key, value in theirs.tensors.items():
-        assert_same_bits(mine.tensors[key], value, key)
-        # Equal bits let a NaN match a NaN; none is expected here.
-        assert not bool(value.isnan().any()), key
-    assert mine.values == theirs.values
 
 
 # --- the method and the samplers -------------------------------------------------
 
 
-def test_the_method_and_the_sampler_are_the_composed_presets() -> None:
-    method, config = nemotron_sigma_method(), nemotron_sigma_config()
-    for name in ("process", "parameterization", "objective"):
-        assert to_config(getattr(method, name)) == getattr(config, name), name
-    assert method.time_input == config.time_input == "t"
-    assert to_config(nemotron_sigma_sampler()) == config.sampler
+def test_the_components_and_the_samplers_defaults() -> None:
+    method = nemotron_sigma_method()
+    assert to_config(method.process) == {
+        "type": "gaussian",
+        "schedule": {"type": "cosine_gaussian"},
+    }
+    assert to_config(method.parameterization) == {"type": "softmax"}
+    assert to_config(method.objective) == {"type": "inference_only"}
+    assert method.time_input == "t"
+    assert to_config(nemotron_sigma_sampler()) == {
+        "type": "nemotron_sigma",
+        "steps": 32,
+        "method": "ddpm",
+        "block_length": 64,
+        "score_temp": 0.75,
+        "guidance_scale": 1.0,
+        "sampling_gamma_bounds": None,
+        "max_new_tokens": 128,
+    }
 
 
 @pytest.mark.parametrize("steps", [2, 4, 8, 16])
-def test_the_distilled_sampler_is_the_one_a_distilled_checkpoint_sets(
-    steps: int,
-) -> None:
-    published = {
-        **sigma_cases.published_config(sigma_cases.BASE),
-        **DISTILLED,
-        "native_nfe": steps,
+def test_the_distilled_samplers_settings(steps: int) -> None:
+    assert to_config(nemotron_sigma_distilled_sampler(steps)) == {
+        "type": "nemotron_sigma",
+        "steps": steps,
+        "method": "fresh_x0",
+        "block_length": 32,
+        "score_temp": 1.0,
+        "guidance_scale": 1.0,
+        "sampling_gamma_bounds": None,
+        "max_new_tokens": 128,
     }
-    stored = nemotron_sigma_method_options(published, {})["sampler"]
-    assert to_config(nemotron_sigma_distilled_sampler(steps)) == to_config(stored)
 
 
 @pytest.mark.parametrize("distilled", [False, True])
 @pytest.mark.parametrize("dtype", ["float32", "bfloat16"])
-def test_what_the_sampler_reads_is_the_same_on_both_classes(
+def test_what_the_sampler_reads_of_a_published_file(
     tmp_path: Path, distilled: bool, dtype: str
 ) -> None:
-    """Of the same published file: the fields of the configuration (the last
-    three None when the file lacks them) and the two methods."""
-    composed, bound = _loaded(tmp_path, dtype, distilled=distilled)
-    port, plain = cast(Any, composed.network), cast(Any, bound.network)
-    for name in (*READ, "sampling_gamma_bounds"):
-        assert getattr(plain.config, name) == getattr(port.config, name), name
+    """The fields of the configuration (the last three None when the file
+    lacks them) and the two methods."""
+    state = write_published(tmp_path, DTYPES[dtype], distilled=distilled)
+    network = NemotronLabsSigmaModel.from_pretrained(tmp_path).eval()
+    network.requires_grad_(False)
+    config = network.config
+    assert config.vocab_size == sigma_cases.BASE.vocab
+    assert config.embed_dim == sigma_cases.EMBED_DIM
     expected = ("phased_dmd", 4, [-3.0, 6.0]) if distilled else (None, None, None)
     assert (
-        plain.config.native_family,
-        plain.config.native_nfe,
-        plain.config.sampling_gamma_bounds,
+        config.native_family,
+        config.native_nfe,
+        config.sampling_gamma_bounds,
     ) == expected
-    key = "original_max_position_embeddings"
-    assert plain.config.rope_parameters[key] == port.config.rope_parameters[key]
-    assert plain.config.rope_parameters[key] == 16384
-    assert_same_bits(
-        plain.normalized_embedding_matrix(), port.normalized_embedding_matrix(), "table"
+    assert config.rope_parameters["original_max_position_embeddings"] == 16384
+    matrix = state["replaid_embedding_matrix.matrix"].to(DTYPES[dtype])
+    table = network.normalized_embedding_matrix()
+    assert table.shape == matrix.shape
+    tolerance = 2**-6 if dtype == "bfloat16" else 1e-6
+    torch.testing.assert_close(
+        table.float(),
+        torch.nn.functional.normalize(matrix.float(), dim=-1),
+        rtol=0.0,
+        atol=tolerance,
     )
-    for mine, theirs in zip(
-        plain.gamma_endpoints(), port.gamma_endpoints(), strict=True
-    ):
-        assert_same_bits(mine, theirs, "end")
+    ends = state["gamma_bounds.endpoint_values"].to(DTYPES[dtype])
+    for mine, theirs in zip(network.gamma_endpoints(), ends, strict=True):
+        assert mine.item() == theirs.item()
 
 
-# --- a published file, read by both classes ---------------------------------------
+# --- the runs of the sampler ------------------------------------------------------
 
 
-def _loaded(
-    directory: Path, dtype: str, *, distilled: bool = False, convert: bool = False
-) -> tuple[DiffusionLanguageModel, BoundMethod]:
-    """Both classes from one file in the published layout and mix of dtypes,
-    without a dtype argument; with ``convert``, ``.to(dtype)`` afterwards."""
-    write_published(directory, DTYPES[dtype], distilled=distilled)
-    composed = DiffusionLanguageModel.from_pretrained(directory).eval()
-    network = NemotronLabsSigmaModel.from_pretrained(directory).eval()
-    if convert:
-        composed = composed.to(DTYPES[dtype])
-        cast(nn.Module, network).to(DTYPES[dtype])
-    for model in (composed.network, network):
-        assert {p.dtype for p in model.parameters()} == {DTYPES[dtype]}
-    return composed, nemotron_sigma_method().bind(network)
-
-
-def _calls(model: Any) -> record.Outputs:
-    """The predictions of the calls of a generation at the published width of
-    the state, without and with a cache, and the cache."""
-    outputs = record.Outputs()
-    clean = cases.tokens(2, 11, seed=250)
-    calls = cases.sigma_states(clean, prompt=3, block=cases.BLOCK, seed=251)
-    record.add_call_predictions(outputs, model, calls)
-    return outputs
-
-
-@pytest.mark.parametrize("distilled", [False, True])
-@pytest.mark.parametrize("convert", [False, True], ids=["as-loaded", "converted"])
-@pytest.mark.parametrize("dtype", ["float32", "bfloat16"])
-def test_a_published_file_predicts_and_generates_as_the_composed_model(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    dtype: str,
-    convert: bool,
-    distilled: bool,
-) -> None:
-    for module in (cases, inputs):
-        monkeypatch.setattr(module, "SIGMA_WIDTH", sigma_cases.EMBED_DIM)
-    composed, bound = _loaded(tmp_path, dtype, distilled=distilled, convert=convert)
-    with torch.no_grad():
-        assert_same_outputs(_calls(bound), _calls(composed))
-    sampler = NemotronSigmaSampler(
-        4,
-        method="fresh_x0" if distilled else "ddpm",
-        block_length=4,
-        max_new_tokens=10,
-    )
-    assert_same_outputs(_sample(bound, sampler), _sample(composed, sampler))
-
-
-def _sample(model: Any, sampler: NemotronSigmaSampler) -> record.Outputs:
-    outputs, generator = record.Outputs(), record.seeded(5)
-    sample = sampler.sample(
+def _sample(model: BoundMethod, sampler: NemotronSigmaSampler) -> SamplerOutput:
+    return sampler.sample(
         model,
-        prompt_ids=cases.tokens(1, 3, seed=260),
+        prompt_ids=inputs.tokens(1, 3, seed=260),
         seq_len=3 + sampler.max_new_tokens,
-        generator=generator,
+        generator=torch.Generator().manual_seed(5),
     )
-    record.add_sample(outputs, "sample", sample, generator)
-    return outputs
-
-
-# --- the baseline's procedures ------------------------------------------------------
-
-
-def _predictions(side: Callable[[DiffusionLanguageModel], Any], dtype: torch.dtype):
-    """The procedure of ``record.sigma`` on ``side`` of its model."""
-    outputs = record.Outputs()
-    model = side(cases.sigma(seed=20).to(dtype).eval())
-    with torch.no_grad():
-        clean = cases.tokens(2, 11, seed=250)
-        calls = cases.sigma_states(clean, prompt=3, block=cases.BLOCK, seed=251)
-        record.add_call_predictions(outputs, model, calls)
-        alone = cases.sigma_block_state(2, first=7, block=cases.BLOCK, seed=252)
-        record.add_prediction(outputs, "alone", model.predict(alone))
-    return outputs
-
-
-def _samples(side: Callable[[DiffusionLanguageModel], Any], dtype: torch.dtype):
-    """The procedure of ``record.sigma_sampler`` on ``side`` of its models."""
-    outputs = record.Outputs()
-    prompt = cases.tokens(1, 3, seed=260)
-    model = side(cases.sigma(seed=21).to(dtype))
-    distilled = side(cases.sigma(seed=21, distilled=True).to(dtype))
-    runs = [(name, model, each) for name, each in cases.sigma_samplers().items()]
-    runs.append(("fresh_x0", distilled, cases.distilled_sigma_sampler()))
-    for index, (name, network, sampler) in enumerate(runs):
-        generator = record.seeded(261 + index)
-        sample = sampler.sample(
-            network,
-            prompt_ids=prompt,
-            seq_len=3 + cases.SIGMA_NEW_TOKENS,
-            generator=generator,
-        )
-        record.add_sample(outputs, name, sample, generator)
-    return outputs
-
-
-PROCEDURES = {"sigma": _predictions, "sigma_sampler": _samples}
-
-
-def _composed(model: DiffusionLanguageModel) -> DiffusionLanguageModel:
-    return model
 
 
 @pytest.mark.parametrize("dtype", list(DTYPES))
-@pytest.mark.parametrize("case", list(PROCEDURES))
-def test_the_bound_procedures_give_the_composed_models_bits(
-    case: str, dtype: str
-) -> None:
-    """The predictions, and ``ddpm`` and ``ddim`` without and with guidance
-    and ``fresh_x0``: tokens, number of calls, generator."""
-    procedure = PROCEDURES[case]
-    mine = procedure(bound_of, DTYPES[dtype])
-    assert_same_outputs(mine, procedure(_composed, DTYPES[dtype]))
-    if case == "sigma_sampler":
-        # 3 blocks of 5 calls (10 with guidance), and 3 writes.
-        assert {k: v for k, v in mine.values.items() if k.endswith("nfe")} == {
-            "ddpm/nfe": 18,
-            "ddpm/guided/nfe": 33,
-            "ddim/nfe": 18,
-            "ddim/guided/nfe": 33,
-            "fresh_x0/nfe": 18,
-        }
-
-
-@pytest.mark.recorded_environment
-@pytest.mark.parametrize("case", list(PROCEDURES))
-def test_the_bound_procedures_match_the_baseline(case: str) -> None:
-    outputs = record.finish(PROCEDURES[case](bound_of, torch.float32))
-    _compare_with_baseline(case, outputs)
+def test_the_number_of_calls_of_the_samplers(dtype: str) -> None:
+    """3 blocks of 5 calls (10 with guidance), and 3 writes."""
+    expected = {
+        "ddpm": 18,
+        "ddpm/guided": 33,
+        "ddim": 18,
+        "ddim/guided": 33,
+        "fresh_x0": 18,
+    }
+    samplers = {
+        **inputs.sigma_samplers(),
+        "fresh_x0": inputs.distilled_sigma_sampler(),
+    }
+    assert samplers.keys() == expected.keys()
+    for name, sampler in samplers.items():
+        model = weighted.sigma(seed=21, distilled=name == "fresh_x0")
+        out = _sample(model.to(DTYPES[dtype]), sampler)
+        assert out.nfe == expected[name], name
+        assert out.tokens.shape == (1, 3 + inputs.SIGMA_NEW_TOKENS)
 
 
 # --- the publisher's generation ------------------------------------------------------
@@ -318,46 +165,18 @@ EVERY_RUN = pytest.mark.parametrize("name", sorted(generation.CASES))
 EVERY_DTYPE = pytest.mark.parametrize("dtype", sorted(generation.DTYPES))
 
 
-@EVERY_DTYPE
-@EVERY_RUN
-def test_the_generation_gives_the_composed_models_bits(
-    name: str, dtype: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    case = generation.CASES[name]
-    mine, probes, plain = generation._run(case, generation.DTYPES[dtype])
-    monkeypatch.setattr(generation, "_model", composed_ports.sigma_generation_model)
-    monkeypatch.setattr(
-        generation, "_network", lambda model: composed_ports.sigma_view(model).network
-    )
-    theirs, expected, composed = generation._run(case, generation.DTYPES[dtype])
-    assert isinstance(composed.network, NemotronSigmaModel)
-    assert isinstance(plain.network, NemotronLabsSigmaModel)
-    assert torch.equal(mine.tokens, theirs.tokens)
-    assert mine.nfe == theirs.nfe == len(probes["calls"])
-    assert mine.lengths is None and theirs.lengths is None
-    assert len(probes["steps"]) == case.blocks * (case.steps + 1)
-    for part in ("steps", "backbone", "writes"):
-        assert probes[part] and probes[part] == expected[part], part
-
-
 @pytest.mark.recorded_environment
 @EVERY_DTYPE
 @EVERY_RUN
 def test_the_generation_gives_the_publishers_bits(name: str, dtype: str) -> None:
-    """The port's comparison itself, with the plain class: the tokens, the
-    number of calls, every step, the backbone's inputs and outputs, the cache
-    after each write, the table and the ends."""
+    """The tokens, the number of calls, every step, the backbone's inputs and
+    outputs, the cache after each write, the table and the ends."""
     recorded = generation._reference(generation.CASES[name])
     _skip_in_another_environment(recorded["environment"])
     generation.test_the_run_gives_the_publishers_bits(name, dtype, None)
 
 
 # --- the refusals ---------------------------------------------------------------------
-
-
-def _pair() -> tuple[DiffusionLanguageModel, BoundMethod]:
-    composed = cases.sigma(seed=20).eval()
-    return composed, bound_of(composed)
 
 
 def _watch(model: nn.Module) -> list[str]:
@@ -375,19 +194,16 @@ def _message(error: type[Exception], call: Callable[[], object]) -> str:
 
 
 def test_the_loss_is_refused_before_any_computation() -> None:
-    """With the composed model's message, from both entries: no module of the
-    network runs and nothing is drawn."""
-    composed, bound = _pair()
-    composed.train()
-    bound.train()
+    """From both entries: no module of the network runs and nothing is
+    drawn."""
+    bound = weighted.sigma(seed=20).train()
     ran = _watch(bound.model)
-    batch = {"input_ids": cases.tokens(2, 11, seed=1)}
-    generator = record.seeded(2)
+    batch = {"input_ids": inputs.tokens(2, 11, seed=1)}
+    generator = torch.Generator().manual_seed(2)
     before, default = generator.get_state(), torch.random.get_rng_state()
     messages = {
         _message(ValueError, call)
         for call in (
-            lambda: composed(**batch, generator=generator),
             lambda: bound(**batch, generator=generator),
             lambda: bound.method.loss(bound.model, batch, generator),
         )
@@ -406,18 +222,14 @@ def test_the_loss_is_refused_before_any_computation() -> None:
         (True, {"steps": 32}, "exactly 4 steps"),
     ],
 )
-def test_what_the_configuration_refuses_is_refused_as_for_the_composed_model(
+def test_a_sampler_that_the_configuration_does_not_fit_is_refused(
     distilled: bool, sampler: dict[str, Any], match: str
 ) -> None:
-    composed = cases.sigma(seed=21, distilled=distilled).eval()
-    bound = bound_of(composed)
+    bound = weighted.sigma(seed=21, distilled=distilled).eval()
     ran = _watch(bound.model)
     built = NemotronSigmaSampler(block_length=4, max_new_tokens=4, **sampler)
-    messages = {
-        _message(IncompatibleComponentsError, lambda m=model: _sample(m, built))
-        for model in (composed, bound)
-    }
-    assert len(messages) == 1 and re.search(match, messages.pop())
+    message = _message(IncompatibleComponentsError, lambda: _sample(bound, built))
+    assert re.search(match, message)
     assert ran == []
 
 
@@ -426,7 +238,7 @@ class _OtherNetwork(nn.Module):
     a Sigma network."""
 
     capabilities = nemotron_sigma._REQUIRED_NETWORK
-    vocab_size = cases.VOCAB
+    vocab_size = inputs.VOCAB
     state_type = NemotronLabsSigmaModel.state_type
 
     def forward(
@@ -455,9 +267,9 @@ def test_another_network_is_refused_with_the_message_of_before() -> None:
 def test_another_method_is_refused_by_the_sampler() -> None:
     """``bind`` compares declarations, and those of a masked method fit; the
     sampler refuses its process before the network runs."""
-    _, bound = _pair()
+    bound = weighted.sigma(seed=20).eval()
     ran = _watch(bound.model)
-    other = llada_method(mask_token_id=cases.MASK).bind(bound.model)
+    other = llada_method(mask_token_id=inputs.MASK).bind(bound.model)
     with pytest.raises(IncompatibleComponentsError, match="process is MaskedDiffusion"):
         _sample(other, NemotronSigmaSampler(2, block_length=4, max_new_tokens=4))
     assert ran == []

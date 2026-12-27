@@ -9,8 +9,8 @@ model does not hold are checked by value against the files; the save writes the
 published names of all the others with the model's values, and reading it back
 is again empty and equal. The checkpoints have the published mix of dtypes (bf16
 but for three float32 tensors), or float32 throughout. The first are read in
-bf16 throughout, as the composed port reads them, so the two of the three that
-the model holds are rounded; read in float32, they keep the file's values.
+bf16 throughout, so the two of the three that the model holds are rounded;
+read in float32, they keep the file's values.
 """
 
 import hashlib
@@ -26,11 +26,13 @@ from safetensors import safe_open
 from safetensors.torch import save_file
 from torch import Tensor, nn
 from transformers import AutoModel
+from transformers.cache_utils import DynamicLayer
 from transformers.models.ministral3.modeling_ministral3 import (
     Ministral3PreTrainedModel,
 )
 
-from dlmkit.models import DiffusionLanguageModel, DiffusionNetwork, NemotronSigmaModel
+from dlmkit.methods import nemotron_sigma_method
+from dlmkit.models import DiffusionNetwork
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.nemotron_sigma._network_call import NemotronSigmaNetworkCall
 from dlmkit.models.nemotron_sigma._plain_configuration import NemotronLabsSigmaConfig
@@ -38,14 +40,13 @@ from dlmkit.models.nemotron_sigma._plain_modeling import (
     NEMOTRON_SIGMA_IGNORED_KEYS,
     NemotronLabsSigmaModel,
 )
+from dlmkit.types import DiffusionState
 from tests.models.ports import sigma_cases as cases
 from tests.models.ports import test_nemotron_sigma as port
 from tests.models.ports import test_nemotron_sigma_published as published
-from tests.models.ports.composed_ports import sigma_view
 from tests.models.ports.test_nemotron_sigma_published import write_published
 from tests.support.bits import assert_same_bits
 from tests.support.ignored_tensors import check_ignored_tensors
-from tests.support.plain_sigma import bound
 
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
 DTYPES = port.DTYPES
@@ -134,17 +135,10 @@ def _assert_same(actual: Mapping[str, Tensor], expected: Mapping[str, Tensor]) -
 
 
 def _routine(
-    model: NemotronLabsSigmaModel | DiffusionLanguageModel,
-    setting: cases.Setting = cases.BASE,
+    model: NemotronLabsSigmaModel, setting: cases.Setting = cases.BASE
 ) -> dict[str, Any]:
     """The values of the publisher's calls (``port._routine``)."""
-    if isinstance(model, NemotronLabsSigmaModel):
-        return port._routine(bound(model), setting)
-    return port._routine(sigma_view(model), setting)
-
-
-def _bf16(model: Any) -> Any:
-    return model.to(torch.bfloat16)
+    return port._routine(nemotron_sigma_method().bind(model), setting)
 
 
 def _tiny() -> NemotronLabsSigmaModel:
@@ -354,18 +348,15 @@ def test_the_save_writes_the_published_names_in_either_format(
     _assert_same(_file_tensors(tmp_path / "saved"), _as_read(state, "bfloat16"))
 
 
-def test_the_composed_model_refuses_a_save_that_is_not_distilled(
+def test_a_save_that_is_not_distilled_states_the_two_fields_as_null(
     tmp_path: Path,
 ) -> None:
-    """The save states the distilled checkpoints' two fields as null, which the
-    composed reading refuses, while it takes the file that lacks them and the
-    save of a distilled checkpoint. Pins today's behaviour, which is a known
-    limitation and not intended. The class and ``AutoModel`` read the save."""
+    """The published file lacks the distilled checkpoints' two fields. The
+    class and ``AutoModel`` read the save."""
     saved = {}
     for name, distilled in (("base", False), ("distilled", True)):
         source, target = tmp_path / name, tmp_path / f"{name}-saved"
         write_published(source, distilled=distilled)
-        DiffusionLanguageModel.from_pretrained(source)
         _load_clean(source).save_pretrained(target)
         saved[name] = json.loads((target / "config.json").read_text())
     fields = ("native_family", "native_nfe")
@@ -374,38 +365,32 @@ def test_the_composed_model_refuses_a_save_that_is_not_distilled(
     assert {key: saved["base"][key] for key in fields} == dict.fromkeys(fields)
     assert saved["distilled"]["native_family"] == "phased_dmd"
     assert saved["distilled"]["native_nfe"] == 4
-
-    with pytest.raises(ValueError, match="native_family = None; the port accepts only"):
-        DiffusionLanguageModel.from_pretrained(tmp_path / "base-saved")
-    DiffusionLanguageModel.from_pretrained(tmp_path / "distilled-saved")
-    _load_clean(tmp_path / "base-saved")
-    assert type(AutoModel.from_pretrained(tmp_path / "base-saved")) is (
-        NemotronLabsSigmaModel
-    )
+    for name in saved:
+        _load_clean(tmp_path / f"{name}-saved")
+        _load_clean(tmp_path / f"{name}-saved", AutoModel)
 
 
 # --- the two float32 tensors of a bf16 file ----------------------------------------
 
 
-def test_a_load_without_a_dtype_gives_the_composed_models_values_and_predictions(
+def test_a_load_without_a_dtype_rounds_every_tensor_to_the_files_dtype(
     tmp_path: Path,
 ) -> None:
-    """With nothing converted after the load on either side: the two tensors are
-    rounded as the composed port's are, and every value of the publisher's calls
-    is the same. So it is after ``.to(torch.bfloat16)`` on both, as in the
-    publisher's model card."""
+    """The two float32 tensors too, so ``.to(torch.bfloat16)``, which the
+    publisher's model card applies, changes no weight. It rounds the rotary
+    frequencies, which a load keeps in float32, and so changes the values of
+    the publisher's calls."""
     state = _held(write_published(tmp_path, torch.bfloat16))
     assert {k for k, v in state.items() if v.dtype == torch.float32} == FLOAT32_HELD
     model = _load_clean(tmp_path)
-    composed = DiffusionLanguageModel.from_pretrained(tmp_path)
-    network = composed.network.state_dict()
-    _assert_same(
-        model.state_dict(),
-        {cases.published_name(name): value for name, value in network.items()},
-    )
+    _assert_same(model.state_dict(), _as_read(state, "bfloat16"))
     assert {value.dtype for value in model.state_dict().values()} == {torch.bfloat16}
-    assert _routine(model) == _routine(composed)
-    assert _routine(_bf16(model)) == _routine(_bf16(composed))
+    assert {value.dtype for value in model.buffers()} == {torch.float32}
+    before = _routine(model)
+    cast(Any, model).to(torch.bfloat16)
+    _assert_same(model.state_dict(), _as_read(state, "bfloat16"))
+    assert {value.dtype for value in model.buffers()} == {torch.bfloat16}
+    assert _routine(model)["calls"] != before["calls"]
 
 
 def test_a_load_in_float32_keeps_the_files_values_through_a_save_and_a_reload(
@@ -428,7 +413,7 @@ def test_a_load_in_float32_keeps_the_files_values_through_a_save_and_a_reload(
 def test_a_load_without_a_dtype_and_a_save_round_the_two_tensors(
     tmp_path: Path,
 ) -> None:
-    """The cost of reading as the composed port does."""
+    """The cost of reading in the dtype that the file names."""
     state = _held(write_published(tmp_path / "published", torch.bfloat16))
     _load_clean(tmp_path / "published").save_pretrained(tmp_path / "saved")
     saved = _file_tensors(tmp_path / "saved")
@@ -457,29 +442,23 @@ def test_the_names_are_those_the_published_file_points_to() -> None:
 
 
 def test_the_declarations_of_the_network() -> None:
-    for network in (NemotronLabsSigmaModel, NemotronSigmaModel):
-        assert network.__bases__ == (
-            NemotronSigmaNetworkCall,
-            DiffusionNetwork,
-            Ministral3PreTrainedModel,
-        )
-        for name in ("capabilities", "forward"):
-            # One copy, stated on each class for its own forward.
-            assert vars(network)[name] is vars(NemotronSigmaNetworkCall)[name]
-        # The save of the model's own names.
-        assert issubclass(network, OwnNamesOnSave)
-    assert not issubclass(NemotronLabsSigmaModel, NemotronSigmaModel)
-    for name in (
-        "state_type",
-        "state_inputs",
-        "cache_layer_types",
-        "reads_time",
-        "supports_gradient_checkpointing",
-        "_no_split_modules",
-    ):
-        assert getattr(NemotronLabsSigmaModel, name) == (
-            getattr(NemotronSigmaModel, name)
-        )
+    network = NemotronLabsSigmaModel
+    assert network.__bases__ == (
+        NemotronSigmaNetworkCall,
+        DiffusionNetwork,
+        Ministral3PreTrainedModel,
+    )
+    for name in ("capabilities", "forward"):
+        # Stated on the class for its own forward.
+        assert vars(network)[name] is vars(NemotronSigmaNetworkCall)[name]
+    # The save of the model's own names.
+    assert issubclass(network, OwnNamesOnSave)
+    assert network.state_type is DiffusionState
+    assert network.state_inputs == {}
+    assert network.cache_layer_types == (DynamicLayer,)
+    assert network.reads_time is True
+    assert network.supports_gradient_checkpointing is True
+    assert network._no_split_modules == ["Ministral3DecoderLayer"]
     model = _tiny()
     assert not model.reads_tokens
     assert (model.vocab_size, model.embedding_dim) == (97, cases.EMBED_DIM)
@@ -496,11 +475,17 @@ def test_the_embeddings_are_given_and_not_resized() -> None:
         model.set_output_embeddings(nn.Linear(64, 97))
 
 
-def test_a_new_model_starts_as_the_composed_network_does() -> None:
-    model = _tiny()
-    torch.manual_seed(0)
-    composed = NemotronSigmaModel(port.network_config(cases.BASE)).state_dict()
-    _assert_same(
-        model.state_dict(),
-        {cases.published_name(name): value for name, value in composed.items()},
+def test_a_new_model_starts_with_the_rules_of_the_family() -> None:
+    state = _tiny().state_dict()
+    assert torch.equal(
+        state.pop("gamma_bounds.endpoint_values"), torch.tensor([-3.0, 6.0])
     )
+    rows = state.pop("replaid_embedding_matrix.matrix").norm(dim=1)
+    torch.testing.assert_close(rows, torch.ones(97))
+    for name, value in state.items():
+        if name.endswith("norm.weight"):
+            assert torch.equal(value, torch.ones_like(value)), name
+            continue
+        # N(0, 0.02^2), within five standard errors of the deviation.
+        error = 5 / (2 * value.numel()) ** 0.5
+        assert abs(float(value.std()) / 0.02 - 1) < error, name

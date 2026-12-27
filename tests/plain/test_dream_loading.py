@@ -5,8 +5,8 @@ under the publishers' tensor names) is read with ``from_pretrained`` alone:
 no conversion. The loading information is checked explicitly to be empty,
 the tensors are the published ones, the default save writes the published
 names and values, and reading the save back is again empty and equal. The
-network's output is compared bit for bit with the port's on the same
-weights.
+network's output is compared bit for bit with transformers' ``Qwen2Model`` and
+the output layer called directly on the same weights.
 
 The small file says ``torch_dtype: bfloat16``, as the published ones do, and
 holds float32 tensors, so the tests that compare values ask for float32.
@@ -20,22 +20,20 @@ import torch
 from safetensors.torch import load_file
 from torch import Tensor
 from transformers import AutoModel, DynamicCache
+from transformers.cache_utils import DynamicLayer
 from transformers.models.qwen2.modeling_qwen2 import Qwen2Model, Qwen2PreTrainedModel
 
 import dlmkit.models
-from dlmkit.models import DreamModel as PortedDreamModel
 from dlmkit.models._network import DiffusionNetwork
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.dream._network_call import DreamNetworkCall
 from dlmkit.models.dream._plain_configuration import DreamConfig
 from dlmkit.models.dream._plain_modeling import DreamModel
 from dlmkit.protocols import _effective_capabilities
-from tests.models.ports.test_ports import (
-    _tiny_dream_published,
-    _tokens,
-    _write_published,
-)
+from dlmkit.types import DiffusionState
+from tests.models.ports.test_ports import _tokens
 from tests.support.bits import assert_same_bits
+from tests.support.published_layouts import tiny_dream_published, write_published
 
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
 
@@ -58,7 +56,7 @@ def _load_auto(directory: Path) -> DreamModel:
 def test_a_published_checkpoint_loads_with_nothing_missing_unexpected_or_mismatched(
     tmp_path: Path,
 ) -> None:
-    state, reference = _write_published(tmp_path / "published", "dream")
+    state, reference = write_published(tmp_path / "published", "dream")
     model = _load_auto(tmp_path / "published")
     assert type(model.config) is DreamConfig
     # The tensors are the published ones, under the published names.
@@ -69,7 +67,7 @@ def test_a_published_checkpoint_loads_with_nothing_missing_unexpected_or_mismatc
 
 
 def test_the_class_itself_loads_the_checkpoint(tmp_path: Path) -> None:
-    state, _ = _write_published(tmp_path / "published", "dream")
+    state, _ = write_published(tmp_path / "published", "dream")
     # transformers' annotation (the model alone) does not describe the pair.
     model, info = cast(
         tuple[DreamModel, dict[str, Any]],
@@ -88,7 +86,7 @@ def test_the_save_writes_the_published_names_and_values(
 ) -> None:
     """With no renaming at loading, the save writes the published names
     whatever the value of ``save_original_format`` (and by default)."""
-    state, _ = _write_published(tmp_path / "published", "dream")
+    state, _ = write_published(tmp_path / "published", "dream")
     model = _load_auto(tmp_path / "published")
     if original_format is None:
         model.save_pretrained(tmp_path / "saved")
@@ -103,7 +101,7 @@ def test_the_save_writes_the_published_names_and_values(
 def test_a_saved_model_reads_back_with_nothing_missing_and_the_same_values(
     tmp_path: Path,
 ) -> None:
-    _write_published(tmp_path / "published", "dream")
+    write_published(tmp_path / "published", "dream")
     model = _load_auto(tmp_path / "published")
     model.save_pretrained(tmp_path / "saved")
     again = _load_auto(tmp_path / "saved")
@@ -116,9 +114,8 @@ def test_a_saved_model_reads_back_with_nothing_missing_and_the_same_values(
 
 
 def test_the_default_precision_is_the_files(tmp_path: Path) -> None:
-    """transformers loads in the precision the configuration names; the
-    port's conversion ignores the field."""
-    state, _ = _write_published(tmp_path / "published", "dream")
+    """transformers loads in the precision the configuration names."""
+    state, _ = write_published(tmp_path / "published", "dream")
     model = DreamModel.from_pretrained(tmp_path / "published")
     assert model.dtype == torch.bfloat16
     for name, value in model.state_dict().items():
@@ -128,7 +125,7 @@ def test_the_default_precision_is_the_files(tmp_path: Path) -> None:
     assert {value.dtype for value in saved.values()} == {torch.bfloat16}
 
 
-# --- The outputs are the port's ----------------------------------------------
+# --- The outputs --------------------------------------------------------------
 
 
 def _padding() -> Tensor:
@@ -141,41 +138,64 @@ def _padding() -> Tensor:
 @pytest.mark.parametrize("attention", ["sdpa", "eager"])
 @pytest.mark.parametrize("padded", [False, True], ids=["full", "padded"])
 @pytest.mark.parametrize("shift_logits", [True, False], ids=["shifted", "unshifted"])
-def test_the_outputs_are_the_ports_bit_for_bit(
+def test_the_outputs_are_those_of_transformers_backbone(
     tmp_path: Path, shift_logits: bool, padded: bool, attention: str
 ) -> None:
-    _, port = _write_published(tmp_path / "published", "dream")
-    port.set_attn_implementation(attention)
-    port.config.shift_logits = shift_logits
+    """The published model calls the backbone with a bidirectional mask and
+    with positions counted from the first valid token, and gives each position
+    the output of the one before it; the first valid position keeps its
+    own."""
+    state, _ = write_published(tmp_path / "published", "dream")
     model = DreamModel.from_pretrained(
         tmp_path / "published",
         dtype=torch.float32,
         attn_implementation=attention,
         shift_logits=shift_logits,
     ).eval()
-    # The file's use_cache is kept, and differs from the port's.
+    # The file's use_cache is kept.
     assert model.config.use_cache is True
-    assert port.config.use_cache is False
-    mask = _padding() if padded else None
     tokens = _tokens()
+    valid = _padding() if padded else torch.ones(2, 12, dtype=torch.bool)
+    backbone = Qwen2Model(model.config).eval()
+    backbone.load_state_dict(
+        {
+            name.removeprefix("model."): value
+            for name, value in state.items()
+            if name.startswith("model.")
+        },
+        strict=True,
+    )
+    bias = None
+    if padded:
+        bias = torch.zeros(2, 1, 12, 12)
+        bias.masked_fill_(~valid[:, None, None, :], torch.finfo(torch.float32).min)
+    masks: Any = {"full_attention": bias}
     with torch.no_grad():
-        actual = model(input_ids=tokens, attention_mask=mask).logits
-        expected = port(input_ids=tokens, attention_mask=mask).logits
+        actual = model(
+            input_ids=tokens, attention_mask=valid if padded else None
+        ).logits
+        hidden = backbone(
+            input_ids=tokens,
+            attention_mask=masks,
+            position_ids=(valid.long().cumsum(1) - 1).clamp(min=0),
+            use_cache=False,
+            is_causal=False,
+        ).last_hidden_state
+    expected = hidden @ state["lm_head.weight"].T
+    if shift_logits:
+        shifted = torch.cat([expected[:, :1], expected[:, :-1]], dim=1)
+        first = valid & (valid.long().cumsum(1) == 1)
+        expected = torch.where(first[..., None], expected, shifted)
     assert bool(expected.isfinite().all())
-    assert_same_bits(actual, expected, "logits")
+    assert_same_bits(actual[valid], expected[valid], "logits")
 
 
 @pytest.mark.parametrize("call", ["shifted", "structured", "cached"])
-@pytest.mark.parametrize("kind", ["plain", "ported"])
-def test_the_call_does_not_depend_on_return_dict(
-    tmp_path: Path, kind: str, call: str
-) -> None:
+def test_the_call_does_not_depend_on_return_dict(tmp_path: Path, call: str) -> None:
     """transformers' backbone returns a tuple under ``return_dict=False``;
     each of the call's three paths asks it for an output with names."""
-    _, port = _write_published(tmp_path, "dream")
-    model: Any = port
-    if kind == "plain":
-        model = DreamModel.from_pretrained(tmp_path, dtype=torch.float32).eval()
+    write_published(tmp_path, "dream")
+    model = DreamModel.from_pretrained(tmp_path, dtype=torch.float32).eval()
     model.config.shift_logits = call == "shifted"
     structure = torch.ones(12, 12, dtype=torch.bool).tril(3).expand(2, 1, 12, 12)
     logits = []
@@ -194,7 +214,7 @@ def test_the_call_does_not_depend_on_return_dict(
 def test_the_backbone_creates_no_cache_though_the_file_asks_for_one(
     tmp_path: Path,
 ) -> None:
-    _write_published(tmp_path / "published", "dream")
+    write_published(tmp_path / "published", "dream")
     model = DreamModel.from_pretrained(tmp_path / "published").eval()
     assert model.config.use_cache is True
     given: list[object] = []
@@ -214,18 +234,16 @@ def test_the_backbone_creates_no_cache_though_the_file_asks_for_one(
 
 
 def _tiny() -> DreamConfig:
-    return DreamConfig(**_tiny_dream_published())
+    return DreamConfig(**tiny_dream_published())
 
 
-def test_the_network_shares_the_ports_call_without_its_class() -> None:
+def test_the_bases_of_the_network() -> None:
     assert DreamModel.__bases__ == (
         DreamNetworkCall,
         DiffusionNetwork,
         Qwen2PreTrainedModel,
     )
     assert issubclass(DreamModel, OwnNamesOnSave)
-    # The composed class can be removed without this one.
-    assert not issubclass(DreamModel, PortedDreamModel)
     for name in ("capabilities", "forward"):
         assert vars(DreamModel)[name] is vars(DreamNetworkCall)[name], name
 
@@ -234,24 +252,30 @@ def test_the_declarations_of_the_network() -> None:
     assert DreamModel.config_class is DreamConfig
     assert DreamModel.base_model_prefix == "model"
     assert DreamModel._no_split_modules == ["Qwen2DecoderLayer"]
-    assert DreamModel._tied_weights_keys == PortedDreamModel._tied_weights_keys
+    assert DreamModel._tied_weights_keys == {
+        "lm_head.weight": "model.embed_tokens.weight"
+    }
     assert DreamModel.supports_gradient_checkpointing is True
     assert DreamModel._init_weights is Qwen2PreTrainedModel._init_weights
     assert DreamModel.reads_time is False
     assert DreamModel.reads_tokens is True
-    assert DreamModel.state_type is PortedDreamModel.state_type
-    assert DreamModel.cache_layer_types == PortedDreamModel.cache_layer_types
+    assert DreamModel.state_type is DiffusionState
+    assert DreamModel.cache_layer_types == (DynamicLayer,)
 
 
-def test_the_capabilities_follow_the_shift_and_are_the_ports(tmp_path: Path) -> None:
-    _, port = _write_published(tmp_path, "dream")
+def test_the_capabilities_follow_the_shift() -> None:
     model = DreamModel(_tiny())
-    for shift in (True, False):
-        model.config.shift_logits = port.config.shift_logits = shift
-        assert model.capabilities == port.capabilities
+    unshifted = (
+        "attention_structure",
+        "position_ids",
+        "positionwise_time",
+        "prefix_cache",
+    )
+    for shift, expected in ((True, ("positionwise_time",)), (False, unshifted)):
+        model.config.shift_logits = shift
+        assert model.capabilities == expected
         # Declared by this class for its own forward.
-        assert _effective_capabilities(model, "forward")[0] == port.capabilities
-    assert "prefix_cache" in model.capabilities
+        assert _effective_capabilities(model, "forward")[0] == expected
 
 
 def test_the_network_does_not_generate() -> None:
@@ -269,7 +293,6 @@ def test_the_embeddings_are_the_published_modules() -> None:
 
 
 def test_the_public_names_are_still_the_ports() -> None:
-    assert dlmkit.models.DreamModel is PortedDreamModel
     assert dlmkit.models.DreamModel is not DreamModel
     assert dlmkit.models.DreamConfig is not DreamConfig
     assert dlmkit.models.DreamConfig.model_type == "dlmkit_dream"

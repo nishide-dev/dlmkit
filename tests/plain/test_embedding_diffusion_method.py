@@ -1,9 +1,10 @@
-"""Gaussian embedding diffusion as a method bound to the plain
+"""Gaussian embedding diffusion as a method bound to
 ``EmbeddingDiffusionModel`` (an embedding table and a network over continuous
-states) reproduces the composed model, against three references:
+states), against three references:
 
-- the composed model in the same process with the same weights, bit for bit
-  (equal dtype, shape and bit patterns, and no NaN): the prediction of the
+- the same method over the model's two children held apart
+  (``tests/support/embedding_reference.py``) with the same weights, bit for
+  bit (equal dtype, shape and bit patterns, and no NaN): the prediction of the
   clean state with DLMKit's Transformer (cosine schedule) and of the velocity
   with a time-conditioned DDiT (straight path), with the networks in float64,
   float32 and bfloat16 on the CPU; the loss, the metrics and the gradients,
@@ -11,12 +12,11 @@ states) reproduces the composed model, against three references:
   the final state, the number of network calls and the generator afterwards
   of ``GaussianAncestralSampler`` (float32 and float64 posterior) and
   ``GaussianODESampler`` (Euler and Heun), in the loop and the step forms.
-  The two models share the prediction, the loss, the network and the table,
-  so a regression of that shared code does not show here;
-- the baseline recorded at the pinned commit (``tests/plain/baseline``),
-  cases ``gaussian_x0`` and ``gaussian_velocity`` with their ``_sampler``,
-  bit for bit, compared only where the environment is the recorded one (else
-  skipped as not run);
+  The two share the method and the children, so a regression of that shared
+  code does not show here;
+- the recorded baseline, cases ``gaussian_x0`` and ``gaussian_velocity`` with
+  their ``_sampler``, which ``tests/plain/test_weighted_baseline.py``
+  compares;
 - the golden outputs of the earlier implementation (``tests/golden/tiny``,
   ``gaussian_transformer`` and ``gaussian_velocity_ddit``), compared by the
   goldens' own rule: the network's output and the predictions, the table's
@@ -24,18 +24,16 @@ states) reproduces the composed model, against three references:
   recorded samplers. The goldens hold no gradients.
 
 The method is ``gaussian_embedding_method``, the samplers those of
-``gaussian_ancestral_sampler`` and ``gaussian_ode_sampler``; the tests check
-that they are the components of the composed models compared.
+``gaussian_ancestral_sampler`` and ``gaussian_ode_sampler``.
 """
 
-import copy
 from collections.abc import Callable
 from functools import partial
 from typing import Any, cast
 
 import pytest
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod, DiffusionMethod
@@ -47,7 +45,6 @@ from dlmkit.methods.presets import (
 from dlmkit.models import (
     DDiTConfig,
     DDiTModel,
-    DiffusionLanguageModel,
     EmbeddingRepresentation,
     EmbeddingRepresentationConfig,
     TransformerModel,
@@ -68,14 +65,13 @@ from dlmkit.types import DiffusionState
 from tests.golden import golden
 from tests.golden.golden import GoldenCase
 from tests.models.test_golden_tiny import OBJECTIVES, _collated_labels
-from tests.plain.baseline import cases, record
-from tests.plain.test_transformer_mdlm import (
-    _compare_with_baseline,
-    assert_same,
-    assert_same_prediction,
-)
+from tests.plain.baseline import inputs, weighted
+from tests.plain.baseline.procedures import seeded
+from tests.support.bound_families import with_dropout
+from tests.support.comparisons import assert_same, assert_same_prediction
 from tests.support.copies import on_copies
-from tests.support.golden_models import golden_model
+from tests.support.embedding_reference import over_parts
+from tests.support.golden_methods import golden_method
 from tests.support.golden_samplers import SAMPLERS, run
 from tests.support.states import GAUSSIAN_STATES as STATES
 from tests.support.states import gaussian_state as state_of
@@ -91,56 +87,24 @@ DTYPES = {
 }
 
 
-# --- the pair: the composed model and the bound plain model ---------------------
-
-
-def plain_config(composed: DiffusionLanguageModel) -> EmbeddingDiffusionConfig:
-    """The plain model's configuration: copies of the composed model's
-    network and representation configurations."""
-    return EmbeddingDiffusionConfig(
-        network=copy.deepcopy(composed.config.network),
-        representation=copy.deepcopy(composed.config.representation),
-    )
-
-
-def plain_of(composed: DiffusionLanguageModel) -> EmbeddingDiffusionModel:
-    """The plain model with the composed model's weights (by their names, as
-    they are), dtype and mode."""
-    dtype = next(composed.parameters()).dtype
-    model = EmbeddingDiffusionModel(plain_config(composed)).to(dtype)
-    model.load_state_dict(composed.state_dict(), strict=True)
-    return model.train(composed.training)
+# --- the pair: the children held apart, and the model that holds them -------------
 
 
 def pair(
     prediction: str, seed: int = 34, dtype: str = "float32", dropout: float = 0.0
-) -> tuple[DiffusionLanguageModel, BoundMethod]:
-    """The baseline's composed model and the plain model with the same
-    weights, bound to ``gaussian_embedding_method``."""
-    composed = cases.gaussian(seed, prediction)
+) -> tuple[BoundMethod, BoundMethod]:
+    """The method over the two children of the baseline's model, and over the
+    model."""
+    bound = weighted.gaussian(seed, prediction)
     if dropout:
-        assert composed.config.network is not None
-        composed.config.network.dropout = dropout
-        weights = composed.state_dict()
-        composed = DiffusionLanguageModel(composed.config)
-        composed.load_state_dict(weights, strict=True)
-    composed = composed.to(DTYPES[dtype])
-    method = gaussian_embedding_method(prediction=prediction)
-    return composed, method.bind(plain_of(composed))
+        bound = with_dropout(bound, dropout)
+    bound.network.to(DTYPES[dtype])
+    return over_parts(bound), bound
 
 
 @pytest.mark.parametrize("prediction", PREDICTIONS)
-def test_the_method_has_the_composed_models_components(prediction: str) -> None:
-    composed, bound = pair(prediction)
-    for mine, theirs in (
-        (bound.process, composed.process),
-        (bound.parameterization, composed.parameterization),
-        (bound.objective, composed.objective),
-    ):
-        assert mine is not theirs
-        assert type(mine) is type(theirs)
-        assert to_config(mine) == to_config(theirs)
-    assert bound.time_input == composed.config.time_input
+def test_the_model_declares_its_representation(prediction: str) -> None:
+    _, bound = pair(prediction)
     network = cast(EmbeddingDiffusionModel, bound.network)
     assert type(network) is EmbeddingDiffusionModel
     assert type(network.network) is NETWORKS[prediction]
@@ -170,7 +134,7 @@ def test_the_two_combinations_are_the_documented_ones() -> None:
         gaussian_embedding_method(prediction="eps")
 
 
-def test_a_model_without_the_table_is_refused_with_the_composed_message() -> None:
+def test_a_model_without_the_table_is_refused() -> None:
     # The network alone declares no representation.
     _, bound = pair("x0")
     network = cast(EmbeddingDiffusionModel, bound.network).network
@@ -188,14 +152,14 @@ def test_a_model_without_the_table_is_refused_with_the_composed_message() -> Non
 @pytest.mark.parametrize("dtype", list(DTYPES))
 @pytest.mark.parametrize("name", STATES)
 @pytest.mark.parametrize("prediction", PREDICTIONS)
-def test_the_prediction_is_the_composed_models(
+def test_the_prediction_is_that_over_the_children(
     prediction: str, name: str, dtype: str
 ) -> None:
-    composed, bound = pair(prediction, dtype=dtype)
+    reference, bound = pair(prediction, dtype=dtype)
     state = state_of(name)
     with torch.no_grad():
         actual, expected = on_copies(
-            state, bound.eval().predict, composed.eval().predict
+            state, bound.eval().predict, reference.eval().predict
         )
     assert_same_prediction(actual, expected)
     assert actual.x0 is not None and bool(actual.x0.std() > 0)
@@ -207,7 +171,7 @@ def test_a_self_conditioning_input_is_refused_for_want_of_the_capability(
     prediction: str,
 ) -> None:
     _, bound = pair(prediction)
-    state = cases.continuous_states(2, 10, cases.EMBEDDING_WIDTH, seed=41)["estimate"]
+    state = inputs.continuous_states(2, 10, inputs.EMBEDDING_WIDTH, seed=41)["estimate"]
     with pytest.raises(IncompatibleComponentsError) as refused:
         bound.predict(state)
     assert str(refused.value).startswith(
@@ -219,13 +183,11 @@ def test_a_self_conditioning_input_is_refused_for_want_of_the_capability(
 # --- the loss, the metrics and the gradients --------------------------------------
 
 
-def _assert_same_gradients(
-    network: torch.nn.Module, composed: DiffusionLanguageModel
-) -> None:
-    """Every parameter's gradient, under the same names (the plain model's
-    children are the composed model's), and the table's is not zero."""
+def _assert_same_gradients(network: nn.Module, reference: BoundMethod) -> None:
+    """Every parameter's gradient, under the same names, and the table's is not
+    zero."""
     mine = {name: p.grad for name, p in network.named_parameters()}
-    theirs = {name: p.grad for name, p in composed.named_parameters()}
+    theirs = {name: p.grad for name, p in reference.network.named_parameters()}
     assert mine.keys() == theirs.keys()
     for name, gradient in theirs.items():
         assert gradient is not None, name
@@ -238,19 +200,19 @@ def _assert_same_gradients(
 @pytest.mark.parametrize("index", [0, 1])
 @pytest.mark.parametrize("dtype", list(DTYPES))
 @pytest.mark.parametrize("prediction", PREDICTIONS)
-def test_the_loss_metrics_and_gradients_are_the_composed_models(
+def test_the_loss_metrics_and_gradients_are_those_over_the_children(
     prediction: str, dtype: str, index: int, dropout: float
 ) -> None:
-    composed, bound = pair(prediction, dtype=dtype, dropout=dropout)
-    batch = cases.whole_batches()[index]
-    composed.train()
+    reference, bound = pair(prediction, dtype=dtype, dropout=dropout)
+    batch = inputs.whole_batches()[index]
+    reference.train()
     bound.train()
-    generators = (record.seeded(12), record.seeded(12))
+    generators = (seeded(12), seeded(12))
 
     # Dropout draws from the global generator, seeded alike.
     def theirs_on(own: dict[str, Tensor]) -> Any:
         torch.manual_seed(5)
-        output = composed(**own, generator=generators[0])
+        output = reference(**own, generator=generators[0])
         output.loss.backward()
         return output
 
@@ -268,7 +230,7 @@ def test_the_loss_metrics_and_gradients_are_the_composed_models(
     assert actual.metrics.keys() == expected.metrics.keys()
     for name, value in expected.metrics.items():
         assert_same(actual.metrics[name], value, name)
-    _assert_same_gradients(bound.network, composed)
+    _assert_same_gradients(bound.network, reference)
 
 
 # --- the samplers -----------------------------------------------------------------
@@ -282,7 +244,7 @@ SAMPLER_PRESETS: dict[str, Callable[[], Sampler]] = {
 
 
 def test_the_sampler_presets_are_the_baselines_samplers() -> None:
-    recorded = cases.gaussian_samplers()
+    recorded = inputs.gaussian_samplers()
     assert recorded.keys() == SAMPLER_PRESETS.keys()
     for name, sampler in recorded.items():
         assert to_config(SAMPLER_PRESETS[name]()) == to_config(sampler), name
@@ -294,9 +256,7 @@ def _sample(
     """The output, the generator afterwards and the time given to the network
     at each of its calls."""
     times: list[Tensor] = []
-    network = model.network
-    if isinstance(network, EmbeddingDiffusionModel):
-        network = network.network
+    network = model.network.network
     handle = network.register_forward_pre_hook(
         lambda _module, _args, given: times.append(given["timestep"].clone()),
         with_kwargs=True,
@@ -304,7 +264,7 @@ def _sample(
     sample = sampler.sample
     if form == "step":
         sample = StepSampler(sampler.scheduler(model)).sample
-    generator = record.seeded(51)
+    generator = seeded(51)
     try:
         output = sample(model, batch_size=2, seq_len=10, generator=generator)
     finally:
@@ -315,15 +275,15 @@ def _sample(
 @pytest.mark.parametrize("form", ["loop", "step"])
 @pytest.mark.parametrize("name", list(SAMPLER_PRESETS))
 @pytest.mark.parametrize("prediction", PREDICTIONS)
-def test_the_samplers_give_the_composed_models_samples(
+def test_the_samplers_give_the_samples_over_the_children(
     prediction: str, name: str, form: str
 ) -> None:
-    """The preset's sampler on the bound model, and on the composed model the
-    baseline's sampler, which is built without the presets."""
-    composed, bound = pair(prediction, seed=35)
+    """The preset's sampler on the bound model, and the baseline's sampler,
+    which is built without the presets, over the children."""
+    reference, bound = pair(prediction, seed=35)
     mine, my_state, my_times = _sample(SAMPLER_PRESETS[name](), bound, form)
     theirs, their_state, their_times = _sample(
-        cases.gaussian_samplers()[name], composed, form
+        inputs.gaussian_samplers()[name], reference, form
     )
     assert mine.keys() == theirs.keys()
     assert_same(mine.tokens, theirs.tokens, "tokens")
@@ -361,10 +321,9 @@ def test_enabling_gradient_checkpointing_is_refused(
 ) -> None:
     """The model declares no support, because neither network has
     checkpointed layers: transformers refuses with ``ValueError`` naming this
-    class (over the composed model it refuses with another message, for
-    finding no checkpointed layer). Nothing is enabled, and the loss and the
-    gradients afterwards are those of the composed model."""
-    composed, bound = pair(prediction)
+    class. Nothing is enabled, and the loss and the gradients afterwards are
+    those over the children, on which it was not tried."""
+    reference, bound = pair(prediction)
     model = cast(EmbeddingDiffusionModel, bound.network)
     assert EmbeddingDiffusionModel.supports_gradient_checkpointing is False
     assert type(model.network).supports_gradient_checkpointing is False
@@ -373,113 +332,23 @@ def test_enabling_gradient_checkpointing_is_refused(
         match=r"^EmbeddingDiffusionModel does not support activation checkpointing",
     ):
         enable(model)
-    with pytest.raises(
-        ValueError,
-        match=r"^DiffusionLanguageModel is not compatible with gradient checkpointing",
-    ):
-        composed.activation_checkpointing_enable()
     assert not model.is_activation_checkpointing
     assert not any(hasattr(m, "gradient_checkpointing") for m in model.modules())
-    composed.train()
+    reference.train()
     bound.train()
 
     def trained(own: dict[str, Tensor], each: Any) -> Any:
-        output = each(**own, generator=record.seeded(3))
+        output = each(**own, generator=seeded(3))
         output.loss.backward()
         return output
 
     expected, actual = on_copies(
-        cases.whole_batches()[0],
-        partial(trained, each=composed),
+        inputs.whole_batches()[0],
+        partial(trained, each=reference),
         partial(trained, each=bound),
     )
     assert_same(actual.loss, expected.loss, "loss")
-    _assert_same_gradients(model, composed)
-
-
-# --- the baseline recorded at the pinned commit -----------------------------------
-
-
-def _add_training(
-    outputs: record.Outputs,
-    bound: BoundMethod,
-    batches: list[dict[str, Tensor]],
-    seed: int,
-) -> None:
-    """``record.add_training`` with the bound object. The plain model's
-    parameters have the composed model's names."""
-    bound.train()
-    for index, batch in enumerate(batches):
-        bound.zero_grad(set_to_none=True)
-        output = bound(**batch, generator=record.seeded(seed + index))
-        outputs.add(
-            f"train/{index}/output", {"loss": output.loss, "metrics": output.metrics}
-        )
-        output.loss.backward()
-        without = []
-        for name, parameter in bound.network.named_parameters():
-            if parameter.grad is None:
-                without.append(name)
-            else:
-                outputs.tensors[f"train/{index}/grad/{name}"] = parameter.grad.clone()
-        outputs.values[f"train/{index}/without_gradient"] = without
-
-
-def _bound_gaussian(prediction: str, model_seed: int, seed: int) -> record.Outputs:
-    """The procedure of ``record._gaussian``, with the bound object."""
-    outputs = record.Outputs()
-    _, bound = pair(prediction, seed=model_seed)
-    bound.eval()
-    states = cases.continuous_states(2, 10, cases.EMBEDDING_WIDTH, seed=seed)
-    representation = cast(EmbeddingRepresentation, bound.representation)
-    with torch.no_grad():
-        ids = cases.tokens(2, 10, seed=seed + 1)
-        outputs.tensors["encoded"] = representation.encode(ids)
-        for name in ("whole", "padded"):
-            record.add_prediction(
-                outputs, f"predict/{name}", bound.predict(states[name])
-            )
-    _add_training(outputs, bound, cases.whole_batches(), seed=seed + 2)
-    return outputs
-
-
-@pytest.mark.recorded_environment
-def test_the_bound_x0_outputs_match_the_baseline() -> None:
-    # The procedure of record.gaussian_x0, with the bound object.
-    with record.one_thread():
-        outputs = _bound_gaussian("x0", model_seed=34, seed=420)
-    _compare_with_baseline("gaussian_x0", record.finish(outputs))
-
-
-@pytest.mark.recorded_environment
-def test_the_bound_velocity_outputs_match_the_baseline() -> None:
-    # The procedure of record.gaussian_velocity, with the bound object.
-    with record.one_thread():
-        outputs = _bound_gaussian("velocity", model_seed=36, seed=430)
-    _compare_with_baseline("gaussian_velocity", record.finish(outputs))
-
-
-@pytest.mark.recorded_environment
-@pytest.mark.parametrize(
-    ("prediction", "model_seed", "seed"),
-    [
-        pytest.param("x0", 35, 425, id="x0"),
-        pytest.param("velocity", 37, 435, id="velocity"),
-    ],
-)
-def test_the_bound_samples_match_the_baseline(
-    prediction: str, model_seed: int, seed: int
-) -> None:
-    # The procedures of record.gaussian_x0_sampler and
-    # record.gaussian_velocity_sampler, with the bound object and the presets.
-    with record.one_thread():
-        outputs = record.Outputs()
-        _, bound = pair(prediction, seed=model_seed)
-        samplers: dict[str, Any] = {
-            name: preset() for name, preset in SAMPLER_PRESETS.items()
-        }
-        record.add_samples(outputs, cast(Any, bound), samplers, seq_len=10, seed=seed)
-    _compare_with_baseline(f"gaussian_{prediction}_sampler", record.finish(outputs))
+    _assert_same_gradients(model, reference)
 
 
 # --- the goldens of the earlier implementation ------------------------------------
@@ -498,25 +367,19 @@ def golden_bound(prediction: str, case: GoldenCase) -> BoundMethod:
     """The plain model with the case's recorded weights, bound to
     ``gaussian_embedding_method``, in eval mode."""
     method = gaussian_embedding_method(prediction=prediction)
-    return method.bind(plain_of(golden_model(case))).eval()
+    return method.bind(golden_method(case).network).eval()
 
 
 def test_the_golden_scope_is_the_recorded_one() -> None:
     """Every recorded loss and sample of the two cases is compared, with the
-    presets' components and samplers."""
-    for prediction, name in GOLDENS.items():
+    presets' samplers."""
+    for name in GOLDENS.values():
         case = golden.load_tiny_case(name)
         meta = case.meta
         assert set(meta["losses"]) == set(GOLDEN_LOSSES)
         assert set(meta["samples"]) == set(GOLDEN_SAMPLERS)
         for entry in (*meta["losses"].values(), *meta["samples"].values()):
             assert "incompatible" not in entry
-        composed = golden_model(case)
-        method = gaussian_embedding_method(prediction=prediction)
-        for part in ("process", "parameterization", "objective"):
-            assert to_config(getattr(method, part)) == to_config(
-                getattr(composed, part)
-            ), part
         for label, preset in GOLDEN_SAMPLERS.items():
             assert to_config(preset()) == to_config(SAMPLERS[label]()), label
 
@@ -581,7 +444,7 @@ def test_the_golden_losses(
     entry = case.meta["losses"][label]
     objective = None if label == "model" else OBJECTIVES[label]()
     method = gaussian_embedding_method(prediction=prediction, objective=objective)
-    bound = method.bind(plain_of(golden_model(case)))
+    bound = method.bind(golden_method(case).network)
     assert type(bound.objective).__name__ == entry["class"]
     bound.train()
     for key in ("plain", "padded"):
@@ -644,11 +507,11 @@ def test_the_golden_samples(
 
 
 def test_a_network_with_logits_and_self_conditioning_binds_with_the_table() -> None:
-    """The class takes the network of ``flung_config`` (DDiT with logits over
+    """The class takes the network of ``flung_method`` (DDiT with logits over
     the table's tokens and a self-conditioning input): the declarations are
     the network's, and the components of that preset bind it with the
     table. Nothing of that method is computed or compared here."""
-    width, vocab = 16, cases.VOCAB
+    width, vocab = 16, inputs.VOCAB
     config = EmbeddingDiffusionConfig(
         network=DDiTConfig(
             vocab,

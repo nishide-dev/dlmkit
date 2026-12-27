@@ -26,27 +26,17 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import NemotronSigmaConfig, NemotronSigmaModel
 from dlmkit.models._prefix_cache import refuse_checkpointed_cache
 from tests.plain import test_diffusion_gemma_method as gemma
-from tests.plain import test_dream_method as dream
-from tests.plain import test_llada_method as llada
-from tests.plain import test_nemotron_method as nemotron
-from tests.plain.baseline import cases
-from tests.plain.test_llada_method import _assert_same_caches, assert_same_prediction
+from tests.plain.baseline import inputs, weighted
+from tests.support.comparisons import assert_same_caches, assert_same_prediction
 
 pytestmark = pytest.mark.filterwarnings("error")
 
-PAIRS: dict[str, Callable[[], tuple[Any, Any]]] = {
-    "dream": lambda: dream.pair(2, shift=False),
-    "nemotron": lambda: nemotron.pair(2),
-    "llada": lambda: llada.pair(2),
+MODELS: dict[str, Callable[[], Any]] = {
+    "dream": lambda: weighted.dream(2, shift=False),
+    "nemotron": lambda: weighted.nemotron(2),
+    "llada": lambda: weighted.llada(2),
 }
-"""The composed model and the bound plain model of each family, with the same
-weights, in a configuration that takes the cache."""
-
-MODELS = [
-    pytest.param(family, side, id=f"{family}-{name}")
-    for family in PAIRS
-    for side, name in enumerate(("composed", "plain"))
-]
+"""The bound model of each family, in a configuration that takes the cache."""
 
 CALLS: dict[str, tuple[int, int, int | None]] = {
     # The number of tokens in the state, the cached prefix and commit_until.
@@ -70,14 +60,14 @@ def transformers_messages(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return messages
 
 
-def _checkpointed(family: str, side: int) -> Any:
-    model = PAIRS[family]()[side]
+def _checkpointed(family: str) -> Any:
+    model: Any = MODELS[family]()
     model.network.activation_checkpointing_enable()
     return model
 
 
 def _states() -> list[Any]:
-    return cases.block_states(cases.tokens(2, 12, seed=109), 4, seed=110)
+    return inputs.block_states(inputs.tokens(2, 12, seed=109), 4, seed=110)
 
 
 def _prefilled(model: Any, state: Any, prefix: int) -> DynamicCache:
@@ -118,14 +108,14 @@ def _record_layer_calls(network: nn.Module) -> list[str]:
 
 
 @pytest.mark.parametrize("call", list(CALLS))
-@pytest.mark.parametrize(("family", "side"), MODELS)
+@pytest.mark.parametrize("family", list(MODELS))
 def test_predict_refuses_a_cache_the_layers_would_drop(
-    family: str, side: int, call: str, transformers_messages: list[str]
+    family: str, call: str, transformers_messages: list[str]
 ) -> None:
     """No layer runs, the cache keeps its keys and values, and transformers
     is not reached to report a dropped cache. The error names the ways out."""
     length, prefix, commit_until = CALLS[call]
-    model = _checkpointed(family, side)
+    model = _checkpointed(family)
     state = _states()[length // 4 - 1]
     cache = _prefilled(model, state, prefix)
     before = _copy(cache)
@@ -145,13 +135,11 @@ def test_predict_refuses_a_cache_the_layers_would_drop(
 
 @pytest.mark.parametrize("mask", ["none", "all_valid"])
 @pytest.mark.parametrize("prefix", [0, 8])
-@pytest.mark.parametrize(("family", "side"), MODELS)
-def test_a_direct_call_refuses_it_too(
-    family: str, side: int, prefix: int, mask: str
-) -> None:
+@pytest.mark.parametrize("family", list(MODELS))
+def test_a_direct_call_refuses_it_too(family: str, prefix: int, mask: str) -> None:
     """The calls without an attention bias, in which no shape would
     disagree if the layers ran without the prefix."""
-    network = _checkpointed(family, side).network
+    network = _checkpointed(family).network
     tokens = _states()[2].x
     cache = DynamicCache()
     network.eval()
@@ -168,11 +156,11 @@ def test_a_direct_call_refuses_it_too(
     _assert_unchanged(cache, before)
 
 
-@pytest.mark.parametrize(("family", "side"), MODELS)
-def test_one_checkpointed_layer_is_enough(family: str, side: int) -> None:
+@pytest.mark.parametrize("family", list(MODELS))
+def test_one_checkpointed_layer_is_enough(family: str) -> None:
     """transformers can checkpoint every n-th layer only: the others would
     use the cache and this one would not."""
-    model = _checkpointed(family, side)
+    model = _checkpointed(family)
     first, *others = _layers(model.network)
     first.gradient_checkpointing = False
     assert others
@@ -185,7 +173,7 @@ def test_one_checkpointed_layer_is_enough(family: str, side: int) -> None:
 
 
 @pytest.mark.parametrize("mode", ["eval", "no_grad", "disabled"])
-@pytest.mark.parametrize("family", list(PAIRS))
+@pytest.mark.parametrize("family", list(MODELS))
 def test_where_nothing_is_checkpointed_the_cache_is_used(
     family: str, mode: str
 ) -> None:
@@ -193,19 +181,18 @@ def test_where_nothing_is_checkpointed_the_cache_is_used(
     turned off again: the prediction and the cache are, bit for bit, those of
     a model on which checkpointing was never enabled."""
     state = _states()[2]
-    for side in (0, 1):
-        results = []
-        for model in (_checkpointed(family, side), PAIRS[family]()[side]):
-            cache = _prefilled(model, state, 8)
-            model.train(mode != "eval")
-            if mode == "disabled":
-                model.network.activation_checkpointing_disable()
-            with torch.set_grad_enabled(mode != "no_grad"):
-                prediction = model.predict(state, cache=cache, commit_until=12)
-            assert cache.get_seq_length() == 12
-            results.append((prediction, cache))
-        assert_same_prediction(results[0][0], results[1][0])
-        _assert_same_caches(results[0][1], results[1][1])
+    results = []
+    for model in (_checkpointed(family), MODELS[family]()):
+        cache = _prefilled(model, state, 8)
+        model.train(mode != "eval")
+        if mode == "disabled":
+            model.network.activation_checkpointing_disable()
+        with torch.set_grad_enabled(mode != "no_grad"):
+            prediction = model.predict(state, cache=cache, commit_until=12)
+        assert cache.get_seq_length() == 12
+        results.append((prediction, cache))
+    assert_same_prediction(results[0][0], results[1][0])
+    assert_same_caches(results[0][1], results[1][1])
 
 
 class _Layer(GradientCheckpointingLayer):
@@ -302,14 +289,14 @@ def test_the_sigma_network_refuses_it_too(prefix: int) -> None:
     assert cache.get_seq_length() == prefix
 
 
-def _gemma(form: str) -> tuple[Any, Any]:
-    """The module on which checkpointing is enabled, and the model."""
-    composed, upstream, bound = gemma.pair()
-    return (composed, composed) if form == "composed" else (upstream, bound)
+def _gemma() -> tuple[Any, Any]:
+    """transformers' model, on which checkpointing is enabled, and the bound
+    model."""
+    return gemma.pair()
 
 
 def _gemma_state(clean: int = 5) -> Any:
-    return cases.canvas_state(cases.tokens(2, 11, seed=5), clean)
+    return inputs.canvas_state(inputs.tokens(2, 11, seed=5), clean)
 
 
 def _gradients_of(prediction: Any, model: Any) -> dict[str, Tensor]:
@@ -337,14 +324,13 @@ def _assert_same_gradients(
 
 @pytest.mark.parametrize("commit_until", [None, 5])
 @pytest.mark.parametrize("prefix", [0, 2, 5])
-@pytest.mark.parametrize("form", ["composed", "plain"])
 def test_diffusion_gemma_refuses_a_cache_its_layers_would_read_again(
-    form: str, prefix: int, commit_until: int | None
+    prefix: int, commit_until: int | None
 ) -> None:
     """Its decoder layers would read the cache in the backward pass, after
     ``predict`` cut back what the call did not commit or a later call
     appended to it."""
-    owner, model = _gemma(form)
+    owner, model = _gemma()
     owner.activation_checkpointing_enable()
     cache = model.network.new_cache()
     model.eval()
@@ -362,15 +348,12 @@ def test_diffusion_gemma_refuses_a_cache_its_layers_would_read_again(
     assert cache.get_seq_length() == 5
 
 
-@pytest.mark.parametrize("form", ["composed", "plain"])
-def test_diffusion_gemma_without_a_cache_has_the_gradients_without_checkpointing(
-    form: str,
-) -> None:
+def test_diffusion_gemma_without_a_cache_has_the_plain_gradients() -> None:
     """The network's own cache of such a call is not changed before the
     backward pass."""
     results = []
     for checkpointed in (False, True):
-        owner, model = _gemma(form)
+        owner, model = _gemma()
         if checkpointed:
             owner.activation_checkpointing_enable()
         model.train()
@@ -378,7 +361,7 @@ def test_diffusion_gemma_without_a_cache_has_the_gradients_without_checkpointing
     _assert_same_gradients(results[1], results[0])
 
 
-@pytest.mark.parametrize("form", ["composed", "plain", "transformers_alone"])
+@pytest.mark.parametrize("form", ["plain", "transformers_alone"])
 def test_diffusion_gemma_backward_raises_under_reentrant_checkpointing(
     form: str,
 ) -> None:
@@ -387,11 +370,11 @@ def test_diffusion_gemma_backward_raises_under_reentrant_checkpointing(
     forward too. Other configurations are not covered here. A fix in
     transformers is expected to make this test fail; the documented limit
     should then be reviewed."""
-    owner, model = _gemma("composed" if form == "composed" else "plain")
+    owner, model = _gemma()
     owner.activation_checkpointing_enable({"use_reentrant": True})
     owner.train()
     if form == "transformers_alone":
-        tokens = cases.tokens(2, 11, seed=5)
+        tokens = inputs.tokens(2, 11, seed=5)
         scores = owner(input_ids=tokens[:, :5], decoder_input_ids=tokens[:, 5:]).logits
     else:
         model.train()
@@ -400,24 +383,21 @@ def test_diffusion_gemma_backward_raises_under_reentrant_checkpointing(
         scores.sum().backward()
 
 
-@pytest.mark.parametrize("family", [*PAIRS, "gemma"])
-@pytest.mark.parametrize("side", [0, 1], ids=["composed", "plain"])
-def test_later_calls_with_the_cache_do_not_change_the_gradients(
-    family: str, side: int
-) -> None:
+@pytest.mark.parametrize("family", [*MODELS, "gemma"])
+def test_later_calls_with_the_cache_do_not_change_the_gradients(family: str) -> None:
     """In evaluation mode with gradients, checkpointing enabled: a prediction
     that is cut back, then a later call that extends the cache before the
     backward pass, against a prediction whose cache is left alone."""
     results = []
     for extend in (False, True):
         if family == "gemma":
-            owner, model = _gemma(["composed", "plain"][side])
+            owner, model = _gemma()
             owner.activation_checkpointing_enable()
             cache = model.network.new_cache()
             state, later = _gemma_state(), _gemma_state()
             commit, end = (None, 5) if extend else (5, 5)
         else:
-            model = _checkpointed(family, side)
+            model = _checkpointed(family)
             state = later = _states()[2]
             cache = _prefilled(model, state, 4)
             commit, end = (None, 12) if extend else (12, 12)

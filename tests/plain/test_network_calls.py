@@ -60,8 +60,8 @@ from dlmkit.models.nemotron_diffusion._network_call import (
     NemotronDiffusionNetworkCall,
 )
 from dlmkit.protocols import _effective_capabilities
-from tests.models.ports.test_nemotron_diffusion import _config as _nemotron_config
-from tests.models.ports.test_ports import _dream
+from tests.models.ports.composed_ports import dream_config as _dream
+from tests.models.ports.composed_ports import nemotron_config as _nemotron_config
 from tests.plain.test_backbone_ends import _public_names
 
 PORTS = {
