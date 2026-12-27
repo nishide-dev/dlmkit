@@ -6,6 +6,8 @@ from transformers.models.diffusion_gemma.configuration_diffusion_gemma import (
     DiffusionGemmaConfig as _TransformersDiffusionGemmaConfig,
 )
 
+from dlmkit.models.diffusion_gemma._network_call import _refuse_a_non_causal_encoder
+
 
 class DiffusionGemmaConfig(_TransformersDiffusionGemmaConfig):
     """The configuration of :class:`~dlmkit.models.DiffusionGemmaModel`,
@@ -38,17 +40,3 @@ class DiffusionGemmaConfig(_TransformersDiffusionGemmaConfig):
         super().__post_init__(**kwargs)
         self.vision_config = None
         _refuse_a_non_causal_encoder(self.text_config, type(self).__name__)
-
-
-def _refuse_a_non_causal_encoder(text: object, name: str) -> None:
-    """Raise ``ValueError`` when the text configuration ``text`` makes the
-    encoder bidirectional (``DiffusionGemmaConfig``)."""
-    bidirectional = getattr(text, "use_bidirectional_attention", None)
-    if bidirectional == "all" or not getattr(text, "is_causal", True):
-        raise ValueError(
-            f"{name} needs a causal encoder: the clean prefix is read causally "
-            "per token, and its cached keys and values must not depend on later "
-            "positions; use_bidirectional_attention='all' and is_causal=False in "
-            "text_config are not supported (got use_bidirectional_attention="
-            f"{bidirectional!r}, is_causal={getattr(text, 'is_causal', True)!r})"
-        )

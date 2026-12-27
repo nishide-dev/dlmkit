@@ -5,9 +5,14 @@
 prediction reads the network, the parameterization, the process and the time
 input from a :class:`PredictionParts` at the points where it uses them, and
 calls the network and the cached path through it, so that a caller can route
-the network's call through a wrapper and keep its own dispatch."""
+the network's call through a wrapper and keep its own dispatch.
+
+:func:`check_parts` and :func:`check_network` check that the parts fit
+together, and ``COMPONENTS`` and ``TIME_INPUTS`` name what a method is made of.
+"""
 
 import inspect
+import math
 import operator
 from collections.abc import Mapping
 from typing import Any, Protocol, cast
@@ -32,13 +37,19 @@ from dlmkit.models._prefix_cache import (
     layer_lengths,
     restore,
 )
+from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.protocols import (
+    PROCESS_CAPABILITIES,
     HasInterpolatingMarginal,
+    _declared,
     _effective_capabilities,
     _positionwise_holds,
+    check_capabilities,
+    check_components,
     declared_guarantees,
+    unsatisfied,
 )
 from dlmkit.types import DiffusionState, LossOutput, Prediction, _check_layout
 
@@ -217,6 +228,129 @@ def _check_boundary(allowed: Tensor, start: int, what: str) -> None:
             "change. With a block-causal structure, the boundary is the start of "
             "a block"
         )
+
+
+TIME_INPUTS = ("t", "total_noise")
+"""What the network may be conditioned on
+(``DiffusionLanguageModelConfig.time_input``)."""
+
+COMPONENTS = ("process", "parameterization", "objective")
+"""The components without weights that the configuration holds by registry
+configuration, and that ``DiffusionLanguageModel.swap`` replaces."""
+
+
+def check_parts(
+    *,
+    representation: nn.Module | None,
+    process: object,
+    parameterization: object,
+    objective: Objective,
+    time_input: str,
+) -> None:
+    """The first part of the composed model's check, which needs no network:
+    :func:`dlmkit.protocols.check_components`, then for ``time_input =
+    "total_noise"`` a process that satisfies ``HasInterpolatingMarginal``
+    and a total noise at ``t = 1`` that is finite in float64 and in float32
+    (the schedule is evaluated at a time made on the default device).
+
+    Raises:
+        IncompatibleComponentsError: If the parts do not fit.
+        TypeError, ValueError: For malformed declarations.
+    """
+    check_components(
+        process=process,
+        parameterization=parameterization,
+        objective=objective,
+        representation=representation,
+    )
+    process_name = type(process).__name__
+    if time_input == "total_noise":
+        problems = unsatisfied(process, HasInterpolatingMarginal)
+        if problems:
+            raise IncompatibleComponentsError(
+                "time_input 'total_noise' requires a process satisfying "
+                f"HasInterpolatingMarginal, but {process_name} does not: "
+                f"{'; '.join(problems)}"
+            )
+        value, rounded = _total_noise(process, torch.ones(1, dtype=torch.float64))
+        if not (math.isfinite(float(value[0])) and math.isfinite(float(rounded[0]))):
+            raise IncompatibleComponentsError(
+                f"time_input 'total_noise' needs a finite total noise at t = 1, but "
+                f"the schedule of {process_name} gives {float(value[0])} in float64 "
+                f"({float(rounded[0])} in float32); use an eps above 0 that float64 "
+                "resolves, such as 1e-3"
+            )
+
+
+def check_network(
+    *,
+    network: nn.Module,
+    representation: nn.Module | None,
+    process: object,
+    objective: Objective,
+) -> None:
+    """The second part of the composed model's check: the checks against the
+    network (and the process's capability declaration), which read
+    declarations only. In the order that
+    :func:`~dlmkit.models.diffusion_language_model.modeling_diffusion_language_model.check_assembly`
+    describes.
+
+    Raises:
+        IncompatibleComponentsError: If the parts do not fit.
+        TypeError, ValueError: For malformed declarations.
+    """
+    network_name = type(network).__name__
+    process_name = type(process).__name__
+    vocab_size = getattr(network, "vocab_size", None)
+    if vocab_size is not None:
+        process_vocab_size = getattr(process, "vocab_size", None)
+        if process_vocab_size is not None and process_vocab_size != vocab_size:
+            raise IncompatibleComponentsError(
+                f"{network_name} has vocab_size {vocab_size} but {process_name} has "
+                f"vocab_size {process_vocab_size}; they must be equal"
+            )
+        mask_token_id = getattr(process, "mask_token_id", None)
+        if mask_token_id is not None and not 0 <= mask_token_id < vocab_size:
+            raise IncompatibleComponentsError(
+                f"{process_name} has mask_token_id {mask_token_id}, outside "
+                f"[0, {vocab_size}) given by {network_name}'s vocab_size"
+            )
+    embedding_dim = getattr(network, "embedding_dim", None)
+    representation_dim = getattr(representation, "embedding_dim", None)
+    if (
+        embedding_dim is not None
+        and representation_dim is not None
+        and embedding_dim != representation_dim
+    ):
+        raise IncompatibleComponentsError(
+            f"{network_name} has embedding_dim {embedding_dim} but "
+            f"{type(representation).__name__} has embedding_dim "
+            f"{representation_dim}; they must be equal"
+        )
+    representation_vocab = getattr(representation, "vocab_size", None)
+    if (
+        vocab_size is not None
+        and representation_vocab is not None
+        and vocab_size != representation_vocab
+    ):
+        raise IncompatibleComponentsError(
+            f"{network_name} has vocab_size {vocab_size} but "
+            f"{type(representation).__name__} has vocab_size "
+            f"{representation_vocab}; they must be equal"
+        )
+    network_state = getattr(network, "state_type", DiffusionState)
+    objective_state = getattr(objective, "state_type", DiffusionState)
+    if network_state is not objective_state:
+        raise IncompatibleComponentsError(
+            f"{network_name} reads {network_state.__name__} but "
+            f"{type(objective).__name__} builds {objective_state.__name__}; they "
+            "must be the same class"
+        )
+    _check_state_inputs(network)
+    # Whatever the objective requires: a process that declares an unknown or
+    # malformed capability would otherwise pass or fail by the objective.
+    _declared(process, "corrupt", PROCESS_CAPABILITIES, "process")
+    check_capabilities(objective, network=network, process=process)
 
 
 class PredictionParts(Protocol):

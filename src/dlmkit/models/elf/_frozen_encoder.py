@@ -1,19 +1,116 @@
 """What a model of ELF does with its frozen T5 encoder and its unembedding
-(private): holding the encoder by reference or by weight, reading it, and
-the two directions between tokens and the encoder's space. The
-representation of the composed model and the plain model share it.
+(private): the checks of the configuration's fields for them, holding the
+encoder by reference or by weight, reading it, and the two directions between
+tokens and the encoder's space. The representation of the composed model and
+the plain model share it.
 """
 
+import math
 import re
-from collections.abc import Collection
-from typing import Any, ClassVar, Self, cast
+from collections.abc import Collection, Mapping
+from typing import Any, ClassVar, Self, SupportsFloat, cast
 
 import torch
 from torch import Tensor
 from transformers import PreTrainedModel
+from transformers.models.t5.configuration_t5 import T5Config
 from transformers.models.t5.modeling_t5 import T5EncoderModel
 
 from dlmkit.models._loading import hub_options, load_with_info
+
+T5_SMALL_SOURCE = "google-t5/t5-small"
+"""The Hub repository of the T5-small encoder that ELF-B embeds text with."""
+
+T5_SMALL_REVISION = "df1b051c49625cf57a3d0d8d3863ed4d13564fe4"
+"""The revision of ``T5_SMALL_SOURCE`` that ELF-B was checked with."""
+
+T5_SMALL_ENCODER: Mapping[str, Any] = {
+    "vocab_size": 32128,
+    "d_model": 512,
+    "d_kv": 64,
+    "d_ff": 2048,
+    "num_layers": 6,
+    "num_heads": 8,
+    "relative_attention_num_buckets": 32,
+    "dropout_rate": 0.1,
+    "layer_norm_epsilon": 1e-6,
+    "initializer_factor": 1.0,
+    "is_encoder_decoder": True,
+    "pad_token_id": 0,
+    "eos_token_id": 1,
+    "decoder_start_token_id": 0,
+}
+"""The structural fields of the configuration of ``T5_SMALL_SOURCE`` at
+``T5_SMALL_REVISION``; the fields for generation and the list of
+architectures are left out (the encoder does not read them)."""
+
+
+def _finite(name: str, value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, SupportsFloat):
+        raise TypeError(f"{name} must be a real number, got {value!r}")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(f"{name} must be finite, got {value!r}")
+    return number
+
+
+def latent_scalars(mean: object, std: object) -> tuple[float, float]:
+    """``latent_mean`` and ``latent_std`` as floats, checked.
+
+    Raises:
+        TypeError: If one is not a real number.
+        ValueError: If one is not finite, or ``std`` is not positive.
+    """
+    scalars = _finite("latent_mean", mean), _finite("latent_std", std)
+    if scalars[1] <= 0:
+        raise ValueError(f"latent_std must be positive, got {std!r}")
+    return scalars
+
+
+def check_random_encoder_flag(value: object) -> bool:
+    """``allow_random_encoder``, checked.
+
+    Raises:
+        TypeError: If it is not a bool.
+    """
+    if not isinstance(value, bool):
+        raise TypeError(f"allow_random_encoder must be a bool, got {value!r}")
+    return value
+
+
+def check_encoder_revision(source: object, revision: object) -> None:
+    """Check ``encoder_revision`` against ``encoder_source``.
+
+    Raises:
+        ValueError: If a revision is given without a source.
+    """
+    if revision is not None and source is None:
+        raise ValueError("encoder_revision was given without encoder_source")
+
+
+def encoder_config(encoder: T5Config | Mapping[str, Any] | None) -> T5Config:
+    """The encoder's configuration: T5-small's for ``None``, the one given, or
+    the one built from the contents of its ``config.json``.
+
+    Raises:
+        ValueError: If it is not a T5 configuration.
+    """
+    if encoder is None:
+        return T5Config(**T5_SMALL_ENCODER)
+    if isinstance(encoder, Mapping):
+        fields = dict(encoder)
+        model_type = fields.pop("model_type", "t5")
+        if model_type != "t5":
+            raise ValueError(
+                f"the encoder must be a T5 configuration, got {model_type!r}"
+            )
+        return T5Config(**fields)
+    if not isinstance(encoder, T5Config):
+        raise ValueError(
+            f"the encoder must be a T5 configuration, got {type(encoder).__name__}"
+        )
+    return encoder
+
 
 _ENCODER_KEY = re.compile(r"(^|\.)encoder\.")
 """A key of the representation's encoder, with or without a prefix."""

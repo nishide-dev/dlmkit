@@ -46,6 +46,20 @@ def _text(config: object) -> DiffusionGemmaTextConfig:
     return cast(Any, config).text_config
 
 
+def _refuse_a_non_causal_encoder(text: object, name: str) -> None:
+    """Raise ``ValueError`` when the text configuration ``text`` makes the
+    encoder bidirectional (``DiffusionGemmaConfig``)."""
+    bidirectional = getattr(text, "use_bidirectional_attention", None)
+    if bidirectional == "all" or not getattr(text, "is_causal", True):
+        raise ValueError(
+            f"{name} needs a causal encoder: the clean prefix is read causally "
+            "per token, and its cached keys and values must not depend on later "
+            "positions; use_bidirectional_attention='all' and is_causal=False in "
+            "text_config are not supported (got use_bidirectional_attention="
+            f"{bidirectional!r}, is_causal={getattr(text, 'is_causal', True)!r})"
+        )
+
+
 def _rope_types(config: object) -> dict[str, object]:
     """The kind of rotary embedding of each layer type of the configuration
     (``None`` for a layer type that names none)."""

@@ -35,6 +35,7 @@ from dlmkit.models import (
     EmbeddingRepresentationConfig,
     TransformerConfig,
     TransformerModel,
+    _prediction,
 )
 from dlmkit.models.diffusion_language_model import (
     modeling_diffusion_language_model as composed_module,
@@ -303,7 +304,7 @@ def test_bind_refuses_a_model_that_declares_no_representation(name: str) -> None
     # The message of the composed model's check of the parts without a
     # representation, which construction ran before.
     assert message == refusal(
-        lambda: composed_module.check_parts(
+        lambda: _prediction.check_parts(
             representation=None,
             process=method.process,
             parameterization=method.parameterization,

@@ -17,14 +17,14 @@ from transformers.models.t5.configuration_t5 import T5Config
 
 import dlmkit.models
 from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
-from dlmkit.models.elf._plain_configuration import ELFConfig
-from dlmkit.models.elf._plain_conversion import elf_config_from_published
-from dlmkit.models.elf._plain_modeling import ELF
-from dlmkit.models.elf.configuration_elf import (
+from dlmkit.models.elf._frozen_encoder import (
     T5_SMALL_ENCODER,
     T5_SMALL_REVISION,
     T5_SMALL_SOURCE,
 )
+from dlmkit.models.elf._plain_configuration import ELFConfig
+from dlmkit.models.elf._plain_conversion import elf_config_from_published
+from dlmkit.models.elf._plain_modeling import ELF
 from tests.plain import elf_layout as layout
 
 Register = Callable[[Callable[[], object]], None]

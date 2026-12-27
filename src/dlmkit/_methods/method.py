@@ -34,20 +34,12 @@ from transformers import DynamicCache
 from dlmkit._devices import model_device
 from dlmkit.models import _prediction
 from dlmkit.models._layers import bool_mask
-from dlmkit.models.diffusion_language_model import (
-    configuration_diffusion_language_model as composed_config,
-)
-from dlmkit.models.diffusion_language_model import (
-    modeling_diffusion_language_model as composed_model,
-)
+from dlmkit.models._prediction import COMPONENTS, TIME_INPUTS
 from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
 from dlmkit.protocols import check_components
 from dlmkit.types import DiffusionState, LossOutput, Prediction
-
-COMPONENTS = composed_config.COMPONENTS
-TIME_INPUTS = composed_config.TIME_INPUTS
 
 _KINDS: dict[str, type] = {
     "process": GenerativeProcess,
@@ -147,7 +139,7 @@ class DiffusionMethod(nn.Module):
 
     Construction checks the method by itself, once, as the composed model
     checks its parts when it is built: the composed model's first check
-    (:func:`~dlmkit.models.diffusion_language_model.modeling_diffusion_language_model.check_parts`,
+    (:func:`~dlmkit.models._prediction.check_parts`,
     without a representation): the components among themselves (the
     objective's ``check`` among them) and, for ``time_input =
     "total_noise"``, a finite total noise at ``t = 1``, which evaluates the
@@ -225,7 +217,7 @@ class DiffusionMethod(nn.Module):
         for name, part in parts.items():
             _check_kind(name, part)
         with torch.device(_probe_device(process)):
-            composed_model.check_parts(
+            _prediction.check_parts(
                 representation=None,
                 time_input=time_input,
                 process=process,
@@ -273,7 +265,7 @@ class DiffusionMethod(nn.Module):
         refused with the composed model's message. Otherwise construction has
         made that check, without a representation. Then the
         composed model's second check
-        (:func:`~dlmkit.models.diffusion_language_model.modeling_diffusion_language_model.check_network`,
+        (:func:`~dlmkit.models._prediction.check_network`,
         with that representation); the rest of the first ran at
         construction. It reads declarations, and in the check of the
         components whatever the objective's ``check`` reads (which may
@@ -302,7 +294,7 @@ class DiffusionMethod(nn.Module):
                     objective=self.objective,
                     representation=representation,
                 )
-        composed_model.check_network(
+        _prediction.check_network(
             network=network,
             representation=representation,
             process=self.process,

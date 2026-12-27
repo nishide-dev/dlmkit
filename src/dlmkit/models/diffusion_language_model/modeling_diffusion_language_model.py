@@ -1,6 +1,5 @@
 """The composed diffusion language model: one ``PreTrainedModel``."""
 
-import math
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Self
@@ -11,7 +10,6 @@ from transformers import AutoModel, DynamicCache, PreTrainedModel
 from transformers.utils import ModelOutput
 
 from dlmkit._optional import import_optional
-from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import _prediction
 from dlmkit.models._layers import bool_mask, reset_module
 from dlmkit.models._loading import hub_options, load_with_info
@@ -24,6 +22,7 @@ from dlmkit.models._prediction import _LAYOUT_FIELDS as _LAYOUT_FIELDS
 from dlmkit.models._prediction import (
     _RESERVED_NETWORK_ARGUMENTS as _RESERVED_NETWORK_ARGUMENTS,
 )
+from dlmkit.models._prediction import COMPONENTS
 from dlmkit.models._prediction import IGNORE_INDEX as IGNORE_INDEX
 from dlmkit.models._prediction import _allowed as _allowed
 from dlmkit.models._prediction import _check_boundary as _check_boundary
@@ -43,21 +42,10 @@ from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.objectives.base import Objective
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes.base import GenerativeProcess
-from dlmkit.protocols import (
-    PROCESS_CAPABILITIES,
-    HasInterpolatingMarginal,
-    _declared,
-    check_capabilities,
-    check_components,
-    unsatisfied,
-)
 from dlmkit.registry import from_config, to_config
 from dlmkit.types import DiffusionState, Prediction
 
-from .configuration_diffusion_language_model import (
-    COMPONENTS,
-    DiffusionLanguageModelConfig,
-)
+from .configuration_diffusion_language_model import DiffusionLanguageModelConfig
 
 if TYPE_CHECKING:
     from dlmkit.samplers.base import Sampler, SamplerOutput
@@ -130,138 +118,27 @@ def check_assembly(
     requires of the network and the process
     (:func:`dlmkit.protocols.check_capabilities`).
 
-    It is :func:`check_parts` followed by :func:`check_network`.
+    It is :func:`dlmkit.models._prediction.check_parts` followed by
+    :func:`dlmkit.models._prediction.check_network`.
 
     Raises:
         IncompatibleComponentsError: If the parts do not fit.
         TypeError, ValueError: For malformed declarations (see
             ``check_components``).
     """
-    check_parts(
+    _prediction.check_parts(
         representation=representation,
         process=process,
         parameterization=parameterization,
         objective=objective,
         time_input=time_input,
     )
-    check_network(
+    _prediction.check_network(
         network=network,
         representation=representation,
         process=process,
         objective=objective,
     )
-
-
-def check_parts(
-    *,
-    representation: nn.Module | None,
-    process: object,
-    parameterization: object,
-    objective: Objective,
-    time_input: str,
-) -> None:
-    """The first part of :func:`check_assembly`, which needs no network:
-    :func:`dlmkit.protocols.check_components`, then for ``time_input =
-    "total_noise"`` a process that satisfies ``HasInterpolatingMarginal``
-    and a total noise at ``t = 1`` that is finite in float64 and in float32
-    (the schedule is evaluated at a time made on the default device).
-
-    Raises:
-        IncompatibleComponentsError: If the parts do not fit.
-        TypeError, ValueError: For malformed declarations.
-    """
-    check_components(
-        process=process,
-        parameterization=parameterization,
-        objective=objective,
-        representation=representation,
-    )
-    process_name = type(process).__name__
-    if time_input == "total_noise":
-        problems = unsatisfied(process, HasInterpolatingMarginal)
-        if problems:
-            raise IncompatibleComponentsError(
-                "time_input 'total_noise' requires a process satisfying "
-                f"HasInterpolatingMarginal, but {process_name} does not: "
-                f"{'; '.join(problems)}"
-            )
-        value, rounded = _total_noise(process, torch.ones(1, dtype=torch.float64))
-        if not (math.isfinite(float(value[0])) and math.isfinite(float(rounded[0]))):
-            raise IncompatibleComponentsError(
-                f"time_input 'total_noise' needs a finite total noise at t = 1, but "
-                f"the schedule of {process_name} gives {float(value[0])} in float64 "
-                f"({float(rounded[0])} in float32); use an eps above 0 that float64 "
-                "resolves, such as 1e-3"
-            )
-
-
-def check_network(
-    *,
-    network: nn.Module,
-    representation: nn.Module | None,
-    process: object,
-    objective: Objective,
-) -> None:
-    """The second part of :func:`check_assembly`: the checks against the
-    network (and the process's capability declaration), which read
-    declarations only. In the order that :func:`check_assembly` describes.
-
-    Raises:
-        IncompatibleComponentsError: If the parts do not fit.
-        TypeError, ValueError: For malformed declarations.
-    """
-    network_name = type(network).__name__
-    process_name = type(process).__name__
-    vocab_size = getattr(network, "vocab_size", None)
-    if vocab_size is not None:
-        process_vocab_size = getattr(process, "vocab_size", None)
-        if process_vocab_size is not None and process_vocab_size != vocab_size:
-            raise IncompatibleComponentsError(
-                f"{network_name} has vocab_size {vocab_size} but {process_name} has "
-                f"vocab_size {process_vocab_size}; they must be equal"
-            )
-        mask_token_id = getattr(process, "mask_token_id", None)
-        if mask_token_id is not None and not 0 <= mask_token_id < vocab_size:
-            raise IncompatibleComponentsError(
-                f"{process_name} has mask_token_id {mask_token_id}, outside "
-                f"[0, {vocab_size}) given by {network_name}'s vocab_size"
-            )
-    embedding_dim = getattr(network, "embedding_dim", None)
-    representation_dim = getattr(representation, "embedding_dim", None)
-    if (
-        embedding_dim is not None
-        and representation_dim is not None
-        and embedding_dim != representation_dim
-    ):
-        raise IncompatibleComponentsError(
-            f"{network_name} has embedding_dim {embedding_dim} but "
-            f"{type(representation).__name__} has embedding_dim "
-            f"{representation_dim}; they must be equal"
-        )
-    representation_vocab = getattr(representation, "vocab_size", None)
-    if (
-        vocab_size is not None
-        and representation_vocab is not None
-        and vocab_size != representation_vocab
-    ):
-        raise IncompatibleComponentsError(
-            f"{network_name} has vocab_size {vocab_size} but "
-            f"{type(representation).__name__} has vocab_size "
-            f"{representation_vocab}; they must be equal"
-        )
-    network_state = getattr(network, "state_type", DiffusionState)
-    objective_state = getattr(objective, "state_type", DiffusionState)
-    if network_state is not objective_state:
-        raise IncompatibleComponentsError(
-            f"{network_name} reads {network_state.__name__} but "
-            f"{type(objective).__name__} builds {objective_state.__name__}; they "
-            "must be the same class"
-        )
-    _check_state_inputs(network)
-    # Whatever the objective requires: a process that declares an unknown or
-    # malformed capability would otherwise pass or fail by the objective.
-    _declared(process, "corrupt", PROCESS_CAPABILITIES, "process")
-    check_capabilities(objective, network=network, process=process)
 
 
 class _ModelParts:

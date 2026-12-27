@@ -4,7 +4,7 @@ unembedding as one plain ``PreTrainedModel``.
 
 The computation is that of :class:`~dlmkit.models.ELFModel` and
 :class:`~dlmkit.models.ELFRepresentation`
-(:mod:`dlmkit.models.elf.modeling_elf`, with the specification); this module
+(:mod:`dlmkit.models.elf._network_call`, with the specification); this module
 holds the layers whose names differ there.
 
 165 of the 167 tensors of the publisher's checkpoint keep their names. The
@@ -40,8 +40,7 @@ from dlmkit.models._network import (
     refuse_resizing,
 )
 from dlmkit.models.elf._frozen_encoder import FrozenEncoderModel
-from dlmkit.models.elf._plain_configuration import ELFConfig
-from dlmkit.models.elf.modeling_elf import (
+from dlmkit.models.elf._network_call import (
     EMBEDDING_FEATURES,
     PREFIX_TOKENS,
     BackboneLayers,
@@ -52,6 +51,7 @@ from dlmkit.models.elf.modeling_elf import (
     run_backbone,
     run_network,
 )
+from dlmkit.models.elf._plain_configuration import ELFConfig
 from dlmkit.objectives.elf import ELFState
 
 

@@ -13,6 +13,12 @@ import torch
 from torch import Tensor
 
 
+def _rotate_half(x: Tensor) -> Tensor:
+    """``(-x2, x1)`` for the halves ``x1, x2`` of the last dimension."""
+    first, second = x.chunk(2, dim=-1)
+    return torch.cat((-second, first), dim=-1)
+
+
 class LLaDARotary:
     """The rotary table of a LLaDA network (a mixin of the network class).
 

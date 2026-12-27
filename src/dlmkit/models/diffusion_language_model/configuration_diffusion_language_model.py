@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 from transformers import AutoConfig, PreTrainedConfig
 from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
+from dlmkit.models._prediction import TIME_INPUTS
 from dlmkit.registry import _SHARING_HINT, JSONValue, to_config
 
 if TYPE_CHECKING:
@@ -13,14 +14,6 @@ if TYPE_CHECKING:
     from dlmkit.parameterizations.base import Parameterization
     from dlmkit.processes.base import GenerativeProcess
     from dlmkit.samplers.base import Sampler
-
-TIME_INPUTS = ("t", "total_noise")
-"""What the network may be conditioned on
-(``DiffusionLanguageModelConfig.time_input``)."""
-
-COMPONENTS = ("process", "parameterization", "objective")
-"""The components without weights that the configuration holds by registry
-configuration, and that ``DiffusionLanguageModel.swap`` replaces."""
 
 
 def _model_config(value: object, name: str) -> PreTrainedConfig | None:
