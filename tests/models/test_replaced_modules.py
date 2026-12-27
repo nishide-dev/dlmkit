@@ -10,7 +10,8 @@ listed pair that no longer exists. A pair says nothing about the names: another
 name imported within a listed pair passes.
 
 The imports are read from the source, those inside functions and under
-``TYPE_CHECKING`` included, because ``import dlmkit.models`` loads both sides.
+``TYPE_CHECKING`` included, and not from what an import loads: importing any
+module of ``dlmkit.models`` runs the package, which loads replaced modules.
 Relative imports are rejected in every module followed, since they are not
 resolved. A module named in a string (``importlib.import_module``) is not seen.
 """
@@ -124,7 +125,7 @@ def _public_models() -> dict[str, str]:
 def _imports(module: str) -> set[str]:
     """The modules of DLMKit that ``module`` imports, with the packages that
     hold them. A public name of ``dlmkit.models`` stands for the module that
-    defines it: the package itself loads both sides."""
+    defines it: the package itself imports replaced modules."""
     found: set[str] = set()
     for node in ast.walk(_tree(module)):
         if isinstance(node, ast.Import):
