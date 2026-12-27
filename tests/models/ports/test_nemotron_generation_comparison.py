@@ -31,6 +31,7 @@ from tests.support.nemotron_reference import (
     BIG,
     EOS,
     MASK,
+    VOCAB,
     Bias,
     Rule,
     install,
@@ -1329,7 +1330,7 @@ def test_a_top_k_order_is_accepted_only_as_a_near_tie(
     # small port's is not the published model's.
     monkeypatch.setattr(cases, "MASK_TOKEN_ID", MASK)
     k_routine, k_sampler, accepted = MARGINS[case]
-    found = _confidences(dtype, small_model(dtype).network.config.vocab_size)
+    found = _confidences(dtype, VOCAB)
     high_r, low_r = _pair(found, k_routine, dtype)
     high_s, low_s = _pair(found, k_sampler, dtype)
     # Blocks of three, one reveal per call: each side reveals the position it
@@ -1381,7 +1382,7 @@ def test_a_threshold_comparison_is_accepted_only_as_a_near_tie(
     k_routine, k_sampler, accepted = MARGINS[case]
     # A clear margin: ten spacings from the threshold.
     k_routine, k_sampler = (10 if k == 40 else k for k in (k_routine, k_sampler))
-    vocabulary = small_model(dtype).network.config.vocab_size
+    vocabulary = VOCAB
     # Blocks of three with a threshold: position P5 + 1 is certain on both
     # sides (revealed first); P5 + 2 is kept by one side only, its confidence
     # that side's margin above (or at) the threshold, or below it. A side

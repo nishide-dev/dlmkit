@@ -516,8 +516,8 @@ def device_map(
     :func:`layer_device`, the same index on the same device in both (their
     weights are tied); a stack's final ``norm`` on the last device;
     everything else (the embeddings and the output layer, tied to each other,
-    the rotary embeddings, the self-conditioning, the vision tower, the
-    composed model's components) on the first device.
+    the rotary embeddings, the self-conditioning, the vision tower) on the
+    first device.
     """
     stacks = [module for module in model.modules() if _is_text_stack(module)]
     layers = max((len(getattr(stack, "layers")) for stack in stacks), default=0)  # noqa: B009
@@ -701,36 +701,19 @@ class PeakMemory:
         return peaks
 
 
-PORT_TO_PUBLISHER = (
-    ("network.encoder.", "model.encoder.language_model."),
-    ("network.decoder.", "model.decoder."),
-    ("network.lm_head", "lm_head"),
-)
-
-
 def placement_differences(
     port: Mapping[str, Any], publisher: Mapping[str, Any]
 ) -> list[str]:
-    """The port's modules placed on another device than the publisher's
-    module of the same weights (the names translated), and the publisher's
-    text modules without a port counterpart."""
-    translated: dict[str, str] = {}
+    """The modules that the port places on another device than the publisher's
+    model, and those that only one of the two maps names (the port holds
+    transformers' own modules, under the same names)."""
     differences = []
     for name, device in port.items():
-        for ours, theirs in PORT_TO_PUBLISHER:
-            if name.startswith(ours) or name == ours.rstrip("."):
-                other = theirs + name[len(ours) :]
-                translated[other] = name
-                if other not in publisher:
-                    differences.append(f"{name}: no publisher module {other}")
-                elif str(publisher[other]) != str(device):
-                    differences.append(
-                        f"{name}: {device}, the publisher's {other}: {publisher[other]}"
-                    )
-    for name in publisher:
-        text = name.startswith(("model.decoder.", "model.encoder.language_model."))
-        if (text or name == "lm_head") and name not in translated:
-            differences.append(f"{name}: no port module")
+        if name not in publisher:
+            differences.append(f"{name}: no publisher module")
+        elif str(publisher[name]) != str(device):
+            differences.append(f"{name}: {device}, the publisher's: {publisher[name]}")
+    differences += [f"{name}: no port module" for name in publisher if name not in port]
     return differences
 
 

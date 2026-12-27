@@ -919,7 +919,7 @@ def _compare(
         compare_generation(
             "plain",
             model,
-            model.process.mask_token_id,
+            network.config.mask_token_id,
             references["generation"],
             device,
             items,

@@ -24,8 +24,9 @@ the weights and their placement are the same by construction and are not
 compared; nothing is kept from one side to the other but each case's
 tensors, in a temporary file removed after the case. The outputs that the
 registered rule does not judge (the uncached second canvas) are
-``observations``. The verdicts are the words of ``plain_gate_families.py``; nothing here gives ``inconclusive``, since the
-reference is computed in the run.
+``observations``. The verdicts are the words of ``plain_gate_families.py``;
+nothing here gives ``inconclusive``, since the reference is computed in the
+run.
 
 Two more comparisons are exact: the token ids of ``GemmaTokenizer`` (the class
 of the published tokenizer files) and ``AutoTokenizer`` on the chat prompts, the

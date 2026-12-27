@@ -24,6 +24,7 @@ import torch
 from safetensors.torch import load_file, save_file
 
 from dlmkit.methods.method import BoundMethod
+from dlmkit.models import NemotronLabsSigmaModel
 from tests.models.ports import compare_plain_8b as plain
 
 FAMILIES = ("flung", "sigma")
@@ -71,14 +72,14 @@ def test_the_published_comparison_has_the_registered_items(
 
 
 @pytest.mark.parametrize("family", FAMILIES)
-def test_only_the_names_of_the_composed_model_are_replaced(family: str) -> None:
+def test_only_the_reading_of_the_network_is_replaced(family: str) -> None:
     entry = plain.FAMILIES[family]
     before = dict(vars(entry.tool))
     judging = dict(vars(entry.tool.v))
     with plain.replaced(entry, {}):
         changed = {n for n, value in vars(entry.tool).items() if value is not before[n]}
         assert dict(vars(entry.tool.v)) == judging
-    assert changed == set(entry.replaced)
+    assert changed == {plain.REPLACED}
     assert not changed & {"compare", "run_port", "check_against_reference", "v"}
     assert dict(vars(entry.tool)) == before
 
@@ -135,11 +136,10 @@ def launch(
     # The lower-bound run has other releases than the lock file's.
     monkeypatch.setattr(plain.sigma.v, "check_locked", lambda _: None)
 
-    def loading(*_: Any) -> None:
+    def loading(*_: Any, **__: Any) -> None:
         raise SystemExit("reached the loading")
 
-    monkeypatch.setattr(plain, "load_flung", loading)
-    monkeypatch.setattr(plain, "load_sigma", loading)
+    monkeypatch.setattr(plain, "load_plain", loading)
     tool.v.set_torch_settings()
     made.reference["torch_settings"] = tool.v.torch_settings()
     return made
@@ -297,7 +297,8 @@ def test_the_published_flung_files_are_hashed_loaded_and_bound(
 ) -> None:
     pytest.importorskip("accelerate")  # device_map
     evidence: dict[str, plain.Loaded] = {}
-    model, path, weights, files = plain.load_flung(evidence, False, CPU, tmp_path)
+    with plain.replaced(plain.FAMILIES["flung"], evidence):
+        model, path, weights, files = plain.flung.load_port(False, CPU, tmp_path)
     assert isinstance(model, BoundMethod) and not model.network.training
     assert type(model.network) is plain.FlungModel
     assert path == flung_files / "model.safetensors"
@@ -313,8 +314,11 @@ def test_a_flung_file_that_is_not_the_pinned_one_is_refused_before_loading(
     content[-1] ^= 1
     (flung_files / name).write_bytes(content)
     evidence: dict[str, plain.Loaded] = {}
-    with pytest.raises(SystemExit, match="not the pinned"):
-        plain.load_flung(evidence, False, CPU, tmp_path)
+    with (
+        plain.replaced(plain.FAMILIES["flung"], evidence),
+        pytest.raises(SystemExit, match="not the pinned"),
+    ):
+        plain.flung.load_port(False, CPU, tmp_path)
     assert not evidence
 
 
@@ -354,9 +358,10 @@ def sigma_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
 
 def test_the_published_sigma_shards_are_loaded_and_bound(sigma_files: Any) -> None:
     evidence: dict[str, plain.Loaded] = {}
-    model = plain.load_sigma(evidence, sigma_files, sigma_files.repository, CPU)
+    with plain.replaced(plain.FAMILIES["sigma"], evidence):
+        model = plain.sigma.load_port(sigma_files, sigma_files.repository, CPU)
     assert isinstance(model, BoundMethod)
-    assert type(model.network) is plain.NemotronLabsSigmaModel
+    assert type(model.network) is NemotronLabsSigmaModel
     assert {p.dtype for p in model.parameters()} == {torch.bfloat16}
     loaded = evidence["distilled"]
     # The names of both shards.
@@ -416,7 +421,7 @@ def _load_tiny(
         expected: Any = plain.FlungModel
     else:
         v.write_tiny_checkpoint(directory, v.DISTILLED)
-        expected = plain.NemotronLabsSigmaModel
+        expected = NemotronLabsSigmaModel
     file = directory / "model.safetensors"
     state = load_file(file)
     digests = {n: v.sha256(t.to(torch.bfloat16)) for n, t in state.items()}
@@ -692,7 +697,7 @@ def _records(output: Path) -> dict[str, dict[str, Any]]:
 
 
 def _check_marks(family: str, output: Path) -> None:
-    """The registered tool's records do not read as those of a composed port,
+    """The registered tool's records do not read as those it writes alone,
     nor as the verdict of the whole."""
     v = plain.FAMILIES[family].tool.v
     for kind in ("port", "comparison"):
