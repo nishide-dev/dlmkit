@@ -11,7 +11,7 @@ copied: the methods it needs (``LogLinear``, ``TrainerBase._loss`` and
 tree (read with ``git show``, so edits in the clone's working copy are not
 used; the record keeps their blob ids) and called on a stub object. They need only
 torch, so this script runs in this repository's environment. The network of
-both sides is DLMKit's converted ``duo`` network in float32 (its agreement
+both sides is ``DUO`` with the published weights in float32 (its agreement
 with the publisher's network is ``network/``).
 
 The record also keeps the SHA-256 of the checkpoint file, and that of all
@@ -46,7 +46,7 @@ Usage, from the repository root, with ``DUO_CODE`` the publisher's clone:
 
 The rows file is the one ``experiments/duo_owt_bound/run.py data`` builds;
 the first rows used here are those of the first group of validation
-documents.
+documents. The publisher's ``config.json`` is read from beside the weights.
 """
 
 import ast
@@ -69,7 +69,8 @@ import torch.nn.functional as F
 from dlmkit.evaluation import score_entropy_nelbo
 from dlmkit.functional.interpolating import score_entropy_from_log_score
 from dlmkit.functional.uniform import plug_in_log_score
-from dlmkit.models.conversion import _convert_composed_checkpoint
+from dlmkit.methods import BoundMethod, duo_method
+from dlmkit.models import DUO
 from dlmkit.types import DiffusionState
 
 REVISION = "9604c0bbf4be87d2700f5165df973f4f987e7aca"
@@ -421,13 +422,31 @@ def spread(model: Any, rows: torch.Tensor) -> dict[str, Any]:
     return found
 
 
+def _model(weights: Path) -> BoundMethod:
+    """The published Duo network, from its weights file and the config.json
+    beside it, bound to Duo's method.
+
+    Raises:
+        ValueError: If the file has another name, or its tensors are not
+            exactly the network's.
+    """
+    if weights.name != "model.safetensors":
+        raise ValueError(f"from_pretrained reads model.safetensors, not {weights.name}")
+    network, found = DUO.from_pretrained(
+        weights.parent, dtype=torch.float32, output_loading_info=True
+    )
+    if any(found.values()):
+        raise ValueError(f"the checkpoint does not fit the network: {found}")
+    return duo_method(vocab_size=VOCAB).bind(network).eval()
+
+
 def main() -> None:
     weights, rows_path, out = (Path(a) for a in sys.argv[1:4])
     code = Path(os.environ["DUO_CODE"])
     sources = _sources(code)
     environment = _environment(code, sources)
     rows = torch.load(rows_path).long()
-    model = _convert_composed_checkpoint("duo", weights).eval()
+    model = _model(weights)
     stub = _publisher(sources, model.network)
     fixed, shuffled = batch_comparison(model, rows, stub)
     record = {
