@@ -40,7 +40,7 @@ their index, the tokenizer's files), so the published files it never reads
 publisher's code) need not be cached. Either form must hold
 ``REQUIRED_FILES``.
 ``HF_HUB_OFFLINE`` is set to ``1`` when it is unset and any other value is
-refused; every ``from_pretrained`` (both entrances, models and tokenizers)
+refused; every ``from_pretrained`` (the model's and the tokenizer's)
 is given ``local_files_only=True`` and ``trust_remote_code=False``. It
 selects no device: ``--device cuda`` is the one visible CUDA device (more
 than one is refused) and ``CUDA_VISIBLE_DEVICES`` is never changed.
@@ -74,7 +74,7 @@ intra-op thread, and the tokenizer. In order:
    directory is laid out as the revision's snapshot and every file is the
    blob it links to; the SHA-256 of every file is recorded. This is not the
    checkpoint's identity (an internally consistent snapshot of other files
-   passes). The composed entrance reproducing every reference comparison
+   passes). The model reproducing every reference comparison
    (``reproduction.references_reproduced``) is evidence that the files
    behave as those the references were recorded from, not a proof that
    every file is the pinned revision's;
@@ -83,33 +83,26 @@ intra-op thread, and the tokenizer. In order:
    references record (the GPU's name, TF32, the reduced-precision bfloat16
    reduction, deterministic algorithms; on the CPU the threads and the CPU
    capability) have the same type and value;
-5. the composed entrance, today's port (``DiffusionLanguageModel.
-   from_pretrained`` with the preset), then the plain entrance
-   (``AutoModel.from_pretrained``), each
-   loaded, checked for the attention backends inside its attention call
-   (the references' ``*_sdp`` flags), compared, and freed before the next;
+5. the model (``AutoModel.from_pretrained``), loaded, checked for the
+   attention backends inside its attention call (the references' ``*_sdp``
+   flags) and compared;
 6. the comparisons, with the criteria of ``test_published_ports.py`` and
-   ``test_published_generation.py``: the logits' shape, dtype and SHA-256
-   equal to the reference's; the chat template's ids equal; the generated
-   tokens equal, with ``num_masked`` the count of masks; and, as the
-   references hold no loss and no prediction of the method, the plain
-   entrance's prediction and loss bitwise equal to the composed entrance's
-   in the same process, each call made twice in each entrance; the plain
-   entrance's loading info present and empty and its tensor names the
-   checkpoint's.
+   ``test_published_generation.py``: the loading info present and empty and
+   the model's tensor names the checkpoint's; the logits' shape, dtype and
+   SHA-256 equal to the reference's; the chat template's ids equal; the
+   generated tokens equal, with ``num_masked`` the count of masks. The
+   references hold no loss and no prediction of the method, so neither is
+   compared here.
 
-Verdicts. ``pass`` and ``fail`` judge a comparison that ran. A plain
-comparison against the references whose composed counterpart did not pass
-is ``inconclusive``, and so is a prediction or loss when either entrance's
-repeat of the same call differs from its first result (whether the first
-results agree or not). A comparison that did not run is ``not_run`` with a structured
+Verdicts. ``pass`` and ``fail`` judge a comparison that ran. A comparison
+that did not run is ``not_run`` with a structured
 reason (``details.reason``): ``reference_invalid``, ``revision``,
 ``weights_unavailable`` (a fixed explanation, never the library's message),
 ``cache_integrity``, ``conditions``, ``attention_conditions``,
-``execution_error`` (an entrance raised, out of memory included: the
+``execution_error`` (the model raised, out of memory included: the
 exception's type and a fixed description are recorded, never its message)
-or ``not_reached``. The verdict of the run is ``fail`` if a plain comparison
-fails, else ``inconclusive``, else ``not_run``, else ``pass``; the exit
+or ``not_reached``. The verdict of the run is ``fail`` if a comparison
+fails, else ``not_run`` if one did not run, else ``pass``; the exit
 status is 0 only for ``pass`` and 1 otherwise.
 
 What the result file holds. Not written: exception messages (only the
@@ -143,7 +136,6 @@ import stat
 import subprocess
 import sys
 import tomllib
-import traceback
 from collections.abc import Callable, Generator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -157,12 +149,11 @@ from huggingface_hub import constants as hub_constants
 from huggingface_hub.errors import LocalEntryNotFoundError
 from safetensors import safe_open
 from torch import Tensor
-from transformers import AutoModel, AutoTokenizer, PreTrainedTokenizerFast
+from transformers import AutoModel, AutoTokenizer
 
 from dlmkit.methods.presets import llada_method, llada_sampler
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.samplers import Sampler, StepSampler
-from dlmkit.types import DiffusionState
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
@@ -183,19 +174,17 @@ from tests.models.ports.test_published_ports import (  # noqa: E402
 from tests.models.ports.test_published_ports import (  # noqa: E402
     _sha256 as tensor_sha256,
 )
-from tests.support.published import checkpoints, from_directory  # noqa: E402
+from tests.support.published_checkpoints import CHECKPOINTS  # noqa: E402
 
-SCHEMA = 2
+SCHEMA = 3
+# The published checkpoints by name, with their repository and revision.
+KNOWN = {row["name"]: row for row in CHECKPOINTS}
 NAME = "llada-8b-instruct"
 REFERENCES = Path(__file__).parent / "references"
-ENTRANCES = ("composed", "plain")
+# The one model the results are about; a result names it in each comparison.
+ENTRANCES = ("plain",)
 FORMS = ("loop", "step")
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
-PREDICTION_FIELDS = ("log_probs", "x0", "log_score", "logits")
-# The loss is computed on clean text: the references' chat prompts, one at a
-# time and as a left-padded batch (the logits cases hold mask tokens, which
-# the loss refuses at valid positions).
-LOSS_CASES = ("chat_0", "chat_1", "chat_padded")
 REFERENCE_KINDS = ("logits", "tokenizer", "generation")
 SDP_FLAGS = ("flash_sdp", "mem_efficient_sdp", "math_sdp", "cudnn_sdp")
 # The numerical settings each mode compares with the references (those of
@@ -237,21 +226,13 @@ ERROR_DESCRIPTIONS = {
     "exception": "an exception was raised; its message is not recorded",
 }
 REPRODUCTION = (
-    "true when the composed entrance (today's port) reproduces every "
+    "true when the model reproduces every "
     "reference comparison of this run (logits, tokenizer and, on the GPU, "
     "generation). It is evidence that the checkpoint behaves as the one the "
     "references were recorded from (the publisher's code on the pinned "
     "revision), on these finitely many comparisons; it does not prove that "
     "every file is the pinned revision's, and it holds only as far as the "
     "references used are the intended ones (see tracked_at_commit)"
-)
-RELATION = (
-    "bitwise (shape, dtype and SHA-256 equal), in the same process, between "
-    "the plain and the composed entrance, with deterministic algorithms as "
-    "the run has them (recorded in the details); each call is made twice in "
-    "each entrance. pass: both entrances' repeats equal their first results "
-    "and the entrances agree; fail: both repeats are stable and the entrances "
-    "differ; inconclusive (never pass, never fail): either repeat is unstable"
 )
 CRITERIA = {
     "loading": (
@@ -275,16 +256,6 @@ CRITERIA = {
         "the sampler's tokens equal the reference's output_ids exactly, and "
         "num_masked equals the count of mask tokens in the generated part"
     ),
-    "prediction": (
-        "every field of predict(state), on the case's tokens and padding at "
-        "t = 0.5, compared " + RELATION
-    ),
-    "loss": (
-        "the loss and every metric of llada_method().loss (the composed "
-        "model's training forward), on the reference's chat prompts (each "
-        "alone, and both left-padded with the checkpoint's pad token) with a "
-        "generator seeded with the case's index, compared " + RELATION
-    ),
 }
 
 Key = tuple[str, str, str, str | None]
@@ -304,20 +275,13 @@ def cases_of(mode: str) -> tuple[str, ...]:
 def planned_comparisons(mode: str) -> list[Key]:
     """Every comparison of ``mode``, as ``(entrance, kind, case, form)``, in
     the order of the result file."""
-    planned: list[Key] = []
-    for entrance in ENTRANCES:
-        if entrance == "plain":
-            planned.append(("plain", "loading", "checkpoint", None))
-        planned += [(entrance, "logits", case, None) for case in cases_of(mode)]
-        planned.append((entrance, "tokenizer", "chat", None))
-        if mode == "gpu":
-            planned += [
-                (entrance, "generation", run, form)
-                for run in LLADA_RUNS
-                for form in FORMS
-            ]
-    planned += [("plain", "prediction", case, None) for case in cases_of(mode)]
-    planned += [("plain", "loss", case, None) for case in LOSS_CASES]
+    planned: list[Key] = [("plain", "loading", "checkpoint", None)]
+    planned += [("plain", "logits", case, None) for case in cases_of(mode)]
+    planned.append(("plain", "tokenizer", "chat", None))
+    if mode == "gpu":
+        planned += [
+            ("plain", "generation", run, form) for run in LLADA_RUNS for form in FORMS
+        ]
     return planned
 
 
@@ -830,102 +794,7 @@ def compare_generation(
             )
 
 
-def _summary(tensor: Tensor | None) -> dict[str, Any] | None:
-    if tensor is None:
-        return None
-    return {
-        "shape": list(tensor.shape),
-        "dtype": str(tensor.dtype).removeprefix("torch."),
-        # Flattened: a scalar's bytes cannot be viewed otherwise.
-        "sha256": tensor_sha256(tensor.reshape(-1)),
-    }
-
-
-def _twice(compute: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    """The summary of a call and whether a repeat of it gave the same."""
-    first = compute()
-    return {"summary": first, "repeat_equal": compute() == first}
-
-
-def prediction_summaries(
-    predict: Callable[[DiffusionState], Any],
-    reference: dict[str, Any],
-    cases: Sequence[str],
-    device: str,
-    into: dict[str, dict[str, Any]],
-) -> None:
-    """Each case's prediction fields, summarised by shape, dtype and SHA-256,
-    computed twice; added to ``into`` case by case."""
-    for case in cases:
-        ids, mask = _tensors(reference["inputs"][case], device)
-        state = DiffusionState(
-            x=ids,
-            t=torch.full((ids.shape[0],), 0.5, device=device),
-            attention_mask=None if mask is None else mask.bool(),
-        )
-
-        def compute(state: DiffusionState = state) -> dict[str, Any]:
-            with torch.no_grad():
-                prediction = predict(state)
-            return {
-                field: _summary(getattr(prediction, field))
-                for field in PREDICTION_FIELDS
-            }
-
-        into[case] = _twice(compute)
-
-
-def loss_batches(
-    reference: dict[str, Any], pad_token_id: int, device: str
-) -> dict[str, dict[str, Tensor]]:
-    """The batches of :data:`LOSS_CASES`, from the reference's first two
-    chat prompts."""
-    prompts = reference["chat"]["input_ids"][:2]
-    longest = max(len(ids) for ids in prompts)
-    batches = {
-        f"chat_{index}": {"input_ids": [ids], "attention_mask": [[1] * len(ids)]}
-        for index, ids in enumerate(prompts)
-    }
-    batches["chat_padded"] = {
-        "input_ids": [[pad_token_id] * (longest - len(ids)) + ids for ids in prompts],
-        "attention_mask": [
-            [0] * (longest - len(ids)) + [1] * len(ids) for ids in prompts
-        ],
-    }
-    return {
-        case: {key: torch.tensor(value, device=device) for key, value in batch.items()}
-        for case, batch in batches.items()
-    }
-
-
-def loss_summaries(
-    loss: Callable[[dict[str, Tensor], torch.Generator], Any],
-    batches: dict[str, dict[str, Tensor]],
-    device: str,
-    into: dict[str, dict[str, Any]],
-) -> None:
-    """Each case's loss and metrics with a generator seeded with the case's
-    index in :data:`LOSS_CASES`, summarised by shape, dtype and SHA-256 (and
-    the loss's value, not compared), computed twice; added to ``into`` case
-    by case."""
-    for index, case in enumerate(LOSS_CASES):
-
-        def compute(case: str = case, index: int = index) -> dict[str, Any]:
-            generator = torch.Generator(device=device).manual_seed(index)
-            with torch.no_grad():
-                out = loss(batches[case], generator)
-            return {
-                "loss": _summary(out.loss),
-                "metrics": {
-                    name: _summary(value) for name, value in sorted(out.metrics.items())
-                },
-                "value": float(out.loss),
-            }
-
-        into[case] = _twice(compute)
-
-
-# --- the entrances --------------------------------------------------------------------
+# --- the model --------------------------------------------------------------------
 
 
 def _free() -> bool:
@@ -954,7 +823,7 @@ def _checkpoint_names(weights: Path) -> list[str]:
 def _load_plain(
     weights: Path, dtype: torch.dtype, device: str, result: dict[str, Any]
 ) -> tuple[Any, dict[str, Any]]:
-    """The plain entrance's network and its loading check. A list of the
+    """The network and its loading check. A list of the
     loading info that transformers does not return is recorded as ``None``
     and fails the check."""
     names = _checkpoint_names(weights)
@@ -1002,14 +871,12 @@ def _load_plain(
 
 
 def _new_record() -> dict[str, Any]:
-    return {"items": [], "prediction": {}, "loss": {}, "error": None, "skipped": None}
+    return {"items": [], "error": None, "skipped": None}
 
 
-def _entrance(
-    entrance: str,
+def _compare(
     weights: Path,
     *,
-    name: str,
     device: str,
     dtype: torch.dtype,
     references: dict[str, dict[str, Any]],
@@ -1018,37 +885,17 @@ def _entrance(
     result: dict[str, Any],
     record: dict[str, Any],
 ) -> None:
-    """Load one entrance, check its attention backends and compare, adding
-    to ``record`` (items, prediction and loss summaries) as it goes, so that
-    what completed before an exception is kept. The model is freed with
-    this function's frame."""
+    """Load the model, check its attention backends and compare, adding the
+    items to ``record`` as it goes, so that what completed before an
+    exception is kept. The model is freed with this function's frame."""
     logits_reference = references[mode]
     cases = cases_of(mode)
-    pad_token_id = json.loads((weights / "config.json").read_text())["pad_token_id"]
     items: list[dict[str, Any]] = record["items"]
-    model: Any
-    network: Any
-    if entrance == "composed":
-        model = from_directory(name, weights, **from_pretrained_options(dtype=dtype))
-        model = model.to(device).eval()
-        network = model.network
-        tokenizer = PreTrainedTokenizerFast.from_pretrained(
-            weights, **from_pretrained_options()
-        )
-
-        def loss(batch: dict[str, Tensor], generator: torch.Generator) -> Any:
-            return model(**batch, generator=generator)
-
-    else:
-        network, loading = _load_plain(weights, dtype, device, result)
-        items.append(loading)
-        model = llada_method(mask_token_id=network.config.mask_token_id).bind(network)
-        model = model.to(device)
-        tokenizer = AutoTokenizer.from_pretrained(weights, **from_pretrained_options())
-        method = model.method
-
-        def loss(batch: dict[str, Tensor], generator: torch.Generator) -> Any:
-            return method.loss(network, batch, generator=generator)
+    network, loading = _load_plain(weights, dtype, device, result)
+    items.append(loading)
+    model = llada_method(mask_token_id=network.config.mask_token_id).bind(network)
+    model = model.to(device)
+    tokenizer = AutoTokenizer.from_pretrained(weights, **from_pretrained_options())
 
     def forward(ids: Tensor, mask: Tensor | None) -> Tensor:
         return network(input_ids=ids, attention_mask=mask).logits
@@ -1057,39 +904,30 @@ def _entrance(
     attention = check_attention_flags(
         forward, list(references.values()), first, device, conditions
     )
-    result["conditions"]["attention_in_call"][entrance] = attention
+    result["conditions"]["attention_in_call"]["plain"] = attention
     for field, difference in attention.items():
         result["conditions"]["differences"][field] = {
             **difference,
-            "entrance": entrance,
+            "entrance": "plain",
         }
     if attention:
         record["skipped"] = "attention_conditions"
         return
-    compare_logits(entrance, forward, logits_reference, cases, device, items)
-    items.append(compare_tokenizer(entrance, tokenizer, logits_reference))
+    compare_logits("plain", forward, logits_reference, cases, device, items)
+    items.append(compare_tokenizer("plain", tokenizer, logits_reference))
     if mode == "gpu":
         compare_generation(
-            entrance,
+            "plain",
             model,
             model.process.mask_token_id,
             references["generation"],
             device,
             items,
         )
-    prediction_summaries(
-        model.predict, logits_reference, cases, device, record["prediction"]
-    )
-    loss_summaries(
-        loss,
-        loss_batches(logits_reference, pad_token_id, device),
-        device,
-        record["loss"],
-    )
 
 
 def _missing(record: dict[str, Any]) -> dict[str, Any]:
-    """Why an entrance has no result for a comparison."""
+    """Why there is no result for a comparison."""
     if record["error"] is not None:
         return {"reason": "execution_error", "error": record["error"]}
     if record["skipped"] is not None:
@@ -1097,79 +935,23 @@ def _missing(record: dict[str, Any]) -> dict[str, Any]:
     return {"reason": "not_reached"}
 
 
-def relations(records: dict[str, dict[str, Any]], mode: str) -> list[dict[str, Any]]:
-    """The plain entrance's predictions and losses against the composed
-    entrance's, case by case: each completed case is judged on its own. A
-    case passes only when both entrances' repeats are stable and the
-    entrances agree; an unstable repeat makes it inconclusive."""
-    items = []
-    deterministic = torch.are_deterministic_algorithms_enabled()
-    for kind, cases in (("prediction", cases_of(mode)), ("loss", LOSS_CASES)):
-        for case in cases:
-            key: Key = ("plain", kind, case, None)
-            plain = records["plain"][kind].get(case)
-            composed = records["composed"][kind].get(case)
-            if plain is None or composed is None:
-                missing = records["plain" if plain is None else "composed"]
-                items.append(_item(key, "not_run", **_missing(missing)))
-                continue
-            details = {
-                "same_process": True,
-                "deterministic_algorithms": deterministic,
-                "plain": plain,
-                "composed": composed,
-            }
-
-            def compared(summary: dict[str, Any]) -> dict[str, Any]:
-                # The loss's value is recorded for reading, not compared.
-                return {k: v for k, v in summary.items() if k != "value"}
-
-            if not (plain["repeat_equal"] and composed["repeat_equal"]):
-                verdict = "inconclusive"
-                details["reason"] = "an entrance's repeat of the call differs"
-            elif compared(plain["summary"]) == compared(composed["summary"]):
-                verdict = "pass"
-            else:
-                verdict = "fail"
-            items.append(_item(key, verdict, **details))
-    return items
-
-
 def judge(
     records: dict[str, dict[str, Any]] | None,
     planned: Sequence[Key],
     skipped: dict[str, Any] | None,
-    mode: str,
 ) -> list[dict[str, Any]]:
     """The planned comparisons in order. When the whole run was skipped,
     each is not run for that reason. Else each found item, or not run for
-    its entrance's reason; a plain comparison against the references whose
-    composed counterpart did not pass is inconclusive (its own outcome is
-    kept in its details)."""
+    the record's reason."""
     if records is None:
         return [_item(key, "not_run", **(skipped or {})) for key in planned]
     found = {
         _key(item): item for record in records.values() for item in record["items"]
     }
-    found.update({_key(item): item for item in relations(records, mode)})
-    comparisons = []
-    for key in planned:
-        entrance, kind, case, form = key
-        item = found.get(key) or _item(key, "not_run", **_missing(records[entrance]))
-        counterpart = found.get(("composed", kind, case, form))
-        if (
-            entrance == "plain"
-            and kind in REFERENCE_KINDS
-            and item["verdict"] in ("pass", "fail")
-            and (counterpart is None or counterpart["verdict"] != "pass")
-        ):
-            item["details"]["outcome"] = item["verdict"]
-            item["details"]["reason"] = (
-                "the composed entrance did not reproduce the reference"
-            )
-            item["verdict"] = "inconclusive"
-        comparisons.append(item)
-    return comparisons
+    return [
+        found.get(key) or _item(key, "not_run", **_missing(records[key[0]]))
+        for key in planned
+    ]
 
 
 def run_gate(
@@ -1203,7 +985,7 @@ def run_gate(
             those of the mode. Given otherwise only by those tests.
     """
     mode = mode or mode_of(device)
-    known = checkpoints().get(name)
+    known = KNOWN.get(name)
     conditions = tuple(
         conditions
         if conditions is not None
@@ -1232,7 +1014,7 @@ def run_gate(
         "schema": SCHEMA,
         "model": name,
         "model_argument": model_argument,
-        "repository": known.repository if known is not None else None,
+        "repository": known["repository"] if known is not None else None,
         "revision": revision,
         "mode": mode,
         "device": torch.device(device).type,
@@ -1269,22 +1051,18 @@ def run_gate(
             "explanation": "the references differ from the recorded cases and runs",
         }
     planned = planned_comparisons(mode)
-    result["comparisons"] = judge(records, planned, result["skipped"], mode)
+    result["comparisons"] = judge(records, planned, result["skipped"])
     if records is not None:
         result["execution_errors"] = {
             entrance: record["error"] for entrance, record in records.items()
         }
-    composed = [
-        item
-        for item in result["comparisons"]
-        if item["entrance"] == "composed" and item["kind"] in REFERENCE_KINDS
+    referenced = [
+        item for item in result["comparisons"] if item["kind"] in REFERENCE_KINDS
     ]
-    result["reproduction"]["references_reproduced"] = bool(composed) and all(
-        item["verdict"] == "pass" for item in composed
+    result["reproduction"]["references_reproduced"] = all(
+        item["verdict"] == "pass" for item in referenced
     )
-    result["verdict"] = overall(
-        [item for item in result["comparisons"] if item["entrance"] == "plain"]
-    )
+    result["verdict"] = overall(result["comparisons"])
     return result
 
 
@@ -1299,10 +1077,10 @@ def _run(
     conditions: Sequence[str],
     result: dict[str, Any],
 ) -> dict[str, dict[str, Any]] | None:
-    """The checks before loading, then both entrances; the entrances'
-    records, or ``None`` when a check skipped the run (its reason is in
+    """The checks before loading, then the comparisons; their
+    record by entrance, or ``None`` when a check skipped the run (its reason is in
     ``result["skipped"]``)."""
-    known = checkpoints().get(name)
+    known = KNOWN.get(name)
     repository = str(references[mode]["repository"])
     mismatch = [
         f"the {kind} reference's {field}"
@@ -1310,7 +1088,10 @@ def _run(
         for field, value in (("repository", repository), ("revision", revision))
         if reference.get(field) != value
     ]
-    if known is None or (known.repository, known.revision) != (repository, revision):
+    if known is None or (known["repository"], known["revision"]) != (
+        repository,
+        revision,
+    ):
         mismatch.append("the known checkpoint")
     if mismatch:
         result["skipped"] = {
@@ -1349,28 +1130,21 @@ def _run(
             + ", ".join(sorted(differences)),
         }
         return None
-    records = {entrance: _new_record() for entrance in ENTRANCES}
-    for entrance in ENTRANCES:
-        try:
-            _entrance(
-                entrance,
-                weights,
-                name=name,
-                device=device,
-                dtype=dtype,
-                references=references,
-                mode=mode,
-                conditions=conditions,
-                result=result,
-                record=records[entrance],
-            )
-        except Exception as error:
-            records[entrance]["error"] = execution_error(entrance, error)
-            # The failed entrance's frames hold its model: cleared, so that
-            # it is freed before the next entrance loads.
-            traceback.clear_frames(error.__traceback__)
-        _free()
-    return records
+    record = _new_record()
+    try:
+        _compare(
+            weights,
+            device=device,
+            dtype=dtype,
+            references=references,
+            mode=mode,
+            conditions=conditions,
+            result=result,
+            record=record,
+        )
+    except Exception as error:
+        record["error"] = execution_error("plain", error)
+    return {"plain": record}
 
 
 # --- the command ---------------------------------------------------------------------

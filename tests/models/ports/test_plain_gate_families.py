@@ -4,18 +4,18 @@ files (``published_files.py``), proven on the CPU with tiny checkpoints.
 
 Each tiny checkpoint has the published layout (names, configuration,
 tokenizer files) with random weights. Its references are recorded here, in
-the registered references' format, with the composed model; the routine's
+the registered references' format, with the publisher-named models
+themselves; the routine's
 runs of the generation set come from the reference of the routine in
-``tests/support/nemotron_routine.py`` over a small set of runs put in the
+``tests/support/nemotron_reference.py`` over a small set of runs put in the
 place of the registered one, with the names of its fields and its settings.
 
-What this establishes: every validated checkpoint and every registered
+What this establishes: every checkpoint with published files listed and every registered
 comparison is planned; the registered references and the published files are
-the ones the entrance expects; it passes when the plain model reproduces
+the ones the entrance expects; it passes when the model reproduces
 the references, and does not when a file, a revision, a reference, a
-setting of the environment or one of the plain model's computations is
-wrong, when the composed entrance does not reproduce a reference
-(inconclusive), or when a computation raises or its process dies (not run).
+setting of the environment or one of the model's computations is
+wrong, or when a computation raises or its process dies (not run).
 The tiny references and files are not the registered ones, so a run that
 reproduces them is never an unqualified ``pass``: its verdict is
 ``pass_not_authoritative``.
@@ -44,6 +44,7 @@ from torch import Tensor
 from transformers import PreTrainedTokenizerFast
 from transformers.models.qwen2 import Qwen2Tokenizer
 
+from dlmkit.methods import nemotron_diffusion_method
 from dlmkit.models.dream._plain_modeling import DreamModel
 from dlmkit.models.nemotron_diffusion._plain_modeling import (
     NemotronLabsDiffusionModel,
@@ -61,8 +62,7 @@ from tests.models.ports.published_files import (
     published_files,
     read_by_the_loaders,
 )
-from tests.support import nemotron_routine as routine
-from tests.support.published import checkpoints, from_directory
+from tests.support import nemotron_reference as routine
 
 cases = gate.cases
 DREAM = "dream-v0-instruct-7b"
@@ -148,10 +148,10 @@ def _listed(name: str, directory: Path) -> dict[str, Any]:
             "digest": weights_identity._digests(path, algorithm)[0],
             "size": path.stat().st_size,
         }
-    known = checkpoints()[name]
+    known = plain_gate.KNOWN[name]
     return {
-        "repository": known.repository,
-        "revision": known.revision,
+        "repository": known["repository"],
+        "revision": known["revision"],
         "files": files,
     }
 
@@ -173,11 +173,11 @@ def _chat(tokenizer: Any) -> dict[str, Any]:
 
 
 def _header(name: str, mode: gate.Mode = gate.CPU) -> dict[str, Any]:
-    known = checkpoints()[name]
+    known = plain_gate.KNOWN[name]
     return {
         "model": name,
-        "repository": known.repository,
-        "revision": known.revision,
+        "repository": known["repository"],
+        "revision": known["revision"],
         "dtype": mode.dtype_name,
         "environment": _environment(),
     }
@@ -189,7 +189,7 @@ def _write(root: Path, name: str, suffix: str, value: Any) -> None:
 
 
 def _dream_reference(weights: Path, mode: gate.Mode = gate.CPU) -> dict[str, Any]:
-    network: Any = from_directory(DREAM, weights, dtype=mode.dtype).network
+    network: Any = DreamModel.from_pretrained(weights, dtype=mode.dtype).eval()
     network.config.shift_logits = False
     generator = torch.Generator().manual_seed(5)
     inputs, logits = {}, {}
@@ -214,7 +214,9 @@ def _dream_reference(weights: Path, mode: gate.Mode = gate.CPU) -> dict[str, Any
 
 
 def _nemotron_reference(weights: Path) -> dict[str, Any]:
-    network: Any = from_directory(NEMOTRON, weights, dtype=torch.float32).network
+    network: Any = NemotronLabsDiffusionModel.from_pretrained(
+        weights, dtype=torch.float32
+    ).eval()
     generator = torch.Generator().manual_seed(5)
     inputs, logits = {}, {}
     for case, attention in gate.NETWORK_INPUTS.items():
@@ -283,9 +285,10 @@ def _generation_references(
     weights: Path, mode: gate.Mode = gate.CPU
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The routine's record of the small set, and the comparison of the
-    composed model with it."""
-    model = from_directory(NEMOTRON, weights, dtype=mode.dtype)
-    network: Any = model.network
+    model with it."""
+    network: Any = NemotronLabsDiffusionModel.from_pretrained(weights, dtype=mode.dtype)
+    method = nemotron_diffusion_method(mask_token_id=network.config.mask_token_id)
+    model = method.bind(network).eval()
     recorded_runs, compared_runs = [], []
     for run in gate.runs_of_the_set(mode):
         setting = cases.setting_of(run)
@@ -429,7 +432,7 @@ def _copy(root: Path, tmp_path: Path) -> Path:
 def _run(name: str, root: Path, **options: Any) -> dict[str, Any]:
     weights = options.pop("weights", root / "weights")
     arguments: dict[str, Any] = {
-        "revision": checkpoints()[name].revision,
+        "revision": plain_gate.KNOWN[name]["revision"],
         "references": root / "references",
         "listed": _listed(name, root / "weights"),
         **options,
@@ -458,47 +461,34 @@ def _not_passed(result: dict[str, Any]) -> list[tuple[Any, ...]]:
 # --- what is planned ----------------------------------------------------------------
 
 
-def test_every_validated_checkpoint_of_the_two_families_has_an_entrance() -> None:
-    validated = {
-        name
-        for name, known in checkpoints().items()
-        if known.validated and known.format in ("dream", "nemotron_diffusion")
-    }
-    assert set(gate.CHECKPOINTS) == validated == set(published_files())
+def test_every_checkpoint_with_a_listing_has_an_entrance() -> None:
+    assert set(gate.CHECKPOINTS) == set(published_files())
 
 
 def test_the_planned_comparisons_are_complete() -> None:
     """The registered runs, inputs and forms are read from the modules that
     register them."""
     planned = gate.planned_comparisons(gate.DREAM)
-    for entrance in ("composed", "plain"):
-        for kind in ("logits", "shift"):
-            assert [k[2] for k in planned if k[:2] == (entrance, kind)] == [
-                "s16",
-                "m16",
-                "pad",
-            ]
-        assert (entrance, "tokenizer", "chat", None) in planned
-    assert len(planned) == len(set(planned)) == 2 * (3 + 3 + 1) + 1 + 3 + 3
+    for kind in ("logits", "shift"):
+        assert [k[2] for k in planned if k[1] == kind] == ["s16", "m16", "pad"]
+    assert ("plain", "tokenizer", "chat", None) in planned
+    assert ("plain", "loading", "checkpoint", None) in planned
+    assert len(planned) == len(set(planned)) == 3 + 3 + 1 + 1
     planned = gate.planned_comparisons(gate.NEMOTRON)
     runs = [run.name for run in cases.SETS["cpu-2"].runs]
     assert len(runs) == 16
-    for entrance in ("composed", "plain"):
-        found = [k for k in planned if k[0] == entrance]
-        assert [k[2] for k in found if k[1] == "logits"] == ["s16", "m16", "causal_s16"]
-        assert (entrance, "block_cached", "block_short", None) in found
-        assert (entrance, "block_one_pass", "block_short", None) in found
-        assert [k[2] for k in found if k[1] == "tokenizer"] == ["chat", "prompts"]
-        assert [k[2:] for k in found if k[1] == "generation"] == [
-            (run, form) for run in runs for form in ("cached", "uncached")
-        ]
-        for kind in ("strict", "teacher_forced"):
-            assert [k[2] for k in found if k[1] == kind] == runs
-    assert [k[:3] for k in planned if k[1] == "generate"] == [
-        ("plain", "generate", run) for run in runs
+    assert {k[0] for k in planned} == {"plain"}
+    assert [k[2] for k in planned if k[1] == "logits"] == ["s16", "m16", "causal_s16"]
+    assert ("plain", "loading", "checkpoint", None) in planned
+    assert ("plain", "block_cached", "block_short", None) in planned
+    assert ("plain", "block_one_pass", "block_short", None) in planned
+    assert [k[2] for k in planned if k[1] == "tokenizer"] == ["chat", "prompts"]
+    assert [k[2:] for k in planned if k[1] == "generation"] == [
+        (run, form) for run in runs for form in ("cached", "uncached")
     ]
-    shared = 3 + 2 + 2 + 4 * 16
-    assert len(planned) == len(set(planned)) == 2 * shared + 1 + 16 + 2 + 3
+    for kind in ("strict", "teacher_forced", "generate"):
+        assert [k[2] for k in planned if k[1] == kind] == runs
+    assert len(planned) == len(set(planned)) == 3 + 2 + 2 + 5 * 16 + 1
     assert {k[1] for k in planned} <= set(gate.CRITERIA)
 
 
@@ -513,10 +503,10 @@ def test_the_registered_references_and_published_files_are_the_expected_ones() -
             assert not problems and reference is not None
             references[kind] = reference
         assert gate.validate(family, references) == []
-        listed, known = published_files()[name], checkpoints()[name]
+        listed, known = published_files()[name], plain_gate.KNOWN[name]
         assert (listed["repository"], listed["revision"]) == (
-            known.repository,
-            known.revision,
+            known["repository"],
+            known["revision"],
         )
         weights = [f for f in listed["files"] if f.endswith(".safetensors")]
         assert len(weights) == (4 if family is gate.DREAM else 1)
@@ -534,7 +524,7 @@ def test_it_passes_when_the_plain_dream_reproduces_the_references(dream: Path) -
     assert [plain_gate._key(item) for item in result["comparisons"]] == (
         gate.planned_comparisons(gate.DREAM)
     )
-    assert (result["verdict"], result["composed_verdict"]) == (PASSED, PASSED)
+    assert result["verdict"] == PASSED
     assert result["files"]["rule"] == "published_files"
     assert set(result["files"]["files"]) == {
         path.name for path in (dream / "weights").iterdir()
@@ -555,7 +545,7 @@ def test_it_passes_when_the_plain_nemotron_reproduces_the_references(
     assert [plain_gate._key(item) for item in result["comparisons"]] == (
         gate.planned_comparisons(gate.NEMOTRON)
     )
-    assert result["generation_set"]["verdict"] == {"composed": PASSED, "plain": PASSED}
+    assert result["generation_set"]["verdict"] == {"plain": PASSED}
     observed = result["observations"]["auto_tokenizer"]
     assert observed["auto_reads"] and observed["backend_equal"]
 
@@ -568,9 +558,9 @@ def test_workers_give_the_comparisons_of_one_process(nemotron: Path) -> None:
 def test_a_snapshot_of_a_hub_cache_is_checked_as_one(
     dream: Path, tmp_path: Path
 ) -> None:
-    known = checkpoints()[DREAM]
-    folder = tmp_path / weights_identity.cache_folder(known.repository)
-    snapshot = folder / "snapshots" / known.revision
+    known = plain_gate.KNOWN[DREAM]
+    folder = tmp_path / weights_identity.cache_folder(known["repository"])
+    snapshot = folder / "snapshots" / known["revision"]
     snapshot.mkdir(parents=True)
     (folder / "blobs").mkdir()
     listed = _listed(DREAM, dream / "weights")
@@ -674,7 +664,7 @@ def test_the_instrumented_calls_request_no_name_outside_the_checked_names(
     monkeypatch.setattr("builtins.open", recorded(open))
     result = _run(name, root)
     monkeypatch.undo()
-    assert result["execution_errors"] == {"composed": None, "plain": None}
+    assert result["execution_errors"] == {"plain": None}
     assert {"config.json", "adapter_config.json", CHAT_TEMPLATES} <= asked
     assert [found for found in sorted(asked) if not read_by_the_loaders(found)] == []
 
@@ -744,10 +734,8 @@ def test_a_plain_dream_that_computes_otherwise_fails(
 ) -> None:
     _perturb(monkeypatch, DreamModel)
     result = _run(DREAM, dream)
-    assert result["composed_verdict"] == PASSED
     assert result["verdict"] == "fail"
-    for kind in ("logits", "prediction"):
-        assert _verdicts(result, entrance="plain", kind=kind) == {"fail"}
+    assert _verdicts(result, kind="logits") == {"fail"}
     assert _verdicts(result, entrance="plain", kind="tokenizer") == {"pass"}
 
 
@@ -784,8 +772,8 @@ def test_a_plain_nemotron_that_computes_otherwise_fails_the_strict_criterion(
 ) -> None:
     _perturb(monkeypatch, NemotronLabsDiffusionModel)
     result = _run(NEMOTRON, nemotron)
-    assert result["generation_set"]["verdict"] == {"composed": PASSED, "plain": "fail"}
-    for kind in ("logits", "strict", "teacher_forced", "prediction"):
+    assert result["generation_set"]["verdict"] == {"plain": "fail"}
+    for kind in ("logits", "strict", "teacher_forced"):
         assert _verdicts(result, entrance="plain", kind=kind) == {"fail"}
     # Within the registered bound of the one-pass block.
     assert _verdicts(result, entrance="plain", kind="block_one_pass") == {"pass"}
@@ -807,64 +795,7 @@ def test_a_generate_with_another_count_or_ids_fails_alone(
     assert _verdicts(result, kind="generate") == {"fail"}
 
 
-# --- the composed counterpart -------------------------------------------------------
-
-
-def _records(
-    family: gate.Family, composed: str, plain: str
-) -> dict[str, dict[str, Any]]:
-    """Records in which every comparison of each entrance has one verdict."""
-    records = {entrance: plain_gate._new_record() for entrance in ("composed", "plain")}
-    for key in gate.planned_comparisons(family):
-        if key[1] in ("prediction", "loss"):
-            continue
-        verdict = composed if key[0] == "composed" else plain
-        records[key[0]]["items"].append(gate._item(key, verdict))
-    return records
-
-
-@pytest.mark.parametrize("family", [gate.DREAM, gate.NEMOTRON], ids=lambda f: f.name)
-@pytest.mark.parametrize("composed", ["fail", "not_run"])
-@pytest.mark.parametrize("plain", ["pass", "fail"])
-def test_a_plain_result_is_inconclusive_when_the_composed_did_not_reproduce(
-    family: gate.Family, composed: str, plain: str
-) -> None:
-    items = gate.judge(family, _records(family, composed, plain), None)
-    kinds = set()
-    for item in items:
-        if item["entrance"] == "composed":
-            assert item["verdict"] == composed
-        elif item["kind"] in ("prediction", "loss"):
-            assert item["verdict"] == "not_run"
-        elif item["kind"] == "loading":
-            assert item["verdict"] == plain
-        else:
-            kinds.add(item["kind"])
-            assert item["verdict"] == "inconclusive"
-            assert item["details"]["outcome"] == plain
-    assert "generate" in kinds or family is gate.DREAM
-    if family is gate.NEMOTRON:
-        assert gate.set_verdicts(items, [])["plain"] == "inconclusive"
-
-
-def test_generate_is_judged_beside_the_composed_cached_run() -> None:
-    records = _records(gate.NEMOTRON, "pass", "pass")
-    name = gate.runs_of_the_set()[3].name
-    for item in records["composed"]["items"]:
-        if plain_gate._key(item) == ("composed", "generation", name, "cached"):
-            item["verdict"] = "fail"
-    found = [
-        plain_gate._key(item)
-        for item in gate.judge(gate.NEMOTRON, records, None)
-        if item["verdict"] == "inconclusive"
-    ]
-    assert found == [
-        ("plain", "generation", name, "cached"),
-        ("plain", "generate", name, None),
-    ]
-
-
-def test_a_reference_the_composed_model_does_not_reproduce_is_inconclusive(
+def test_a_reference_the_model_does_not_reproduce_fails_its_case_alone(
     dream: Path, tmp_path: Path
 ) -> None:
     root = _copy(dream, tmp_path)
@@ -874,10 +805,9 @@ def test_a_reference_the_composed_model_does_not_reproduce_is_inconclusive(
     path.write_text(json.dumps(reference))
     result = _run(DREAM, root)
     assert _not_passed(result) == [
-        ("composed", "logits", "m16", None, "fail"),
-        ("plain", "logits", "m16", None, "inconclusive"),
+        ("plain", "logits", "m16", None, "fail"),
     ]
-    assert result["verdict"] == "inconclusive"
+    assert result["verdict"] == "fail"
 
 
 # --- what an unqualified pass requires ----------------------------------------------
@@ -887,17 +817,10 @@ def _passing(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every check and comparison of a run passes, nothing being loaded."""
 
     def run(name: str, *_: Any) -> dict[str, dict[str, Any]]:
-        family = gate.CHECKPOINTS[name]
-        records = _records(family, "pass", "pass")
-        summary = {"summary": {"value": 0.0}, "repeat_equal": True}
-        for record in records.values():
-            for kind in ("prediction", "loss"):
-                record[kind] = {
-                    key[2]: dict(summary)
-                    for key in gate.planned_comparisons(family)
-                    if key[1] == kind
-                }
-        return records
+        record = plain_gate._new_record()
+        for key in gate.planned_comparisons(gate.CHECKPOINTS[name]):
+            record["items"].append(gate._item(key, "pass"))
+        return {"plain": record}
 
     monkeypatch.setattr(gate, "_run", run)
     monkeypatch.setattr(gate, "_checks", lambda *_: None)
@@ -907,7 +830,7 @@ def _passing(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _registered(name: str, **options: Any) -> dict[str, Any]:
-    revision = checkpoints()[name].revision
+    revision = plain_gate.KNOWN[name]["revision"]
     return gate.run_gate(name, Path("unused"), revision=revision, **options)
 
 
@@ -929,7 +852,7 @@ def test_the_registered_references_can_give_an_unqualified_pass(
     _passing(monkeypatch)
     result = _registered(name)
     assert (result["authoritative"], result["not_authoritative_because"]) == (True, [])
-    assert (result["verdict"], result["composed_verdict"]) == ("pass", "pass")
+    assert result["verdict"] == "pass"
 
 
 @pytest.mark.parametrize("name", [DREAM, NEMOTRON])
@@ -949,17 +872,14 @@ def test_a_consistent_substituted_reference_gives_no_unqualified_pass(
     result = _registered(name, references=tmp_path)
     assert _not_passed(result) == []
     assert result["reference_errors"] == []
-    assert (result["verdict"], result["composed_verdict"]) == (PASSED, PASSED)
+    assert result["verdict"] == PASSED
     assert result["authoritative"] is False
     assert (
         "the cpu reference is not the registered file"
         in (result["not_authoritative_because"])
     )
     if name == NEMOTRON:
-        assert result["generation_set"]["verdict"] == {
-            "composed": PASSED,
-            "plain": PASSED,
-        }
+        assert result["generation_set"]["verdict"] == {"plain": PASSED}
 
 
 @pytest.mark.parametrize("wrong", ["edited", "listing", "code", "elsewhere"])
@@ -1139,11 +1059,10 @@ def test_only_a_pass_is_qualified() -> None:
 
 def _generation_items(endings: dict[str, str], strict: str = "pass") -> list[Any]:
     items = []
-    for entrance in ("composed", "plain"):
-        for name, ending in endings.items():
-            key = (entrance, "generation", name, "cached")
-            items.append(gate._item(key, "pass", ending=ending))
-            items.append(gate._item((entrance, "strict", name, "cached"), strict))
+    for name, ending in endings.items():
+        key = ("plain", "generation", name, "cached")
+        items.append(gate._item(key, "pass", ending=ending))
+        items.append(gate._item(("plain", "strict", name, "cached"), strict))
     return items
 
 
@@ -1154,8 +1073,8 @@ def _recorded_endings() -> dict[str, str]:
 
 def test_each_required_case_is_reported_with_the_runs_it_arose_in() -> None:
     found = gate.required_case_reports(_generation_items(_recorded_endings()))
-    for entrance in ("composed", "plain"):
-        report = found[entrance]
+    assert set(found) == {"plain"}
+    for report in found.values():
         assert list(report) == list(cases.REQUIRED_CPU_2)
         assert {case["status"] for case in report.values()} == {"observed"}
         assert report["eos_seed_block_length_above_1"]["runs"] == ["ocean-seed2-64"]
@@ -1175,7 +1094,7 @@ def test_a_required_case_that_does_not_arise_is_reported_as_not_run() -> None:
         assert report["eos_seed_block_length_above_1"]["status"] == "not run"
         assert report["eos_seed_block_length_above_1"]["runs"] == []
         assert report["ends_by_eos"]["status"] == "observed"
-    assert gate.set_verdicts(items, []) == {"composed": "pass", "plain": "pass"}
+    assert gate.set_verdicts(items, []) == {"plain": "pass"}
 
 
 def test_a_run_whose_strict_check_did_not_run_shows_no_case() -> None:
@@ -1219,7 +1138,6 @@ def _results(**changed: Any) -> list[dict[str, Any]]:
         {
             "model": name,
             "verdict": "pass",
-            "composed_verdict": "pass",
             "authoritative": True,
             "code": {"commit": "0" * 40, "clean": True},
         }
@@ -1234,10 +1152,9 @@ def test_a_set_of_results_covers_every_checkpoint_once_with_a_pass() -> None:
     assert gate.result_set_problems(_results()[1:]) == [f"{DREAM}: 0 results"]
     twice = [*_results(), _results()[0]]
     assert gate.result_set_problems(twice) == [f"{DREAM}: 2 results"]
-    for field in ("verdict", "composed_verdict"):
-        assert gate.result_set_problems(_results(**{field: PASSED})) == [
-            f"{DREAM}: {field} is {PASSED}"
-        ]
+    assert gate.result_set_problems(_results(verdict=PASSED)) == [
+        f"{DREAM}: verdict is {PASSED}"
+    ]
     other = _results(code={"commit": "1" * 40, "clean": True})
     assert gate.result_set_problems(other) == ["the results are of 2 commits"]
 
@@ -1274,19 +1191,17 @@ def test_a_set_of_results_needs_a_clean_commit(code: object) -> None:
 def test_a_set_of_results_holds_no_other_model() -> None:
     extra = [*_results(), {**_results()[0], "model": "another"}]
     assert gate.result_set_problems(extra) == [
-        "1 results of no validated checkpoint of the two families"
+        "1 results of no checkpoint of the two families"
     ]
 
 
-def test_the_set_of_results_follows_the_registry(
+def test_the_set_of_results_follows_the_checkpoints(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A checkpoint validated later is required though the entrance does not
-    name it."""
-    known = checkpoints()
-    added = {**known, "later": known[DREAM]}
-    monkeypatch.setattr(gate, "checkpoints", lambda: added)
-    assert gate.result_set_problems(_results()) == ["later: 0 results"]
+    """A checkpoint added later is required."""
+    results = _results()
+    monkeypatch.setitem(gate.CHECKPOINTS, "later", gate.DREAM)
+    assert gate.result_set_problems(results) == ["later: 0 results"]
 
 
 def test_the_command_checks_a_set_of_results(tmp_path: Path) -> None:
@@ -1326,19 +1241,20 @@ def test_a_worker_that_dies_leaves_its_comparisons_not_run(
     )
     result = _run(NEMOTRON, nemotron, workers=2)
     assert _verdicts(result, kind="generate") == {"not_run"}
-    assert result["composed_verdict"] == PASSED
+    # The others completed before it or are not run; none fails.
+    assert _verdicts(result, kind="loading") == {"pass"}
+    assert _verdicts(result) == {"pass", "not_run"}
     assert result["verdict"] == "not_run"
 
 
-def test_a_plain_entrance_that_does_not_load_is_not_run(
+def test_a_model_that_does_not_load_is_not_run(
     dream: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(
         gate.AutoModel, "from_pretrained", _raising(RuntimeError(SECRET))
     )
     result = _run(DREAM, dream)
-    assert _verdicts(result, entrance="plain") == {"not_run"}
-    assert result["composed_verdict"] == PASSED
+    assert _verdicts(result) == {"not_run"}
     assert SECRET not in json.dumps(result)
 
 
@@ -1447,7 +1363,7 @@ def _command(root: Path, output: Path, *extra: str) -> list[str]:
         "--model",
         str(root / "weights"),
         "--revision",
-        checkpoints()[DREAM].revision,
+        plain_gate.KNOWN[DREAM]["revision"],
         "--output",
         str(output),
         *extra,

@@ -1,15 +1,14 @@
 """The comparisons of ``plain_gate_families.py --device cuda``, proven on the
 CPU: tiny checkpoints in bfloat16, with references of the GPU's kinds recorded
-here from the composed model and, for the generation set, from the reference
+here from the publisher-named models and, for the generation set, from the reference
 of the routine (``test_plain_gate_families.py`` says how).
 
 What this establishes: every registered GPU comparison is planned and the
 registered GPU references are the ones the entrance expects; the comparisons
-pass when the plain model reproduces them, and do not when it computes
-otherwise, when the composed entrance does not reproduce them, or when a run
-raises; what the registered criterion does not judge decides nothing; and how
-the results of the two devices are checked as sets. What it does not:
-anything about a GPU, which no test here uses.
+pass when the model reproduces them, and do not when it computes otherwise or
+when a run raises; what the registered criterion does not judge decides
+nothing; and how the results of the two devices are checked as sets. What it
+does not: anything about a GPU, which no test here uses.
 """
 
 import dataclasses
@@ -22,6 +21,7 @@ from typing import Any
 import pytest
 import torch
 
+from dlmkit.methods import dream_method
 from dlmkit.models.dream._plain_modeling import DreamModel
 from dlmkit.models.nemotron_diffusion._plain_modeling import (
     NemotronLabsDiffusionModel,
@@ -32,7 +32,6 @@ from tests.models.ports import test_nemotron_diffusion as nemotron_ports
 from tests.models.ports import test_plain_gate_families as families
 from tests.models.ports import test_ports as dream_ports
 from tests.models.ports import test_published_generation as published_generation
-from tests.support.published import checkpoints, from_directory
 
 cases = gate.cases
 DREAM, NEMOTRON, PASSED = families.DREAM, families.NEMOTRON, families.PASSED
@@ -51,7 +50,8 @@ ARISING_ENDINGS = tuple(end for end in ENDINGS if end != "eos_reveal")
 
 
 def _dream_generation(weights: Path) -> dict[str, Any]:
-    model = from_directory(DREAM, weights, dtype=MODE.dtype)
+    network = DreamModel.from_pretrained(weights, dtype=MODE.dtype).eval()
+    model = dream_method(mask_token_id=network.config.mask_token_id).bind(network)
     options: dict[str, dict[str, Any]] = {
         name: {"max_new_tokens": 4, "steps": 4, "alg": "entropy", "temperature": 0.0}
         for name in published_generation.DREAM_RUNS
@@ -148,16 +148,14 @@ def test_the_planned_dream_comparisons_are_complete(name: str) -> None:
     planned = gate.planned_comparisons(gate.DREAM, gate.GPU, name)
     runs = published_generation.RUNS[name]
     inputs = ["s16", "m16", "m128", "m512b2", "pad", "chat", "chatpad"]
-    for entrance in ("composed", "plain"):
-        for kind in ("logits", "shift"):
-            assert [k[2] for k in planned if k[:2] == (entrance, kind)] == inputs
-        assert (entrance, "tokenizer", "chat", None) in planned
-        assert [k[2:] for k in planned if k[:2] == (entrance, "generation")] == [
-            (run, form) for run in runs for form in ("loop", "step")
-        ]
-    assert [k[2] for k in planned if k[1] == "prediction"] == inputs
-    shared = 7 + 7 + 1 + 2 * len(runs)
-    assert len(planned) == len(set(planned)) == 2 * shared + 1 + 7 + 3
+    for kind in ("logits", "shift"):
+        assert [k[2] for k in planned if k[1] == kind] == inputs
+    assert ("plain", "tokenizer", "chat", None) in planned
+    assert ("plain", "loading", "checkpoint", None) in planned
+    assert [k[2:] for k in planned if k[1] == "generation"] == [
+        (run, form) for run in runs for form in ("loop", "step")
+    ]
+    assert len(planned) == len(set(planned)) == 7 + 7 + 1 + 2 * len(runs) + 1
     assert {k[1] for k in planned} == set(gate.criteria_of(gate.DREAM, gate.GPU))
 
 
@@ -168,18 +166,15 @@ def test_the_planned_nemotron_comparisons_are_complete() -> None:
     runs = [run.name for run in cases.SETS["gpu-confirmation-2"].runs]
     primary = [name for name in runs if "_t05" not in name]
     assert (len(runs), len(primary)) == (14, 12)
-    for entrance in ("composed", "plain"):
-        found = [k for k in planned if k[0] == entrance]
-        assert [k[2] for k in found if k[1] == "tokenizer"] == ["chat", "prompts"]
-        assert [k[2] for k in found if k[1] == "confirmation"] == primary
-        assert [k[2] for k in found if k[1] == "confirmation_set"] == [
-            "gpu-confirmation-2"
-        ]
-    assert [k[:3] for k in planned if k[1] == "generate"] == [
-        ("plain", "generate", name) for name in primary
+    assert {k[0] for k in planned} == {"plain"}
+    assert ("plain", "loading", "checkpoint", None) in planned
+    assert [k[2] for k in planned if k[1] == "tokenizer"] == ["chat", "prompts"]
+    for kind in ("confirmation", "generate"):
+        assert [k[2] for k in planned if k[1] == kind] == primary
+    assert [k[2] for k in planned if k[1] == "confirmation_set"] == [
+        "gpu-confirmation-2"
     ]
-    shared = 2 + 12 + 1
-    assert len(planned) == len(set(planned)) == 2 * shared + 1 + 12 + 2 + 3
+    assert len(planned) == len(set(planned)) == 2 + 12 + 1 + 1 + 12
     assert {k[1] for k in planned} == set(gate.criteria_of(gate.NEMOTRON, gate.GPU))
 
 
@@ -234,7 +229,7 @@ def test_it_passes_when_the_plain_dream_reproduces_the_references(dream: Path) -
     assert [plain_gate._key(item) for item in result["comparisons"]] == (
         gate.planned_comparisons(gate.DREAM, MODE, DREAM)
     )
-    assert (result["verdict"], result["composed_verdict"]) == (PASSED, PASSED)
+    assert result["verdict"] == PASSED
     assert result["dtype"] == "bfloat16"
     assert set(result["references"]) == {"gpu", "generation"}
 
@@ -247,18 +242,19 @@ def test_it_passes_when_the_plain_nemotron_reproduces_the_references(
     assert [plain_gate._key(item) for item in result["comparisons"]] == (
         gate.planned_comparisons(gate.NEMOTRON, MODE, NEMOTRON)
     )
-    assert result["generation_set"]["verdict"] == {"composed": PASSED, "plain": PASSED}
+    assert result["generation_set"]["verdict"] == {"plain": PASSED}
     first = result["generation_set"]["first_set"]
     assert (first["verdict"], first["run_here"]) == ("fail", False)
     # The secondary run and the uncached form are observed, not judged.
     secondary = "spider-card_t05-32"
     assert secondary not in {item["case"] for item in result["comparisons"]}
-    for entrance, seen in result["observations"]["generation"].items():
+    assert set(result["observations"]["generation"]) == {"plain"}
+    for seen in result["observations"]["generation"].values():
         assert list(seen) == [run.name for run in RUNS]
         assert all({"uncached", "teacher_forced"} <= set(run) for run in seen.values())
         assert seen[secondary]["primary"] is False
         assert seen[secondary]["cached"]["judged"] == gate.compare.MEETS
-        assert ("generate" in seen[secondary]) == (entrance == "plain")
+        assert "generate" in seen[secondary]
 
 
 def test_a_required_ending_that_does_not_arise_leaves_the_set_inconclusive(
@@ -266,13 +262,9 @@ def test_a_required_ending_that_does_not_arise_leaves_the_set_inconclusive(
 ) -> None:
     monkeypatch.setattr(gate.compare, "REQUIRED_ENDINGS", ENDINGS)
     result = _run(NEMOTRON, nemotron)
-    for entrance in ("composed", "plain"):
-        found = {"entrance": entrance, "kind": "confirmation_set"}
-        assert families._verdicts(result, **found) == {"inconclusive"}
+    assert families._verdicts(result, kind="confirmation_set") == {"inconclusive"}
     (item,) = [
-        item
-        for item in result["comparisons"]
-        if (item["entrance"], item["kind"]) == ("composed", "confirmation_set")
+        item for item in result["comparisons"] if item["kind"] == "confirmation_set"
     ]
     assert item["details"]["reasons"] == ["not observed: eos_reveal"]
     assert result["verdict"] == "inconclusive"
@@ -292,7 +284,7 @@ def test_a_plain_model_that_computes_otherwise_fails(
 
     monkeypatch.setattr(forward_of, "forward", moved)
     result = _run(name, dream if name == DREAM else nemotron)
-    assert (result["composed_verdict"], result["verdict"]) == (PASSED, "fail")
+    assert result["verdict"] == "fail"
     kinds = ["logits"] if name == DREAM else ["confirmation", "confirmation_set"]
     for kind in kinds:
         assert families._verdicts(result, entrance="plain", kind=kind) == {"fail"}
@@ -311,11 +303,9 @@ def test_a_dream_run_with_other_tokens_fails_in_both_forms(
     result = _run(DREAM, root)
     name = published_generation.DREAM_RUNS[1]
     assert families._not_passed(result) == [
-        (entrance, "generation", name, form, verdict)
-        for entrance, verdict in (("composed", "fail"), ("plain", "inconclusive"))
-        for form in ("loop", "step")
+        ("plain", "generation", name, form, "fail") for form in ("loop", "step")
     ]
-    assert result["verdict"] == "inconclusive"
+    assert result["verdict"] == "fail"
 
 
 def _with_the_comparison(root: Path, tmp_path: Path, edit: Callable[..., Any]) -> Path:
@@ -345,7 +335,7 @@ def test_the_uncached_form_and_teacher_forcing_decide_nothing(
             assert not run["teacher_forced"]["equal_the_recorded_comparisons"]
 
 
-def test_evidence_the_criterion_refuses_fails_the_composed_and_decides_no_plain(
+def test_evidence_the_criterion_refuses_fails_the_run_and_the_set(
     nemotron: Path, tmp_path: Path
 ) -> None:
     """Logits of the routine that the registered comparison did not find
@@ -357,14 +347,9 @@ def test_evidence_the_criterion_refuses_fails_the_composed_and_decides_no_plain(
 
     result = _run(NEMOTRON, _with_the_comparison(nemotron, tmp_path, edit))
     run = RUNS[0].name
-    assert families._verdicts(result, entrance="composed", case=run) == {"fail"}
-    for kind in ("confirmation", "generate"):
-        found = {"entrance": "plain", "kind": kind, "case": run}
-        assert families._verdicts(result, **found) == {"inconclusive"}
-    assert result["generation_set"]["verdict"] == {
-        "composed": "fail",
-        "plain": "inconclusive",
-    }
+    assert families._verdicts(result, kind="confirmation", case=run) == {"fail"}
+    assert families._verdicts(result, kind="generate", case=run) == {"pass"}
+    assert result["generation_set"]["verdict"] == {"plain": "fail"}
 
 
 def test_a_run_out_of_the_criterions_scope_is_inconclusive(
@@ -484,12 +469,11 @@ DIFFUSION_GEMMA = "diffusiongemma-26b-a4b-it"
 def _results() -> list[dict[str, Any]]:
     results = [{**result, "device": "cuda"} for result in families._results()]
     gemma = {**results[0], "model": DIFFUSION_GEMMA}
-    del gemma["composed_verdict"]
     return [*results, gemma]
 
 
 def test_a_gpu_set_also_holds_diffusion_gemma() -> None:
-    assert checkpoints()[DIFFUSION_GEMMA].validated
+    assert DIFFUSION_GEMMA in plain_gate.KNOWN
     assert gate.result_set_problems(_results()) == []
     assert gate.result_set_problems(_results()[:-1]) == [
         f"{DIFFUSION_GEMMA}: 0 results"
@@ -497,17 +481,13 @@ def test_a_gpu_set_also_holds_diffusion_gemma() -> None:
     failed = _results()
     failed[-1]["verdict"] = "fail"
     assert gate.result_set_problems(failed) == [f"{DIFFUSION_GEMMA}: verdict is fail"]
-    # Only DiffusionGemma has no composed entrance.
-    lacking = _results()
-    del lacking[0]["composed_verdict"]
-    assert gate.result_set_problems(lacking) == [f"{DREAM}: composed_verdict is None"]
 
 
 def test_a_cpu_set_holds_no_diffusion_gemma() -> None:
     results = [{**result, "device": "cpu"} for result in _results()]
     assert gate.result_set_problems(results[:-1]) == []
     assert gate.result_set_problems(results) == [
-        "1 results of no validated checkpoint of the two families"
+        "1 results of no checkpoint of the two families"
     ]
 
 

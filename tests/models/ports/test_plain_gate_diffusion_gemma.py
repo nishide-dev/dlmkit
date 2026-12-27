@@ -24,7 +24,6 @@ from tests.models.ports import plain_gate
 from tests.models.ports import plain_gate_diffusion_gemma as entry
 from tests.models.ports import plain_gate_families as gate
 from tests.models.ports.test_diffusion_gemma import C
-from tests.support.published import checkpoints
 
 SECRET = "/a/path/that/must/not/be/written"
 TEMPLATE = (
@@ -94,9 +93,9 @@ def test_the_registered_comparisons_are_planned() -> None:
 
 
 def test_the_checkpoint_is_the_known_one() -> None:
-    known = checkpoints()[v.NAME]
-    assert (known.repository, known.revision) == (v.REPOSITORY, v.REVISION)
-    assert known.format == gate.DIFFUSION_GEMMA
+    known = plain_gate.KNOWN[v.NAME]
+    assert (known["repository"], known["revision"]) == (v.REPOSITORY, v.REVISION)
+    assert v.NAME == gate.DIFFUSION_GEMMA
 
 
 def test_the_wrapper_passes_and_leaves_nothing(
