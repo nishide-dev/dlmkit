@@ -85,6 +85,9 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = json.loads(Path(__file__).with_name("config.json").read_text())
+# The SHA-256 of the checkpoint's config.json at the pinned revision, from which
+# the network's size is read.
+MODEL_CONFIG_SHA256 = "0dd2ade4935414ac3190fcf8e7ac6d38d4451c3ca83030a3410b33401439cfcb"
 OUT = ROOT / "outputs" / "sedd_zero_shot"
 RECORDS = OUT / "records"
 EVALUATION_PLANS = ("control-gpt2", "pair-fp32", "pair-bf16", "primary", "objective")
@@ -473,6 +476,9 @@ def _model() -> tuple[Any, dict[str, Any]]:
     assert digest == entry["model_sha256"], "another checkpoint file"
     # The network's size comes from the config.json beside the file just checked.
     hf_hub_download(entry["repository"], "config.json", revision=entry["revision"])
+    found = _sha256_file(path.with_name("config.json"))
+    if found != MODEL_CONFIG_SHA256:
+        raise ValueError(f"another config.json: SHA-256 {found}")
     network = _network(path.parent)
     model = sedd_method(mask_token_id=50257, time_range=None).bind(network).eval()
     process = model.process
