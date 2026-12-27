@@ -548,14 +548,15 @@ def test_detailed_records_are_not_cited_as_repository_files() -> None:
 LOADING_PAGE = ROOT / "docs" / "models" / "loading.md"
 
 
-def _known_checkpoint_rows() -> list[tuple[str, ...]]:
+def _checkpoint_rows() -> list[tuple[str, ...]]:
     """The rows of the table under "Known checkpoints" in the loading page,
     with the code quotes removed."""
     text = LOADING_PAGE.read_text(encoding="utf-8")
     section = text.split("### Known checkpoints", 1)[1].split("\n#", 1)[0]
     lines = [line for line in section.splitlines() if line.startswith("|")]
     assert lines[0] == (
-        "| Name | Repository | Pinned revision | Preset | Output-validated |"
+        "| Name | Repository | Pinned revision | Loaded with | Model | Method "
+        "| Sampler | Composed model output-validated |"
     )
     return [
         tuple(cell.strip().strip("`") for cell in line.strip("|").split("|"))
@@ -563,18 +564,21 @@ def _known_checkpoint_rows() -> list[tuple[str, ...]]:
     ]
 
 
-def test_the_table_of_known_checkpoints_is_the_data() -> None:
-    from dlmkit.models._published import published_formats
+def test_the_table_of_published_checkpoints_is_the_data() -> None:
+    from tests.support.published_checkpoints import CHECKPOINTS, written
 
+    validated = {True: "yes", False: "no", None: "-"}
     expected = [
         (
-            checkpoint.name,
-            checkpoint.repository,
-            checkpoint.revision,
-            checkpoint.preset,
-            "yes" if checkpoint.validated else "no",
+            row["name"],
+            row["repository"],
+            row["revision"],
+            row["loaded_with"],
+            row["model"],
+            written(row["method"]),
+            written(row["sampler"]),
+            validated[row["composed_output_validated"]],
         )
-        for fmt in published_formats()
-        for checkpoint in fmt.checkpoints
+        for row in CHECKPOINTS
     ]
-    assert _known_checkpoint_rows() == expected
+    assert _checkpoint_rows() == expected

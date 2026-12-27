@@ -10,7 +10,8 @@ Each method has the components of the composed model's preset
 :func:`dlmkit.models.dream_config`, :func:`dlmkit.models.flung_config`,
 :func:`dlmkit.models.elf_config`), and each sampler is the one those presets
 store as ``config.sampler``; the docstrings of DiffusionGemma's,
-Nemotron-Labs-Diffusion's and FLUNG 8B's say where they differ. The Gaussian
+Nemotron-Labs-Diffusion's, FLUNG 8B's and the distilled Duo's say where they
+differ. The Gaussian
 embedding diffusion functions name their own choices.
 The network is chosen apart from the method: the mask token of MDLM,
 BD3-LM and SEDD (for uniform diffusion, the vocabulary of SEDD, UDLM and Duo),
@@ -371,13 +372,30 @@ def duo_sampler() -> InterpolatingAncestralSampler:
     and a draw from the prediction at ``1e-5`` (1,025 model calls).
 
     It is also what the composed model of ``duo-distilled`` stores. For the
-    publisher's few-step setting of that model, build the sampler with
-    ``LinearTimeGrid(8, t_end=1e-5)``, ``sampling_dtype="float64"`` and
-    ``final_step="greedy"`` (9 model calls)."""
+    few-step setting of that model, use :func:`duo_distilled_sampler`."""
     return InterpolatingAncestralSampler(
         LinearTimeGrid(1024, t_end=1e-5),
         sampling_dtype="float64",
         final_step="denoise",
+    )
+
+
+def duo_distilled_sampler() -> InterpolatingAncestralSampler:
+    """The few-step setting of the distilled Duo model (``duo-distilled``):
+    ``InterpolatingAncestralSampler(LinearTimeGrid(8, t_end=1e-5),
+    sampling_dtype="float64", final_step="greedy")``, 8 steps in float64 and
+    the token with the largest logit at every position of one more prediction
+    at ``1e-5`` (9 model calls).
+
+    The number of steps and the last step (Greedy-Tail) are those of the paper
+    (Section 5.2, Fig. 4). No composed preset stores this sampler. A model
+    does not say whether it was distilled, so nothing refuses it with the
+    ``duo`` checkpoint, nor :func:`duo_sampler` with ``duo-distilled``. The
+    sampler has no step form (``"greedy"`` has none)."""
+    return InterpolatingAncestralSampler(
+        LinearTimeGrid(8, t_end=1e-5),
+        sampling_dtype="float64",
+        final_step="greedy",
     )
 
 

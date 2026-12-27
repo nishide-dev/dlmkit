@@ -51,6 +51,7 @@ done
 # their code with the plain one's, and the examples of their two
 # documents (their blocks of the extras too); the registration with the Auto
 # classes, which reads transformers' own tables, and the conversion of the
+# published checkpoints; the methods and samplers of the documented table of
 # published checkpoints; and the training collator's tests, with rows of
 # datasets.Dataset among them, which every training path shares. tests/test_installed_package.py
 # checks where dlmkit is imported from, in the test process and in a child.
@@ -64,6 +65,7 @@ TESTS=(
     tests/models/test_elf_configuration.py
     tests/models/test_registration.py
     tests/models/test_convert_checkpoint.py
+    tests/models/test_published_checkpoints.py
     tests/data/test_collator.py
     tests/extras/datasets/test_collator_datasets.py
     tests/evaluation/test_plain_evaluation.py

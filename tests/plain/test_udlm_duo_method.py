@@ -39,6 +39,7 @@ from dlmkit.evaluation import discrete_time_nelbo, score_entropy_nelbo
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import (
+    duo_distilled_sampler,
     duo_method,
     duo_sampler,
     udlm_method,
@@ -501,6 +502,30 @@ def test_the_preset_sampler_gives_the_composed_models_samples(family: str) -> No
     last = {"udlm": 1 - 127 / 128 * (1 - 1e-5), "duo": 1e-5}[family]
     expected = torch.full((2,), -math.log1p(-(1 - 1e-3) * last)).double()
     torch.testing.assert_close(actual[2][-1].double(), expected, rtol=1e-3, atol=0)
+
+
+def test_the_distilled_preset_ends_with_the_argmax_of_a_ninth_call() -> None:
+    """Eight steps over even times from 1 to ``1e-5`` in float64, then the
+    token with the largest logit at every position of one more call there.
+    The other presets end otherwise."""
+    sampler = duo_distilled_sampler()
+    assert to_config(sampler) == to_config(_distilled_sampler())
+    assert to_config(sampler) != to_config(duo_sampler())
+    _, bound = pair("duo", seed=10)
+    logits: list[Tensor] = []
+    handle = bound.network.register_forward_hook(
+        lambda _module, _args, output: logits.append(output.logits)
+    )
+    try:
+        output, _, calls = _sample(sampler, bound, "loop", batch_size=2, seq_len=8)
+    finally:
+        handle.remove()
+    assert output.nfe == len(calls) == len(logits) == 9
+    assert torch.equal(output.tokens, logits[-1].argmax(-1))
+    times = 1 - torch.arange(9, dtype=torch.float64) / 8 * (1 - 1e-5)
+    noise = -torch.log1p(-(1 - 1e-3) * times)
+    expected = noise[:, None].expand(9, 2)
+    torch.testing.assert_close(calls.double(), expected, rtol=1e-3, atol=0)
 
 
 @pytest.mark.parametrize(("family", "length"), [("udlm", 128), ("duo", 1024)])

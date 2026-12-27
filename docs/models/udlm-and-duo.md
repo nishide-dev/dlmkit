@@ -61,7 +61,7 @@ The sources are marked as follows: "paper" (the arXiv versions above), "code" (t
 
 The default number of steps `T` is a choice of these presets, not a value the publishers fix for every use. For UDLM, 128 is the default of the code's configuration and of its LM1B generation script. For Duo, 1,024 is the paper's base setting: it reports `T` from 8 to 1,024 and its speed-ups relative to 1,024 steps; Duo's code defaults to 1,000 steps. Give another sampler with `sampler=` or by setting `model.config.sampler`.
 
-For `duo-distilled`, the paper's few-step setting is 8 steps with Greedy-Tail (Section 5.2, Fig. 4): `InterpolatingAncestralSampler(LinearTimeGrid(8, t_end=1e-5), sampling_dtype="float64", final_step="greedy")`, 9 model calls.
+For `duo-distilled`, the paper's few-step setting is 8 steps with Greedy-Tail (Section 5.2, Fig. 4): `InterpolatingAncestralSampler(LinearTimeGrid(8, t_end=1e-5), sampling_dtype="float64", final_step="greedy")`, 9 model calls. `dlmkit.methods.duo_distilled_sampler()` returns it. That the sampling is in float64 is from Duo's configuration (the table above), not from that figure.
 
 Not represented: the Duo paper describes a curriculum for training (Section 4 and Appendix C.7). The preset's objective omits it, and whether the released weights were trained with it is not verified.
 

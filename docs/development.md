@@ -43,7 +43,9 @@ blocks of the extras included), the examples of the two plain-model pages,
 `tests/test_shortest_decimal.py` (the reading of a stored float32 scalar that
 the plain BD3-LM model uses), `tests/test_copies.py` (the helper that gives each
 side of a comparison its own inputs), `tests/models/test_elf_configuration.py`
-(checks that the composed ELF's configuration shares with the plain one's), and
+(checks that the composed ELF's configuration shares with the plain one's),
+`tests/models/test_published_checkpoints.py` (the class, the method and the
+sampler of every published checkpoint of the documented table), and
 the tests of the training collator (`tests/data/test_collator.py` and, with rows
 of a `datasets.Dataset`, `tests/extras/datasets/test_collator_datasets.py`).
 `tests/test_installed_package.py` checks that `dlmkit` is imported from that
