@@ -14,9 +14,10 @@ import math
 import pytest
 import torch
 
+from dlmkit.methods import DiffusionMethod
 from dlmkit.models import (
-    DiffusionLanguageModel,
-    DiffusionLanguageModelConfig,
+    EmbeddingDiffusionConfig,
+    EmbeddingDiffusionModel,
     EmbeddingRepresentation,
     EmbeddingRepresentationConfig,
     TransformerConfig,
@@ -128,8 +129,8 @@ def test_decoding_is_the_nearest_vertex_by_inner_product() -> None:
         assert torch.equal(representation.decode(x), (x @ table.T).argmax(dim=-1))
 
 
-def test_a_composed_model_saves_and_reads_back_the_row_norm(tmp_path) -> None:
-    config = DiffusionLanguageModelConfig(
+def test_a_model_saves_and_reads_back_the_row_norm(tmp_path) -> None:
+    config = EmbeddingDiffusionConfig(
         network=TransformerConfig(
             embedding_dim=DIM,
             hidden_size=16,
@@ -140,17 +141,22 @@ def test_a_composed_model_saves_and_reads_back_the_row_norm(tmp_path) -> None:
         representation=EmbeddingRepresentationConfig(
             vocab_size=VOCAB, embedding_dim=DIM, row_norm=1.2
         ),
+    )
+    method = DiffusionMethod(
         process=GaussianDiffusion(LinearGaussianSchedule()),
         parameterization=X0Parameterization(),
         objective=GaussianX0Objective(),
     )
-    model = DiffusionLanguageModel(config)
+    network = EmbeddingDiffusionModel(config)
+    model = method.bind(network)
     batch = torch.randint(0, VOCAB, (2, 5), generator=torch.Generator().manual_seed(0))
     loss = model(input_ids=batch, generator=torch.Generator().manual_seed(1)).loss
-    model.save_pretrained(tmp_path)
-    loaded = DiffusionLanguageModel.from_pretrained(tmp_path)
+    network.save_pretrained(tmp_path)
+    loaded = EmbeddingDiffusionModel.from_pretrained(tmp_path)
     assert loaded.config.representation.row_norm == 1.2
-    again = loaded(input_ids=batch, generator=torch.Generator().manual_seed(1)).loss
+    again = method.bind(loaded)(
+        input_ids=batch, generator=torch.Generator().manual_seed(1)
+    ).loss
     assert torch.equal(loss, again)
 
 
