@@ -65,6 +65,7 @@ from torch import Tensor, nn
 from transformers import AutoModel, PreTrainedModel, TrainerCallback
 
 from dlmkit.methods.method import DiffusionMethod
+from dlmkit.models.ddit._plain_configuration import MDLMConfig
 from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD
 from dlmkit.models.ddit._plain_udlm_duo import UDLM
 from dlmkit.models.dream._plain_modeling import DreamModel
@@ -315,6 +316,21 @@ def test_an_adapter_on_a_published_module_of_nemotron_takes_effect(target: str) 
     for name, gradient in gradients(peft_model).items():
         assert (gradient is not None) == ("lora_" in name), name
         assert gradient is None or bool(gradient.ne(0).any()), name
+
+
+@pytest.mark.parametrize("target", [["attn_qkv"], ["attn_qkv", "attn_out"]])
+def test_explicit_target_modules_name_the_networks_layers(target: list[str]) -> None:
+    torch.manual_seed(0)
+    network = MDLM(
+        MDLMConfig(vocab_size=16, hidden_dim=16, n_blocks=1, n_heads=2, cond_dim=8)
+    )
+    peft_model = get_peft_model(network, LoraConfig(r=2, target_modules=target))
+    wrapped = {
+        name.rsplit(".", 1)[-1]
+        for name, module in peft_model.named_modules()
+        if hasattr(module, "lora_A")
+    }
+    assert wrapped == set(target)
 
 
 # --- saving and reloading -----------------------------------------------------------

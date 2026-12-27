@@ -599,72 +599,137 @@ GENERATION: list[tuple[str, dict[str, Any]]] = [
 ]
 
 
-def _encoded(text: str) -> torch.Tensor:
+def _encoded(text: str) -> list[int]:
     ids = _tokenizer()(text, add_special_tokens=False)["input_ids"]
-    return torch.tensor([ids])
+    assert isinstance(ids, list)
+    return [int(token) for token in ids]
+
+
+def _batches(family: Family, count: int) -> list[list[int]]:
+    """The requests that one batch of the adapter holds."""
+    size = family.batch_size
+    return [list(range(i, min(i + size, count))) for i in range(0, count, size)]
+
+
+def _sampled_texts(
+    family: Family, bound: BoundMethod, batches: list[list[int]]
+) -> list[str]:
+    """The texts of :data:`GENERATION` from direct calls of the sampler, one per
+    batch, with one generator for all of them and the contexts padded on the
+    left."""
+    generator = torch.Generator().manual_seed(3)
+    texts = []
+    for batch in batches:
+        contexts = [_encoded(GENERATION[i][0]) for i in batch]
+        (length,) = {GENERATION[i][1]["max_gen_toks"] for i in batch}
+        width = max(map(len, contexts))
+        ids = torch.tensor([[inputs.PAD] * (width - len(c)) + c for c in contexts])
+        mask = torch.tensor(
+            [[j >= width - len(c) for j in range(width)] for c in contexts]
+        )
+        out = copy.deepcopy(family.sampler).sample(
+            bound,
+            prompt_ids=ids,
+            attention_mask=None if bool(mask.all()) else mask,
+            seq_len=width + length,
+            generator=generator,
+        )
+        for row, i in enumerate(batch):
+            end = None if out.lengths is None else int(out.lengths[row])
+            text = _tokenizer().decode(
+                out.tokens[row, width:end].tolist(), skip_special_tokens=True
+            )
+            assert isinstance(text, str)
+            stops = GENERATION[i][1].get("until", ())
+            for stop in [stops] if isinstance(stops, str) else stops:
+                text = text.split(stop)[0]
+            texts.append(text)
+    return texts
 
 
 @pytest.mark.parametrize("name", list(FAMILIES))
 def test_generation_requests_get_the_samplers_texts(name: str) -> None:
+    """One generator serves every request of a call, so a request's text depends
+    on those before it and in its batch: the reference of a call with several
+    requests is the sampler on the same batches, not each request alone."""
     family, bound = FAMILIES[name], _bound(name)
     lm = _harness(family, bound)
     requests = [_request("generate_until", *arguments) for arguments in GENERATION]
     before = torch.random.get_rng_state()
-    # Each request alone, against a direct call of the sampler.
-    for request, (context, options) in zip(requests, GENERATION, strict=True):
-        ids = _encoded(context)
-        out = copy.deepcopy(family.sampler).sample(
-            bound,
-            prompt_ids=ids,
-            seq_len=ids.shape[1] + options["max_gen_toks"],
-            generator=torch.Generator().manual_seed(3),
-        )
-        end = None if out.lengths is None else int(out.lengths[0])
-        expected = _tokenizer().decode(
-            out.tokens[0, ids.shape[1] : end].tolist(), skip_special_tokens=True
-        )
-        assert isinstance(expected, str)
-        for stop in options.get("until", ()):
-            expected = expected.split(stop)[0]
-        assert lm.generate_until([request]) == [expected]
     actual = lm.generate_until(requests)
     assert same_values(torch.random.get_rng_state(), before)
     assert any(actual)
     counts = _record(lm)["counts"]
-    assert counts["generate_until"] == 6 and counts["generation_nfe"] > 0
+    assert counts["generate_until"] == 3 and counts["generation_nfe"] > 0
+    # The lengths are 6, 6 and 12, and a batch holds requests of one length.
+    assert actual == _sampled_texts(family, bound, _batches(family, 3))
+    # The batches are the same in another order of the requests, and each text
+    # is returned at its request's place.
+    first, second, third = requests
+    assert lm.generate_until([first, third, second]) == [
+        actual[0],
+        actual[2],
+        actual[1],
+    ]
+    for i, request in enumerate(requests):
+        assert lm.generate_until([request]) == _sampled_texts(family, bound, [[i]])
     # The texts are the weights': another model's differ.
     assert _harness(family, _bound(name, seed=9)).generate_until(requests) != actual
 
 
-@pytest.mark.parametrize("name", LIKELIHOOD)
-def test_likelihood_requests_get_the_bounds_values(name: str) -> None:
-    family, bound = FAMILIES[name], _bound(name)
-    lm = _harness(family, bound)
-
-    def expected(ids: torch.Tensor, target: torch.Tensor | None) -> float:
-        value = masked_diffusion_nelbo(
+def _bounds(
+    family: Family, bound: BoundMethod, rows: list[tuple[list[int], int]]
+) -> list[float]:
+    """The bound of each row (its tokens and how many are context) from direct
+    calls, one per batch, with one generator for all of them and the rows padded
+    on the right."""
+    generator = torch.Generator().manual_seed(3)
+    values: list[float] = []
+    for batch in _batches(family, len(rows)):
+        chunk = [rows[i] for i in batch]
+        width = max(len(tokens) for tokens, _ in chunk)
+        ids = [tokens + [inputs.PAD] * (width - len(tokens)) for tokens, _ in chunk]
+        estimate = masked_diffusion_nelbo(
             bound,
-            ids,
-            torch.ones_like(ids, dtype=torch.bool),
-            target_mask=target,
+            torch.tensor(ids),
+            torch.tensor(
+                [[j < len(tokens) for j in range(width)] for tokens, _ in chunk]
+            ),
+            target_mask=torch.tensor(
+                [[n <= j < len(tokens) for j in range(width)] for tokens, n in chunk]
+            ),
             num_time_samples=4,
             num_replicates=2,
-            generator=torch.Generator().manual_seed(3),
+            generator=generator,
         )
-        return -float(value.sequence_nll.mean())
+        values += [-float(value) for value in estimate.sequence_nll.mean(dim=0)]
+    return values
 
+
+@pytest.mark.parametrize("name", LIKELIHOOD)
+def test_likelihood_requests_get_the_bounds_values(name: str) -> None:
+    """The reference of a call with several requests is the bound on the same
+    batches: one generator serves the whole call."""
+    family, bound = FAMILIES[name], _bound(name)
+    lm = _harness(family, bound)
     pairs = [("1 + 2 = ", "3"), ("", "yes no"), ("4 =", " 5 is no")]
+    rows = [(_encoded(a + b), len(a.split())) for a, b in pairs]
     requests = [_request("loglikelihood", *pair) for pair in pairs]
-    for request, (context, continuation) in zip(requests, pairs, strict=True):
-        ids = _encoded(context + continuation)
-        target = torch.ones_like(ids, dtype=torch.bool)
-        target[:, : len(context.split())] = False
-        assert lm.loglikelihood([request]) == [(expected(ids, target), False)]
-    for text in ("1 2 3", "yes"):
-        rolling = _request("loglikelihood_rolling", text)
-        assert lm.loglikelihood_rolling([rolling]) == [expected(_encoded(text), None)]
+    texts = ["1 2 3", "yes"]
+    whole = [(_encoded(text), 0) for text in texts]
+    rolling = [_request("loglikelihood_rolling", text) for text in texts]
+
     actual = lm.loglikelihood(requests)
+    assert actual == [(value, False) for value in _bounds(family, bound, rows)]
     assert all(value < 0 for value, _ in actual)
+    rolled = lm.loglikelihood_rolling(rolling)
+    assert rolled == _bounds(family, bound, whole)
+    assert all(value < 0 for value in rolled)
+    # Each request alone.
+    for request, row in zip(requests, rows, strict=True):
+        assert lm.loglikelihood([request]) == [(*_bounds(family, bound, [row]), False)]
+    for request, row in zip(rolling, whole, strict=True):
+        assert lm.loglikelihood_rolling([request]) == _bounds(family, bound, [row])
     assert _record(lm)["counts"]["likelihood_nfe"] > 0
     assert _harness(family, _bound(name, seed=9)).loglikelihood(requests) != actual
 

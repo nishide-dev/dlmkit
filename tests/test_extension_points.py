@@ -38,7 +38,7 @@ from dlmkit.objectives import (
 from dlmkit.parameterizations import Parameterization, SUBSParameterization
 from dlmkit.processes import MaskedDiffusion
 from dlmkit.protocols import HasMaskingSchedule
-from dlmkit.registry import register
+from dlmkit.registry import register, to_config
 from dlmkit.schedules import LogLinearInterpolatingSchedule, UniformTimeSampler
 from dlmkit.types import DiffusionState, LossOutput, Prediction
 
@@ -223,8 +223,11 @@ def test_a_swap_to_a_parameterization_without_the_field_fails_only_in_training()
 
 def test_an_override_of_check_refuses_that_swap_at_assembly() -> None:
     method = _planner_model(CheckedPlannerMDLM()).method
+    parts = ("process", "parameterization", "objective")
+    before = [to_config(getattr(method, name)) for name in parts]
     with pytest.raises(IncompatibleComponentsError, match="PlannerSUBS"):
         method.swap(parameterization=SUBSParameterization())
+    assert [to_config(getattr(method, name)) for name in parts] == before
     assert isinstance(method.parameterization, PlannerSUBS)
 
 

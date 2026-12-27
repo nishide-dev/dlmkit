@@ -22,7 +22,7 @@ from dlmkit.protocols import (
     PROCESS_CAPABILITIES,
     check_capabilities,
 )
-from dlmkit.registry import register
+from dlmkit.registry import register, to_config
 from dlmkit.samplers import MaskedAncestralSampler, StepSampler
 from dlmkit.schedules import (
     LinearGaussianSchedule,
@@ -203,6 +203,13 @@ def _method(**components: Any) -> DiffusionMethod:
     return mdlm_method(mask_token_id=15).swap(**components)
 
 
+def _configurations(method: DiffusionMethod) -> dict[str, Any]:
+    """Every field of the method's components, and its time input."""
+    parts = ("process", "parameterization", "objective")
+    configs: dict[str, Any] = {name: to_config(getattr(method, name)) for name in parts}
+    return configs | {"time_input": method.time_input}
+
+
 def _tiny() -> MDLM:
     return MDLM(MDLMConfig(**SIZES))
 
@@ -227,10 +234,12 @@ def test_a_refused_combination_leaves_the_method_unchanged() -> None:
     process = _ProcessWithoutPositionwiseTime(LogLinearInterpolatingSchedule(), 15)
     method = _method(process=process)
     model = method.bind(_tiny())  # fine: MDLM requires nothing of it
+    before = _configurations(method)
 
     with pytest.raises(IncompatibleComponentsError, match="requires_process"):
         method.swap(objective=NeedsPositionwiseTime()).bind(_tiny())
-    assert type(method.objective) is MDLMObjective
+    assert _configurations(method) == before
+    assert _configurations(model.method) == before
     assert type(model.objective) is MDLMObjective
 
 
@@ -251,6 +260,7 @@ def test_an_unknown_process_capability_is_refused_at_assembly_whatever_the_objec
     objective: type[MDLMObjective],
 ) -> None:
     method = _method(objective=objective())
+    before = _configurations(method)
     process = _ProcessWithUnknownCapability(LogLinearInterpolatingSchedule(), 15)
 
     with pytest.raises(ValueError) as caught:
@@ -259,7 +269,12 @@ def test_an_unknown_process_capability_is_refused_at_assembly_whatever_the_objec
         "_ProcessWithUnknownCapability.capabilities names 'insertion', which is "
         "not a known process capability (positionwise_time)"
     )
-    assert type(method.process) is MaskedDiffusion
+    assert _configurations(method) == before
+
+    with pytest.raises(ValueError, match="_ProcessWithUnknownCapability"):
+        DiffusionMethod(process, method.parameterization, method.objective).bind(
+            _tiny()
+        )
 
 
 def test_a_malformed_process_declaration_is_refused_at_assembly() -> None:

@@ -1,7 +1,9 @@
 """The strict mode of the baseline also requires the comparisons of other
 code paths that the manifest lists under ``comparisons``: with
 ``DLMKIT_BASELINE_STRICT=1``, a run fails unless each listed comparison of
-a required case ran and passed; one of a retired case is not required.
+a required case ran and passed; one of a retired case is not required. So it
+does for the comparisons with the second record set that the root conftest names
+itself.
 
 Each case copies the root conftest into a temporary tree with a manifest, a
 stand-in ``tests/plain/test_baseline.py`` whose tests all pass, and a
@@ -10,17 +12,21 @@ process (as ``tests/test_baseline_guard.py`` does for the baseline's own
 tests).
 """
 
+import importlib.util
 import json
 import os
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.test_baseline_guard import write_weighted
 
+WEIGHTED_CASE = "collator"
+"""The case of the second record set with comparisons elsewhere."""
 ROOT = Path(__file__).resolve().parents[1]
 COMMIT = "0123456789ab" + "0" * 28
 PART = f"{COMMIT[:12]}-1"
@@ -77,6 +83,22 @@ def test_the_new_path_matches(form: str) -> None:
 def test_the_retired_path_matches() -> None:
     pytest.skip("not run")
 """
+BATCHES_STAND_IN = """\
+import os
+
+import pytest
+
+
+@pytest.mark.parametrize("form", ["dataset", "list"])
+@pytest.mark.parametrize("model", ["llada", "transformer"])
+def test_the_batches_reach_the_method_as_recorded(model: str, form: str) -> None:
+    if os.environ.get("COMPARISON_SKIP") == f"{model}-{form}":
+        pytest.skip("not run: the environment differs")
+"""
+BATCHES = (
+    "tests/extras/accelerate/test_plain_trainer.py"
+    "::test_the_batches_reach_the_method_as_recorded"
+)
 NEW_PATH = "tests/plain/test_new_path.py::test_the_new_path_matches"
 COMPARISONS = {
     "one": [f"{NEW_PATH}[loop]", f"{NEW_PATH}[step]"],
@@ -90,6 +112,7 @@ def _run(
     strict: str,
     arguments: tuple[str, ...] = (),
     skip: str = "",
+    weighted: tuple[str, ...] = ("one", "three"),
 ) -> subprocess.CompletedProcess[str]:
     tree = tmp_path / "tree"
     baseline = tree / "tests" / "plain" / "baseline"
@@ -111,7 +134,14 @@ def _run(
     (baseline / "baseline.json").write_text(json.dumps(manifest))
     (tree / "tests" / "plain" / "test_baseline.py").write_text(BASELINE_STAND_IN)
     (tree / "tests" / "plain" / "test_new_path.py").write_text(PATH_STAND_IN)
-    write_weighted(tree)
+    write_weighted(tree, weighted)
+    outputs = tree / "tests" / "plain" / "test_weighted_baseline.py"
+    outputs.write_text(
+        outputs.read_text().replace('["one", "three"]', json.dumps(weighted))
+    )
+    batches = tree / "tests" / "extras" / "accelerate" / "test_plain_trainer.py"
+    batches.parent.mkdir(parents=True)
+    batches.write_text(BATCHES_STAND_IN)
     environment = {k: v for k, v in os.environ.items() if k != "DLMKIT_BASELINE_STRICT"}
     environment.update(COMPARISON_SKIP=skip, DLMKIT_BASELINE_STRICT=strict)
     command = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider"]
@@ -148,14 +178,53 @@ def test_a_skipped_listed_comparison_passes_a_run_that_is_not_strict(
     assert result.returncode == 0, result.stdout
 
 
-@pytest.mark.parametrize("value", [[], {"one": "not a list"}])
-def test_the_required_set_reads_only_lists_of_node_ids(value: object) -> None:
-    import importlib.util
-
+def _root_conftest() -> Any:
     spec = importlib.util.spec_from_file_location("root_conftest", ROOT / "conftest.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize("form", ["llada-dataset", "transformer-list"])
+def test_a_strict_run_requires_the_batches_of_the_second_record_set(
+    tmp_path: Path, form: str
+) -> None:
+    cases = ("one", "three", WEIGHTED_CASE)
+    passed = _run(tmp_path / "passed", strict="1", weighted=cases)
+    assert passed.returncode == 0, passed.stdout
+    skipped = _run(tmp_path / "skipped", strict="1", skip=form, weighted=cases)
+    assert skipped.returncode == 1, skipped.stdout
+    assert f"{BATCHES}[{form}] was skipped" in skipped.stdout
+    deselected = _run(
+        tmp_path / "deselected",
+        strict="1",
+        arguments=(".", "--deselect", f"{BATCHES}[{form}]"),
+        weighted=cases,
+    )
+    assert deselected.returncode == 1, deselected.stdout
+    assert f"{BATCHES}[{form}] did not pass" in deselected.stdout
+    assert deselected.stdout.count(f"{BATCHES}[") == 1
+    # As for the first manifest: of a case that is not required, nothing is.
+    other = _run(tmp_path / "other", strict="1", skip=form)
+    assert other.returncode == 0, other.stdout
+
+
+def test_the_second_record_sets_comparisons_are_required_here() -> None:
+    """Of this repository's own manifest, and every case named is one of its."""
+    module = _root_conftest()
+    required = module.required_weighted_tests(module.BASELINE_DIRECTORY)
+    assert {
+        f"{BATCHES}[{model}-{form}]"
+        for model in ("llada", "transformer")
+        for form in ("dataset", "list")
+    } <= required
+    manifest = json.loads((module.BASELINE_DIRECTORY / "weighted.json").read_text())
+    assert set(module.WEIGHTED_COMPARISONS) <= set(module._required_cases(manifest))
+
+
+@pytest.mark.parametrize("value", [[], {"one": "not a list"}])
+def test_the_required_set_reads_only_lists_of_node_ids(value: object) -> None:
     manifest = {
         "commit": COMMIT,
         "parts": [{"name": PART, "cases": ["one"]}],
@@ -163,4 +232,4 @@ def test_the_required_set_reads_only_lists_of_node_ids(value: object) -> None:
         "comparisons": value,
     }
     with pytest.raises(ValueError, match="comparisons"):
-        module.required_comparisons(manifest)
+        _root_conftest().required_comparisons(manifest)
