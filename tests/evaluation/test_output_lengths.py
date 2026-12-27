@@ -36,12 +36,14 @@ EOS, PAD, FILL = 5, 6, 2
 
 
 def _model() -> Any:
-    from dlmkit.models import DiffusionLanguageModel, mdlm_config
+    from dlmkit.methods import mdlm_method
+    from dlmkit.models import DDiTConfig, DDiTModel
 
     torch.manual_seed(0)
-    return DiffusionLanguageModel(
-        mdlm_config(vocab_size=8, hidden_size=8, num_layers=1, num_heads=1, cond_dim=8)
+    network = DDiTModel(
+        DDiTConfig(vocab_size=8, hidden_size=8, num_layers=1, num_heads=1, cond_dim=8)
     )
+    return mdlm_method(mask_token_id=7).bind(network)
 
 
 class EndingSampler:
