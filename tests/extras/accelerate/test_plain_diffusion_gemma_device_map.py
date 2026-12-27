@@ -19,8 +19,8 @@ too, and the maps that put it on the disk put all of them there.
 The decoder embeds a self-conditioning estimate with the token embedding's
 weight, which it reads outside the embedding's own call, where no hook has
 loaded it: on the CPU the product with the placeholder is uninitialised memory,
-without an error. The last tests check that the wrapper and the composed
-network refuse an estimate there before either stack runs or the cache is
+without an error. The last tests check that the wrapper
+refuses an estimate there before either stack runs or the cache is
 modified, that they predict without one, and that a placement whose hook loads
 the whole decoder is not refused.
 
@@ -32,7 +32,6 @@ the weight of another. Of the releases run, 1.7.0, 1.8.0, 1.10.0, 1.13.0 and
 Only the CPU and the disk are exercised, and inference only.
 """
 
-import copy
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, cast
@@ -49,24 +48,16 @@ from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import diffusion_gemma_method
-from dlmkit.models import DiffusionLanguageModel
 from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 from dlmkit.samplers import DiffusionGemmaSampler
-from tests.models.ports import test_diffusion_gemma as port
-from tests.plain import test_diffusion_gemma_upstream as probe
-from tests.plain.test_diffusion_gemma_method import (
-    LAYERS,
-    assert_same_prediction,
-    pair,
-    wrapper_of,
-)
-from tests.samplers import test_diffusion_gemma_sampler as port_sampler
+from tests.support import small_diffusion_gemma as small
 from tests.support.bits import assert_same_bits
 
 # The suite's configuration does not turn warnings into errors; this does.
 pytestmark = pytest.mark.filterwarnings("error")
 
-V, C = port.V, port.C
+V, C = small.V, small.C
+LAYERS = len(small.LAYER_TYPES)
 
 ENCODER, DECODER = "model.encoder.language_model", "model.decoder"
 VISION = ("model.encoder.vision_tower", "model.encoder.embed_vision")
@@ -79,6 +70,50 @@ def _one_thread() -> Iterator[None]:
     with torch.random.fork_rng(devices=[]):
         yield
     torch.set_num_threads(threads)
+
+
+def implementations(bound: BoundMethod) -> set[tuple[str | None, str | None]]:
+    """The attention and experts implementations of the encoder and of the
+    decoder."""
+    parts = (wrapper_of(bound).encoder, wrapper_of(bound).decoder)
+    configs = [cast(Any, part).config for part in parts]
+    return {(c._attn_implementation, c._experts_implementation) for c in configs}
+
+
+def wrapper_of(bound: BoundMethod) -> DiffusionGemmaWrapper:
+    network = bound.network
+    assert isinstance(network, DiffusionGemmaWrapper)
+    return network
+
+
+def assert_same_prediction(actual: Any, expected: Any, what: str) -> None:
+    for field in ("logits", "log_probs"):
+        mine, theirs = getattr(actual, field), getattr(expected, field)
+        assert mine is not None and theirs is not None, field
+        assert_same_bits(mine, theirs, f"{what}: {field}")
+        # Equal bits let a NaN match a NaN; none is expected here.
+        assert not bool(theirs.isnan().any()), f"{what}: {field}"
+    for field in ("x0", "log_score"):
+        assert getattr(actual, field) is getattr(expected, field) is None
+
+
+def snapshot(cache: Any) -> list[tuple[int, Tensor, Tensor]]:
+    """Every layer's reported length, keys and values, copied."""
+    return [
+        (layer.get_seq_length(), layer.keys.clone(), layer.values.clone())
+        for layer in cache.layers
+    ]
+
+
+def options(steps: int, **changes: Any) -> dict[str, Any]:
+    """The sampler's arguments for a run of ``steps`` steps per canvas."""
+    return {
+        "num_steps": steps,
+        "canvas_length": C,
+        "eos_token_id": None,
+        "pad_token_id": 0,
+        **changes,
+    }
 
 
 def disk_map(model: DiffusionGemmaForBlockDiffusion, layers: bool) -> dict[str, str]:
@@ -105,13 +140,18 @@ MAPS: dict[str, Callable[[DiffusionGemmaForBlockDiffusion], Any]] = {
 
 def bind(upstream: DiffusionGemmaForBlockDiffusion) -> BoundMethod:
     bound = diffusion_gemma_method(vocab_size=V).bind(DiffusionGemmaWrapper(upstream))
-    assert probe._implementations(bound.network) == ("sdpa", "eager")
+    assert implementations(bound) == {("sdpa", "eager")}
     return bound
 
 
 def read(path: Path, **options: Any) -> DiffusionGemmaForBlockDiffusion:
     """The checkpoint read with nothing missing, unexpected or mismatched."""
-    model, info = probe._load(path, experts_implementation="eager", **options)
+    model, info = cast(
+        tuple[DiffusionGemmaForBlockDiffusion, dict[str, Any]],
+        DiffusionGemmaForBlockDiffusion.from_pretrained(
+            path, output_loading_info=True, experts_implementation="eager", **options
+        ),
+    )
     assert not any(info.values()), info
     assert model.dtype == torch.float32 and not model.training
     return model
@@ -123,7 +163,7 @@ def mapped(
 ) -> tuple[str, BoundMethod, BoundMethod]:
     """The name of the map, and the checkpoint read with it and read whole,
     each in a bound wrapper."""
-    _, upstream, _ = pair(torch.float32)
+    upstream = small.upstream(torch.float32)
     upstream.save_pretrained(tmp_path / "model")
     placed = MAPS[request.param](upstream)
     model = read(
@@ -163,12 +203,12 @@ def states() -> dict[str, Any]:
     estimate and with one in every row."""
     found = {}
     for where, prompt in (("inside", 5), ("beyond", 13)):
-        tokens = port._tokens(2, prompt + C, seed=63)
+        tokens = small.tokens(2, prompt + C, seed=63)
         estimate = torch.randn(
             2, prompt + C, V, generator=torch.Generator().manual_seed(65)
         )
-        found[where] = port._state(tokens, prompt)
-        found[f"{where}, estimate"] = port._state(tokens, prompt, estimate)
+        found[where] = small.state(tokens, prompt)
+        found[f"{where}, estimate"] = small.state(tokens, prompt, estimate)
     return found
 
 
@@ -218,11 +258,9 @@ def test_the_samples_are_those_of_the_model_read_whole(
     outputs = []
     for model in (bound, whole):
         generator = torch.Generator().manual_seed(76)
-        sample = DiffusionGemmaSampler(
-            **port_sampler._options(4, use_cache=use_cache)
-        ).sample(
+        sample = DiffusionGemmaSampler(**options(4, use_cache=use_cache)).sample(
             model,
-            prompt_ids=port._tokens(2, 5, seed=75),
+            prompt_ids=small.tokens(2, 5, seed=75),
             seq_len=5 + 3 * C,
             generator=generator,
         )
@@ -243,19 +281,19 @@ REFUSAL = "token embedding is offloaded"
 def estimate_states() -> dict[str, Any]:
     """A state without an estimate, one with an estimate in every row and one
     with an estimate in the second row only."""
-    tokens = port._tokens(2, 5 + C, seed=63)
+    tokens = small.tokens(2, 5 + C, seed=63)
     estimate = torch.randn(2, 5 + C, V, generator=torch.Generator().manual_seed(65))
     mixed = estimate.clone()
     mixed[0] = float("-inf")
     return {
-        "none": port._state(tokens, 5),
-        "every row": port._state(tokens, 5, estimate),
-        "one row": port._state(tokens, 5, mixed),
+        "none": small.state(tokens, 5),
+        "every row": small.state(tokens, 5, estimate),
+        "one row": small.state(tokens, 5, mixed),
     }
 
 
 def wrapper_on_disk(path: Path) -> tuple[BoundMethod, BoundMethod]:
-    _, upstream, _ = pair(torch.float32)
+    upstream = small.upstream(torch.float32)
     upstream.save_pretrained(path / "model")
     placed = disk_map(upstream, layers=False) | dict.fromkeys(EMBEDDINGS, "disk")
     model = read(path / "model", device_map=placed, offload_folder=str(path / "off"))
@@ -287,31 +325,9 @@ def wrapper_in_cpu_memory(path: Path) -> tuple[BoundMethod, BoundMethod]:
     the CPU as the device the calls run on. It simulates the hooks Accelerate
     puts on the modules a map leaves on the CPU when others are on a GPU; no
     GPU is used."""
-    _, upstream, whole = pair(torch.float32)
-    model = copy.deepcopy(upstream)
+    model, whole = (small.upstream(torch.float32) for _ in range(2))
     cpu_offload(model, execution_device=torch.device("cpu"))
-    return bind(model), whole
-
-
-def composed_on_disk(
-    path: Path,
-) -> tuple[DiffusionLanguageModel, DiffusionLanguageModel]:
-    model, _, _ = pair(torch.float32)
-    model.save_pretrained(path / "model")
-    placed = dict.fromkeys(("process", "parameterization", "objective"), "cpu")
-    placed["network.lm_head"] = "disk"
-    for part in ("encoder", "decoder"):
-        for name, _ in model.get_submodule(f"network.{part}").named_children():
-            disk = name == "embed_tokens"
-            placed[f"network.{part}.{name}"] = "disk" if disk else "cpu"
-    offloaded = DiffusionLanguageModel.from_pretrained(
-        path / "model", device_map=placed, offload_folder=str(path / "off")
-    )
-    assert offloaded.hf_device_map == placed
-    whole = DiffusionLanguageModel.from_pretrained(path / "model")
-    for read_back in (offloaded, whole):
-        read_back.network.set_experts_implementation("eager")
-    return offloaded, whole
+    return bind(model), bind(whole)
 
 
 @pytest.mark.parametrize(
@@ -321,7 +337,6 @@ def composed_on_disk(
         wrapper_with_a_chained_hook,
         wrapper_with_nested_chains,
         wrapper_in_cpu_memory,
-        composed_on_disk,
     ],
 )
 def test_an_estimate_is_refused_while_the_embedding_is_offloaded(
@@ -346,27 +361,30 @@ def test_an_estimate_is_refused_while_the_embedding_is_offloaded(
 
 
 @pytest.mark.parametrize("prompt", [5, 13], ids=["inside", "beyond"])
-@pytest.mark.parametrize("place", [wrapper_on_disk, composed_on_disk])
 def test_a_refused_estimate_leaves_the_cache_unchanged(
-    place: Callable[[Path], tuple[Any, Any]], prompt: int, tmp_path: Path
+    prompt: int, tmp_path: Path
 ) -> None:
     """A call that would only read the cache, and one that would write and
     commit more clean positions; inside the window and beyond it, where a
     write could not be cut back."""
-    offloaded, _ = place(tmp_path)
+    offloaded, _ = wrapper_on_disk(tmp_path)
     end = prompt + 2 + C
-    tokens = port._tokens(2, end, seed=67)
+    tokens = small.tokens(2, end, seed=67)
     estimate = torch.randn(2, end, V, generator=torch.Generator().manual_seed(68))
-    cache = offloaded.network.new_cache()
+    cache = wrapper_of(offloaded).new_cache()
     with torch.no_grad():
-        state = port._state(tokens[:, : prompt + C], prompt)
+        state = small.state(tokens[:, : prompt + C], prompt)
         offloaded.predict(state, cache=cache, commit_until=prompt)
-        before = probe._snapshot(cache)
+        before = snapshot(cache)
         for clean in (prompt, prompt + 2):
-            state = port._state(tokens[:, : clean + C], clean, estimate[:, : clean + C])
+            state = small.state(tokens[:, : clean + C], clean, estimate[:, : clean + C])
             with pytest.raises(IncompatibleComponentsError, match=REFUSAL):
                 offloaded.predict(state, cache=cache, commit_until=clean)
-            probe._assert_unchanged(cache, before)
+            after = snapshot(cache)
+            assert [length for length, _, _ in after] == [n for n, _, _ in before]
+            for mine, old in zip(after, before, strict=True):
+                assert_same_bits(mine[1], old[1], "keys")
+                assert_same_bits(mine[2], old[2], "values")
 
 
 def test_the_sampler_is_refused_when_it_feeds_back_an_estimate(
@@ -377,10 +395,10 @@ def test_the_sampler_is_refused_when_it_feeds_back_an_estimate(
     offloaded, whole = wrapper_on_disk(tmp_path)
 
     def sample(model: BoundMethod, steps: int) -> Tensor:
-        sampler = DiffusionGemmaSampler(**port_sampler._options(steps))
+        sampler = DiffusionGemmaSampler(**options(steps))
         return sampler.sample(
             model,
-            prompt_ids=port._tokens(2, 5, seed=75),
+            prompt_ids=small.tokens(2, 5, seed=75),
             seq_len=5 + C,
             generator=torch.Generator().manual_seed(76),
             device="cpu",
@@ -393,16 +411,14 @@ def test_the_sampler_is_refused_when_it_feeds_back_an_estimate(
 
 def sample_without_a_device(model: Any, steps: int) -> tuple[Tensor, Tensor]:
     generator = torch.Generator().manual_seed(76)
-    output = DiffusionGemmaSampler(**port_sampler._options(steps)).sample(
-        model, prompt_ids=port._tokens(2, 5, seed=75), seq_len=5 + 2 * C,
+    output = DiffusionGemmaSampler(**options(steps)).sample(
+        model, prompt_ids=small.tokens(2, 5, seed=75), seq_len=5 + 2 * C,
         generator=generator,
     )  # fmt: skip
     return output.tokens, generator.get_state()
 
 
-@pytest.mark.parametrize(
-    "place", [wrapper_on_disk, wrapper_in_cpu_memory, composed_on_disk]
-)
+@pytest.mark.parametrize("place", [wrapper_on_disk, wrapper_in_cpu_memory])
 def test_a_sampler_without_a_device_runs_until_it_feeds_back_an_estimate(
     place: Callable[[Path], tuple[Any, Any]], tmp_path: Path
 ) -> None:
@@ -424,8 +440,7 @@ def test_a_sampler_without_a_device_runs_until_it_feeds_back_an_estimate(
 def wrapper_with_a_preloaded_decoder(path: Path) -> tuple[BoundMethod, BoundMethod]:
     """The embeddings and the whole decoder on the disk, the decoder's weights
     all loaded before its call by Accelerate's ``preload_module_classes``."""
-    _, upstream, whole = pair(torch.float32)
-    model = copy.deepcopy(upstream)
+    model, whole = (small.upstream(torch.float32) for _ in range(2))
     model.tie_weights()
     placed = {
         name: device
@@ -441,7 +456,7 @@ def wrapper_with_a_preloaded_decoder(path: Path) -> tuple[BoundMethod, BoundMeth
         preload_module_classes=["DiffusionGemmaDecoderModel"],
     )
     assert f"{DECODER}.embed_tokens.weight" in on_disk(model)
-    return bind(model), whole
+    return bind(model), bind(whole)
 
 
 def test_a_decoder_loaded_whole_for_its_call_takes_an_estimate(

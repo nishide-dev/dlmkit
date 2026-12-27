@@ -1,11 +1,9 @@
 """A method given to ``EvaluationTrainerCallback`` through its private
 attribute reaches the evaluation: the callback evaluates the model that
 ``Trainer`` hands it bound to that method, and without a method it evaluates
-the model as before.
+the model it is given.
 
-The callback's hooks are called directly, as ``Trainer`` calls them, with a
-plain Transformer (a ``Trainer`` cannot train a plain model with a method
-without its subclass)."""
+The callback's hooks are called directly, as ``Trainer`` calls them."""
 
 from pathlib import Path
 from typing import Any
@@ -16,7 +14,7 @@ from transformers import TrainerControl, TrainerState, TrainingArguments
 from dlmkit.evaluation import evaluate
 from dlmkit.methods.presets import mdlm_method
 from dlmkit.training import EvaluationTrainerCallback, derive_seed
-from tests.plain.baseline import cases
+from tests.plain.baseline import inputs
 from tests.support.bound_methods import network
 
 
@@ -32,11 +30,11 @@ def arguments(tmp_path: Path) -> TrainingArguments:
 
 def callback(**options: Any) -> EvaluationTrainerCallback:
     return EvaluationTrainerCallback(
-        cases.training_tasks(),
+        inputs.training_tasks(),
         name="plain",
         every_n_steps=3,
         seed=5,
-        sampler=cases.ancestral_sampler(),
+        sampler=inputs.ancestral_sampler(),
         batch_size=2,
         **options,
     )
@@ -53,7 +51,7 @@ def run(callback: EvaluationTrainerCallback, model: Any, tmp_path: Path) -> None
 
 def test_a_method_on_the_callback_evaluates_the_bound_model(tmp_path: Path) -> None:
     model = network(dropout=0.3).train()
-    method = mdlm_method(mask_token_id=cases.MASK)
+    method = mdlm_method(mask_token_id=inputs.MASK)
     evaluation = callback()
     assert evaluation._method is None
     evaluation._method = method
@@ -61,13 +59,13 @@ def test_a_method_on_the_callback_evaluates_the_bound_model(tmp_path: Path) -> N
     assert evaluation.latest_step == 3
     assert model.training and all(m.training for m in model.modules())
     bound = method.bind(model).eval()
-    tasks = cases.training_tasks()
+    tasks = inputs.training_tasks()
     assert set(evaluation.latest) == set(tasks)
     for label, result in evaluation.latest.items():
         identity = result.conditions["model"]
         assert identity["class"].endswith(".TransformerModel"), identity["class"]
         generator = torch.Generator().manual_seed(derive_seed("evaluation", 5, label))
-        sampler = cases.ancestral_sampler() if label == "uncond" else None
+        sampler = inputs.ancestral_sampler() if label == "uncond" else None
         with torch.no_grad():
             expected = evaluate(
                 bound, tasks[label], generator=generator, sampler=sampler, batch_size=2
@@ -80,8 +78,9 @@ def test_a_method_on_the_callback_evaluates_the_bound_model(tmp_path: Path) -> N
 def test_without_a_method_the_callback_evaluates_the_model_as_given(
     tmp_path: Path,
 ) -> None:
-    composed = cases.transformer_mdlm(seed=3)
+    bound = mdlm_method(mask_token_id=inputs.MASK).bind(network())
     evaluation = callback()
-    run(evaluation, composed, tmp_path)
+    run(evaluation, bound, tmp_path)
+    assert set(evaluation.latest) == set(inputs.training_tasks())
     for result in evaluation.latest.values():
-        assert result.conditions["model"]["class"].endswith(".DiffusionLanguageModel")
+        assert result.conditions["model"]["class"].endswith(".TransformerModel")

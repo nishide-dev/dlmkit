@@ -4,8 +4,15 @@ import pytest
 import torch
 
 from dlmkit.data import DiffusionCollator
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import BoundMethod, mdlm_method
+from dlmkit.models import MDLM, MDLMConfig
 from tests.support.bits import assert_same_bits
+
+
+def _model() -> BoundMethod:
+    torch.manual_seed(0)
+    config = MDLMConfig(vocab_size=8, hidden_dim=16, n_blocks=1, n_heads=2, cond_dim=8)
+    return mdlm_method(mask_token_id=7).bind(MDLM(config))
 
 
 def test_sequences_are_padded_on_the_right() -> None:
@@ -51,11 +58,7 @@ def test_given_labels_are_kept_and_others_take_their_tokens() -> None:
 def test_the_batch_trains_the_model_with_the_prompt_as_context() -> None:
     collate = DiffusionCollator(pad_token_id=0)
     batch = collate([{"prompt_ids": [1, 2], "completion_ids": [3, 4, 5]}] * 2)
-    torch.manual_seed(0)
-    model = DiffusionLanguageModel(
-        mdlm_config(vocab_size=8, hidden_size=16, num_layers=1, num_heads=2,
-                    cond_dim=8)
-    )  # fmt: skip
+    model = _model()
     out = model(**batch, generator=torch.Generator().manual_seed(0))
     assert out.loss is not None and bool(torch.isfinite(out.loss))
 
@@ -63,11 +66,7 @@ def test_the_batch_trains_the_model_with_the_prompt_as_context() -> None:
 def test_labels_of_plain_sequences_train_as_no_labels() -> None:
     collate = DiffusionCollator(pad_token_id=0)
     batch = collate([{"input_ids": [1, 2, 3, 4, 5]}, {"input_ids": [6, 5]}])
-    torch.manual_seed(0)
-    model = DiffusionLanguageModel(
-        mdlm_config(vocab_size=8, hidden_size=16, num_layers=1, num_heads=2,
-                    cond_dim=8)
-    )  # fmt: skip
+    model = _model()
     outputs = []
     following = []
     for labels in (batch["labels"], None):

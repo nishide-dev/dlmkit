@@ -30,7 +30,7 @@ import torch  # noqa: E402
 from torch import Tensor, nn  # noqa: E402
 
 from dlmkit.training._lightning import DiffusionModule  # noqa: E402
-from tests.plain.baseline import cases, record  # noqa: E402
+from tests.plain.baseline import inputs, procedures  # noqa: E402
 from tests.support.bound_methods import network  # noqa: E402
 from tests.support.weighted_methods import weighted_method  # noqa: E402
 
@@ -44,7 +44,7 @@ def method_seed(rank: int) -> int:
 
 def batch(step: int) -> dict[str, Tensor]:
     """The batch of an optimizer step, the same in every process."""
-    return cases.batches()[step % 2]
+    return inputs.batches()[step % 2]
 
 
 def snapshot(module: nn.Module) -> dict[str, Tensor]:
@@ -104,8 +104,8 @@ def main(output: Path) -> None:
     # Lightning warns that the module's validation_step has no loader.
     trainer.fit(
         DiffusionModule(network(), method, seed=SEED, learning_rate=1e-2),
-        record._Loader([batch(step) for step in range(STEPS)]),
-        record._Loader([batch(0)]),
+        procedures._Loader([batch(step) for step in range(STEPS)]),
+        procedures._Loader([batch(0)]),
     )
 
 

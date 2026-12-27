@@ -14,17 +14,19 @@ import lightning as L
 import torch
 
 from dlmkit.evaluation import HeldOutBatchOneLoss
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
-from dlmkit.training import DiffusionLanguageModule, EvaluationCallback
+from dlmkit.methods import BoundMethod, mdlm_method
+from dlmkit.models import MDLM, MDLMConfig
+from dlmkit.training import DiffusionModule, EvaluationCallback
 
 
-def build() -> DiffusionLanguageModel:
+def build() -> BoundMethod:
     torch.manual_seed(0)
-    config = mdlm_config(
-        vocab_size=16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8,
-        dropout=0.0,
-    )  # fmt: skip
-    return DiffusionLanguageModel(config)
+    model = MDLM(
+        MDLMConfig(
+            vocab_size=16, hidden_dim=16, n_blocks=1, n_heads=2, cond_dim=8, dropout=0.0
+        )
+    )
+    return mdlm_method(mask_token_id=15).bind(model)
 
 
 class Loader:
@@ -57,7 +59,8 @@ def main(output: Path) -> None:
             )
         ],
     )
-    module = DiffusionLanguageModule(build(), seed=0)
+    bound = build()
+    module = DiffusionModule(bound.network, bound.method, seed=0)
     try:
         trainer.fit(module, Loader())
     except ValueError as error:

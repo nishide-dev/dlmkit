@@ -1,17 +1,11 @@
-"""Train the baseline's small Transformer with MDLM, or LLaDA, Dream,
-Nemotron-Labs-Diffusion, MDLM, BD3-LM or a family of
-``tests/support/score_and_embedding_families.py`` with their methods, for three
-steps with Lightning's DDP on the CPU (gloo, two processes), through the
-module that holds a plain model and a method (``plain``) or the module of the
-composed model (``composed``), and save from each process what the test
-compares.
+"""Train a model of ``tests/support/bound_families.py`` with its method for three
+steps with Lightning's DDP on the CPU (gloo, two processes) through
+``DiffusionModule``, and save from each process what the test compares.
 
-Usage: python plain_ddp_script.py OUTPUT_DIRECTORY KIND ENTRY, with KIND
-``transformer``, ``llada``, ``dream``, ``nemotron``, ``mdlm``, ``bd3lm`` or one
-of that module's names, and ENTRY ``plain`` or ``composed``. Lightning starts
-the second process by running this script again. Every process reads the same
-batches; the processes draw different numbers because the rank is part of each
-step's seed.
+Usage: python plain_ddp_script.py OUTPUT_DIRECTORY KIND, with KIND a name of
+``bound_families.FAMILIES``. Lightning starts the second process by running
+this script again. Every process reads the same batches; the processes draw
+different numbers because the rank is part of each step's seed.
 
 Each process writes ``rank<r>.pt``:
 
@@ -22,11 +16,11 @@ Each process writes ``rank<r>.pt``:
   and the calls of the wrapper and of the network (counted with forward
   hooks; ``network_inside`` counts the network calls made while the wrapper
   runs);
-- with ``plain``, ``bound``: the trained network wrapped in a
+- ``bound``: the trained network wrapped in a
   ``DistributedDataParallel`` of its own and bound to the method, a
   prediction through it and one of the bare network bound alike, and the
   calls of the wrapper and of the network inside during the prediction;
-- with ``plain`` and ``nemotron``, whose configuration's ``is_causal`` is
+- with ``nemotron``, whose configuration's ``is_causal`` is
   true while a call with a causal structure runs: its value in the backbone's
   training calls (in ``wrapped``), and in ``bound`` the same prediction with
   a causal structure, with its value during and after the call.
@@ -37,7 +31,6 @@ import dataclasses
 import sys
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
@@ -48,69 +41,47 @@ import torch  # noqa: E402
 from torch import Tensor, nn  # noqa: E402
 from torch.nn.parallel import DistributedDataParallel  # noqa: E402
 
-from dlmkit.methods.method import DiffusionMethod  # noqa: E402
+from dlmkit.methods import BoundMethod, DiffusionMethod  # noqa: E402
 from dlmkit.models.nemotron_diffusion._plain_modeling import (  # noqa: E402
     NemotronLabsDiffusionModel,
 )
-from dlmkit.training import DiffusionLanguageModule  # noqa: E402
 from dlmkit.training._lightning import DiffusionModule  # noqa: E402
 from dlmkit.types import DiffusionState, Prediction  # noqa: E402
-from tests.plain import test_dream_method as dream  # noqa: E402
-from tests.plain import test_llada_method as llada  # noqa: E402
-from tests.plain import test_mdlm_method as published_mdlm  # noqa: E402
-from tests.plain import test_nemotron_method as nemotron  # noqa: E402
-from tests.plain import test_transformer_mdlm as mdlm  # noqa: E402
-from tests.plain.baseline import cases, inputs, record  # noqa: E402
-from tests.support import published_families as families  # noqa: E402
-from tests.support import (  # noqa: E402
-    score_and_embedding_families as scored,
-)
+from tests.plain.baseline import inputs, procedures  # noqa: E402
+from tests.support import bound_families as families  # noqa: E402
+from tests.support.comparisons import FIELDS  # noqa: E402
 
 SEED = 61
 STEPS = 3
 
 
-def build(kind: str) -> tuple[nn.Module, nn.Module, DiffusionMethod]:
-    """The composed model of the kind, and the plain network with the same
-    weights and its method."""
-    if kind == "transformer":
-        composed, bound = mdlm.pair(seed=3, dropout=0.1)
-    elif kind == "llada":
-        composed, bound = llada.pair(seed=6)
-    elif kind == "dream":
-        composed, bound = dream.pair(seed=6)
-    elif kind == "nemotron":
-        composed, bound = nemotron.pair(seed=6)
-    elif kind == "mdlm":
-        composed, bound = published_mdlm.pair(seed=6, dropout=0.1)
-    elif kind == "bd3lm":
-        composed, bound = families.bd3lm_pair(seed=6, dropout=0.1)
-    elif kind in scored.FAMILIES:
-        composed, bound = scored.FAMILIES[kind].pair(seed=6, dropout=0.1)
-    else:
-        raise ValueError(f"unknown kind {kind!r}")
-    return composed, bound.network, bound.method
+# The kinds whose bound prediction is made on a state of their family; the
+# others' is made on one masked state.
+OWN_STATE = ("sedd", "sedd_uniform", "udlm", "gaussian", "embedding_flow", "elf")
+
+
+def build(kind: str) -> BoundMethod:
+    return families.bound(kind, 3 if kind == "transformer" else 6, dropout=0.1)
 
 
 def batch(step: int) -> dict[str, Tensor]:
     """The batch of an optimizer step (the same in every process), of
-    ``cases.examples``: those of BD3-LM and of the families of
-    ``score_and_embedding_families`` are replaced in this process by ``main``,
-    and in the test's by its fixture."""
-    return cases.batches()[step % 2]
+    ``inputs.examples``: a family's own replace them in this process by
+    ``main``, and in the test's by its fixture."""
+    return inputs.batches()[step % 2]
 
 
 def state(kind: str = "transformer") -> DiffusionState:
     """The state that the bound prediction is made on."""
-    if kind in scored.FAMILIES:
-        return next(iter(scored.FAMILIES[kind].states().values()))
-    return cases.masked_state(cases.tokens(2, 6, seed=1), seed=2)
+    if kind in OWN_STATE:
+        return next(iter(families.FAMILIES[kind].states().values()))
+    return inputs.masked_state(inputs.tokens(2, 6, seed=1), seed=2)
 
 
 def causal_state() -> DiffusionState:
     """The same tokens and times, each position attending to itself and
     those before."""
-    return dataclasses.replace(state(), attention_structure=cases.causal(6))
+    return dataclasses.replace(state(), attention_structure=inputs.causal(6))
 
 
 class IsCausal:
@@ -129,7 +100,7 @@ class IsCausal:
 
 def fields(prediction: Prediction) -> dict[str, Tensor]:
     """The fields that the prediction has."""
-    values = {name: getattr(prediction, name) for name in mdlm.FIELDS}
+    values = {name: getattr(prediction, name) for name in FIELDS}
     return {name: value for name, value in values.items() if value is not None}
 
 
@@ -175,7 +146,7 @@ class Record(L.Callback):
         output: Path,
         kind: str,
         network: nn.Module,
-        method: DiffusionMethod | None,
+        method: DiffusionMethod,
     ) -> None:
         self.kind = kind
         self.output = output
@@ -220,15 +191,13 @@ class Record(L.Callback):
         }
         if self.is_causal is not None:
             out["wrapped"]["is_causal"] = list(self.is_causal.values)
-        if self.method is not None:
-            out["bound"] = self._bound()
-            out["averaged"] = averaged(trainer.global_rank)
+        out["bound"] = self._bound()
+        out["averaged"] = averaged(trainer.global_rank)
         torch.save(out, self.output / f"rank{trainer.global_rank}.pt")
 
     def _bound(self) -> dict[str, Any]:
         """Bind the trained network, inside a DDP wrapper of its own, and
         predict through it; the bare network bound alike is the reference."""
-        assert self.method is not None
         inner = copy.deepcopy(self.network)
         wrapper = DistributedDataParallel(inner)
         bound = self.method.bind(wrapper).eval()
@@ -290,22 +259,11 @@ def averaged(rank: int) -> Tensor:
     return model.weight.grad.clone()
 
 
-def main(output: Path, kind: str, entry: str) -> None:
-    if kind == "bd3lm":
-        for holder in (cases, inputs):
-            mock.patch.object(holder, "examples", families.block_examples).start()
-    if kind in scored.FAMILIES:
-        scored.give_its_inputs(kind, setattr)
-    composed, network, method = build(kind)
-    module: L.LightningModule
-    if entry == "plain":
-        module = DiffusionModule(network, method, seed=SEED, learning_rate=1e-2)
-        recorder = Record(output, kind, network, method)
-    elif entry == "composed":
-        module = DiffusionLanguageModule(composed, seed=SEED, learning_rate=1e-2)
-        recorder = Record(output, kind, composed.get_submodule("network"), None)
-    else:
-        raise ValueError(f"unknown entry {entry!r}")
+def main(output: Path, kind: str) -> None:
+    families.give_its_inputs(kind, setattr)
+    made = build(kind)
+    module = DiffusionModule(made.network, made.method, seed=SEED, learning_rate=1e-2)
+    recorder = Record(output, kind, made.network, made.method)
     trainer = L.Trainer(
         accelerator="cpu",
         devices=2,
@@ -324,10 +282,10 @@ def main(output: Path, kind: str, entry: str) -> None:
     # Lightning warns that the module's validation_step has no loader.
     trainer.fit(
         module,
-        record._Loader([batch(step) for step in range(STEPS)]),
-        record._Loader([batch(0)]),
+        procedures._Loader([batch(step) for step in range(STEPS)]),
+        procedures._Loader([batch(0)]),
     )
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
+    main(Path(sys.argv[1]), sys.argv[2])

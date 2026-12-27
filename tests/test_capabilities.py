@@ -2,7 +2,7 @@
 samplers require of them, and the refusals at assembly and when sampling
 starts."""
 
-import copy
+from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -10,14 +10,10 @@ import torch
 from torch import Tensor
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    TransformerConfig,
-    dream_config,
-    llada_config,
-    mdlm_config,
-    nemotron_diffusion_config,
-)
+from dlmkit.methods import BoundMethod, mdlm_method
+from dlmkit.methods.method import DiffusionMethod
+from dlmkit.models import MDLM, SEDD, MDLMConfig, TransformerConfig, TransformerModel
+from dlmkit.models.ddit._plain_configuration import SEDDConfig
 from dlmkit.objectives import MDLMObjective
 from dlmkit.processes import GaussianDiffusion, MaskedDiffusion, UniformDiffusion
 from dlmkit.processes.base import GenerativeProcess
@@ -26,15 +22,15 @@ from dlmkit.protocols import (
     PROCESS_CAPABILITIES,
     check_capabilities,
 )
-from dlmkit.registry import register, to_config
+from dlmkit.registry import register
 from dlmkit.samplers import MaskedAncestralSampler, StepSampler
 from dlmkit.schedules import (
     LinearGaussianSchedule,
     LinearTimeGrid,
     LogLinearInterpolatingSchedule,
 )
-from tests.models.ports.test_nemotron_diffusion import _config as _nemotron
-from tests.models.ports.test_ports import _dream, _llada
+from tests.plain.baseline import weighted
+from tests.support import bound_families
 
 
 class _Consumer:
@@ -194,43 +190,47 @@ class _ProcessWithoutPositionwiseTime(MaskedDiffusion):
     capabilities: tuple[str, ...] = ()
 
 
-def _tiny(**options: Any) -> Any:
-    return mdlm_config(
-        vocab_size=16,
-        hidden_size=16,
-        num_layers=1,
-        num_heads=2,
-        cond_dim=8,
-        **options,
-    )
+SIZES: dict[str, Any] = {
+    "vocab_size": 16,
+    "hidden_dim": 16,
+    "n_blocks": 1,
+    "n_heads": 2,
+    "cond_dim": 8,
+}
+
+
+def _method(**components: Any) -> DiffusionMethod:
+    return mdlm_method(mask_token_id=15).swap(**components)
+
+
+def _tiny() -> MDLM:
+    return MDLM(MDLMConfig(**SIZES))
 
 
 def test_a_time_conditioned_ddit_is_refused_for_a_time_per_position() -> None:
-    config = _tiny(time_conditioning=True, objective=NeedsPositionwiseTime())
+    method = _method(objective=NeedsPositionwiseTime())
+    method.bind(_tiny())  # the network that reads no time takes one
 
     with pytest.raises(IncompatibleComponentsError, match="positionwise_time"):
-        DiffusionLanguageModel(config)
+        method.bind(SEDD(SEDDConfig(**SIZES)))
 
 
 def test_a_process_that_does_not_declare_a_time_per_position_is_refused() -> None:
     process = _ProcessWithoutPositionwiseTime(LogLinearInterpolatingSchedule(), 15)
-    config = _tiny(objective=NeedsPositionwiseTime())
-    config.process = to_config(process)
 
     with pytest.raises(IncompatibleComponentsError) as caught:
-        DiffusionLanguageModel(config)
+        _method(process=process, objective=NeedsPositionwiseTime()).bind(_tiny())
     assert "requires_process" in str(caught.value)
 
 
-def test_a_refused_swap_leaves_the_model_unchanged() -> None:
-    model = DiffusionLanguageModel(_tiny())
-    before = copy.deepcopy(model.config.objective)
+def test_a_refused_combination_leaves_the_method_unchanged() -> None:
     process = _ProcessWithoutPositionwiseTime(LogLinearInterpolatingSchedule(), 15)
-    model.swap(process=process)  # fine: MDLM requires nothing of it
+    method = _method(process=process)
+    model = method.bind(_tiny())  # fine: MDLM requires nothing of it
 
     with pytest.raises(IncompatibleComponentsError, match="requires_process"):
-        model.swap(objective=NeedsPositionwiseTime())
-    assert model.config.objective == before
+        method.swap(objective=NeedsPositionwiseTime()).bind(_tiny())
+    assert type(method.objective) is MDLMObjective
     assert type(model.objective) is MDLMObjective
 
 
@@ -250,29 +250,22 @@ class _MaskedWithOtherMeaning(MaskedDiffusion):
 def test_an_unknown_process_capability_is_refused_at_assembly_whatever_the_objective(
     objective: type[MDLMObjective],
 ) -> None:
-    model = DiffusionLanguageModel(_tiny(objective=objective()))
-    before = copy.deepcopy(model.config.process)
+    method = _method(objective=objective())
     process = _ProcessWithUnknownCapability(LogLinearInterpolatingSchedule(), 15)
 
     with pytest.raises(ValueError) as caught:
-        model.swap(process=process)
+        method.swap(process=process).bind(_tiny())
     assert str(caught.value) == (
         "_ProcessWithUnknownCapability.capabilities names 'insertion', which is "
         "not a known process capability (positionwise_time)"
     )
-    assert model.config.process == before
-
-    config = _tiny(objective=objective())
-    config.process = to_config(process)
-    with pytest.raises(ValueError, match="_ProcessWithUnknownCapability"):
-        DiffusionLanguageModel(config)
+    assert type(method.process) is MaskedDiffusion
 
 
 def test_a_malformed_process_declaration_is_refused_at_assembly() -> None:
-    model = DiffusionLanguageModel(_tiny())
     process = _MaskedWithOtherMeaning(LogLinearInterpolatingSchedule(), 15)
     with pytest.raises(TypeError, match=r"_MaskedWithOtherMeaning\.capabilities"):
-        model.swap(process=process)
+        _method(process=process).bind(_tiny())
 
 
 def test_the_capability_check_names_the_process_class() -> None:
@@ -323,7 +316,7 @@ class _Scheduler:
 
 def test_a_sampler_requirement_is_checked_when_sampling_starts() -> None:
     # Dream with its published shift of the output declares no structure.
-    model = DiffusionLanguageModel(dream_config(network=_dream()))
+    model = bound_families.bound("dream")
     sampler = _NeedsStructureSampler(LinearTimeGrid(2))
 
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
@@ -335,31 +328,28 @@ def test_a_sampler_requirement_is_checked_when_sampling_starts() -> None:
 # --- which networks declare what ------------------------------------------------
 
 
-def _with(config: Any, objective: Any) -> Any:
-    config.objective = to_config(objective)
-    return config
+def _rebound(model: BoundMethod, objective: MDLMObjective) -> BoundMethod:
+    """The same network bound to its method with another objective."""
+    return model.method.swap(objective=objective).bind(model.model)
 
 
 def test_the_ddit_without_time_conditioning_declares_all_three() -> None:
-    model = DiffusionLanguageModel(_with(_tiny(), NeedsPositionwiseTime()))
+    model = _method(objective=NeedsPositionwiseTime()).bind(_tiny())
     assert model.network.capabilities == (
         "attention_structure",
         "position_ids",
         "positionwise_time",
         "prefix_cache",
     )
-    DiffusionLanguageModel(_with(_tiny(), NeedsStructure()))
+    _rebound(model, NeedsStructure())
 
 
 def test_the_time_conditioned_networks_declare_structure_and_positions() -> None:
-    sedd = _tiny(time_conditioning=True)
-    transformer = mdlm_config(
-        network=TransformerConfig(
-            vocab_size=16, hidden_size=16, num_layers=1, num_heads=2
-        )
+    transformer = TransformerModel(
+        TransformerConfig(vocab_size=16, hidden_size=16, num_layers=1, num_heads=2)
     )
-    for config in (sedd, transformer):
-        model = DiffusionLanguageModel(_with(config, NeedsStructure()))
+    for network in (SEDD(SEDDConfig(**SIZES)), transformer):
+        model = _method(objective=NeedsStructure()).bind(network)
         assert model.network.capabilities == ("attention_structure", "position_ids")
 
 
@@ -371,26 +361,25 @@ WITH_CACHE = (*LAYOUT, "prefix_cache")
 
 
 def test_the_nemotron_port_declares_all_four() -> None:
-    config = _with(nemotron_diffusion_config(network=_nemotron()), NeedsStructure())
-    model = DiffusionLanguageModel(config)
+    model = _rebound(bound_families.bound("nemotron"), NeedsStructure())
     assert model.network.capabilities == WITH_CACHE
-    model.swap(objective=NeedsPositionwiseTime())
+    _rebound(model, NeedsPositionwiseTime())
 
 
 @pytest.mark.parametrize(
-    ("config", "expected"),
+    ("build", "expected"),
     [
-        (lambda: llada_config(network=_llada()), WITH_CACHE),
-        (lambda: dream_config(network=_dream(shift_logits=False)), WITH_CACHE),
+        (lambda: bound_families.bound("llada"), WITH_CACHE),
+        (lambda: weighted.dream(1, shift=False), WITH_CACHE),
     ],
     ids=["llada", "dream_unshifted"],
 )
 def test_llada_and_unshifted_dream_declare_the_layout(
-    config: Any, expected: tuple[str, ...]
+    build: Callable[[], BoundMethod], expected: tuple[str, ...]
 ) -> None:
-    model = DiffusionLanguageModel(_with(config(), NeedsStructure()))
+    model = _rebound(build(), NeedsStructure())
     assert model.network.capabilities == expected
-    model.swap(objective=NeedsPositionwiseTime())
+    _rebound(model, NeedsPositionwiseTime())
 
 
 def test_dream_with_the_published_shift_declares_only_a_time_per_position() -> None:
@@ -398,20 +387,21 @@ def test_dream_with_the_published_shift_declares_only_a_time_per_position() -> N
     # it); the output at a position is the network's output at the position
     # before it, which a structure or positions given for each position
     # would not describe.
-    model = DiffusionLanguageModel(dream_config(network=_dream()))
-    assert model.network.config.shift_logits
+    model = bound_families.bound("dream")
+    config: Any = model.config
+    assert config.shift_logits
     assert model.network.capabilities == ("positionwise_time",)
-    model.swap(objective=NeedsPositionwiseTime())
+    _rebound(model, NeedsPositionwiseTime())
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
-        model.swap(objective=NeedsStructure())
-    model.network.config.shift_logits = False
-    model.swap(objective=NeedsStructure())
+        _rebound(model, NeedsStructure())
+    config.shift_logits = False
+    _rebound(model, NeedsStructure())
 
 
 def test_elf_reads_the_time_per_row_and_declares_only_self_conditioning() -> None:
-    from dlmkit.models import ELFModel
+    from dlmkit.models import ELF
 
-    assert ELFModel.capabilities == ("self_condition",)
+    assert ELF.capabilities == ("self_condition",)
 
 
 # --- the reserved names, on components written before they existed --------------

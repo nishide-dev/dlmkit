@@ -107,6 +107,16 @@ def test_the_called_modules_can_be_offloaded(tmp_path: Path) -> None:
     assert model.gamma_endpoints() == whole.gamma_endpoints()
 
 
+def test_a_cached_call_makes_its_mask_where_the_states_are(tmp_path: Path) -> None:
+    """A cached call without a mask, with only the token embedding offloaded,
+    whose placeholder is the first parameter."""
+    whole = _whole(tmp_path)
+    model = copy.deepcopy(whole)
+    cpu_offload(model.encoder.embed_tokens, execution_device=torch.device("cpu"))
+    assert model.device.type == "meta"
+    assert torch.equal(_call(model, DynamicCache()), _call(whole, DynamicCache()))
+
+
 def test_weights_that_a_hook_loads_for_the_whole_call_are_taken(tmp_path: Path) -> None:
     """Accelerate's ``preload_module_classes`` loads every weight before the
     network's call: a placeholder outside the call is there when it is read."""

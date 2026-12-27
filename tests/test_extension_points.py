@@ -7,9 +7,9 @@ the limits the guide documents.
   the samplers, packed by the network into ``logits``; ``has`` counts it.
   Its limits: the name cannot be declared in ``provides`` or
   ``requires_prediction``; the parameterization receives only the network's
-  ``logits`` (not other fields of its output); ``forward(timestep=...)``
-  returns only the base fields; and a swap to a parameterization that does
-  not fill the field is accepted unless the objective's ``check`` refuses it.
+  ``logits`` (not other fields of its output); and a swap to a
+  parameterization that does not fill the field is accepted unless the
+  objective's ``check`` refuses it.
 - An override of ``check`` refuses a combination at assembly.
 - An unknown name is refused, so a typo is caught.
 
@@ -17,23 +17,18 @@ The extra state input (``state_type`` and ``state_inputs``) is tested with
 the training inputs in ``tests/models/test_training_inputs.py``.
 """
 
-import copy
 from dataclasses import dataclass
 from typing import Protocol, cast
 
 import pytest
 import torch
 from torch import Tensor, nn
-from transformers import AutoConfig, AutoModel, PreTrainedConfig
+from transformers import PreTrainedConfig
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.masked import masked_nll, mdlm_weight, subs_log_probs
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    DiffusionNetwork,
-    NetworkOutput,
-    mdlm_config,
-)
+from dlmkit.methods import BoundMethod, mdlm_method
+from dlmkit.models import MDLM, DiffusionNetwork, MDLMConfig, NetworkOutput
 from dlmkit.objectives import (
     DenoisingModel,
     MDLMObjective,
@@ -82,10 +77,6 @@ class PackedNet(DiffusionNetwork):
     def forward(self, input_ids=None, timestep=None, attention_mask=None, **kwargs):
         out = self.head(torch.tanh(self.embed(input_ids)))
         return PackedOutput(logits=out, planner_logits=out[..., -1])
-
-
-AutoConfig.register("test_extension_packed", PackedConfig, exist_ok=True)
-AutoModel.register(PackedConfig, PackedNet, exist_ok=True)
 
 
 @dataclass
@@ -168,12 +159,12 @@ class CheckedPlannerMDLM(PlannerMDLM):
             )
 
 
-def _planner_model(objective: Objective | None = None) -> DiffusionLanguageModel:
+def _planner_model(objective: Objective | None = None) -> BoundMethod:
     torch.manual_seed(0)
-    model = DiffusionLanguageModel(mdlm_config(network=PackedConfig()))
-    return model.swap(
+    method = mdlm_method(mask_token_id=LETTERS).swap(
         parameterization=PlannerSUBS(), objective=objective or PlannerMDLM()
     )
+    return method.bind(PackedNet(PackedConfig()))
 
 
 def _ids() -> Tensor:
@@ -186,7 +177,7 @@ def _ids() -> Tensor:
 def test_a_prediction_subclass_carries_a_further_field() -> None:
     model = _planner_model().train()
     loss = model(input_ids=_ids(), generator=torch.Generator().manual_seed(1)).loss
-    assert torch.isfinite(loss)
+    assert loss is not None and torch.isfinite(loss)
     state = DiffusionState(x=torch.full((2, LENGTH), LETTERS), t=torch.full((2,), 0.9))
     prediction = model.predict(state)
     assert isinstance(prediction, PlannerPrediction)
@@ -205,18 +196,9 @@ def test_the_parameterization_receives_only_the_logits() -> None:
     assert isinstance(raw, Tensor) and raw.shape == (2, LENGTH, LETTERS + 2)
 
 
-def test_forward_with_timestep_returns_only_the_base_fields() -> None:
-    model = _planner_model().eval()
-    out = model(
-        input_ids=torch.full((2, LENGTH), LETTERS), timestep=torch.full((2,), 0.9)
-    )
-    assert list(out.keys()) == ["log_probs"]
-    assert "planner_logits" not in type(out).__dataclass_fields__
-
-
 @pytest.mark.parametrize("declaration", ["provides", "requires_prediction"])
 def test_the_further_field_cannot_be_declared(declaration: str) -> None:
-    model = _planner_model()
+    method = _planner_model().method
     if declaration == "provides":
         part = PlannerSUBS()
         part.provides = ("log_probs", "planner_logits")
@@ -226,24 +208,24 @@ def test_the_further_field_cannot_be_declared(declaration: str) -> None:
         objective.requires_prediction = ("log_probs", "planner_logits")
         swap = {"objective": objective}
     with pytest.raises(ValueError, match="not a field of Prediction"):
-        model.swap(**swap)
+        method.swap(**swap)
 
 
 def test_a_swap_to_a_parameterization_without_the_field_fails_only_in_training() -> (
     None
 ):
-    model = _planner_model().train()
-    model.swap(parameterization=SUBSParameterization())  # accepted at assembly
+    model = _planner_model()
+    method = model.method.swap(parameterization=SUBSParameterization())
+    model = method.bind(model.model).train()  # accepted at assembly
     with pytest.raises(AttributeError, match="planner_logits"):
         model(input_ids=_ids(), generator=torch.Generator().manual_seed(1))
 
 
 def test_an_override_of_check_refuses_that_swap_at_assembly() -> None:
-    model = _planner_model(CheckedPlannerMDLM())
-    before = copy.deepcopy(model.config.parameterization)
+    method = _planner_model(CheckedPlannerMDLM()).method
     with pytest.raises(IncompatibleComponentsError, match="PlannerSUBS"):
-        model.swap(parameterization=SUBSParameterization())
-    assert model.config.parameterization == before
+        method.swap(parameterization=SUBSParameterization())
+    assert isinstance(method.parameterization, PlannerSUBS)
 
 
 class HasInsertionRate(Protocol):
@@ -264,25 +246,22 @@ class InsertionMasked(MaskedDiffusion):
 
 
 def test_a_user_protocol_in_requires_is_checked_at_assembly() -> None:
-    torch.manual_seed(0)
-    config = mdlm_config(
-        vocab_size=LETTERS + 1, hidden_size=16, num_layers=1, num_heads=2
-    )
-    model = DiffusionLanguageModel(config)
+    method = mdlm_method(mask_token_id=LETTERS)
     with pytest.raises(IncompatibleComponentsError) as caught:
-        model.swap(objective=NeedsInsertion())
+        method.swap(objective=NeedsInsertion())
     assert "HasInsertionRate" in str(caught.value)
     assert "insertion_rate" in str(caught.value)
-    model.swap(
+    method = method.swap(
         process=InsertionMasked(LogLinearInterpolatingSchedule(), LETTERS),
         objective=NeedsInsertion(),
     )
-    assert isinstance(model.objective, NeedsInsertion)
+    config = MDLMConfig(vocab_size=LETTERS + 1, hidden_dim=16, n_blocks=1, n_heads=2)
+    assert isinstance(method.bind(MDLM(config)).objective, NeedsInsertion)
 
 
 def test_an_unknown_name_is_caught() -> None:
-    model = _planner_model()
+    method = _planner_model().method
     objective = PlannerMDLM()
     objective.requires_prediction = ("log_prob",)  # a typo of log_probs
     with pytest.raises(ValueError, match="log_prob, which is not a field"):
-        model.swap(objective=objective)
+        method.swap(objective=objective)
