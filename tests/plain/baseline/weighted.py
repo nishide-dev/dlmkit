@@ -108,7 +108,9 @@ from tests.plain.baseline import inputs, procedures
 try:
     from dlmkit.methods import presets
     from dlmkit.methods.method import BoundMethod, DiffusionMethod
-except ModuleNotFoundError:
+except ModuleNotFoundError as error:
+    if error.name != "dlmkit.methods":
+        raise
     presets = import_module("dlmkit._methods.presets")
     BoundMethod = import_module("dlmkit._methods.method").BoundMethod
     DiffusionMethod = import_module("dlmkit._methods.method").DiffusionMethod

@@ -21,6 +21,7 @@ from typing import Any
 import torch
 from torch import Tensor
 
+import dlmkit.data
 from dlmkit.evaluation import (
     CountdownPrompted,
     GenerationRequest,
@@ -59,9 +60,9 @@ from dlmkit.types import DiffusionState
 # ``collator()``, which names the class as it was when the cases were recorded.
 # Recording runs this file with the library of a pinned commit, which has the
 # class under that name only.
-try:
+if "DiffusionCollator" in dlmkit.data.__all__:
     from dlmkit.data import DiffusionCollator as DiffusionLanguageModelCollator
-except ImportError:
+else:
     from dlmkit.data import DiffusionLanguageModelCollator
 
 VOCAB = 32
