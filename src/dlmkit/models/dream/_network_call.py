@@ -155,9 +155,10 @@ class DreamNetworkCall(PreTrainedModel):
                 valid positions; or, without ``config.shift_logits``, a
                 structured mask ``[B, 1, L, L]``, true (or 1) where the query
                 may attend to the key, applied as given. Every query must
-                allow at least one key: the model's ``predict`` builds the
-                mask from the state's structure and validity mask and adds
-                each query's own key; in a direct call, the output of a row
+                allow at least one key: :meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` builds the mask from
+                the state's structure and validity mask and adds each
+                query's own key; in a direct call, the output of a row
                 that allows none is unspecified (it is not refused). A
                 ``[B, L]`` mask is converted to booleans without a check of
                 its shape or values; a mask of another number of dimensions
@@ -175,8 +176,8 @@ class DreamNetworkCall(PreTrainedModel):
                 empty one to start). Each layer appends those of the ``L``
                 positions given and attends to all ``p + L``; the mask is
                 then ``[B, p + L]`` or ``[B, 1, L, p + L]``, checked. The
-                cache keeps what was appended (the model's ``predict`` cuts
-                it back).
+                cache keeps what was appended (:meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` cuts it back).
 
         Raises:
             ValueError: If ``latents`` is given, ``input_ids`` is missing, a

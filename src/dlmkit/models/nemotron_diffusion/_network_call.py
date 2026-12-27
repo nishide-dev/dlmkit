@@ -148,8 +148,9 @@ class NemotronDiffusionNetworkCall(PreTrainedModel):
                 layer when ``p > 0``; an empty one to start). Each layer
                 appends those of the ``L`` positions given and attends to all
                 ``p + L``; the mask is then ``[B, p + L]`` or ``[B, 1, L, p +
-                L]``. The cache keeps what was appended (the model's
-                ``predict`` cuts it back).
+                L]``. The cache keeps what was appended
+                (:meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` cuts it back).
 
         Raises:
             ValueError: If ``latents`` is given, ``input_ids`` is missing, the

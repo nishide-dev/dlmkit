@@ -99,11 +99,55 @@ CHECKPOINTING_ERROR = (
 """The docstrings name the refusal of a cache that gradient checkpointing would
 drop, which the shared call of the backbone makes."""
 
+BOUND_PREDICT = {
+    "dream": (
+        (
+            """\
+                allow at least one key: :meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` builds the mask from
+                the state's structure and validity mask and adds each
+                query's own key; in a direct call, the output of a row
+""",
+            """\
+                allow at least one key: the model's ``predict`` builds the
+                mask from the state's structure and validity mask and adds
+                each query's own key; in a direct call, the output of a row
+""",
+        ),
+        (
+            """\
+                cache keeps what was appended (:meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` cuts it back).
+""",
+            """\
+                cache keeps what was appended (the model's ``predict`` cuts
+                it back).
+""",
+        ),
+    ),
+    "nemotron": (
+        (
+            """\
+                L]``. The cache keeps what was appended
+                (:meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` cuts it back).
+""",
+            """\
+                L]``. The cache keeps what was appended (the model's
+                ``predict`` cuts it back).
+""",
+        ),
+    ),
+}
+"""The docstrings of ``forward`` name the bound method's ``predict``, not the
+model's (a network has none)."""
+
 SUBSTITUTIONS = {
     # The mixin does not import the port's configuration class, which the
     # call only named for the type checker.
     "dream": (
         CHECKPOINTING_ERROR,
+        *BOUND_PREDICT["dream"],
         ("self.config.shift_logits", "cast(DreamConfig, self.config).shift_logits"),
         # The backbone is asked for an output with names, also under a
         # configuration with return_dict=False (it returned a tuple, and the
@@ -144,6 +188,7 @@ SUBSTITUTIONS = {
     ),
     "nemotron": (
         CHECKPOINTING_ERROR,
+        *BOUND_PREDICT["nemotron"],
         # The backbone is asked for a model output, whose field the call reads
         # (with config.return_dict False it gave a tuple).
         (
