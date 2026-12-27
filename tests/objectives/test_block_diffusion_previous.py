@@ -24,7 +24,8 @@ from dlmkit._time_shapes import read_times
 from dlmkit.evaluation import masked_diffusion_nelbo
 from dlmkit.functional.block import block_diffusion_structure, block_masked_nll
 from dlmkit.functional.masked import mdlm_weight
-from dlmkit.models import DiffusionLanguageModel, bd3lm_config
+from dlmkit.methods import BoundMethod, bd3lm_method
+from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.objectives import (
     BlockDiffusionObjective,
     keep_context,
@@ -128,9 +129,10 @@ def test_the_state_is_the_previous_one(
         _assert_identical(getattr(current, name), getattr(previous, name))
 
 
-def _model(block_size: int) -> DiffusionLanguageModel:
-    config = bd3lm_config(
-        block_size=block_size,
+def _model(
+    block_size: int, objective: BlockDiffusionObjective | None = None
+) -> BoundMethod:
+    config = DDiTConfig(
         vocab_size=V,
         hidden_size=32,
         num_layers=2,
@@ -138,12 +140,15 @@ def _model(block_size: int) -> DiffusionLanguageModel:
         cond_dim=16,
         dropout=0.0,
     )
-    model = DiffusionLanguageModel(config).eval()
+    model = DDiTModel(config).eval()
     g = torch.Generator().manual_seed(0)
     with torch.no_grad():
         for parameter in model.parameters():
             parameter.copy_(torch.randn(parameter.shape, generator=g) * 0.3)
-    return model
+    method = bd3lm_method(mask_token_id=MASK, block_size=block_size, time_range=None)
+    if objective is not None:
+        method = method.swap(objective=objective)
+    return method.bind(model)
 
 
 def _batch(length: int) -> dict[str, Tensor]:
@@ -186,8 +191,7 @@ def test_the_objective_equals_the_previous_one(
     time_sampler: ClippedUniformTimeSampler | None,
 ) -> None:
     def run() -> tuple[float, dict[str, float], Tensor]:
-        model = _model(block_size)
-        model.swap(objective=BlockDiffusionObjective(block_size, time_sampler))
+        model = _model(block_size, BlockDiffusionObjective(block_size, time_sampler))
         generator = torch.Generator().manual_seed(2)
         output = model(**_batch(length), generator=generator)
         metrics = {k: float(v) for k, v in output.metrics.items()}
@@ -241,7 +245,7 @@ def test_the_block_bound_equals_the_previous_one(
 
 
 def previous_loss(
-    model: DiffusionLanguageModel,
+    model: BoundMethod,
     x0: Tensor,
     attention_mask: Tensor | None,
     target_mask: Tensor | None,
@@ -335,12 +339,10 @@ def test_the_default_options_are_the_previous_objective(
     resample: bool,
     dtype: torch.dtype,
 ) -> None:
-    model = _model(block_size).to(dtype)
+    objective = BlockDiffusionObjective(block_size, sampler, resample, **explicit)
+    model = _model(block_size, objective).to(dtype)
     batch = _batch(length)
     target_mask = batch["labels"] != -100
-    model.swap(
-        objective=BlockDiffusionObjective(block_size, sampler, resample, **explicit)
-    )
     current_generator = torch.Generator().manual_seed(2)
     current = model(**batch, generator=current_generator)
     current.loss.backward()

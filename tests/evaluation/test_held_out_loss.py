@@ -23,12 +23,13 @@ from dlmkit.evaluation import (
 from dlmkit.evaluation._records import generator_state_sha256
 from dlmkit.evaluation.tasks.held_out_loss import _mean_and_error
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    bd3lm_config,
-    mdlm_config,
-    sedd_config,
+from dlmkit.methods import (
+    BoundMethod,
+    bd3lm_method,
+    mdlm_method,
+    sedd_uniform_method,
 )
+from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.objectives import (
     BlockDiffusionObjective,
     DenoisingModel,
@@ -164,29 +165,46 @@ class SpyTimeSampler(TimeSampler):
         )
 
 
+def _network(vocab_size: int = VOCAB, **options: Any) -> DDiTModel:
+    return DDiTModel(
+        DDiTConfig(
+            vocab_size=vocab_size,
+            hidden_size=16,
+            num_layers=1,
+            num_heads=2,
+            cond_dim=8,
+            **options,
+        )
+    )
+
+
+def _blocks(
+    vocab_size: int = VOCAB, *, objective: Objective | None = None, **options: Any
+) -> BoundMethod:
+    """The network bound to BD3-LM's method with blocks of 4, or with
+    ``objective`` in the place of its own."""
+    torch.manual_seed(0)
+    method = bd3lm_method(mask_token_id=vocab_size - 1, block_size=4, time_range=None)
+    if objective is not None:
+        method = method.swap(objective=objective)
+    return method.bind(_network(vocab_size, **options))
+
+
 def _model(
     objective: Objective | None = None,
     *,
     schedule: LogLinearInterpolatingSchedule | None = None,
     dropout: float = 0.0,
     seed: int = 0,
-) -> DiffusionLanguageModel:
+) -> BoundMethod:
     torch.manual_seed(seed)
-    return DiffusionLanguageModel(
-        mdlm_config(
-            vocab_size=VOCAB,
-            hidden_size=16,
-            num_layers=1,
-            num_heads=2,
-            cond_dim=8,
-            dropout=dropout,
-            objective=objective,
-            schedule=schedule,
-        )
+    method = mdlm_method(
+        mask_token_id=VOCAB - 1, schedule=schedule, objective=objective
     )
+    return method.bind(_network(dropout=dropout))
 
 
-def _table(values: Sequence[float], noise: float = 0.0) -> DiffusionLanguageModel:
+def _table(values: Sequence[float], noise: float = 0.0) -> BoundMethod:
     return _model(TableObjective(list(values), noise))
 
 
@@ -424,18 +442,8 @@ def test_the_task_draws_one_time_per_call_or_one_per_block() -> None:
     _run(model, HeldOutBatchOneLoss([[1, 2], [3, 4, 5]], num_replicates=2))
     assert SIZES_SEEN == [1, 1, 1, 1]
     SIZES_SEEN.clear()
-    torch.manual_seed(0)
-    blocks = DiffusionLanguageModel(
-        bd3lm_config(
-            block_size=4,
-            vocab_size=VOCAB,
-            hidden_size=16,
-            num_layers=1,
-            num_heads=2,
-            cond_dim=8,
-            dropout=0.0,
-            objective=BlockDiffusionObjective(4, SpyTimeSampler()),
-        )
+    blocks = _blocks(
+        objective=BlockDiffusionObjective(4, SpyTimeSampler()), dropout=0.0
     )
     result = _run(
         blocks, HeldOutBatchOneLoss([[1] * 8, [2] * 12, [3] * 4], num_replicates=2)
@@ -654,19 +662,10 @@ def test_a_model_without_an_objective_is_refused_before_drawing() -> None:
     assert generator_state_sha256(generator) == before
 
 
-def _uniform_sedd() -> DiffusionLanguageModel:
+def _uniform_sedd() -> BoundMethod:
     torch.manual_seed(0)
-    return DiffusionLanguageModel(
-        sedd_config(
-            graph="uniform",
-            vocab_size=10,
-            hidden_size=16,
-            num_layers=1,
-            num_heads=2,
-            cond_dim=8,
-            dropout=0.0,
-        )
-    )
+    network = _network(10, dropout=0.0, time_conditioning=True)
+    return sedd_uniform_method(vocab_size=10).bind(network)
 
 
 def test_actual_context_for_an_objective_without_context_propagates() -> None:
@@ -685,17 +684,7 @@ def test_actual_context_for_an_objective_without_context_propagates() -> None:
 
 
 def test_a_length_that_is_not_whole_blocks_propagates() -> None:
-    torch.manual_seed(0)
-    model = DiffusionLanguageModel(
-        bd3lm_config(
-            block_size=4,
-            vocab_size=VOCAB,
-            hidden_size=16,
-            num_layers=1,
-            num_heads=2,
-            cond_dim=8,
-        )
-    )
+    model = _blocks()
     model.train()
     before = _modes(model)
     with pytest.raises(ValueError, match="block"):
@@ -794,25 +783,12 @@ def test_modes_are_restored_on_an_exception() -> None:
 def test_the_set_diffusion_example_objective_works_unchanged() -> None:
     from examples.set_diffusion import (
         SetDiffusionObjective,
-        SetDiffusionSampler,
         cyclic_letters,
         offset_schedule,
     )
 
     window, shape = offset_schedule(16, budget=2.0, lookahead=8.0)
-    torch.manual_seed(0)
-    model = DiffusionLanguageModel(
-        bd3lm_config(
-            vocab_size=9,
-            hidden_size=16,
-            num_layers=1,
-            num_heads=2,
-            cond_dim=8,
-            dropout=0.0,
-            objective=SetDiffusionObjective(window, shape),
-            sampler=SetDiffusionSampler(window, shape),
-        )
-    )
+    model = _blocks(9, objective=SetDiffusionObjective(window, shape), dropout=0.0)
     sequences = cyclic_letters(4, torch.Generator().manual_seed(0)).tolist()
     result = _run(model, HeldOutBatchOneLoss(sequences, num_replicates=2))
     assert math.isfinite(result.metrics["batch_one_loss_token_weighted_mean"])

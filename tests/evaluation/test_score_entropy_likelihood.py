@@ -41,7 +41,8 @@ from dlmkit.functional.interpolating import (
     log_score_from_x0,
     score_entropy_from_log_score,
 )
-from dlmkit.models import DiffusionLanguageModel, sedd_config
+from dlmkit.methods import BoundMethod, sedd_method, sedd_uniform_method
+from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.objectives import ScoreEntropyObjective
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes import MaskedDiffusion, UniformDiffusion
@@ -1120,17 +1121,21 @@ def test_argument_refusals_come_before_any_draw(case: str) -> None:
 # --- networks and the task ---------------------------------------------------------
 
 
-def _tiny_sedd(graph: Literal["absorbing", "uniform"]) -> DiffusionLanguageModel:
+def _tiny_sedd(graph: Literal["absorbing", "uniform"]) -> BoundMethod:
     torch.manual_seed(0)
-    config = sedd_config(
-        graph=graph,
-        vocab_size=6,
-        hidden_size=16,
-        num_layers=1,
-        num_heads=2,
-        cond_dim=8,
+    network = DDiTModel(
+        DDiTConfig(
+            vocab_size=6,
+            hidden_size=16,
+            num_layers=1,
+            num_heads=2,
+            cond_dim=8,
+            time_conditioning=True,
+        )
     )
-    return DiffusionLanguageModel(config)
+    if graph == "absorbing":
+        return sedd_method(mask_token_id=5, time_range=None).bind(network)
+    return sedd_uniform_method(vocab_size=6).bind(network)
 
 
 @pytest.mark.parametrize("graph", ["absorbing", "uniform"])
