@@ -993,20 +993,29 @@ def stand_in_scorer(root: Path) -> tuple[Any, dict[str, Any]]:
 
 
 def tiny_model(vocab_size: int, seed: int = 0) -> Any:
-    """A tiny random Duo model with every parameter perturbed (the output
-    layer starts at zero, which would make every prediction uniform)."""
-    from dlmkit.models import DiffusionLanguageModel, duo_config
+    """A tiny random stand-in for Duo: DLMKit's own DDiT, which computes what
+    ``DUO`` computes, with every parameter perturbed (the output layer starts
+    at zero, which would make every prediction uniform), bound to Duo's
+    method."""
+    from dlmkit.methods import duo_method
+    from dlmkit.models import DDiTConfig, DDiTModel
 
     torch.manual_seed(seed)
-    model = DiffusionLanguageModel(
-        duo_config(
-            vocab_size=vocab_size, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
+    network = DDiTModel(
+        DDiTConfig(
+            vocab_size=vocab_size,
+            hidden_size=16,
+            num_layers=1,
+            num_heads=2,
+            cond_dim=8,
+            time_conditioning=True,
+            rotary_frequencies="reciprocal",
         )
     )
     with torch.no_grad():
-        for parameter in model.parameters():
+        for parameter in network.parameters():
             parameter.add_(0.3 * torch.randn_like(parameter))
-    return model.eval()
+    return duo_method(vocab_size=vocab_size).bind(network).eval()
 
 
 def smoke_config(
