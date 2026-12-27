@@ -40,8 +40,8 @@ from dlmkit.models._network import (
     refuse_resizing,
 )
 from dlmkit.models._prefix_cache import call_backbone, network_prefix_length
-from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
-    NemotronSigmaConfig,
+from dlmkit.models.nemotron_sigma._network_configuration import (
+    NemotronSigmaNetworkConfig,
 )
 
 ATTENTION_IMPLEMENTATION = "dlmkit_nemotron_sigma"
@@ -243,7 +243,7 @@ class NemotronSigmaNetworkCall(PreTrainedModel):
             f"{type(self).__name__} does not give its output layer"
         )
 
-    def _add_state_layers(self, config: NemotronSigmaConfig) -> None:
+    def _add_state_layers(self, config: NemotronSigmaNetworkConfig) -> None:
         """Add what the network has beside the backbone and the output layer:
         the projections, the embedding table and the ends of the noise
         level, for ``config`` (the configuration of the computation)."""
