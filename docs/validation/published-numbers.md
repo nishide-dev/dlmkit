@@ -1,5 +1,7 @@
 # Comparisons with published numbers
 
+**Which model the results are about.** The runs on this page were made with the `DiffusionLanguageModel` of the release or commit they name, a class that is being removed. They were not repeated with the models under the publishers' names; what was compared with those is in [What the tests compare](models-and-methods.md).
+
 ## MDLM against the BD3-LMs paper's Table 4 (the whole OpenWebText validation split)
 
 The published MDLM OpenWebText checkpoint was evaluated with `MaskedLikelihoodBound` through `evaluate`, with the masked-diffusion NELBO truncated at `t_min = 1e-3`, on every row of the OpenWebText validation split. The result was turned into a paper-scale truncated estimate and compared with the MDLM row of Table 4 of Arriola et al. (arXiv:2503.09573v3, "Test perplexities on OWT for models trained for 524B tokens", MDLM ≤ 22.98). The MDLM row of Table 2 of Sahoo et al. (arXiv:2406.07524v2, ≤ 23.21) is shown without a verdict.

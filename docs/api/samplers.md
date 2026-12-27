@@ -6,8 +6,6 @@
 
 ::: dlmkit.samplers.SamplerOutput
 
-::: dlmkit.samplers.default_sampler
-
 ::: dlmkit.samplers.MaskedAncestralSampler
 
 ::: dlmkit.samplers.ConfidenceUnmaskingSampler
