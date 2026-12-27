@@ -69,7 +69,7 @@ from safetensors.torch import load_file
 from torch import Tensor, nn
 from transformers import AutoModel, PreTrainedModel, Trainer, TrainerCallback
 
-from dlmkit._methods.method import DiffusionMethod
+from dlmkit.methods.method import DiffusionMethod
 from dlmkit.models import DiffusionLanguageModel
 from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD

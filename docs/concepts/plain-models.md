@@ -2,7 +2,7 @@
 
 This page describes a second form of DLMKit's models: the network is a plain transformers model (a `PreTrainedModel` with its own configuration and weights), and the diffusion method (the process, the parameterization and the objective) is an object outside it, given to the network when it is used. It covers the method, binding a model to it, the LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, SEDD, UDLM, Duo, ELF, FLUNG 8B and Nemotron-Labs-Sigma networks under the publishers' names, DLMKit's plain model of diffusion over an embedding table (Gaussian embedding diffusion and the flow of `flung_config`), transformers' own DiffusionGemma model, training with Lightning and with transformers' `Trainer`, evaluation, known limitations, and what was checked. [Train and sample a plain model](../guides/plain-models.md) is the step-by-step version.
 
-Status: implemented, not public. The plain-model API this page describes is in private modules (their names start with an underscore: `dlmkit._methods`, `dlmkit.models._plain_registry`, the `_plain_configuration` and `_plain_modeling` modules of `dlmkit.models.llada`, `dlmkit.models.dream`, `dlmkit.models.nemotron_diffusion`, `dlmkit.models.ddit`, `dlmkit.models.elf`, `dlmkit.models.flung`, `dlmkit.models.nemotron_sigma` and `dlmkit.models.embedding`, `dlmkit.models.ddit._plain_udlm_duo`, the `_plain_conversion` modules of `dlmkit.models.ddit` and `dlmkit.models.elf`, `dlmkit.models.diffusion_gemma._plain_modeling`, `dlmkit.training._lightning`, `dlmkit.training._plain_trainer`). It ships with DLMKit but is not part of the public API: the public names and places are decided in a later stage of this work, and these names may change until then. The examples import it from the private modules for that reason. The samplers, objectives, evaluation functions and exceptions it is used with are DLMKit's public ones. The composed model ([Model structure](model.md)) is unchanged and remains the public form.
+Status: implemented; not yet in a released version. The names are public in three places: `dlmkit.methods` has `DiffusionMethod`, `BoundMethod` and the functions that return a method or a sampler, `dlmkit.models` the models of this page and `DiffusionGemmaWrapper`, and `dlmkit.training` `DiffusionModule` and `DiffusionTrainer`. Four publisher-named classes are the exception, because `dlmkit.models` still gives their names to the classes of the composed models: `LLaDAConfig`, `DreamConfig`, `DreamModel` and `ELFConfig`. This page takes those four from private modules (`dlmkit.models.llada._plain_configuration` and the like), as it does the registration (`dlmkit.models._plain_registry`) and the conversions (the `_plain_conversion` modules); those places will change. The composed model ([Model structure](model.md)) is unchanged and also public.
 
 ## The two forms
 
@@ -22,11 +22,11 @@ No method object is saved with the model, and no method is chosen for it automat
 
 ## The method
 
-`DiffusionMethod(process, parameterization, objective, *, time_input="t")` (in `dlmkit._methods.method`) is an `nn.Module` whose children are the three components. It holds no network and no representation: an embedding table is the model's, and the model declares how it is read. So a method whose objective requires a representation (`requires_representation`: the Gaussian objectives and ELF's) is built, and `bind` checks the requirement against the representation the model declares ([Binding](#binding)). `time_input` is what the network is conditioned on, `"t"` or `"total_noise"`, as in the composed model's configuration.
+`DiffusionMethod(process, parameterization, objective, *, time_input="t")` (in `dlmkit.methods`) is an `nn.Module` whose children are the three components. It holds no network and no representation: an embedding table is the model's, and the model declares how it is read. So a method whose objective requires a representation (`requires_representation`: the Gaussian objectives and ELF's) is built, and `bind` checks the requirement against the representation the model declares ([Binding](#binding)). `time_input` is what the network is conditioned on, `"t"` or `"total_noise"`, as in the composed model's configuration.
 
 - **Components checked once, at construction.** The method checks its components among themselves when it is built: the composed model's first check (the declarations of the objective and the parameterization, the objective's own `check`, and for `time_input="total_noise"` a finite total noise at `t = 1`). A combination that does not fit raises `IncompatibleComponentsError`, and no method is built. This check is not run again, not after `.to(...)` nor after a schedule's tensors are changed in place; each bind reads the process's and the objective's declarations again, but only to check them against the network ([Binding](#binding)).
 - **Read-only.** Setting a component or `time_input` raises `AttributeError`. `method.swap(objective=...)` (or `process=`, `parameterization=`) returns a new method built from deep copies of the components, so it is checked as a new method; the original method and the components passed in are not changed.
-- **The presets** (in `dlmkit._methods.presets`) return the components of the composed presets without a network, except where the table says otherwise:
+- **The presets** (in `dlmkit.methods`) return the components of the composed presets without a network, except where the table says otherwise:
 
 | Function | Components | Equal to the components of |
 |---|---|---|
@@ -84,10 +84,10 @@ from pathlib import Path
 
 import torch
 
-from dlmkit._methods.presets import llada_method, mdlm_method
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods import llada_method, mdlm_method
+from dlmkit.models import LLaDAModelLM
 from dlmkit.models.llada._plain_configuration import LLaDAConfig
-from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.objectives import D3PMObjective
 
 config = LLaDAConfig(
@@ -163,7 +163,7 @@ D3PM needs no class of its own: a `DiffusionMethod` with `D3PMObjective`, on abs
 
 ## LLaDA under the publishers' names
 
-`LLaDAConfig` (in `dlmkit.models.llada._plain_configuration`, `model_type` `"llada"`) and `LLaDAModelLM` (in `dlmkit.models.llada._plain_modeling`) are the LLaDA network with the configuration fields and parameter names of the published LLaDA-8B checkpoints, so the published `config.json` and safetensors are read with `from_pretrained` as they are, and `save_pretrained` writes the same names. The computation is that of the port `LLaDAModel` ([LLaDA and Dream](../models/llada-and-dream.md)); only the names differ. They sit beside the port, which keeps its own classes (`model_type` `"dlmkit_llada"`) and is unchanged.
+`LLaDAConfig` (in `dlmkit.models.llada._plain_configuration`, `model_type` `"llada"`) and `LLaDAModelLM` (in `dlmkit.models`) are the LLaDA network with the configuration fields and parameter names of the published LLaDA-8B checkpoints, so the published `config.json` and safetensors are read with `from_pretrained` as they are, and `save_pretrained` writes the same names. The computation is that of the port `LLaDAModel` ([LLaDA and Dream](../models/llada-and-dream.md)); only the names differ. (`dlmkit.models` has another `LLaDAConfig`, the port's.) They sit beside the port, which keeps its own classes (`model_type` `"dlmkit_llada"`) and is unchanged.
 
 - **The fields.** The configuration stores the publishers' fields under their names (`d_model`, `n_layers`, `n_heads`, `n_kv_heads`, `mlp_hidden_size`, `mlp_ratio`, `embedding_size`, `vocab_size`, `max_sequence_length`, `rms_norm_eps`, `rope_theta`, `rope_full_precision`, `mask_token_id`, `pad_token_id`, `eos_token_id`, `init_std`), DLMKit's `exact_attention_kernel`, and `tie_word_embeddings` (only `False`). transformers' standard names (`hidden_size`, `num_hidden_layers`, `num_attention_heads`, `num_key_value_heads`, `max_position_embeddings`, `initializer_range`) read and write the same fields. Built in code, the defaults are the published 8B values.
 - **Refusals.** The arguments are accounted for as the port's conversion of a published `config.json` accounts for its fields. The publishers' fields fall in three groups, with the conversion's rules: read; checked, and refused with `ValueError` unless at the value the network implements (for example `weight_tying=True` is refused); and ignored as irrelevant to the network (accepted at any value and kept). An argument that is none of these, nor one of transformers' configuration fields, nor DLMKit's own (`exact_attention_kernel`, `tie_word_embeddings`), is refused with `ValueError`. The arguments are checked when the configuration is built, and the fields `to_dict()` exposes are checked again when a network is built from it, so a configuration changed after it was built into a refused state builds no network. Fields that transformers removes from `to_dict()` (its transient fields) are outside that check, and nothing is checked for a configuration changed on a network already built. The configuration cannot tell a publisher's file from its own save, so a publisher's file that holds one of transformers' fields or of DLMKit's own fields (for example `exact_attention_kernel`, or `tie_word_embeddings: false`) is accepted, where the conversion refuses it.
@@ -181,7 +181,7 @@ D3PM needs no class of its own: a `DiffusionMethod` with `D3PMObjective`, on abs
 
 ## Nemotron-Labs-Diffusion under the publishers' names
 
-`NemotronLabsDiffusionConfig` (`model_type` `"nemotron_labs_diffusion"`) and `NemotronLabsDiffusionModel`, in `dlmkit.models.nemotron_diffusion._plain_configuration` and `dlmkit.models.nemotron_diffusion._plain_modeling`, read the published files as they are. The backbone is `encoder` (transformers' `Ministral3Model`) and the output layer `diffusion_head`. The computation is the port's, in one shared copy ([Nemotron-Labs-Diffusion](../models/nemotron-labs-diffusion.md)); the port keeps its own classes and names.
+`NemotronLabsDiffusionConfig` (`model_type` `"nemotron_labs_diffusion"`) and `NemotronLabsDiffusionModel`, in `dlmkit.models`, read the published files as they are. The backbone is `encoder` (transformers' `Ministral3Model`) and the output layer `diffusion_head`. The computation is the port's, in one shared copy ([Nemotron-Labs-Diffusion](../models/nemotron-labs-diffusion.md)); the port keeps its own classes and names.
 
 - **The configuration.** A `Ministral3Config` with `mask_token_id` and `is_causal` (only `False`), under the port's lists of fields, with one difference: `tie_word_embeddings=True`, which the port's conversion refuses, is accepted with transformers' meaning. As for Dream, the file's dtype is the default precision.
 - **Causal calls.** The network takes an attention structure, position ids and, with the `"default"` and `"yarn"` rotary embeddings, the cache of a clean prefix. A causal structure gives the autoregressive mode. During such a call the network sets `config.is_causal` and restores it afterwards, so do not use the model or its configuration object from another thread meanwhile.
@@ -192,10 +192,8 @@ D3PM needs no class of its own: a `DiffusionMethod` with `D3PMObjective`, on abs
 `nemotron_diffusion_sampler()` has the values of the example call on the 8B model's card, with the end-of-sequence id 11 of the **Instruct** models. The published Base models' id is 2. The default sampler does not use a Base model's own end-of-sequence token as its stopping rule: a generated 2 does not end the output. It stops instead at a generated 11, if one occurs with no mask token left at an earlier generated position. Nothing reports this, because a sampler does not read the model's configuration. Pass the configuration's id:
 
 ```python
-from dlmkit._methods.presets import nemotron_diffusion_sampler
-from dlmkit.models.nemotron_diffusion._plain_configuration import (
-    NemotronLabsDiffusionConfig,
-)
+from dlmkit.methods import nemotron_diffusion_sampler
+from dlmkit.models import NemotronLabsDiffusionConfig
 
 base = NemotronLabsDiffusionConfig(eos_token_id=2)  # as in a Base model's file
 assert nemotron_diffusion_sampler().eos_token_id == 11
@@ -220,15 +218,15 @@ assert sampler.eos_token_id == sampler.pad_token_id == 2
 
 ## MDLM, BD3-LM, SEDD, UDLM and Duo under the publishers' names
 
-Five classes hold the DDiT network with the publishers' configuration fields and parameter names. The computation is that of `DDiTModel`, in one shared copy.
+Five classes of `dlmkit.models` hold the DDiT network with the publishers' configuration fields and parameter names. The computation is that of `DDiTModel`, in one shared copy.
 
-| Model and configuration | `model_type` | In | Reads |
-|---|---|---|---|
-| `MDLM`, `MDLMConfig` | `"mdlm"` | `dlmkit.models.ddit._plain_modeling`, `_plain_configuration` | the layout of `mdlm-owt`, as it is |
-| `BD3LM`, `BD3LMConfig` | `"bd3lm"` | the same | the layouts of the four BD3-LM checkpoints and of `sedd-noeos-owt`, as they are |
-| `SEDD`, `SEDDConfig` | `"sedd"` (DLMKit's name) | the same | `sedd-small`, through a conversion made once ([SEDD](#sedd)) |
-| `UDLM`, `UDLMConfig` | `"udlm"` | `dlmkit.models.ddit._plain_udlm_duo` | the layout of `udlm-lm1b`, as it is |
-| `DUO`, `DUOConfig` | `"DUO"` (in capitals, as published) | the same | the layouts of `duo` and `duo-distilled`, as they are |
+| Model and configuration | `model_type` | Reads |
+|---|---|---|
+| `MDLM`, `MDLMConfig` | `"mdlm"` | the layout of `mdlm-owt`, as it is |
+| `BD3LM`, `BD3LMConfig` | `"bd3lm"` | the layouts of the four BD3-LM checkpoints and of `sedd-noeos-owt`, as they are |
+| `SEDD`, `SEDDConfig` | `"sedd"` (DLMKit's name) | `sedd-small`, through a conversion made once ([SEDD](#sedd)) |
+| `UDLM`, `UDLMConfig` | `"udlm"` | the layout of `udlm-lm1b`, as it is |
+| `DUO`, `DUOConfig` | `"DUO"` (in capitals, as published) | the layouts of `duo` and `duo-distilled`, as they are |
 
 "As it is" means with `from_pretrained`, without a conversion; `save_pretrained` writes the same names and values back. The composed model reads the same weights with `convert_checkpoint`, and those of BD3-LM with `DiffusionLanguageModel.from_pretrained`.
 
@@ -253,9 +251,8 @@ Each of the four published BD3-LM checkpoints holds two values of its method. Th
 - **The range of training times** is `model.time_range()`, the two stored float32 scalars `sampling_eps_min` and `sampling_eps_max`, each as the shortest decimal that rounds to it. It is `None` when `config.var_min` is `False`: the model then has no such scalars, and a file that holds them all the same is read with the two reported in `unexpected_keys`. The configuration's fields of the same names are not the range of a file that stores its own: they give the range of a new model.
 
 ```python
-from dlmkit._methods.presets import bd3lm_method, bd3lm_sampler
-from dlmkit.models.ddit._plain_configuration import BD3LMConfig
-from dlmkit.models.ddit._plain_modeling import BD3LM
+from dlmkit.methods import bd3lm_method, bd3lm_sampler
+from dlmkit.models import BD3LM, BD3LMConfig
 
 bd3lm = BD3LM(
     BD3LMConfig(
@@ -303,9 +300,8 @@ The two scalars (present when `config.var_min` is `True`) belong to the model it
 ```python
 import torch
 
-from dlmkit._methods.presets import sedd_method, sedd_sampler
-from dlmkit.models.ddit._plain_configuration import SEDDConfig
-from dlmkit.models.ddit._plain_modeling import SEDD
+from dlmkit.methods import sedd_method, sedd_sampler
+from dlmkit.models import SEDD, SEDDConfig
 from dlmkit.samplers import AnalyticScoreSampler
 from dlmkit.schedules import LinearTimeGrid
 
@@ -351,8 +347,8 @@ assert output.nfe == 9 and not (output.tokens == 63).any()
 ```python
 import torch
 
-from dlmkit._methods.presets import duo_method, duo_sampler
-from dlmkit.models.ddit._plain_udlm_duo import DUO, DUOConfig
+from dlmkit.methods import duo_method, duo_sampler
+from dlmkit.models import DUO, DUOConfig
 from dlmkit.samplers import InterpolatingAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
 
@@ -387,7 +383,7 @@ assert output.nfe == 9
 
 ## ELF under the publisher's names
 
-`ELFConfig` (`model_type` `"elf"`, DLMKit's name) and `ELF`, in `dlmkit.models.elf._plain_configuration` and `dlmkit.models.elf._plain_modeling`, hold ELF's network, its frozen T5 encoder and its unembedding in one model. (`dlmkit.models` has another `ELFConfig`, that of the composed model's network alone.) The computation is that of the composed model's `ELFModel` and `ELFRepresentation`, in one shared copy. `elf_method` and `elf_sampler` return the components and the sampler of `elf_config` ([The method](#the-method)).
+`ELFConfig` (in `dlmkit.models.elf._plain_configuration`, `model_type` `"elf"`, DLMKit's name) and `ELF` (in `dlmkit.models`) hold ELF's network, its frozen T5 encoder and its unembedding in one model. (`dlmkit.models` has another `ELFConfig`, that of the composed model's network alone.) The computation is that of the composed model's `ELFModel` and `ELFRepresentation`, in one shared copy. `elf_method` and `elf_sampler` return the components and the sampler of `elf_config` ([The method](#the-method)).
 
 - **The conversion.** `embedded-language-flows/ELF-B-owt-torch` holds a training checkpoint and a dump of the training settings, so transformers cannot read it. `convert_elf_checkpoint(directory)` (in `dlmkit.models.elf._plain_conversion`) reads its two files once, and `save_pretrained` then writes a model that `from_pretrained` reads. Of `checkpoint_95085`, read with `weights_only=True`, it takes the moving average `ema_params1`; the whole file is loaded, and the other entries are not looked at.
 - **The names.** 165 of the 167 tensors keep the publisher's names. `proj_kernel` and `unembed_kernel`, stored as `(in, out)`, become `decode_proj.weight` and `unembedding.weight`, transposed: the weights of two linear layers, which can take LoRA adapters. Their biases stay `proj_bias` and `unembed_bias`, parameters of the model itself, so the two layers have no bias of their own and are called with it.
@@ -402,9 +398,9 @@ assert output.nfe == 9
 ```python
 import torch
 
-from dlmkit._methods.presets import elf_method, elf_sampler
+from dlmkit.methods import elf_method, elf_sampler
+from dlmkit.models import ELF
 from dlmkit.models.elf._plain_configuration import ELFConfig
-from dlmkit.models.elf._plain_modeling import ELF
 from dlmkit.samplers import ELFSampler
 
 config = ELFConfig(  # small, with random weights: no file is read
@@ -447,7 +443,7 @@ assert sample.tokens.shape == (2, 8) and sample.nfe == 5
 
 ## FLUNG 8B under the publisher's names
 
-`FlungConfig` (`model_type` `"flung"`) and `FlungModel`, in `dlmkit.models.flung._plain_configuration` and `dlmkit.models.flung._plain_modeling`, read a file in the layout of the published FLUNG 8B checkpoint as it is. The computation is that of the port's `FLUNGModel` ([FLUNG 8B](../models/flung-8b.md)), in one shared copy, and so are the rules for the configuration's fields.
+`FlungConfig` (`model_type` `"flung"`) and `FlungModel`, in `dlmkit.models`, read a file in the layout of the published FLUNG 8B checkpoint as it is. The computation is that of the port's `FLUNGModel` ([FLUNG 8B](../models/flung-8b.md)), in one shared copy, and so are the rules for the configuration's fields.
 
 - **Inference only.** `flung_8b_method()` refuses the loss with `ValueError` before anything is computed. The publisher's distillation and reinforcement learning are not implemented. The configuration accepts `gradient_checkpointing: true`, as the published format allows, and ignores it.
 - **The embedding table.** The network reads a continuous state, whose clean values are rows of a table that the model also holds (`embed_table`). A method holds no representation, so the model declares how its table is read, in the property `token_representation`, and `BoundMethod.representation` returns that declaration: a view of the table with the rows rescaled to the published norm 1.2, not a copy. `FLUNGBlockSampler` reads the table there, and refuses a model without the declaration. An objective that needs a representation is checked against this declaration when the method is bound: `GaussianCrossEntropyObjective` (the composed preset's) is refused, because the declaration does not round (it has no `decode_logits`); the composed model's `EmbeddingRepresentation` does.
@@ -456,7 +452,7 @@ assert sample.tokens.shape == (2, 8) and sample.nfe == 5
 
 ## Nemotron-Labs-Sigma under the publisher's names
 
-`NemotronLabsSigmaConfig` (`model_type` `"nemotron_labs_sigma"`) and `NemotronLabsSigmaModel`, in `dlmkit.models.nemotron_sigma._plain_configuration` and `dlmkit.models.nemotron_sigma._plain_modeling`, read files in the layout of the published checkpoints as they are. The computation is that of the port's `NemotronSigmaModel` ([Nemotron-Labs-Sigma](../models/nemotron-labs-sigma.md)), in one shared copy, and so are the rules for the configuration's fields.
+`NemotronLabsSigmaConfig` (`model_type` `"nemotron_labs_sigma"`) and `NemotronLabsSigmaModel`, in `dlmkit.models`, read files in the layout of the published checkpoints as they are. The computation is that of the port's `NemotronSigmaModel` ([Nemotron-Labs-Sigma](../models/nemotron-labs-sigma.md)), in one shared copy, and so are the rules for the configuration's fields.
 
 - **Inference only.** `nemotron_sigma_method()` refuses the loss with `ValueError` before anything is computed. The publisher's training is not implemented.
 - **The sampler of a distilled checkpoint.** Such a checkpoint names the number of steps it was distilled for in `config.native_nfe`. Pass that to `nemotron_sigma_distilled_sampler(steps)`: when sampling starts, `NemotronSigmaSampler` refuses any other number of steps with `IncompatibleComponentsError`, the 32 steps of `nemotron_sigma_sampler()` included. For a checkpoint that is not distilled it refuses the method `"fresh_x0"`.
@@ -465,7 +461,7 @@ assert sample.tokens.shape == (2, 8) and sample.nfe == 5
 
 ## Gaussian embedding diffusion: a table and a network
 
-`EmbeddingDiffusionConfig` and `EmbeddingDiffusionModel` (`model_type` `"dlmkit_embedding_diffusion"`), in `dlmkit.models.embedding._plain_configuration` and `dlmkit.models.embedding._plain_modeling`, hold the two parts of the composed model of Gaussian embedding diffusion that have weights: an embedding table, whose rows are the clean states, and a network over continuous states. DLMKit reads no published weights for this family, and the names are DLMKit's, not a publisher's.
+`EmbeddingDiffusionConfig` and `EmbeddingDiffusionModel` (`model_type` `"dlmkit_embedding_diffusion"`), in `dlmkit.models`, hold the two parts of the composed model of Gaussian embedding diffusion that have weights: an embedding table, whose rows are the clean states, and a network over continuous states. DLMKit reads no published weights for this family, and the names are DLMKit's, not a publisher's.
 
 - **The children** are those of the composed model: `network`, DLMKit's `TransformerModel` or `DDiTModel` reading continuous states, and `representation`, an `EmbeddingRepresentation`. So the parameters have the composed model's names, `network.*` and `representation.embedding.weight`, and `save_pretrained` writes them. The weights of a composed model with the same network and table load into the plain model by those names, with nothing missing, unexpected or mismatched (`from_pretrained(directory, config=...)` with the plain configuration: the composed model's `config.json` is not this class's), and the plain model's save loads into the composed model the same way. A new model built after the same seed has the composed model's weights.
 - **The configuration** holds the two nested configurations, as objects or as dicts with their `model_type`. It refuses (`ValueError`) any other argument, a network of another class or one that reads tokens, a field of a nested configuration that its class does not define, a value of a nested configuration that its own constructor refuses (with that constructor's `ValueError` or `TypeError`, also when the value was set after the nested configuration was built), a network whose `embedding_dim` is not the table's or whose logits (`output="logits"`) are over another number of tokens than the table's, and `tie_word_embeddings` true. `use_cache`, which transformers' `Trainer` writes, is kept and not read. The model checks the configuration again when it is built, so a configuration changed in between to a refused value builds no model. A value set in between that a nested constructor takes is stored as that constructor stores it.
@@ -479,13 +475,13 @@ import tempfile
 
 import torch
 
-from dlmkit._methods.presets import (
-    gaussian_ancestral_sampler,
-    gaussian_embedding_method,
+from dlmkit.methods import gaussian_ancestral_sampler, gaussian_embedding_method
+from dlmkit.models import (
+    EmbeddingDiffusionConfig,
+    EmbeddingDiffusionModel,
+    EmbeddingRepresentationConfig,
+    TransformerConfig,
 )
-from dlmkit.models import EmbeddingRepresentationConfig, TransformerConfig
-from dlmkit.models.embedding._plain_configuration import EmbeddingDiffusionConfig
-from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
 
 config = EmbeddingDiffusionConfig(
     network=TransformerConfig(
@@ -526,10 +522,12 @@ assert "representation.embedding.weight" in again.state_dict()
 ```python
 import torch
 
-from dlmkit._methods.presets import flung_method, flung_sampler
-from dlmkit.models import flung_config
-from dlmkit.models.embedding._plain_configuration import EmbeddingDiffusionConfig
-from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
+from dlmkit.methods import flung_method, flung_sampler
+from dlmkit.models import (
+    EmbeddingDiffusionConfig,
+    EmbeddingDiffusionModel,
+    flung_config,
+)
 from dlmkit.samplers import FLUNGSampler
 from dlmkit.schedules import LinearTimeGrid
 
@@ -580,7 +578,7 @@ bound = diffusion_gemma_method().bind(DiffusionGemmaWrapper(upstream))
 output = diffusion_gemma_sampler().sample(bound, prompt_ids=..., seq_len=...)
 ```
 
-`DiffusionGemmaWrapper` (in `dlmkit.models.diffusion_gemma._plain_modeling`) is an `nn.Module` whose only child is the upstream model. It gives that model DLMKit's declarations and the network call of the port `DiffusionGemmaModel`, for text and for inference: one form of state (a clean prefix read causally, then a canvas), and only the cache that its `new_cache()` builds ([the DiffusionGemma network](model.md)). The wrapper is the entrance to DLMKit; the upstream object is not changed and stays the one to load, save and adapt.
+`DiffusionGemmaWrapper` (in `dlmkit.models`) is an `nn.Module` whose only child is the upstream model. It gives that model DLMKit's declarations and the network call of the port `DiffusionGemmaModel`, for text and for inference: one form of state (a clean prefix read causally, then a canvas), and only the cache that its `new_cache()` builds ([the DiffusionGemma network](model.md)). The wrapper is the entrance to DLMKit; the upstream object is not changed and stays the one to load, save and adapt.
 
 - **Saving.** The wrapper has no weights, configuration or `save_pretrained` of its own. Save with `wrapper.upstream.save_pretrained(...)`; the wrapper's `state_dict` has the same tensors under `upstream.`, which is not the published layout.
 - **Vision.** transformers' class always builds the vision tower, and the text call does not use it. At the published size the tower and its projection have 572,792,112 parameters, about 1.1 GB in bfloat16 (computed from the count, not measured). The composed port does not load them. With `device_map` they can stay on the disk.
@@ -604,7 +602,7 @@ Both entry points train the families of [the table above](#the-families) that ha
 - A parameter that a component shares with the model (the same tensor object) is the model's: the optimizer takes it once, `save_pretrained` writes it, and the moving average is swapped into it, so the method uses the average too. A checkpoint names it under `model.` and under `method.`. Build such a method with `DiffusionMethod(...)`; `swap` copies the components, so the copy is no longer shared. This is for parameters: if a shared buffer changed after the last optimizer step, a checkpoint saved while the average is in place holds the average's older copy under `method.`.
 - The module saves no hyperparameters. `DiffusionModule.load_from_checkpoint(path)` therefore needs `model=` and `method=` again (without them it raises `TypeError`), and its settings are the defaults unless they are passed too.
 
-**transformers' `Trainer` (extra `accelerate`).** `DiffusionTrainer(model, method, args=None, **kwargs)` (in `dlmkit.training._plain_trainer`) is a `Trainer` whose loss is `method.loss(model, inputs)`, with `model` as `Trainer` passes it (the DDP wrapper under DDP). The objective draws from torch's default generators, which `StepSeedCallback` seeds, as with the composed model under `Trainer`.
+**transformers' `Trainer` (extra `accelerate`).** `DiffusionTrainer(model, method, args=None, **kwargs)` (in `dlmkit.training`) is a `Trainer` whose loss is `method.loss(model, inputs)`, with `model` as `Trainer` passes it (the DDP wrapper under DDP). The objective draws from torch's default generators, which `StepSeedCallback` seeds, as with the composed model under `Trainer`.
 
 - Evaluation and prediction give the same loss without gradients, and no predictions or labels.
 - With `remove_unused_columns` (the default), it keeps the columns of the composed model's training `forward` (`input_ids`, `attention_mask`, `labels`), the extra inputs the objective names, and `Trainer`'s label columns. `prompt_ids` and `completion_ids` are dropped, as with the composed model: pass `remove_unused_columns=False` for such examples.

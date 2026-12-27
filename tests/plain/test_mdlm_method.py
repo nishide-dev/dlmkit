@@ -36,10 +36,10 @@ import torch
 from torch import Tensor
 from transformers import DynamicCache
 
-from dlmkit._methods.method import BoundMethod
-from dlmkit._methods.presets import mdlm_method, mdlm_sampler
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.block import block_causal_structure
+from dlmkit.methods.method import BoundMethod
+from dlmkit.methods.presets import mdlm_method, mdlm_sampler
 from dlmkit.models import DDiTModel, DiffusionLanguageModel, mdlm_config
 from dlmkit.models.ddit._plain_configuration import MDLMConfig
 from dlmkit.models.ddit._plain_modeling import MDLM

@@ -25,8 +25,8 @@ from torch import Tensor, nn
 from torch.utils.data import Dataset
 from transformers import TrainerCallback, TrainingArguments
 
-from dlmkit._methods.method import DiffusionMethod
-from dlmkit._methods.presets import (
+from dlmkit.methods.method import DiffusionMethod
+from dlmkit.methods.presets import (
     bd3lm_method,
     dream_method,
     llada_method,
@@ -46,7 +46,7 @@ from dlmkit.models.nemotron_diffusion._plain_configuration import (
 from dlmkit.models.nemotron_diffusion._plain_modeling import (
     NemotronLabsDiffusionModel,
 )
-from dlmkit.training import DiffusionLanguageModelCollator, StepSeedCallback
+from dlmkit.training import DiffusionCollator, StepSeedCallback
 from dlmkit.training._plain_trainer import DiffusionTrainer
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -167,8 +167,8 @@ class Rows(Dataset[dict[str, list[int]]]):
         return 16
 
 
-def collator() -> DiffusionLanguageModelCollator:
-    return DiffusionLanguageModelCollator(pad_token_id=0)
+def collator() -> DiffusionCollator:
+    return DiffusionCollator(pad_token_id=0)
 
 
 def clone(values: dict[str, Tensor]) -> dict[str, Tensor]:

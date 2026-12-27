@@ -16,8 +16,8 @@ import pytest
 import torch
 from torch import Tensor
 
-from dlmkit._methods.method import BoundMethod
-from dlmkit._methods.presets import flung_8b_method
+from dlmkit.methods.method import BoundMethod
+from dlmkit.methods.presets import flung_8b_method
 from dlmkit.models import DiffusionLanguageModel, FLUNGConfig, flung_8b_config
 from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD
 from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM

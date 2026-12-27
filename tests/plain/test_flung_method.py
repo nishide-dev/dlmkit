@@ -35,9 +35,9 @@ import torch
 from torch import Tensor, nn
 from transformers import DynamicCache
 
-from dlmkit._methods.method import BoundMethod, DiffusionMethod
-from dlmkit._methods.presets import flung_8b_method, flung_8b_sampler
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import BoundMethod, DiffusionMethod
+from dlmkit.methods.presets import flung_8b_method, flung_8b_sampler
 from dlmkit.models import (
     DiffusionLanguageModel,
     EmbeddingRepresentation,

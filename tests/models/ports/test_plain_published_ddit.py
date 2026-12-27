@@ -61,17 +61,17 @@ import torch
 from safetensors.torch import load_file
 from torch import Tensor
 
-from dlmkit._methods.method import BoundMethod
-from dlmkit._methods.presets import (
-    bd3lm_method,
-    bd3lm_sampler,
-    mdlm_method,
-    mdlm_sampler,
-)
 from dlmkit.functional.block import (
     block_causal_structure,
     block_diffusion_structure,
     two_stream_position_ids,
+)
+from dlmkit.methods.method import BoundMethod
+from dlmkit.methods.presets import (
+    bd3lm_method,
+    bd3lm_sampler,
+    mdlm_method,
+    mdlm_sampler,
 )
 from dlmkit.models import DiffusionLanguageModel
 from dlmkit.models._plain_registry import register_plain_models

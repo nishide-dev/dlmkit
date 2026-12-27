@@ -41,9 +41,9 @@ import torch
 from safetensors.torch import load_file
 from torch import Tensor
 
-from dlmkit._methods.method import BoundMethod
-from dlmkit._methods.presets import mdlm_method, mdlm_sampler
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import BoundMethod
+from dlmkit.methods.presets import mdlm_method, mdlm_sampler
 from dlmkit.models import DiffusionLanguageModel, TransformerConfig, TransformerModel
 from dlmkit.objectives import D3PMObjective, MDLMObjective
 from dlmkit.samplers import Sampler, StepSampler

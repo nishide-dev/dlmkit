@@ -39,14 +39,14 @@ import pytest
 import torch
 from torch import Tensor
 
-from dlmkit._methods.method import BoundMethod, DiffusionMethod
-from dlmkit._methods.presets import elf_method, elf_sampler
 from dlmkit.evaluation import (
     discrete_time_nelbo,
     masked_diffusion_nelbo,
     score_entropy_nelbo,
 )
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import BoundMethod, DiffusionMethod
+from dlmkit.methods.presets import elf_method, elf_sampler
 from dlmkit.models import (
     DiffusionLanguageModel,
     ELFModel,

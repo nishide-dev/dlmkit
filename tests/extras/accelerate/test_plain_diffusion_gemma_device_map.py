@@ -46,9 +46,9 @@ from accelerate.utils.modeling import get_state_dict_offloaded_model
 from torch import Tensor
 from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
 
-from dlmkit._methods.method import BoundMethod
-from dlmkit._methods.presets import diffusion_gemma_method
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import BoundMethod
+from dlmkit.methods.presets import diffusion_gemma_method
 from dlmkit.models import DiffusionLanguageModel
 from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 from dlmkit.samplers import DiffusionGemmaSampler

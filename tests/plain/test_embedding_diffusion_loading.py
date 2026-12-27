@@ -19,7 +19,7 @@ from torch import Tensor
 from transformers import AutoModel, PreTrainedModel
 from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
-from dlmkit._methods.presets import gaussian_embedding_method
+from dlmkit.methods.presets import gaussian_embedding_method
 from dlmkit.models import DiffusionLanguageModel, EmbeddingRepresentation
 from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
 from dlmkit.models._saving import OwnNamesOnSave

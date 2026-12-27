@@ -58,13 +58,13 @@ from safetensors.torch import load_file
 from torch import Tensor, nn
 from transformers import PreTrainedModel, Trainer, TrainingArguments
 
-from dlmkit._methods.method import DiffusionMethod
-from dlmkit._methods.presets import mdlm_method
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import DiffusionMethod
+from dlmkit.methods.presets import mdlm_method
 from dlmkit.models import DiffusionLanguageModel, TransformerModel
 from dlmkit.samplers import Sampler
 from dlmkit.training import (
-    DiffusionLanguageModelCollator,
+    DiffusionCollator,
     EMATrainerCallback,
     EvaluationTrainerCallback,
     StepSeedCallback,
@@ -695,7 +695,7 @@ def test_one_dataset_of_mixed_forms_trains_as_the_list(
                 mdlm.assert_same(batch[key], value, f"{data}/{index}/{key}")
 
 
-class KeyRecorder(DiffusionLanguageModelCollator):
+class KeyRecorder(DiffusionCollator):
     """The collator, recording the keys of every example it receives."""
 
     def __init__(self) -> None:

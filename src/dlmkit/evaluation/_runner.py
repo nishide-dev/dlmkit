@@ -224,7 +224,7 @@ def _bound_parts(model: object) -> tuple[object, Any]:
     its wrappers) and the method; for any other model, itself and ``None``."""
     # A bound model exists only once its module is imported; nothing is
     # imported here.
-    methods = sys.modules.get("dlmkit._methods.method")
+    methods = sys.modules.get("dlmkit.methods.method")
     if methods is not None and isinstance(model, methods.BoundMethod):
         return model.network, model.method
     return model, None

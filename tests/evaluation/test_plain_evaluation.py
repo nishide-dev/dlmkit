@@ -51,8 +51,6 @@ import torch
 from torch import Tensor, nn
 from transformers import PreTrainedModel
 
-from dlmkit._methods.method import BoundMethod, DiffusionMethod
-from dlmkit._methods.presets import diffusion_gemma_method, mdlm_method
 from dlmkit.evaluation import (
     CountdownPrompted,
     EvaluationResult,
@@ -71,6 +69,8 @@ from dlmkit.evaluation import (
 )
 from dlmkit.evaluation._runner import model_identity
 from dlmkit.exceptions import EvaluationContractError
+from dlmkit.methods.method import BoundMethod, DiffusionMethod
+from dlmkit.methods.presets import diffusion_gemma_method, mdlm_method
 from dlmkit.models import DiffusionLanguageModel, TransformerModel
 from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 from dlmkit.samplers import (

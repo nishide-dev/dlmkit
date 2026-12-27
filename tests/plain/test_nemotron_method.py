@@ -43,12 +43,12 @@ from torch import Tensor, nn
 from transformers import DynamicCache
 from transformers.cache_utils import DynamicLayer
 
-from dlmkit._methods.method import BoundMethod
-from dlmkit._methods.presets import (
+from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import BoundMethod
+from dlmkit.methods.presets import (
     nemotron_diffusion_method,
     nemotron_diffusion_sampler,
 )
-from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import (
     DiffusionLanguageModel,
     NemotronDiffusionConfig,

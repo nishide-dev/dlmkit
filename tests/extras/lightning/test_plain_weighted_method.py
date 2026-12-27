@@ -22,10 +22,10 @@ import torch
 from safetensors.torch import load_file
 from torch import Tensor, nn
 
-from dlmkit._methods.method import DiffusionMethod
-from dlmkit._methods.presets import mdlm_method
 from dlmkit.data import ShuffledBatches
 from dlmkit.evaluation import evaluate
+from dlmkit.methods.method import DiffusionMethod
+from dlmkit.methods.presets import mdlm_method
 from dlmkit.models import TransformerModel
 from dlmkit.training import (
     EMACallback,

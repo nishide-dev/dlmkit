@@ -31,9 +31,9 @@ import pytest
 import torch
 from torch import Tensor
 
-from dlmkit._methods.method import BoundMethod, DiffusionMethod
-from dlmkit._methods.presets import bd3lm_method, bd3lm_sampler
 from dlmkit.functional.block import block_diffusion_structure, two_stream_position_ids
+from dlmkit.methods.method import BoundMethod, DiffusionMethod
+from dlmkit.methods.presets import bd3lm_method, bd3lm_sampler
 from dlmkit.models import DDiTModel, DiffusionLanguageModel, bd3lm_config
 from dlmkit.models.ddit._plain_configuration import BD3LMConfig
 from dlmkit.models.ddit._plain_modeling import BD3LM

@@ -413,10 +413,6 @@ def test_the_declarations_of_the_network() -> None:
     assert not model.can_generate() and not hasattr(model, "generate")
     with pytest.raises(ValueError, match="needs timestep"):
         model(torch.zeros(2, 4, dtype=torch.long))
-    # Private: no public name of the package.
-    for name in ("SEDD", "SEDDConfig"):
-        assert name not in dlmkit.models.__all__
-        assert not hasattr(dlmkit.models, name)
 
 
 @pytest.mark.parametrize("plain_first", [False, True])

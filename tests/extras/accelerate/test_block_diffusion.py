@@ -15,7 +15,7 @@ from dlmkit.models import (
 )
 from dlmkit.objectives import BlockDiffusionObjective
 from dlmkit.parameterizations import SoftmaxParameterization
-from dlmkit.training import DiffusionLanguageModelCollator
+from dlmkit.training import DiffusionCollator
 from tests.extras.accelerate.test_trainer import Examples
 
 
@@ -41,7 +41,7 @@ def _train(model: DiffusionLanguageModel, tmp_path: Path) -> None:
             remove_unused_columns=False,
         ),
         train_dataset=Examples(examples),
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
     )
     result = trainer.train()
     assert result.global_step == 2 and torch.isfinite(

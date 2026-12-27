@@ -79,7 +79,7 @@ from typing import Any
 import torch
 from transformers import AutoTokenizer, GemmaTokenizer
 
-from dlmkit._methods.presets import diffusion_gemma_method, diffusion_gemma_sampler
+from dlmkit.methods.presets import diffusion_gemma_method, diffusion_gemma_sampler
 from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 
 ROOT = Path(__file__).resolve().parents[3]

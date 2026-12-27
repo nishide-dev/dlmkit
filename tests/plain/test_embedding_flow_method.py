@@ -41,9 +41,9 @@ import torch
 from safetensors.torch import load_file
 from torch import Tensor
 
-from dlmkit._methods.method import BoundMethod, DiffusionMethod
-from dlmkit._methods.presets import flung_method, flung_sampler
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import BoundMethod, DiffusionMethod
+from dlmkit.methods.presets import flung_method, flung_sampler
 from dlmkit.models import (
     DDiTConfig,
     DDiTModel,

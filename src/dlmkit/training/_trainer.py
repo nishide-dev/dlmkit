@@ -31,7 +31,7 @@ from dlmkit.training._evaluation import (
 from dlmkit.training._seeds import derive_seed
 
 if TYPE_CHECKING:
-    from dlmkit._methods.method import DiffusionMethod
+    from dlmkit.methods.method import DiffusionMethod
 
 
 class StepSeedCallback(TrainerCallback):
@@ -49,7 +49,7 @@ class StepSeedCallback(TrainerCallback):
     state. ``Trainer`` itself needs no subclass::
 
         Trainer(model=model, args=args, train_dataset=dataset,
-                data_collator=DiffusionLanguageModelCollator(pad_token_id),
+                data_collator=DiffusionCollator(pad_token_id),
                 callbacks=[StepSeedCallback()])
 
     The generators are seeded with :func:`~dlmkit.training.derive_seed` of

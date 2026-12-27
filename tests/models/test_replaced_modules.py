@@ -102,7 +102,7 @@ def _is_replaced(module: str) -> bool:
 
 
 def _new_side() -> set[str]:
-    files = [*SOURCE.rglob("_plain_*.py"), *(SOURCE / "_methods").rglob("*.py")]
+    files = [*SOURCE.rglob("_plain_*.py"), *(SOURCE / "methods").rglob("*.py")]
     names = {file.relative_to(SOURCE).with_suffix("").parts for file in files}
     return {".".join(("dlmkit", *name)).removesuffix(".__init__") for name in names}
 
@@ -125,7 +125,7 @@ def _reached() -> set[tuple[str, str]]:
 def test_the_replaced_modules_and_the_new_side_exist() -> None:
     # A renamed module would leave the check below without its subject.
     assert {name for name in REPLACED | {COMPOSED} if _file(name) is None} == set()
-    assert "dlmkit._methods.method" in _new_side()
+    assert "dlmkit.methods.method" in _new_side()
     assert "dlmkit.models.dream._plain_configuration" in _new_side()
 
 

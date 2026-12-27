@@ -23,7 +23,7 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 
-from dlmkit._methods.method import BoundMethod
+from dlmkit.methods.method import BoundMethod
 from dlmkit.models._plain_registry import register_plain_models
 from tests.models.ports import compare_plain_8b as plain
 

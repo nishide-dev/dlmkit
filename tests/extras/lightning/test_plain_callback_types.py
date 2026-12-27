@@ -19,9 +19,9 @@ import pytest
 import torch
 from torch import Tensor
 
-from dlmkit._methods.method import DiffusionMethod
-from dlmkit._methods.presets import mdlm_method
 from dlmkit.evaluation import evaluate
+from dlmkit.methods.method import DiffusionMethod
+from dlmkit.methods.presets import mdlm_method
 from dlmkit.training import (
     DiffusionLanguageModule,
     EMACallback,

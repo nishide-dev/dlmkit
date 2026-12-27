@@ -20,7 +20,9 @@ from typing import Any
 import torch
 from torch import Tensor
 
-from dlmkit.data import DiffusionLanguageModelCollator
+# The recorded procedure hashes of the first record set cover the text of
+# ``collator()``, which names the class as it was when the cases were recorded.
+from dlmkit.data import DiffusionCollator as DiffusionLanguageModelCollator
 from dlmkit.evaluation import (
     CountdownPrompted,
     GenerationRequest,

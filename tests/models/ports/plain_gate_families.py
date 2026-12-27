@@ -145,8 +145,8 @@ import transformers
 from torch import Tensor
 from transformers import AutoModel, AutoTokenizer, DynamicCache
 
-from dlmkit._methods.method import DiffusionMethod
-from dlmkit._methods.presets import (
+from dlmkit.methods.method import DiffusionMethod
+from dlmkit.methods.presets import (
     diffucoder_sampler,
     dream_method,
     dream_sampler,

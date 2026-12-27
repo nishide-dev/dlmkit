@@ -20,7 +20,7 @@ import pytest
 import torch
 from torch import Tensor
 
-from dlmkit.data import DiffusionLanguageModelCollator
+from dlmkit.data import DiffusionCollator
 from dlmkit.models import DiffusionLanguageModel, mdlm_config
 from dlmkit.objectives import DenoisingModel, MDLMObjective
 from dlmkit.registry import register
@@ -76,9 +76,7 @@ def test_the_keyword_changes_the_loss() -> None:
 def test_a_collated_batch_with_an_extra_key_trains() -> None:
     model = conditional_model().train()
     ids, labels = _batch()
-    batch = DiffusionLanguageModelCollator(pad_token_id=0)(
-        [{"input_ids": row} for row in ids]
-    )
+    batch = DiffusionCollator(pad_token_id=0)([{"input_ids": row} for row in ids])
     batch["label"] = labels
     loss = model(**batch, generator=torch.Generator().manual_seed(1)).loss
     direct = model.objective(
@@ -98,7 +96,7 @@ def test_a_batch_with_context_passes_the_target_mask_and_the_keyword() -> None:
     model.objective.register_forward_pre_hook(
         lambda module, args, kwargs: received.append(dict(kwargs)), with_kwargs=True
     )
-    batch = DiffusionLanguageModelCollator(pad_token_id=0)(
+    batch = DiffusionCollator(pad_token_id=0)(
         [{"prompt_ids": row[:2], "completion_ids": row[2:]} for row in ids.tolist()]
     )
     model(**batch, label=labels, generator=torch.Generator().manual_seed(1))

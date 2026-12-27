@@ -1,11 +1,15 @@
-"""Training a composed model with Lightning or with transformers' ``Trainer``.
+"""Training with Lightning or with transformers' ``Trainer``.
 
 - :class:`DiffusionLanguageModule` (extra ``lightning``): the Lightning module, with
-  per-step seeds derived from ``(seed, step, rank)``, AdamW or Muon, warmup;
+  per-step seeds derived from ``(seed, step, rank)``, AdamW or Muon, warmup,
+  for a composed model; :class:`DiffusionModule` is the one for a model with a
+  :class:`dlmkit.methods.DiffusionMethod`;
   :class:`EMACallback` keeps an exponential moving average of the weights;
   :class:`EvaluationCallback` evaluates tasks on a schedule of optimizer
   steps.
-- :class:`DiffusionLanguageModelCollator` (defined in :mod:`dlmkit.data`, also
+- :class:`DiffusionTrainer` (extra ``accelerate``): transformers' ``Trainer``
+  for a model with a :class:`dlmkit.methods.DiffusionMethod`.
+- :class:`DiffusionCollator` (defined in :mod:`dlmkit.data`, also
   reachable here): pads examples into a batch of ``input_ids``,
   ``attention_mask`` and, for prompt-completion data, ``labels`` with ``-100``
   on the prompt; for ``Trainer`` and for Lightning alike.
@@ -29,17 +33,19 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     # The redundant aliases mark the names as re-exported.
     from dlmkit.data._collator import (
-        DiffusionLanguageModelCollator as DiffusionLanguageModelCollator,
+        DiffusionCollator as DiffusionCollator,
     )
     from dlmkit.training._lightning import (
         DiffusionLanguageModule as DiffusionLanguageModule,
     )
+    from dlmkit.training._lightning import DiffusionModule as DiffusionModule
     from dlmkit.training._lightning import EMACallback as EMACallback
     from dlmkit.training._lightning import (
         EvaluationCallback as EvaluationCallback,
     )
     from dlmkit.training._muon import Muon as Muon
     from dlmkit.training._muon import muon_param_groups as muon_param_groups
+    from dlmkit.training._plain_trainer import DiffusionTrainer as DiffusionTrainer
     from dlmkit.training._seeds import derive_seed as derive_seed
     from dlmkit.training._trainer import EMATrainerCallback as EMATrainerCallback
     from dlmkit.training._trainer import (
@@ -48,8 +54,10 @@ if TYPE_CHECKING:
     from dlmkit.training._trainer import StepSeedCallback as StepSeedCallback
 
 _DEFINED_IN = {
-    "DiffusionLanguageModelCollator": "dlmkit.data._collator",
+    "DiffusionCollator": "dlmkit.data._collator",
     "DiffusionLanguageModule": "dlmkit.training._lightning",
+    "DiffusionModule": "dlmkit.training._lightning",
+    "DiffusionTrainer": "dlmkit.training._plain_trainer",
     "EMACallback": "dlmkit.training._lightning",
     "EMATrainerCallback": "dlmkit.training._trainer",
     "EvaluationCallback": "dlmkit.training._lightning",
@@ -62,8 +70,10 @@ _DEFINED_IN = {
 """The module that defines each public name, imported on first use."""
 
 __all__ = [
-    "DiffusionLanguageModelCollator",
+    "DiffusionCollator",
     "DiffusionLanguageModule",
+    "DiffusionModule",
+    "DiffusionTrainer",
     "EMACallback",
     "EMATrainerCallback",
     "EvaluationCallback",

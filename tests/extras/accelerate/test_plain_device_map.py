@@ -43,8 +43,8 @@ from accelerate.utils.modeling import get_state_dict_offloaded_model
 from torch import Tensor, nn
 from transformers import PreTrainedModel
 
-from dlmkit._methods.method import DiffusionMethod
-from dlmkit._methods.presets import (
+from dlmkit.methods.method import DiffusionMethod
+from dlmkit.methods.presets import (
     dream_method,
     elf_method,
     llada_method,

@@ -25,9 +25,9 @@ import torch
 from torch import Tensor, nn
 from torch.nn import DataParallel
 
-from dlmkit._methods.method import DiffusionMethod
-from dlmkit._methods.presets import flung_8b_method
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import DiffusionMethod
+from dlmkit.methods.presets import flung_8b_method
 from dlmkit.models import (
     DDiTModel,
     DiffusionLanguageModel,

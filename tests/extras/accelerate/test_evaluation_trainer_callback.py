@@ -45,7 +45,7 @@ from dlmkit.evaluation import (
 )
 from dlmkit.models import DiffusionLanguageModel
 from dlmkit.training import (
-    DiffusionLanguageModelCollator,
+    DiffusionCollator,
     EMATrainerCallback,
     EvaluationTrainerCallback,
     StepSeedCallback,
@@ -166,7 +166,7 @@ def _trainer(
         model=tiny_mdlm(dropout=0.1) if model is None else model,
         args=TrainingArguments(**values),
         train_dataset=Sequences(count),
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=list(callbacks),
     )
 

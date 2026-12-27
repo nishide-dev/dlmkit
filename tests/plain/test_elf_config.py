@@ -393,5 +393,3 @@ def test_the_pair_is_registered_only_on_request(plain_auto: Register) -> None:
     with torch.device("meta"):
         assert type(AutoModel.from_config(_small())) is ELF
         assert type(AutoModel.from_config(today())) is dlmkit.models.ELFModel
-    # Private: no public name of the package.
-    assert not hasattr(dlmkit.models, "ELF")

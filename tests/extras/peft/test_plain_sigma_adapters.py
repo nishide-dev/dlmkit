@@ -19,8 +19,8 @@ import torch
 from peft import LoraConfig, PeftModel, get_peft_model
 from torch import nn
 
-from dlmkit._methods.method import BoundMethod
-from dlmkit._methods.presets import nemotron_sigma_method
+from dlmkit.methods.method import BoundMethod
+from dlmkit.methods.presets import nemotron_sigma_method
 from dlmkit.models import DiffusionLanguageModel
 from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
 from dlmkit.samplers import NemotronSigmaSampler

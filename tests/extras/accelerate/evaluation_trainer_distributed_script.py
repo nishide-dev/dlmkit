@@ -17,7 +17,7 @@ from transformers import Trainer, TrainingArguments
 
 from dlmkit.evaluation import HeldOutBatchOneLoss
 from dlmkit.models import DiffusionLanguageModel, mdlm_config
-from dlmkit.training import DiffusionLanguageModelCollator, EvaluationTrainerCallback
+from dlmkit.training import DiffusionCollator, EvaluationTrainerCallback
 
 
 def build() -> DiffusionLanguageModel:
@@ -53,7 +53,7 @@ def main(output: Path) -> None:
         model=build(),
         args=arguments,
         train_dataset=Rows(),
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[
             EvaluationTrainerCallback(
                 {"heldout": HeldOutBatchOneLoss([[1, 2, 3, 4]], num_replicates=1)},

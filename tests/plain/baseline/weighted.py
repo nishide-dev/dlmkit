@@ -57,8 +57,8 @@ from torch import Tensor
 from transformers import DiffusionGemmaConfig as UpstreamGemmaConfig
 from transformers import DiffusionGemmaForBlockDiffusion
 
-from dlmkit._methods import presets
-from dlmkit._methods.method import BoundMethod, DiffusionMethod
+from dlmkit.methods import presets
+from dlmkit.methods.method import BoundMethod, DiffusionMethod
 from dlmkit.models import (
     DDiTConfig,
     EmbeddingRepresentationConfig,

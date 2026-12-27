@@ -41,14 +41,14 @@ from torch import Tensor, nn
 from transformers import PreTrainedModel
 from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
 
-from dlmkit._methods.method import BoundMethod, DiffusionMethod
-from dlmkit._methods.presets import (
+from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import BoundMethod, DiffusionMethod
+from dlmkit.methods.presets import (
     DIFFUSION_GEMMA_VOCAB_SIZE,
     diffusion_gemma_method,
     diffusion_gemma_sampler,
     llada_method,
 )
-from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import (
     DiffusionGemmaModel,
     DiffusionLanguageModel,

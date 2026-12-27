@@ -42,15 +42,15 @@ import torch
 from torch import Tensor
 from transformers import PreTrainedModel
 
-from dlmkit._methods.method import BoundMethod, DiffusionMethod
-from dlmkit._methods.presets import (
+from dlmkit.evaluation import ScoreEntropyBound, score_entropy_nelbo
+from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.method import BoundMethod, DiffusionMethod
+from dlmkit.methods.presets import (
     bd3lm_method,
     sedd_method,
     sedd_sampler,
     sedd_uniform_method,
 )
-from dlmkit.evaluation import ScoreEntropyBound, score_entropy_nelbo
-from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import DDiTModel, DiffusionLanguageModel, sedd_config
 from dlmkit.models.ddit._plain_configuration import BD3LMConfig, SEDDConfig
 from dlmkit.models.ddit._plain_conversion import convert_sedd_checkpoint

@@ -65,12 +65,12 @@ def test_set_diffusion() -> None:
 
 # The public surface, after docs/concepts/index.md, "Components" ("Module
 # naming"): a module or name whose dotted path has a part that starts with an
-# underscore is private; and `data`, `training` and `evaluation` expose their
+# underscore is private; and `data`, `training`, `evaluation` and `methods` expose their
 # public names from the package only, their implementation modules and the
 # internal subpackages `evaluation/tasks` and `evaluation/metrics` being
 # internal; `integrations` exposes them from each integration's package
 # (`dlmkit.integrations.diffusers`), not from deeper modules.
-PACKAGE_ONLY = ("dlmkit.data", "dlmkit.training", "dlmkit.evaluation")
+PACKAGE_ONLY = ("dlmkit.data", "dlmkit.training", "dlmkit.evaluation", "dlmkit.methods")
 INTEGRATIONS = "dlmkit.integrations"
 
 

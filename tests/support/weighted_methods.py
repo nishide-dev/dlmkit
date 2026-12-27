@@ -4,8 +4,8 @@ model, for tests only: no component that DLMKit ships has any."""
 import torch
 from torch import Tensor, nn
 
-from dlmkit._methods.method import DiffusionMethod
-from dlmkit._methods.presets import mdlm_method
+from dlmkit.methods.method import DiffusionMethod
+from dlmkit.methods.presets import mdlm_method
 from dlmkit.models import TransformerModel
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.processes.base import GenerativeProcess

@@ -20,7 +20,7 @@ from transformers import Trainer, TrainingArguments
 
 from dlmkit.objectives import DenoisingModel
 from dlmkit.registry import register
-from dlmkit.training import DiffusionLanguageModelCollator, StepSeedCallback
+from dlmkit.training import DiffusionCollator, StepSeedCallback
 from dlmkit.types import LossOutput
 from tests.support.conditioning import (
     LabeledMDLM,
@@ -56,7 +56,7 @@ def examples(count: int, key: str = "label") -> Examples:
 
 
 def collate_with(key: str):
-    collate = DiffusionLanguageModelCollator(pad_token_id=0)
+    collate = DiffusionCollator(pad_token_id=0)
 
     def collate_labelled(rows: Sequence[Mapping[str, Any]]) -> dict[str, Tensor]:
         batch = collate(rows)

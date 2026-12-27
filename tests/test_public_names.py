@@ -6,13 +6,52 @@ this list too, so that a change of the public API is a visible decision.
 
 import importlib
 import importlib.util
+import inspect
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 import dlmkit
 from dlmkit._optional import MODULES_WITH_EXTRAS
+
+PUBLISHER_NAMED = {
+    "BD3LM",
+    "BD3LMConfig",
+    "DUO",
+    "DUOConfig",
+    "DiffusionGemmaWrapper",
+    "ELF",
+    "EmbeddingDiffusionConfig",
+    "EmbeddingDiffusionModel",
+    "FlungConfig",
+    "FlungModel",
+    "LLaDAModelLM",
+    "MDLM",
+    "MDLMConfig",
+    "NemotronLabsDiffusionConfig",
+    "NemotronLabsDiffusionModel",
+    "NemotronLabsSigmaConfig",
+    "NemotronLabsSigmaModel",
+    "SEDD",
+    "SEDDConfig",
+    "UDLM",
+    "UDLMConfig",
+}
+"""The models with the publishers' names, DLMKit's model of an embedding table
+with a network over continuous states and the wrapper of DiffusionGemma, but
+for the names that ``dlmkit.models`` still gives to other classes
+(:data:`HELD`)."""
+
+HELD = {
+    "DreamConfig": "dlmkit.models.dream.configuration_dream",
+    "DreamModel": "dlmkit.models.dream.modeling_dream",
+    "ELFConfig": "dlmkit.models.elf.configuration_elf",
+    "LLaDAConfig": "dlmkit.models.llada.configuration_llada",
+}
+"""The names that two classes have, and the module of the public one: the
+network of the composed model."""
 
 PUBLIC = {
     "dlmkit.exceptions": {
@@ -229,6 +268,42 @@ PUBLIC = {
         "default_sampler",
         "sampling_mode",
     },
+    "dlmkit.methods": {
+        "BoundMethod",
+        "DiffusionMethod",
+        "bd3lm_method",
+        "bd3lm_sampler",
+        "diffucoder_sampler",
+        "diffusion_gemma_method",
+        "diffusion_gemma_sampler",
+        "dream_method",
+        "dream_sampler",
+        "duo_method",
+        "duo_sampler",
+        "elf_method",
+        "elf_sampler",
+        "flung_8b_method",
+        "flung_8b_sampler",
+        "flung_method",
+        "flung_sampler",
+        "gaussian_ancestral_sampler",
+        "gaussian_embedding_method",
+        "gaussian_ode_sampler",
+        "llada_method",
+        "llada_sampler",
+        "mdlm_method",
+        "mdlm_sampler",
+        "nemotron_diffusion_method",
+        "nemotron_diffusion_sampler",
+        "nemotron_sigma_distilled_sampler",
+        "nemotron_sigma_method",
+        "nemotron_sigma_sampler",
+        "sedd_method",
+        "sedd_sampler",
+        "sedd_uniform_method",
+        "udlm_method",
+        "udlm_sampler",
+    },
     "dlmkit.models": {
         "BackboneNetwork",
         "CheckpointOrigin",
@@ -276,9 +351,10 @@ PUBLIC = {
         "sedd_config",
         "udlm_config",
         "duo_config",
+        *PUBLISHER_NAMED,
     },
     "dlmkit.data": {
-        "DiffusionLanguageModelCollator",
+        "DiffusionCollator",
         "Packed",
         "ShuffledBatches",
         "SudokuCollator",
@@ -368,8 +444,10 @@ PUBLIC = {
         "unigram_entropy",
     },
     "dlmkit.training": {
-        "DiffusionLanguageModelCollator",
+        "DiffusionCollator",
         "DiffusionLanguageModule",
+        "DiffusionModule",
+        "DiffusionTrainer",
         "EMACallback",
         "EMATrainerCallback",
         "EvaluationCallback",
@@ -451,3 +529,106 @@ def test_a_public_name_is_reached_through_the_lazy_subpackage() -> None:
         [sys.executable, "-c", code], capture_output=True, text=True, check=True
     )
     assert result.stdout.split() == ["False", "MaskedDiffusion", "True"]
+
+
+def test_the_publisher_named_models_are_public_but_for_the_held_names() -> None:
+    from dlmkit import models
+    from dlmkit.models._plain_registry import PLAIN_MODELS
+    from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
+
+    classes: dict[str, type] = {
+        cls.__name__: cls for pair in PLAIN_MODELS for cls in pair
+    }
+    classes["DiffusionGemmaWrapper"] = DiffusionGemmaWrapper
+    assert set(classes) == PUBLISHER_NAMED | set(HELD)
+    for name in PUBLISHER_NAMED:
+        assert getattr(models, name) is classes[name], name
+    for name, module in HELD.items():
+        assert getattr(models, name).__module__ == module
+        assert getattr(models, name) is not classes[name], name
+
+
+def test_the_names_of_the_methods_package_are_its_modules_objects() -> None:
+    from dlmkit import methods
+    from dlmkit.methods import method, presets
+
+    for name in methods.__all__:
+        source = presets if name[0].islower() else method
+        assert getattr(methods, name) is getattr(source, name), name
+        assert getattr(methods, name).__module__ == source.__name__, name
+    # Every preset function is public; the constants beside them are not.
+    functions = {
+        name
+        for name, value in vars(presets).items()
+        if inspect.isfunction(value)
+        and value.__module__ == presets.__name__
+        and not name.startswith("_")
+    }
+    assert functions == {name for name in methods.__all__ if name[0].islower()}
+
+
+@pytest.mark.parametrize(
+    "first", ["dlmkit.methods", "dlmkit.models", "dlmkit.samplers"]
+)
+def test_the_public_names_import_in_any_order_and_register_nothing(
+    first: str,
+) -> None:
+    code = (
+        f"import {first}\n"
+        "from transformers.models.auto.configuration_auto import CONFIG_MAPPING\n"
+        "import dlmkit\n"
+        "before = None\n"
+        "for package in (dlmkit.models, dlmkit.methods):\n"
+        "    before = before or set(CONFIG_MAPPING.keys())\n"
+        "    for name in package.__all__:\n"
+        "        getattr(package, name)\n"
+        "print(set(CONFIG_MAPPING.keys()) == before)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-W", "error", "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == ["True"]
+
+
+# The names a rename took away, written in two parts so that this file does not
+# hold them.
+OLD_COLLATOR = "DiffusionLanguageModel" + "Collator"
+OLD_METHODS = "dlmkit." + "_methods"
+MAY_NAME_THE_OLD_COLLATOR = {
+    # Tells users of the rename.
+    "docs/releases/unreleased.md",
+    # A function whose text enters the hashes of recorded procedures.
+    "tests/plain/baseline/inputs.py",
+}
+
+
+def test_the_renamed_names_are_gone_from_the_tree() -> None:
+    root = Path(__file__).resolve().parents[1]
+    listed = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=root, capture_output=True, text=True, check=True
+    ).stdout.split("\0")
+    collator, methods = set(), set()
+    for name in filter(None, listed):
+        # Notes of released versions record what those versions had.
+        if name.startswith("docs/releases/v") or not (root / name).is_file():
+            continue
+        text = (root / name).read_bytes()
+        if OLD_COLLATOR.encode() in text:
+            collator.add(name)
+        if OLD_METHODS.encode() in text:
+            methods.add(name)
+    assert collator == MAY_NAME_THE_OLD_COLLATOR
+    assert methods == set()
+
+
+def test_the_renamed_names_have_no_alias() -> None:
+    from dlmkit import data, training
+
+    for package in (data, training):
+        assert not hasattr(package, OLD_COLLATOR), package.__name__
+    assert importlib.util.find_spec(OLD_METHODS) is None
+    assert "methods" in dlmkit.SUBPACKAGES

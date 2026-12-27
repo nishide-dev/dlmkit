@@ -28,8 +28,8 @@ from peft.tuners.lora import Linear as LoraLinear
 from torch import Tensor
 from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
 
-from dlmkit._methods.presets import diffusion_gemma_method
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.methods.presets import diffusion_gemma_method
 from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 from dlmkit.samplers import DiffusionGemmaSampler
 from tests.models.ports import test_diffusion_gemma as port

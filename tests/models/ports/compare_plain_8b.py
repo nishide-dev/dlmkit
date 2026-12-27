@@ -84,8 +84,8 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dlmkit._methods.method import BoundMethod  # noqa: E402
-from dlmkit._methods.presets import (  # noqa: E402
+from dlmkit.methods.method import BoundMethod  # noqa: E402
+from dlmkit.methods.presets import (  # noqa: E402
     flung_8b_method,
     flung_8b_sampler,
     nemotron_sigma_distilled_sampler,

@@ -241,10 +241,6 @@ def test_the_names_are_those_the_published_file_points_to(name: str) -> None:
     assert published["architectures"] == [model_class.__name__]
     assert published["model_type"] == config_class.model_type
     assert published["auto_map"]["AutoConfig"].endswith(f".{config_class.__name__}")
-    # Private: no public name of the package.
-    for private in (model_class.__name__, config_class.__name__):
-        assert private not in dlmkit.models.__all__
-        assert not hasattr(dlmkit.models, private)
 
 
 @pytest.mark.parametrize("name", ["udlm-lm1b", "duo"])
