@@ -85,7 +85,7 @@ intra-op thread, and the tokenizer. In order:
    capability) have the same type and value;
 5. the composed entrance, today's port (``DiffusionLanguageModel.
    from_pretrained`` with the preset), then the plain entrance
-   (``register_plain_models()`` and ``AutoModel.from_pretrained``), each
+   (``AutoModel.from_pretrained``), each
    loaded, checked for the attention backends inside its attention call
    (the references' ``*_sdp`` flags), compared, and freed before the next;
 6. the comparisons, with the criteria of ``test_published_ports.py`` and
@@ -160,7 +160,6 @@ from torch import Tensor
 from transformers import AutoModel, AutoTokenizer, PreTrainedTokenizerFast
 
 from dlmkit.methods.presets import llada_method, llada_sampler
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.samplers import Sampler, StepSampler
 from dlmkit.types import DiffusionState
@@ -958,7 +957,6 @@ def _load_plain(
     """The plain entrance's network and its loading check. A list of the
     loading info that transformers does not return is recorded as ``None``
     and fails the check."""
-    register_plain_models()
     names = _checkpoint_names(weights)
     network, info = AutoModel.from_pretrained(
         weights,

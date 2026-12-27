@@ -18,7 +18,6 @@ import torch
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
 from dlmkit.models import FLUNGConfig
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.flung._plain_configuration import (
     _IGNORED,
     _READ,
@@ -34,8 +33,6 @@ from tests.models.ports.test_flung_published import (
     published_config,
     write_published,
 )
-
-Register = Callable[[Callable[[], object]], None]
 
 PUBLISHER_FIELDS = _READ | {"embed_rep_dim"} | set(_REFUSED) | _IGNORED
 
@@ -94,9 +91,8 @@ def test_the_refused_values_cover_every_checked_field() -> None:
 
 @pytest.mark.parametrize(("key", "value"), REFUSED_VALUES)
 def test_a_value_the_conversion_refuses_is_refused_with_the_same_message(
-    tmp_path: Path, plain_auto: Register, key: str, value: object
+    tmp_path: Path, key: str, value: object
 ) -> None:
-    plain_auto(register_plain_models)
     config = {**published_config(), key: value}
     with pytest.raises(ValueError, match=key) as today:
         flung_config_from_published(config)
@@ -120,12 +116,10 @@ def test_a_value_the_conversion_refuses_is_refused_with_the_same_message(
 )
 def test_a_size_out_of_range_is_refused_by_both(
     tmp_path: Path,
-    plain_auto: Register,
     fields: dict[str, Any],
     error: type[Exception],
     match: str,
 ) -> None:
-    plain_auto(register_plain_models)
     config = {**published_config(), **fields}
     with pytest.raises(error, match=match):
         flung_config_from_published(config)
@@ -138,9 +132,8 @@ def test_a_size_out_of_range_is_refused_by_both(
 
 @pytest.mark.parametrize("published", ["tiny", "8b"])
 def test_the_published_files_are_accepted_by_both_with_the_same_network(
-    tmp_path: Path, plain_auto: Register, published: str
+    tmp_path: Path, published: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = published_config() if published == "tiny" else PUBLISHED
     new = _from_file(tmp_path, config)
     assert type(new) is FlungConfig
@@ -170,9 +163,8 @@ def test_the_published_files_are_accepted_by_both_with_the_same_network(
     ],
 )
 def test_an_ignored_field_takes_any_value_in_both(
-    tmp_path: Path, plain_auto: Register, key: str, value: object
+    tmp_path: Path, key: str, value: object
 ) -> None:
-    plain_auto(register_plain_models)
     config = {**published_config(), key: value}
     flung_config_from_published(config)
     new = _from_file(tmp_path, config)
@@ -184,9 +176,8 @@ def test_an_ignored_field_takes_any_value_in_both(
 
 @pytest.mark.parametrize("key", ["sampler_fixed", "generation_defaults"])
 def test_a_null_generation_field_stands_for_the_published_values(
-    tmp_path: Path, plain_auto: Register, key: str
+    tmp_path: Path, key: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = {**published_config(), key: None}
     flung_config_from_published(config)
     new = _from_file(tmp_path / "file", config)
@@ -197,10 +188,7 @@ def test_a_null_generation_field_stands_for_the_published_values(
 
 
 @pytest.mark.parametrize("key", sorted(PUBLISHER_FIELDS - {"model_type"}))
-def test_an_absent_field_takes_the_conversions_value(
-    tmp_path: Path, plain_auto: Register, key: str
-) -> None:
-    plain_auto(register_plain_models)
+def test_an_absent_field_takes_the_conversions_value(tmp_path: Path, key: str) -> None:
     config = {k: v for k, v in PUBLISHED.items() if k != key}
     assert _sizes(_from_file(tmp_path, config)) == (
         _sizes(flung_config_from_published(config))
@@ -208,10 +196,9 @@ def test_an_absent_field_takes_the_conversions_value(
 
 
 def test_an_absent_embedding_width_of_a_file_is_the_publishers_default(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
     """3584 whatever ``d_model`` is, in a file; ``d_model`` in code."""
-    plain_auto(register_plain_models)
     config = {k: v for k, v in published_config().items() if k != "embed_rep_dim"}
     with pytest.raises(ValueError, match="embed_rep_dim = 3584"):
         flung_config_from_published(config)
@@ -240,23 +227,19 @@ def test_the_listed_keys_are_the_transformers_fields() -> None:
 
 @pytest.mark.parametrize("key", sorted(ACCEPTED_ONLY_BY_THE_NEW_CLASS))
 def test_a_loading_field_is_refused_by_the_conversion_and_accepted(
-    tmp_path: Path, plain_auto: Register, key: str
+    tmp_path: Path, key: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = {**published_config(), key: ACCEPTED_ONLY_BY_THE_NEW_CLASS[key]}
     with pytest.raises(ValueError, match="does not know"):
         flung_config_from_published(config)
     FlungModel(_from_file(tmp_path, config))
 
 
-def test_the_field_that_trainer_writes_is_refused(
-    tmp_path: Path, plain_auto: Register
-) -> None:
+def test_the_field_that_trainer_writes_is_refused(tmp_path: Path) -> None:
     """transformers' ``Trainer`` sets ``use_cache`` on the configuration of any
     model it is given. This configuration does not know the field: a save that
     states it is written and cannot be read back. Pins today's behaviour, a
     known limitation of a model that is for inference only."""
-    plain_auto(register_plain_models)
     for value in (False, True):
         with pytest.raises(ValueError, match=r"does not know.*use_cache"):
             FlungConfig(use_cache=value)
@@ -272,10 +255,7 @@ def test_the_field_that_trainer_writes_is_refused(
 # --- saving ----------------------------------------------------------------------
 
 
-def test_the_save_keeps_every_field_of_a_published_file(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_the_save_keeps_every_field_of_a_published_file(tmp_path: Path) -> None:
     config = _from_file(tmp_path / "published", PUBLISHED)
     config.save_pretrained(tmp_path / "saved")
     saved = json.loads((tmp_path / "saved" / "config.json").read_text())
@@ -352,9 +332,8 @@ def test_a_configuration_changed_into_a_refused_state_builds_no_model(
     "override", [{"rep_mode": "simplex"}, {"dropout": 0.5}, {"embed_scale": 1.0}]
 )
 def test_an_override_at_loading_is_refused_when_the_model_is_built(
-    tmp_path: Path, plain_auto: Register, override: dict[str, Any]
+    tmp_path: Path, override: dict[str, Any]
 ) -> None:
-    plain_auto(register_plain_models)
     write_published(tmp_path)
     (key,) = override
     for load in (FlungModel, AutoModel):

@@ -18,10 +18,8 @@ import torch
 from safetensors.torch import load_file, save_file
 from torch import Tensor
 from transformers import AutoModel
-from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
 from dlmkit.models import DDiTModel
-from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.ddit._plain_configuration import BD3LMConfig
 from dlmkit.models.ddit._plain_modeling import BD3LM
@@ -34,8 +32,6 @@ from tests.support.stored_time_range import (
     PUBLISHED_RANGES,
     check_stored_time_range,
 )
-
-Register = Callable[[Callable[[], object]], None]
 
 FREQUENCIES = "backbone.rotary_emb.inv_freq"
 HEAD_DIM = files.WIDTH // files.HEADS
@@ -59,10 +55,7 @@ def _with_range(
 # --- the save check -------------------------------------------------------------
 
 
-def test_a_published_checkpoint_is_read_saved_and_read_back(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_a_published_checkpoint_is_read_saved_and_read_back(tmp_path: Path) -> None:
     tensors, network = files.write(tmp_path / "published", "bd3lm")
     model = checks.load(tmp_path / "published")
     assert type(model) is BD3LM and type(model.config) is BD3LMConfig
@@ -78,9 +71,8 @@ def test_a_published_checkpoint_is_read_saved_and_read_back(
         check_stored_time_range(file, files.STORED_RANGE)
 
 
-def test_the_class_loads_the_checkpoint_without_a_registration(tmp_path: Path) -> None:
+def test_the_class_itself_loads_the_checkpoint(tmp_path: Path) -> None:
     tensors, _ = files.write(tmp_path, "bd3lm")
-    assert "bd3lm" not in CONFIG_MAPPING
     checks.assert_same_tensors(BD3LM.from_pretrained(tmp_path).state_dict(), tensors)
 
 
@@ -95,9 +87,8 @@ def test_the_names_and_shapes_are_mdlms_and_the_two_scalars() -> None:
 
 @pytest.mark.parametrize("stray", ["backbone.extra", "sampling_eps_mid", "extra"])
 def test_a_tensor_the_model_does_not_hold_is_reported(
-    tmp_path: Path, plain_auto: Register, stray: str
+    tmp_path: Path, stray: str
 ) -> None:
-    plain_auto(register_plain_models)
     tensors, _ = files.write(tmp_path, "bd3lm")
     _rewrite(tmp_path, {**tensors, stray: torch.zeros(2)})
     _, info = AutoModel.from_pretrained(tmp_path, output_loading_info=True)
@@ -106,12 +97,11 @@ def test_a_tensor_the_model_does_not_hold_is_reported(
 
 
 def test_other_frequencies_are_left_out_and_the_saved_names_show_it(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
     """transformers does not report an unexpected name that contains
     ``rotary_emb.inv_freq``; comparing the saved names with the file's finds
     it."""
-    plain_auto(register_plain_models)
     tensors, _ = files.write(tmp_path / "published", "bd3lm")
     stray = "backbone.blocks.0.rotary_emb.inv_freq"
     _rewrite(tmp_path / "published", {**tensors, stray: torch.zeros(2)})
@@ -124,9 +114,8 @@ def test_other_frequencies_are_left_out_and_the_saved_names_show_it(
 
 
 def test_deviating_values_load_and_save_unnoticed_and_fail_the_checks(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
-    plain_auto(register_plain_models)
     tensors, network = files.write(tmp_path / "published", "bd3lm")
     tensors[FREQUENCIES] = tensors[FREQUENCIES] * 1.01
     low = torch.tensor(files.STORED_RANGE[0])
@@ -243,7 +232,7 @@ def test_a_cast_to_bfloat16_and_back_rounds_the_range_unnoticed(
     "dtype", [None, torch.float32, torch.bfloat16, torch.float16, torch.float64]
 )
 def test_reading_the_file_in_another_dtype_keeps_the_stored_values(
-    tmp_path: Path, plain_auto: Register, dtype: torch.dtype | None
+    tmp_path: Path, dtype: torch.dtype | None
 ) -> None:
     """An ordinary load (not quantized, nothing offloaded) in the dtypes
     listed. For bfloat16 and float16, transformers' loader applies the
@@ -252,7 +241,6 @@ def test_reading_the_file_in_another_dtype_keeps_the_stored_values(
     buffers. The two agree here, so this does not tell which one acted. Other
     ways to load are not tested. Without ``dtype`` the weights have the
     file's, float32 too."""
-    plain_auto(register_plain_models)
     tensors, _ = files.write(tmp_path, "bd3lm")
     options = {} if dtype is None else {"dtype": dtype}
     model = checks.load(tmp_path, **options)
@@ -275,10 +263,7 @@ def test_a_range_of_another_dtype_is_refused(tmp_path: Path) -> None:
         model.time_range()
 
 
-def test_a_file_that_says_it_stores_no_range_has_none(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_a_file_that_says_it_stores_no_range_has_none(tmp_path: Path) -> None:
     tensors, _ = files.write(tmp_path / "published", "bd3lm", var_min=False)
     kept = {name: value for name, value in tensors.items() if name not in NAMES}
     _rewrite(tmp_path / "published", kept)
@@ -296,9 +281,8 @@ def test_a_file_that_says_it_stores_no_range_has_none(
 
 @pytest.mark.parametrize("missing", [NAMES, NAMES[:1]])
 def test_a_missing_bound_is_reported_and_takes_the_configurations(
-    tmp_path: Path, plain_auto: Register, missing: tuple[str, ...]
+    tmp_path: Path, missing: tuple[str, ...]
 ) -> None:
-    plain_auto(register_plain_models)
     tensors, _ = files.write(tmp_path, "bd3lm")
     _rewrite(tmp_path, {n: v for n, v in tensors.items() if n not in missing})
     model, info = AutoModel.from_pretrained(tmp_path, output_loading_info=True)
@@ -330,13 +314,3 @@ def test_the_declarations_of_the_network() -> None:
     for name in ("capabilities", "reads_tokens", "reads_time", "vocab_size"):
         assert getattr(model, name) == getattr(today, name), name
     assert not model.can_generate() and not hasattr(model, "generate")
-
-
-def test_the_registry_holds_the_pair_and_registers_only_when_called(
-    plain_auto: Register,
-) -> None:
-    assert PLAIN_MODELS.count((BD3LMConfig, BD3LM)) == 1
-    assert "bd3lm" not in CONFIG_MAPPING
-    plain_auto(register_plain_models)
-    assert CONFIG_MAPPING["bd3lm"] is BD3LMConfig
-    assert AutoModel._model_mapping[BD3LMConfig] is BD3LM

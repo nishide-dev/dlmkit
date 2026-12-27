@@ -44,7 +44,6 @@ from transformers import PreTrainedTokenizerFast
 
 from dlmkit.methods.method import BoundMethod, DiffusionMethod
 from dlmkit.models import LLaDAModel
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
 from dlmkit.samplers import StepSampler
 from tests.models.ports import plain_gate, weights_identity
@@ -53,8 +52,6 @@ from tests.models.ports.test_ports import MASK, VOCAB, _write_published
 from tests.models.ports.test_published_generation import LLADA_RUNS
 from tests.models.ports.test_published_ports import CPU_CASES, GPU_CASES
 from tests.support.published import checkpoints, from_directory
-
-Register = Callable[[Callable[[], object]], None]
 
 NAME = "llada-8b-instruct"
 REPOSITORY = checkpoints()[NAME].repository
@@ -514,9 +511,8 @@ def test_the_gate_selection_is_complete() -> None:
 
 @pytest.mark.parametrize("mode", ["cpu", "gpu"])
 def test_the_gate_passes_when_the_plain_model_reproduces_the_references(
-    checkpoint: Path, plain_auto: Register, mode: str
+    checkpoint: Path, mode: str
 ) -> None:
-    plain_auto(register_plain_models)
     result = _gate(checkpoint, mode)
     assert result["verdict"] == "pass", [
         item for item in result["comparisons"] if item["verdict"] != "pass"
@@ -555,9 +551,8 @@ def test_the_gate_passes_when_the_plain_model_reproduces_the_references(
 
 
 def test_the_relations_state_their_criterion_and_repeat_each_call(
-    checkpoint: Path, plain_auto: Register
+    checkpoint: Path,
 ) -> None:
-    plain_auto(register_plain_models)
     result = _gate(checkpoint)
     for kind in ("prediction", "loss"):
         for item in result["comparisons"]:
@@ -571,9 +566,8 @@ def test_the_relations_state_their_criterion_and_repeat_each_call(
 
 
 def test_a_mismatch_whose_repeat_is_unstable_is_inconclusive(
-    checkpoint: Path, plain_auto: Register, monkeypatch: pytest.MonkeyPatch
+    checkpoint: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    plain_auto(register_plain_models)
     predict = BoundMethod.predict
 
     def unstable(self: BoundMethod, *args: Any, **kwargs: Any) -> Any:
@@ -671,9 +665,8 @@ def offline(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_the_command_writes_the_result_and_exits_with_zero_on_a_pass(
-    checkpoint: Path, plain_auto: Register, tmp_path: Path, offline: None
+    checkpoint: Path, tmp_path: Path, offline: None
 ) -> None:
-    plain_auto(register_plain_models)
     output = tmp_path / "result.json"
     status = plain_gate.main(_command(checkpoint, output))
     result = json.loads(output.read_text())
@@ -718,13 +711,11 @@ def test_overwriting_removes_the_earlier_result_before_the_run(
 @pytest.mark.parametrize("where", ["run", "write"])
 def test_an_interrupted_run_leaves_no_result_and_no_partial_file(
     checkpoint: Path,
-    plain_auto: Register,
     tmp_path: Path,
     offline: None,
     monkeypatch: pytest.MonkeyPatch,
     where: str,
 ) -> None:
-    plain_auto(register_plain_models)
     output = tmp_path / "out" / "result.json"
 
     def interrupt(*_: Any, **__: Any) -> Any:
@@ -886,12 +877,10 @@ def test_the_gate_reads_files_its_patterns_cover(checkpoint: Path) -> None:
 
 def test_the_command_reads_a_repository_id_whose_unused_files_are_missing(
     checkpoint: Path,
-    plain_auto: Register,
     tmp_path: Path,
     offline: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    plain_auto(register_plain_models)
     root = _copy(checkpoint, tmp_path)
     _tree(root, _listed(root) + list(UNUSED))
     monkeypatch.setattr(huggingface_hub.constants, "HF_HUB_CACHE", str(root / "hub"))
@@ -906,13 +895,11 @@ def test_the_command_reads_a_repository_id_whose_unused_files_are_missing(
 @pytest.mark.parametrize("case", ["not_cached", "shard_missing"])
 def test_weights_that_cannot_be_resolved_give_a_result_of_comparisons_not_run(
     checkpoint: Path,
-    plain_auto: Register,
     tmp_path: Path,
     offline: None,
     monkeypatch: pytest.MonkeyPatch,
     case: str,
 ) -> None:
-    plain_auto(register_plain_models)
     root = _copy(checkpoint, tmp_path)
     if case == "not_cached":
         cache = tmp_path / "empty-hub"
@@ -957,12 +944,11 @@ def _replace_tensor(root: Path, change: Callable[[dict[str, Tensor]], None]) -> 
 
 
 def test_a_substituted_consistent_snapshot_keeps_its_integrity_but_does_not_pass(
-    checkpoint: Path, plain_auto: Register, tmp_path: Path
+    checkpoint: Path, tmp_path: Path
 ) -> None:
     """Other weights stored as a consistent cache under the pinned revision:
     the cache is intact, and only the composed entrance's references reveal
     the substitution, so the plain entrance is inconclusive."""
-    plain_auto(register_plain_models)
     root = _copy(checkpoint, tmp_path)
 
     def change(state: dict[str, Tensor]) -> None:
@@ -979,9 +965,8 @@ def test_a_substituted_consistent_snapshot_keeps_its_integrity_but_does_not_pass
 
 
 def test_an_extra_published_key_fails_the_loading(
-    checkpoint: Path, plain_auto: Register, tmp_path: Path
+    checkpoint: Path, tmp_path: Path
 ) -> None:
-    plain_auto(register_plain_models)
     root = _copy(checkpoint, tmp_path)
 
     def change(state: dict[str, Tensor]) -> None:
@@ -997,9 +982,8 @@ def test_an_extra_published_key_fails_the_loading(
 
 
 def test_a_renamed_published_key_fails_the_loading(
-    checkpoint: Path, plain_auto: Register, tmp_path: Path
+    checkpoint: Path, tmp_path: Path
 ) -> None:
-    plain_auto(register_plain_models)
     root = _copy(checkpoint, tmp_path)
 
     def change(state: dict[str, Tensor]) -> None:
@@ -1014,9 +998,8 @@ def test_a_renamed_published_key_fails_the_loading(
 
 
 def test_an_absent_loading_info_list_is_not_taken_as_empty(
-    checkpoint: Path, plain_auto: Register, monkeypatch: pytest.MonkeyPatch
+    checkpoint: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    plain_auto(register_plain_models)
     loader = plain_gate.AutoModel.from_pretrained
 
     def without_errors(*args: Any, **kwargs: Any) -> Any:
@@ -1032,9 +1015,8 @@ def test_an_absent_loading_info_list_is_not_taken_as_empty(
 
 
 def test_the_loading_records_key_names_and_only_a_count_of_error_messages(
-    checkpoint: Path, plain_auto: Register, monkeypatch: pytest.MonkeyPatch
+    checkpoint: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    plain_auto(register_plain_models)
     loader = plain_gate.AutoModel.from_pretrained
 
     def with_errors(*args: Any, **kwargs: Any) -> Any:
@@ -1054,9 +1036,8 @@ def test_the_loading_records_key_names_and_only_a_count_of_error_messages(
 
 
 def test_a_difference_of_the_plain_model_alone_fails(
-    checkpoint: Path, plain_auto: Register, monkeypatch: pytest.MonkeyPatch
+    checkpoint: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    plain_auto(register_plain_models)
     forward = LLaDAModelLM.forward
 
     def scaled(self: LLaDAModelLM, *args: Any, **kwargs: Any) -> Any:
@@ -1076,9 +1057,8 @@ def test_a_difference_of_the_plain_model_alone_fails(
 
 
 def test_a_generation_of_the_plain_model_alone_that_differs_fails(
-    checkpoint: Path, plain_auto: Register, monkeypatch: pytest.MonkeyPatch
+    checkpoint: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    plain_auto(register_plain_models)
     original = StepSampler.sample
     calls = {"plain": 0}
 
@@ -1123,9 +1103,8 @@ def _assert_execution_error(item: dict[str, Any], kind: str) -> None:
 
 
 def test_running_out_of_memory_in_the_plain_entrance_is_not_a_failure(
-    checkpoint: Path, plain_auto: Register, monkeypatch: pytest.MonkeyPatch
+    checkpoint: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    plain_auto(register_plain_models)
     monkeypatch.setattr(
         LLaDAModelLM, "forward", _raising(torch.OutOfMemoryError(SECRET))
     )
@@ -1146,9 +1125,8 @@ def test_running_out_of_memory_in_the_plain_entrance_is_not_a_failure(
 
 
 def test_running_out_of_memory_in_the_composed_entrance_leaves_the_plain_inconclusive(
-    checkpoint: Path, plain_auto: Register, monkeypatch: pytest.MonkeyPatch
+    checkpoint: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    plain_auto(register_plain_models)
     monkeypatch.setattr(LLaDAModel, "forward", _raising(torch.OutOfMemoryError(SECRET)))
     result = _gate(checkpoint)
     for item in result["comparisons"]:
@@ -1166,11 +1144,9 @@ def test_running_out_of_memory_in_the_composed_entrance_leaves_the_plain_inconcl
 
 def test_an_error_message_with_a_path_is_not_recorded(
     checkpoint: Path,
-    plain_auto: Register,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    plain_auto(register_plain_models)
     message = f"cannot read {tmp_path / 'private' / 'file.bin'}"
     monkeypatch.setattr(LLaDAModelLM, "forward", _raising(RuntimeError(message)))
     result = _gate(checkpoint)
@@ -1185,12 +1161,11 @@ def test_an_error_message_with_a_path_is_not_recorded(
 
 
 def test_completed_cases_are_judged_when_a_later_call_raises(
-    checkpoint: Path, plain_auto: Register, monkeypatch: pytest.MonkeyPatch
+    checkpoint: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The plain loss raises from its third call (the first of the second
     case, each case being computed twice): every prediction and the first
     loss are judged, the other losses are execution errors."""
-    plain_auto(register_plain_models)
     loss = DiffusionMethod.loss
     calls = {"count": 0}
 
@@ -1215,9 +1190,8 @@ def test_completed_cases_are_judged_when_a_later_call_raises(
 
 
 def test_a_failed_first_entrance_releases_its_model_before_the_second_loads(
-    checkpoint: Path, plain_auto: Register, monkeypatch: pytest.MonkeyPatch
+    checkpoint: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    plain_auto(register_plain_models)
     composed: list[weakref.ref[Any]] = []
     released: list[bool] = []
     load = plain_gate.from_directory
@@ -1265,9 +1239,8 @@ def test_the_attention_probe_restores_the_attention_function_when_the_call_raise
 
 
 def test_a_changed_file_skips_every_comparison(
-    checkpoint: Path, plain_auto: Register, tmp_path: Path
+    checkpoint: Path, tmp_path: Path
 ) -> None:
-    plain_auto(register_plain_models)
     root = _copy(checkpoint, tmp_path)
     blob = (_snapshot(root) / "tokenizer.json").resolve()
     blob.write_text(blob.read_text() + " ")
@@ -1282,9 +1255,8 @@ def test_a_changed_file_skips_every_comparison(
 
 
 def test_another_revision_skips_every_comparison(
-    checkpoint: Path, plain_auto: Register, tmp_path: Path
+    checkpoint: Path, tmp_path: Path
 ) -> None:
-    plain_auto(register_plain_models)
     root = _copy(checkpoint, tmp_path)
     other = "1" * 40
     _cache(root / "staging", root / "hub", revision=other)
@@ -1305,9 +1277,8 @@ def test_another_revision_skips_every_comparison(
     ],
 )
 def test_an_environment_unlike_the_references_skips_the_comparisons(
-    checkpoint: Path, plain_auto: Register, tmp_path: Path, field: str, value: Any
+    checkpoint: Path, tmp_path: Path, field: str, value: Any
 ) -> None:
-    plain_auto(register_plain_models)
     root = _copy(checkpoint, tmp_path)
     path = root / "references" / f"{NAME}.cpu.json"
     reference = json.loads(path.read_text())
@@ -1324,10 +1295,7 @@ def test_an_environment_unlike_the_references_skips_the_comparisons(
     assert result["verdict"] == "not_run"
 
 
-def test_a_dtype_unlike_the_references_skips_the_comparisons(
-    checkpoint: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_a_dtype_unlike_the_references_skips_the_comparisons(checkpoint: Path) -> None:
     result = _gate(checkpoint, dtype=torch.bfloat16)
     assert "dtype" in result["conditions"]["differences"]
     assert set(_verdicts(result)) == {"not_run"}
@@ -1380,12 +1348,10 @@ REFERENCE_EDITS: dict[str, tuple[str, Callable[[dict[str, Any]], Any]]] = {
 @pytest.mark.parametrize("edit", list(REFERENCE_EDITS))
 def test_a_reference_unlike_the_recorded_lists_is_refused_before_any_comparison(
     checkpoint: Path,
-    plain_auto: Register,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     edit: str,
 ) -> None:
-    plain_auto(register_plain_models)
     root = _copy(checkpoint, tmp_path)
     kind, change = REFERENCE_EDITS[edit]
     mode = "cpu" if kind == "cpu" else "gpu"
@@ -1403,9 +1369,8 @@ def test_a_reference_unlike_the_recorded_lists_is_refused_before_any_comparison(
 
 
 def test_a_reference_with_a_duplicate_key_is_refused(
-    checkpoint: Path, plain_auto: Register, tmp_path: Path
+    checkpoint: Path, tmp_path: Path
 ) -> None:
-    plain_auto(register_plain_models)
     root = _copy(checkpoint, tmp_path)
     path = root / "references" / f"{NAME}.cpu.json"
     text = path.read_text()
@@ -1456,12 +1421,11 @@ UNPLANNED_TEXT: dict[str, tuple[str, Callable[[Path], None]]] = {
 
 @pytest.mark.parametrize("edit", list(UNPLANNED_TEXT))
 def test_text_of_a_reference_is_not_recorded_unless_it_is_a_planned_name(
-    checkpoint: Path, plain_auto: Register, tmp_path: Path, edit: str
+    checkpoint: Path, tmp_path: Path, edit: str
 ) -> None:
     """The reference's errors and the skip are fixed descriptions, naming a
     case or a run only when it is one of the plan (an unplanned one is
     counted)."""
-    plain_auto(register_plain_models)
     root = _copy(checkpoint, tmp_path)
     mode, change = UNPLANNED_TEXT[edit]
     change(root)
@@ -1478,12 +1442,10 @@ def test_text_of_a_reference_is_not_recorded_unless_it_is_a_planned_name(
 @pytest.mark.parametrize("problem", ["missing", "directory", "not_json"])
 def test_an_unreadable_reference_gives_a_result_of_comparisons_not_run(
     checkpoint: Path,
-    plain_auto: Register,
     tmp_path: Path,
     offline: None,
     problem: str,
 ) -> None:
-    plain_auto(register_plain_models)
     root = _copy(checkpoint, tmp_path)
     path = root / "references" / f"{NAME}.cpu.json"
     path.unlink()
@@ -1507,12 +1469,10 @@ def test_an_unreadable_reference_gives_a_result_of_comparisons_not_run(
 @pytest.mark.parametrize("content", ["null", "[]", "3", '"text"'])
 def test_a_reference_that_is_not_an_object_gives_a_result_of_comparisons_not_run(
     checkpoint: Path,
-    plain_auto: Register,
     tmp_path: Path,
     offline: None,
     content: str,
 ) -> None:
-    plain_auto(register_plain_models)
     root = _copy(checkpoint, tmp_path)
     (root / "references" / f"{NAME}.cpu.json").write_text(content)
     output = tmp_path / "result.json"
@@ -1575,9 +1535,8 @@ def test_the_overall_verdict_follows_the_order_of_the_plan(
 
 
 def test_the_command_exits_non_zero_unless_everything_passes(
-    checkpoint: Path, plain_auto: Register, tmp_path: Path, offline: None
+    checkpoint: Path, tmp_path: Path, offline: None
 ) -> None:
-    plain_auto(register_plain_models)
     root = _copy(checkpoint, tmp_path)
     _edit_reference(root, "cpu", lambda r: r["environment"].update(threads=2))
     output = tmp_path / "result.json"
@@ -1609,12 +1568,11 @@ def test_the_command_refuses_to_run_online(checkpoint: Path, tmp_path: Path) -> 
 
 
 def test_every_loading_is_local_and_never_trusts_remote_code(
-    checkpoint: Path, plain_auto: Register, monkeypatch: pytest.MonkeyPatch
+    checkpoint: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every ``from_pretrained`` of the harness, the composed entrance's
     included, is given ``trust_remote_code=False`` and
     ``local_files_only=True``."""
-    plain_auto(register_plain_models)
     seen: list[dict[str, Any]] = []
     real = plain_gate.from_pretrained_options
 

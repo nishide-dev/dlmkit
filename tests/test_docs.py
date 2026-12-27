@@ -219,7 +219,7 @@ def test_entry_points_keep_their_examples() -> None:
 def run_blocks(blocks: list[tuple[str, str]]) -> None:
     """Run the ``(label, code)`` blocks of one document in order in one
     namespace, restoring the Auto classes' registrations afterwards: a
-    document may register classes (``register_plain_models()``), and the
+    document may register its own classes, and the
     registration tables are process-wide, shared with the later documents
     and tests of the same worker.
 
@@ -348,25 +348,23 @@ def run_extra_document(name: str, text: str, extra: str) -> int:
 # every run takes and in a block of an extra.
 REGISTERING_DOCUMENT = (
     "```python\n"
-    "from dlmkit.models._plain_registry import register_plain_models\n"
-    "register_plain_models()\n"
+    "from transformers import AutoConfig, PreTrainedConfig\n"
+    "class ProbeConfig(PreTrainedConfig):\n"
+    "    model_type = 'documented_probe'\n"
+    "AutoConfig.register('documented_probe', ProbeConfig)\n"
     "```\n"
     "```python extra=lightning\n"
-    "register_plain_models()\n"
+    "class OtherConfig(PreTrainedConfig):\n"
+    "    model_type = 'documented_probe_of_extra'\n"
+    "AutoConfig.register('documented_probe_of_extra', OtherConfig)\n"
     "```\n"
 )
 
 
-def _plain_registered() -> bool:
-    from transformers import AutoModel
+def _probes_registered() -> bool:
     from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
-    from dlmkit.models.llada._plain_configuration import LLaDAConfig
-
-    return (
-        "llada" in CONFIG_MAPPING._extra_content
-        or LLaDAConfig in AutoModel._model_mapping._extra_content
-    )
+    return any(name.startswith("documented_probe") for name in CONFIG_MAPPING)
 
 
 # Run in a new process, where DLMKit's models are first imported by the
@@ -399,7 +397,7 @@ def test_a_documents_registration_does_not_reach_later_documents(runner: str) ->
     # The documents of a worker run in one process, and the Auto classes'
     # tables are process-wide: each document's run restores them, so that a
     # registration in one document reaches no later document or test.
-    assert not _plain_registered()
+    assert not _probes_registered()
     # The outer restore removes a leaked registration from this worker.
     with restored_auto_registry():
         if runner == "python":
@@ -409,7 +407,7 @@ def test_a_documents_registration_does_not_reach_later_documents(runner: str) ->
                 run_extra_document("registering.md", REGISTERING_DOCUMENT, "lightning")
                 == 1
             )
-        assert not _plain_registered()
+        assert not _probes_registered()
 
 
 @pytest.mark.parametrize(

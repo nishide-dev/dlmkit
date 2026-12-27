@@ -9,7 +9,6 @@ equal. The network does not compute with the stored frequencies, so their
 values are checked against the formula separately, on the file.
 """
 
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -17,11 +16,9 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 from torch import Tensor, nn
-from transformers import AutoConfig, AutoModel, PreTrainedConfig
-from transformers.models.auto.configuration_auto import CONFIG_MAPPING
+from transformers import AutoModel
 
 from dlmkit.models import DDiTModel
-from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.ddit._plain_configuration import MDLMConfig
 from dlmkit.models.ddit._plain_modeling import MDLM, VocabEmbedding
@@ -29,8 +26,6 @@ from tests.models.test_udlm_duo import _published_layout
 from tests.plain.ddit_layouts import checks, files
 from tests.support.bits import assert_same_bits
 from tests.support.stored_frequencies import check_stored_frequencies
-
-Register = Callable[[Callable[[], object]], None]
 
 FREQUENCIES = "backbone.rotary_emb.inv_freq"
 HEAD_DIM = files.WIDTH // files.HEADS
@@ -50,10 +45,7 @@ def _tiny() -> MDLM:
 # --- the save check -------------------------------------------------------------
 
 
-def test_a_published_checkpoint_is_read_saved_and_read_back(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_a_published_checkpoint_is_read_saved_and_read_back(tmp_path: Path) -> None:
     tensors, network = files.write(tmp_path / "published", "mdlm")
     check_stored_frequencies(
         tmp_path / "published" / "model.safetensors", FREQUENCIES, HEAD_DIM
@@ -72,9 +64,8 @@ def test_a_published_checkpoint_is_read_saved_and_read_back(
         )
 
 
-def test_the_class_loads_the_checkpoint_without_a_registration(tmp_path: Path) -> None:
+def test_the_class_itself_loads_the_checkpoint(tmp_path: Path) -> None:
     tensors, _ = files.write(tmp_path, "mdlm")
-    assert "mdlm" not in CONFIG_MAPPING
     checks.assert_same_tensors(MDLM.from_pretrained(tmp_path).state_dict(), tensors)
 
 
@@ -102,9 +93,8 @@ def test_every_published_name_and_shape_is_the_models() -> None:
     "stray", ["backbone.extra", "vocab_embed.embedding\n", "extra"]
 )
 def test_a_tensor_the_model_does_not_hold_is_reported(
-    tmp_path: Path, plain_auto: Register, stray: str
+    tmp_path: Path, stray: str
 ) -> None:
-    plain_auto(register_plain_models)
     tensors, _ = files.write(tmp_path, "mdlm")
     _rewrite(tmp_path, {**tensors, stray: torch.zeros(2)})
     _, info = AutoModel.from_pretrained(tmp_path, output_loading_info=True)
@@ -113,12 +103,11 @@ def test_a_tensor_the_model_does_not_hold_is_reported(
 
 
 def test_transformers_leaves_out_other_frequencies_and_the_save_shows_it(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
     """transformers drops every unexpected name that contains
     ``rotary_emb.inv_freq`` from the loading information of a model with such
     a buffer. The comparison of the saved names with the file's finds it."""
-    plain_auto(register_plain_models)
     tensors, _ = files.write(tmp_path / "published", "mdlm")
     stray = "backbone.blocks.0.rotary_emb.inv_freq"
     extended = {**tensors, stray: torch.zeros(2)}
@@ -141,10 +130,9 @@ def _deviating(values: Tensor) -> dict[str, Tensor]:
 
 @pytest.mark.parametrize("case", ["all", "one_value", "nan"])
 def test_deviating_frequencies_load_and_save_unnoticed_and_fail_the_check(
-    tmp_path: Path, plain_auto: Register, case: str
+    tmp_path: Path, case: str
 ) -> None:
     """The load itself cannot tell: that is why the values are checked."""
-    plain_auto(register_plain_models)
     tensors, network = files.write(tmp_path / "published", "mdlm")
     tensors[FREQUENCIES] = _deviating(tensors[FREQUENCIES])[case]
     file = _rewrite(tmp_path / "published", tensors)
@@ -187,10 +175,7 @@ def test_both_float32_expressions_pass_the_value_check(tmp_path: Path) -> None:
     )
 
 
-def test_missing_frequencies_are_reported_and_computed(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_missing_frequencies_are_reported_and_computed(tmp_path: Path) -> None:
     tensors, _ = files.write(tmp_path, "mdlm")
     del tensors[FREQUENCIES]
     _rewrite(tmp_path, tensors)
@@ -202,9 +187,8 @@ def test_missing_frequencies_are_reported_and_computed(
 
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16, torch.float64])
 def test_the_stored_frequencies_keep_their_bits_in_another_dtype(
-    tmp_path: Path, plain_auto: Register, dtype: torch.dtype
+    tmp_path: Path, dtype: torch.dtype
 ) -> None:
-    plain_auto(register_plain_models)
     tensors, _ = files.write(tmp_path / "published", "mdlm")
     model = checks.load(tmp_path / "published", dtype=dtype)
     assert {p.dtype for p in model.parameters()} == {dtype}
@@ -287,35 +271,6 @@ def test_a_new_model_starts_with_the_rules_of_todays_network() -> None:
     table = state["backbone.vocab_embed.embedding"]
     bound = files.WIDTH**-0.5
     assert 0.9 * bound < table.abs().max() <= bound
-
-
-# --- the registration -----------------------------------------------------------
-
-
-def test_the_registry_holds_the_pair_and_registers_only_when_called(
-    plain_auto: Register,
-) -> None:
-    assert PLAIN_MODELS.count((MDLMConfig, MDLM)) == 1
-    assert "mdlm" not in CONFIG_MAPPING
-    plain_auto(register_plain_models)
-    # Calling it again changes nothing.
-    register_plain_models()
-    assert CONFIG_MAPPING["mdlm"] is MDLMConfig
-    assert AutoModel._model_mapping[MDLMConfig] is MDLM
-
-
-def test_the_registration_refuses_another_configuration_and_registers_nothing(
-    plain_auto: Register,
-) -> None:
-    class ThirdPartyConfig(PreTrainedConfig):
-        model_type = "mdlm"
-
-    plain_auto(lambda: AutoConfig.register("mdlm", ThirdPartyConfig))
-    with pytest.raises(ValueError, match="mdlm"):
-        register_plain_models()
-    assert CONFIG_MAPPING["mdlm"] is ThirdPartyConfig
-    for config, _ in PLAIN_MODELS:
-        assert config not in AutoModel._model_mapping, config
 
 
 def test_loading_options_do_not_change_the_loaded_values(tmp_path: Path) -> None:

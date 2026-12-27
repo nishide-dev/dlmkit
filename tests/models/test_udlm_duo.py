@@ -43,10 +43,10 @@ from dlmkit.models import (
     DDiTModel,
     DiffusionLanguageModel,
     DiffusionLanguageModelConfig,
-    convert_checkpoint,
     duo_config,
     udlm_config,
 )
+from dlmkit.models.conversion import _convert_composed_checkpoint
 from dlmkit.models.ddit.modeling_ddit import DDiTBackbone
 from dlmkit.processes import MaskedDiffusion, UniformDiffusion
 from dlmkit.protocols import HasMaskingSchedule, satisfies
@@ -409,7 +409,7 @@ def test_a_checkpoint_in_the_published_layout_is_converted(
     model, source = _source(preset)
     assert "backbone.sigma_map.mlp.0.weight" in source  # time conditioning
     save_file(source, str(tmp_path / "model.safetensors"))
-    converted = convert_checkpoint(name, tmp_path)
+    converted = _convert_composed_checkpoint(name, tmp_path)
     assert not converted.training
     assert converted.config.to_dict() == model.config.to_dict()
     expected, read = model.state_dict(), converted.state_dict()
@@ -427,7 +427,7 @@ def test_a_checkpoint_of_the_other_vocabulary_is_refused(
     _, source = _source(other)
     save_file(source, str(tmp_path / "model.safetensors"))
     with pytest.raises(ValueError, match="has shape"):
-        convert_checkpoint(name, tmp_path)
+        _convert_composed_checkpoint(name, tmp_path)
 
 
 @pytest.mark.parametrize("name", sorted(CHECKPOINTS))
@@ -439,7 +439,7 @@ def test_a_checkpoint_without_time_conditioning_is_refused(
     source = {k: v for k, v in source.items() if ".sigma_map." not in k}
     save_file(source, str(tmp_path / "model.safetensors"))
     with pytest.raises(ValueError, match="sigma_map"):
-        convert_checkpoint(name, tmp_path)
+        _convert_composed_checkpoint(name, tmp_path)
 
 
 @pytest.mark.parametrize("name", sorted(CHECKPOINTS))
@@ -450,7 +450,7 @@ def test_a_checkpoint_without_the_rotary_buffer_is_refused(
     del source["backbone.rotary_emb.inv_freq"]
     save_file(source, str(tmp_path / "model.safetensors"))
     with pytest.raises(ValueError, match=r"rotary_emb\.inv_freq"):
-        convert_checkpoint(name, tmp_path)
+        _convert_composed_checkpoint(name, tmp_path)
 
 
 @pytest.mark.parametrize("name", sorted(CHECKPOINTS))
@@ -463,7 +463,7 @@ def test_the_rotary_buffer_is_checked_and_dropped(
     bad = _tiny_published(model, head_dim, rotary=1.01 * _rotary(head_dim))
     save_file(bad, str(tmp_path / "model.safetensors"))
     with pytest.raises(ValueError, match="deviates"):
-        convert_checkpoint(name, tmp_path)
+        _convert_composed_checkpoint(name, tmp_path)
     # The publishers' float32 expression is the network's own.
     network = model.network
     assert isinstance(network, DDiTModel)
@@ -472,12 +472,12 @@ def test_the_rotary_buffer_is_checked_and_dropped(
     assert torch.equal(backbone._inv_freq(torch.device("cpu")), _rotary(head_dim))
 
 
-def test_convert_checkpoint_names_the_new_checkpoints(tmp_path: Path) -> None:
+def test_the_composed_conversion_names_the_new_checkpoints(tmp_path: Path) -> None:
     with pytest.raises(KeyError, match=r"udlm-lm1b, duo, duo-distilled"):
-        convert_checkpoint("udlm", tmp_path)
+        _convert_composed_checkpoint("udlm", tmp_path)
     for name in CHECKPOINTS:
         with pytest.raises(TypeError, match="takes no options"):
-            convert_checkpoint(name, tmp_path, local_files_only=True)
+            _convert_composed_checkpoint(name, tmp_path, local_files_only=True)
 
 
 # --- The published files (not distributed) --------------------------------------
@@ -508,7 +508,7 @@ def test_the_published_file_converts_and_runs_on_the_cpu(name: str) -> None:
         for chunk in iter(lambda: file.read(1 << 24), b""):
             digest.update(chunk)
     assert digest.hexdigest() == sha256
-    model = convert_checkpoint(name, path)
+    model = _convert_composed_checkpoint(name, path)
     x = torch.randint(
         0, VOCAB[preset], (1, 16), generator=torch.Generator().manual_seed(0)
     )

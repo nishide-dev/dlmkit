@@ -8,6 +8,7 @@ limit that leaves a part on the disk. The predictions are compared with those
 of today's ``DDiTModel`` with the same weights. No GPU is used.
 """
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, cast
 
@@ -20,13 +21,16 @@ from dlmkit.models import DDiTModel
 from dlmkit.models.ddit._plain_modeling import BD3LM, VocabEmbedding
 from tests.plain.ddit_layouts import checks, files
 from tests.plain.ddit_layouts.trial_modeling import CLIPPING
+from tests.support.auto_registry import restored_auto_registry
 
 LAYOUTS = ["mdlm", "bd3lm", "sedd_small"]
 
 
 @pytest.fixture(autouse=True)
-def registered(plain_auto) -> None:
-    plain_auto(checks.register)
+def registered() -> Iterator[None]:
+    with restored_auto_registry():
+        checks.register()
+        yield
 
 
 def _disk_map(layout: str) -> dict[str, str]:

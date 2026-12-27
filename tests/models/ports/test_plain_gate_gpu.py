@@ -22,7 +22,6 @@ from typing import Any
 import pytest
 import torch
 
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.dream._plain_modeling import DreamModel
 from dlmkit.models.nemotron_diffusion._plain_modeling import (
     NemotronLabsDiffusionModel,
@@ -34,8 +33,6 @@ from tests.models.ports import test_plain_gate_families as families
 from tests.models.ports import test_ports as dream_ports
 from tests.models.ports import test_published_generation as published_generation
 from tests.support.published import checkpoints, from_directory
-
-Register = Callable[[Callable[[], object]], None]
 
 cases = gate.cases
 DREAM, NEMOTRON, PASSED = families.DREAM, families.NEMOTRON, families.PASSED
@@ -126,18 +123,14 @@ def nemotron_files(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
 
 
 @pytest.fixture
-def dream(dream_files: Path, plain_auto: Register) -> Path:
-    plain_auto(register_plain_models)
+def dream(dream_files: Path) -> Path:
     return dream_files
 
 
 @pytest.fixture
-def nemotron(
-    nemotron_files: Path, plain_auto: Register, monkeypatch: pytest.MonkeyPatch
-) -> Path:
+def nemotron(nemotron_files: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The random model gives no EOS on demand: only the endings that arise
     are required, except where a test says otherwise."""
-    plain_auto(register_plain_models)
     families._use_small_set(monkeypatch, nemotron_files / "weights", MODE, RUNS)
     monkeypatch.setattr(gate.compare, "REQUIRED_ENDINGS", ARISING_ENDINGS)
     return nemotron_files

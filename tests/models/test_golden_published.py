@@ -1,5 +1,5 @@
-"""The published weights, read by ``convert_checkpoint``, reproduce the earlier
-implementation's outputs (tests/golden/published).
+"""The published weights, read by ``_convert_composed_checkpoint``, reproduce the
+earlier implementation's outputs (tests/golden/published).
 
 Marked ``golden_published``: these tests need the recorded outputs
 (``DLMKIT_GOLDEN_PUBLISHED``) and the published weights themselves, which are

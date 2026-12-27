@@ -69,7 +69,7 @@ import torch.nn.functional as F
 from dlmkit.evaluation import score_entropy_nelbo
 from dlmkit.functional.interpolating import score_entropy_from_log_score
 from dlmkit.functional.uniform import plug_in_log_score
-from dlmkit.models import convert_checkpoint
+from dlmkit.models.conversion import _convert_composed_checkpoint
 from dlmkit.types import DiffusionState
 
 REVISION = "9604c0bbf4be87d2700f5165df973f4f987e7aca"
@@ -427,7 +427,7 @@ def main() -> None:
     sources = _sources(code)
     environment = _environment(code, sources)
     rows = torch.load(rows_path).long()
-    model = convert_checkpoint("duo", weights).eval()
+    model = _convert_composed_checkpoint("duo", weights).eval()
     stub = _publisher(sources, model.network)
     fixed, shuffled = batch_comparison(model, rows, stub)
     record = {

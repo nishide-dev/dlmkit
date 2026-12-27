@@ -19,7 +19,6 @@ import torch
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
 from dlmkit.models import NemotronSigmaConfig
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.nemotron_sigma._network_configuration import (
     NemotronSigmaNetworkConfig,
 )
@@ -42,8 +41,6 @@ from tests.models.ports.test_nemotron_sigma_published import (
     DISTILLED,
     write_published,
 )
-
-Register = Callable[[Callable[[], object]], None]
 
 PUBLISHER_FIELDS = _READ | set(_REFUSED) | _IGNORED
 ROPE: dict[str, Any] = _PINNED_SHARED["rope_parameters"]
@@ -108,9 +105,8 @@ def test_the_refused_values_cover_every_checked_field() -> None:
 
 @pytest.mark.parametrize(("key", "value"), REFUSED_VALUES)
 def test_a_value_the_conversion_refuses_is_refused_with_the_same_message(
-    tmp_path: Path, plain_auto: Register, key: str, value: object
+    tmp_path: Path, key: str, value: object
 ) -> None:
-    plain_auto(register_plain_models)
     config = _tiny(**{key: value})
     with pytest.raises(ValueError, match=key) as today:
         nemotron_sigma_config_from_published(copy.deepcopy(config))
@@ -122,11 +118,8 @@ def test_a_value_the_conversion_refuses_is_refused_with_the_same_message(
 
 
 @pytest.mark.parametrize("missing", ["native_nfe", "native_family"])
-def test_half_of_the_distilled_pair_is_refused(
-    tmp_path: Path, plain_auto: Register, missing: str
-) -> None:
+def test_half_of_the_distilled_pair_is_refused(tmp_path: Path, missing: str) -> None:
     """Absent or null."""
-    plain_auto(register_plain_models)
     config = _tiny(**DISTILLED)
     with pytest.raises(ValueError, match=r"native_nfe .*native_family"):
         _from_file(tmp_path, {**config, missing: None})
@@ -135,10 +128,7 @@ def test_half_of_the_distilled_pair_is_refused(
         _from_file(tmp_path, config)
 
 
-def test_a_file_without_the_parameterization_is_refused(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_a_file_without_the_parameterization_is_refused(tmp_path: Path) -> None:
     config = _tiny()
     del config["schedule_parameterization"]
     with pytest.raises(ValueError, match="schedule_parameterization = None"):
@@ -150,14 +140,11 @@ def test_a_file_without_the_parameterization_is_refused(
     )
 
 
-def test_the_field_that_trainer_writes_is_refused(
-    tmp_path: Path, plain_auto: Register
-) -> None:
+def test_the_field_that_trainer_writes_is_refused(tmp_path: Path) -> None:
     """transformers' ``Trainer`` sets ``use_cache`` on the configuration of any
     model it is given. This configuration does not know the field: a save that
     states it is written and cannot be read back. Pins today's behaviour, a
     known limitation of a model that is for inference only."""
-    plain_auto(register_plain_models)
     for value in (False, True):
         with pytest.raises(ValueError, match=r"does not know.*use_cache"):
             NemotronLabsSigmaConfig(use_cache=value)
@@ -175,9 +162,8 @@ def test_the_field_that_trainer_writes_is_refused(
 
 @pytest.mark.parametrize("name", sorted(_PINNED_OWN))
 def test_the_published_files_give_the_conversions_network_and_keep_their_fields(
-    tmp_path: Path, plain_auto: Register, name: str
+    tmp_path: Path, name: str
 ) -> None:
-    plain_auto(register_plain_models)
     published = {**_PINNED_SHARED, **_PINNED_OWN[name]}
     new = _from_file(tmp_path / "published", published)
     assert type(new) is NemotronLabsSigmaConfig
@@ -219,9 +205,8 @@ def test_the_published_files_give_the_conversions_network_and_keep_their_fields(
     ],
 )
 def test_an_ignored_field_is_kept_and_changes_nothing(
-    tmp_path: Path, plain_auto: Register, key: str, value: object
+    tmp_path: Path, key: str, value: object
 ) -> None:
-    plain_auto(register_plain_models)
     new = _from_file(tmp_path, _tiny(**{key: value}))
     assert getattr(new, key) == value
     assert new.network_config().to_dict() == port.network_config().to_dict()
@@ -237,10 +222,7 @@ def test_an_ignored_field_is_kept_and_changes_nothing(
 @pytest.mark.parametrize(
     "key", sorted(PUBLISHER_FIELDS - {"model_type", "schedule_parameterization"})
 )
-def test_an_absent_field_takes_the_conversions_value(
-    tmp_path: Path, plain_auto: Register, key: str
-) -> None:
-    plain_auto(register_plain_models)
+def test_an_absent_field_takes_the_conversions_value(tmp_path: Path, key: str) -> None:
     published = {**_PINNED_SHARED, **_PINNED_OWN["nemotron-labs-sigma-3b-instruct"]}
     published.pop(key, None)
     new = _from_file(tmp_path, published)
@@ -267,9 +249,8 @@ def test_the_fields_of_transformers_are_not_the_publishers() -> None:
 
 @pytest.mark.parametrize("key", sorted(ACCEPTED_ONLY_BY_THE_NEW_CLASS))
 def test_a_loading_field_is_refused_by_the_conversion_and_accepted(
-    tmp_path: Path, plain_auto: Register, key: str
+    tmp_path: Path, key: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = _tiny(**{key: ACCEPTED_ONLY_BY_THE_NEW_CLASS[key]})
     with pytest.raises(ValueError, match="does not know"):
         nemotron_sigma_config_from_published(copy.deepcopy(config))
@@ -334,9 +315,8 @@ def test_a_configuration_changed_into_a_refused_state_builds_no_model(
     "override", [{"replaid_selfcond": False}, {"block_size": 8}, {"native_nfe": 4}]
 )
 def test_an_override_at_loading_is_refused_when_the_model_is_built(
-    tmp_path: Path, plain_auto: Register, override: dict[str, Any]
+    tmp_path: Path, override: dict[str, Any]
 ) -> None:
-    plain_auto(register_plain_models)
     write_published(tmp_path)
     (key,) = override
     for load in (NemotronLabsSigmaModel, AutoModel):

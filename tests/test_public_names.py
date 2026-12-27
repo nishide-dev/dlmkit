@@ -534,13 +534,15 @@ def test_a_public_name_is_reached_through_the_lazy_subpackage() -> None:
 
 def test_the_publisher_named_models_are_public_but_for_the_held_names() -> None:
     from dlmkit import models
-    from dlmkit.models._plain_registry import PLAIN_MODELS
     from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 
-    classes: dict[str, type] = {
-        cls.__name__: cls for pair in PLAIN_MODELS for cls in pair
-    }
-    classes["DiffusionGemmaWrapper"] = DiffusionGemmaWrapper
+    classes: dict[str, type] = {"DiffusionGemmaWrapper": DiffusionGemmaWrapper}
+    for pair in REGISTERED_PUBLISHER_NAMED.values():
+        for path in pair:
+            module, name = path.rsplit(".", 1)
+            classes[name] = getattr(
+                importlib.import_module(f"dlmkit.models.{module}"), name
+            )
     assert set(classes) == PUBLISHER_NAMED | set(HELD)
     for name in PUBLISHER_NAMED:
         assert getattr(models, name) is classes[name], name
@@ -568,7 +570,7 @@ def test_the_names_of_the_methods_package_are_its_modules_objects() -> None:
     assert functions == {name for name in methods.__all__ if name[0].islower()}
 
 
-REGISTERED = {
+REGISTERED_COMPOSED = {
     "dlmkit_ddit": (
         "ddit.configuration_ddit.DDiTConfig",
         "ddit.modeling_ddit.DDiTModel",
@@ -618,18 +620,64 @@ REGISTERED = {
         "diffusion_language_model.modeling_diffusion_language_model.DiffusionLanguageModel",
     ),
 }
-"""What importing DLMKit registers: the ``model_type``, with its configuration
-and model classes. They are the networks and representations of the composed
-model and the composed model itself; none is a publisher-named class."""
+"""The networks and representations of the composed model and the composed model
+itself: the ``model_type``, with its configuration and model classes."""
+
+REGISTERED_PUBLISHER_NAMED = {
+    "Dream": (
+        "dream._plain_configuration.DreamConfig",
+        "dream._plain_modeling.DreamModel",
+    ),
+    "DUO": ("ddit._plain_udlm_duo.DUOConfig", "ddit._plain_udlm_duo.DUO"),
+    "bd3lm": (
+        "ddit._plain_configuration.BD3LMConfig",
+        "ddit._plain_modeling.BD3LM",
+    ),
+    "dlmkit_embedding_diffusion": (
+        "embedding._plain_configuration.EmbeddingDiffusionConfig",
+        "embedding._plain_modeling.EmbeddingDiffusionModel",
+    ),
+    "elf": ("elf._plain_configuration.ELFConfig", "elf._plain_modeling.ELF"),
+    "flung": (
+        "flung._plain_configuration.FlungConfig",
+        "flung._plain_modeling.FlungModel",
+    ),
+    "llada": (
+        "llada._plain_configuration.LLaDAConfig",
+        "llada._plain_modeling.LLaDAModelLM",
+    ),
+    "mdlm": ("ddit._plain_configuration.MDLMConfig", "ddit._plain_modeling.MDLM"),
+    "nemotron_labs_diffusion": (
+        "nemotron_diffusion._plain_configuration.NemotronLabsDiffusionConfig",
+        "nemotron_diffusion._plain_modeling.NemotronLabsDiffusionModel",
+    ),
+    "nemotron_labs_sigma": (
+        "nemotron_sigma._plain_configuration.NemotronLabsSigmaConfig",
+        "nemotron_sigma._plain_modeling.NemotronLabsSigmaModel",
+    ),
+    "sedd": ("ddit._plain_configuration.SEDDConfig", "ddit._plain_modeling.SEDD"),
+    "udlm": ("ddit._plain_udlm_duo.UDLMConfig", "ddit._plain_udlm_duo.UDLM"),
+}
+"""The publisher-named classes, and DLMKit's model of an embedding table with a
+network over continuous states."""
 
 
 @pytest.mark.parametrize(
-    "first", ["dlmkit.methods", "dlmkit.models", "dlmkit.samplers"]
+    "first",
+    [
+        "dlmkit",
+        "dlmkit.evaluation",
+        "dlmkit.methods",
+        "dlmkit.models",
+        "dlmkit.models.nemotron_diffusion._plain_modeling",
+        "dlmkit.samplers",
+        "dlmkit.training",
+    ],
 )
-def test_importing_the_public_names_registers_only_the_composed_models(
-    first: str,
-) -> None:
-    """In a fresh interpreter, in any order of the first import."""
+def test_importing_dlmkit_registers_exactly_the_listed_models(first: str) -> None:
+    """In a fresh interpreter, whichever module is imported first; ``import
+    dlmkit`` alone registers nothing, ``import dlmkit.models`` all of them, and
+    the names used afterwards none more."""
     code = f"""
 import importlib, json
 from transformers import AutoModel
@@ -646,12 +694,17 @@ names, types, models = registered()
 assert not types and not models
 importlib.import_module({first!r})
 import dlmkit
+if {first!r} == "dlmkit":
+    assert registered() == (names, types, models)
+import dlmkit.models
+imported = registered()
 for package in dlmkit.SUBPACKAGES:
     module = getattr(dlmkit, package)
     if package in ("models", "methods"):
         for name in module.__all__:
             getattr(module, name)
 after, types, models = registered()
+assert (after, types, models) == imported
 assert after - names == set(types) and names <= after
 assert set(types.values()) == set(models)
 print(json.dumps({{k: [named(c), named(models[c])] for k, c in types.items()}}))
@@ -665,7 +718,9 @@ print(json.dumps({{k: [named(c), named(models[c])] for k, c in types.items()}}))
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {
         model_type: [f"dlmkit.models.{name}" for name in pair]
-        for model_type, pair in REGISTERED.items()
+        for model_type, pair in (
+            REGISTERED_COMPOSED | REGISTERED_PUBLISHER_NAMED
+        ).items()
     }
 
 

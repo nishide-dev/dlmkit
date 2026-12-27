@@ -92,7 +92,6 @@ from dlmkit.methods.presets import (  # noqa: E402
     nemotron_sigma_method,
     nemotron_sigma_sampler,
 )
-from dlmkit.models._plain_registry import register_plain_models  # noqa: E402
 from dlmkit.models.flung._plain_modeling import (  # noqa: E402
     FLUNG_IGNORED_KEYS,
     FlungModel,
@@ -178,7 +177,6 @@ def load_plain(
     """The publisher-named model of the directory of ``files`` (its
     safetensors files), read with ``AutoModel`` without remote code, and what
     the loading gave."""
-    register_plain_models()
     (directory,) = {file.parent for file in files}
     model, info = AutoModel.from_pretrained(
         directory,

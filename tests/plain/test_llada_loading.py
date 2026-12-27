@@ -9,7 +9,6 @@ save writes the published names and values, and reading the save back is
 again empty and equal.
 """
 
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -20,7 +19,6 @@ from transformers import AutoModel, PreTrainedModel
 
 from dlmkit.models import LLaDAModel
 from dlmkit.models._network import DiffusionNetwork
-from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.llada._plain_configuration import LLaDAConfig
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
@@ -31,8 +29,6 @@ from tests.models.ports.test_ports import (
     _rename,
     _write_published,
 )
-
-Register = Callable[[Callable[[], object]], None]
 
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
 
@@ -51,9 +47,8 @@ def _load_auto(directory: Path) -> LLaDAModelLM:
 
 
 def test_a_published_checkpoint_loads_with_nothing_missing_unexpected_or_mismatched(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
-    plain_auto(register_plain_models)
     state, reference = _write_published(tmp_path / "published", "llada")
     model = _load_auto(tmp_path / "published")
     assert type(model.config) is LLaDAConfig
@@ -67,7 +62,7 @@ def test_a_published_checkpoint_loads_with_nothing_missing_unexpected_or_mismatc
         assert torch.equal(value, reference_state[_rename(name, LLADA_KEY_MAPPING)])
 
 
-def test_the_class_loads_the_checkpoint_without_a_registration(tmp_path: Path) -> None:
+def test_the_class_itself_loads_the_checkpoint(tmp_path: Path) -> None:
     state, _ = _write_published(tmp_path / "published", "llada")
     # transformers' annotation (the model alone) does not describe the pair.
     model, info = cast(
@@ -81,12 +76,11 @@ def test_the_class_loads_the_checkpoint_without_a_registration(tmp_path: Path) -
 
 @pytest.mark.parametrize("original_format", [None, True, False])
 def test_the_save_writes_the_published_names_and_values(
-    tmp_path: Path, plain_auto: Register, original_format: bool | None
+    tmp_path: Path, original_format: bool | None
 ) -> None:
     """The base class of the networks makes ``save_original_format`` False by
     default; with no renaming at loading, the save writes the published
     names whatever its value (and by default)."""
-    plain_auto(register_plain_models)
     state, _ = _write_published(tmp_path / "published", "llada")
     model = _load_auto(tmp_path / "published")
     if original_format is None:
@@ -101,9 +95,8 @@ def test_the_save_writes_the_published_names_and_values(
 
 
 def test_a_saved_model_reads_back_with_nothing_missing_and_the_same_values(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
-    plain_auto(register_plain_models)
     _write_published(tmp_path / "published", "llada")
     model = _load_auto(tmp_path / "published")
     model.save_pretrained(tmp_path / "saved")
@@ -163,21 +156,6 @@ def test_the_embeddings_are_the_published_modules() -> None:
     assert model.get_input_embeddings().weight.shape == (96, 32)
 
 
-def test_the_registry_holds_the_llada_pair_and_registers_only_when_called(
-    plain_auto: Register,
-) -> None:
-    from transformers.models.auto.configuration_auto import CONFIG_MAPPING
-
-    assert PLAIN_MODELS.count((LLaDAConfig, LLaDAModelLM)) == 1
-    assert "llada" not in CONFIG_MAPPING
-    plain_auto(register_plain_models)
-    assert CONFIG_MAPPING["llada"] is LLaDAConfig
-    assert AutoModel._model_mapping[LLaDAConfig] is LLaDAModelLM
-    # Calling it again changes nothing.
-    register_plain_models()
-    assert CONFIG_MAPPING["llada"] is LLaDAConfig
-
-
 def test_the_llama_named_network_takes_its_rotary_table_from_the_shared_mixin() -> None:
     # The rotary table was moved, not changed: both networks use one code.
     assert issubclass(LLaDAModel, LLaDARotary)
@@ -185,35 +163,3 @@ def test_the_llama_named_network_takes_its_rotary_table_from_the_shared_mixin() 
         assert getattr(LLaDAModel, name) is getattr(LLaDARotary, name)
         assert getattr(LLaDAModelLM, name) is getattr(LLaDARotary, name)
         assert name not in LLaDAModel.__dict__
-
-
-def test_the_registration_refuses_another_llada_configuration(
-    plain_auto: Register,
-) -> None:
-    from transformers import AutoConfig, PreTrainedConfig
-    from transformers.models.auto.configuration_auto import CONFIG_MAPPING
-
-    class ThirdPartyConfig(PreTrainedConfig):
-        model_type = "llada"
-
-    plain_auto(lambda: AutoConfig.register("llada", ThirdPartyConfig))
-    with pytest.raises(ValueError, match="llada"):
-        register_plain_models()
-    # Nothing was replaced or added.
-    assert CONFIG_MAPPING["llada"] is ThirdPartyConfig
-    assert LLaDAConfig not in AutoModel._model_mapping
-
-
-def test_the_registration_refuses_another_model_for_the_configuration(
-    plain_auto: Register,
-) -> None:
-    from transformers.models.auto.configuration_auto import CONFIG_MAPPING
-
-    class ThirdPartyModel(LLaDAModelLM):
-        pass
-
-    plain_auto(lambda: AutoModel.register(LLaDAConfig, ThirdPartyModel))
-    with pytest.raises(ValueError, match="already registered"):
-        register_plain_models()
-    assert AutoModel._model_mapping[LLaDAConfig] is ThirdPartyModel
-    assert "llada" not in CONFIG_MAPPING

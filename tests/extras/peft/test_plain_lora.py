@@ -71,7 +71,6 @@ from transformers import AutoModel, PreTrainedModel, Trainer, TrainerCallback
 
 from dlmkit.methods.method import DiffusionMethod
 from dlmkit.models import DiffusionLanguageModel
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM, SEDD
 from dlmkit.models.ddit._plain_udlm_duo import UDLM
 from dlmkit.models.dream._plain_modeling import DreamModel
@@ -94,7 +93,6 @@ from tests.plain.baseline import cases, record
 from tests.support import published_families as families
 from tests.support import score_and_embedding_families as scored
 
-Register = Callable[[Callable[[], object]], None]
 Weights = dict[str, Tensor]
 
 TARGETS = {
@@ -510,10 +508,8 @@ def set_adapters(
 @pytest.mark.parametrize("how", ["random", "trained"])
 @pytest.mark.parametrize("kind", sorted(TARGETS))
 def test_saved_adapters_reload_to_the_same_predictions(
-    kind: str, how: str, tmp_path: Path, plain_auto: Register
+    kind: str, how: str, tmp_path: Path
 ) -> None:
-    if kind in PUBLISHED:
-        plain_auto(register_plain_models)
     _, model, method = pair(kind)
     model.save_pretrained(tmp_path / "base")
     peft_model = get_peft_model(model, lora(TARGETS[kind]))
@@ -762,10 +758,8 @@ def expected_merges(model: PeftModel) -> dict[str, Tensor]:
 @pytest.mark.parametrize("how", ["random", "trained"])
 @pytest.mark.parametrize("kind", MERGED)
 def test_merged_adapters_match_the_adapted_model_within_thresholds(
-    kind: str, how: str, tmp_path: Path, plain_auto: Register
+    kind: str, how: str, tmp_path: Path
 ) -> None:
-    if kind in PUBLISHED:
-        plain_auto(register_plain_models)
     _, model, method = pair(kind)
     base = copy.deepcopy(model).eval()
     peft_model = seeded_peft_model(model, kind)

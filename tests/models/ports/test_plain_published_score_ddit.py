@@ -2,7 +2,7 @@
 on the CPU in float32 with one intra-op thread:
 
 - ``sedd-small`` (``louaaron/sedd-small``), converted once by
-  ``convert_sedd_checkpoint`` into ``SEDD``;
+  ``convert_checkpoint("sedd-small", ...)`` into ``SEDD``;
 - ``sedd-noeos-owt``, read by ``BD3LM``;
 - ``udlm-lm1b``, read by ``UDLM``;
 - ``duo`` and ``duo-distilled``, read by ``DUO``.
@@ -11,8 +11,8 @@ For each file:
 
 - its identity: the SHA-256 of ``config.json`` and of the weights, or nothing
   is read (every test on a file goes through this check);
-- the entrance: the conversion, or ``AutoModel.from_pretrained`` after
-  ``register_plain_models`` with ``trust_remote_code=False``, which imports no
+- the entrance: the conversion, or ``AutoModel.from_pretrained`` with
+  ``trust_remote_code=False``, which imports no
   module of the publisher's code and reports nothing missing, unexpected or
   mismatched. The names and bits in the file are those of the model's state;
 - the save: the same names and bits, read back the same, and the model read
@@ -20,10 +20,10 @@ For each file:
 - the values that are not weights: the stored rotary frequencies, which are
   the bits the network computes, and the range of times of
   ``sedd-noeos-owt``, which is also what ``time_range()`` returns;
-- against the composed model holding the tensors that ``convert_checkpoint``
+- against the composed model holding the tensors that ``_convert_composed_checkpoint``
   reads from the same file, in the same process, bit for bit: the prediction,
   a short sample, and the loss, the metrics and the gradients of one batch.
-  ``convert_checkpoint`` builds SEDD with the other float32 expression of the
+  ``_convert_composed_checkpoint`` builds SEDD with the other float32 expression of the
   rotary frequencies, so for SEDD its tensors are put into the preset with the
   publisher's (``rotary_frequencies="reciprocal"``). The two models share the
   computation, so an error in it does not show here. Each of the two gets its
@@ -77,10 +77,9 @@ from dlmkit.models import (
     sedd_config,
 )
 from dlmkit.models._loading import _read
-from dlmkit.models._plain_registry import register_plain_models
+from dlmkit.models.conversion import _convert_composed_checkpoint
 from dlmkit.models.ddit._network_call import rotary_frequencies
 from dlmkit.models.ddit._plain_configuration import BD3LMConfig, SEDDConfig
-from dlmkit.models.ddit._plain_conversion import convert_sedd_checkpoint
 from dlmkit.models.ddit._plain_modeling import BD3LM, SEDD
 from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from dlmkit.registry import to_config
@@ -110,7 +109,6 @@ from tests.support.stored_time_range import NAMES, check_stored_time_range
 
 pytestmark = pytest.mark.filterwarnings("error")
 
-Register = Callable[[Callable[[], object]], None]
 
 HEAD_DIM = 64
 STORED_RANGE = (0.001, 1.0)
@@ -261,7 +259,7 @@ def published_directory(name: str) -> Path:
 
 def _network(name: str, directory: Path) -> Any:
     if name == "sedd-small":
-        return convert_sedd_checkpoint(directory)
+        return convert_checkpoint("sedd-small", directory)
     return CLASSES[name][1].from_pretrained(directory)
 
 
@@ -282,7 +280,7 @@ def _bind(name: str, network: Any) -> BoundMethod:
 def _composed(name: str, directory: Path) -> DiffusionLanguageModel:
     """The composed model with the tensors and the publisher's expression of
     the rotary frequencies."""
-    model = convert_checkpoint(name, directory)
+    model = _convert_composed_checkpoint(name, directory)
     if name not in SEDDS:
         return model
     assert model.network.config.rotary_frequencies == "negative_power"
@@ -304,7 +302,6 @@ def _pair(name: str) -> tuple[DiffusionLanguageModel, BoundMethod]:
 @pytest.mark.parametrize("name", EVERY)
 def test_the_file_is_read_and_saved_as_it_is(
     tmp_path: Path,
-    plain_auto: Register,
     name: str,
     one_thread: None,  # noqa: F811
 ) -> None:
@@ -321,10 +318,9 @@ def test_the_file_is_read_and_saved_as_it_is(
     assert {n: tuple(v.shape) for n, v in tensors.items()} == layout
     assert {value.dtype for value in tensors.values()} == {torch.float32}
 
-    plain_auto(register_plain_models)
     remote = {module for module in sys.modules if "transformers_modules" in module}
     if name == "sedd-small":
-        network: Any = convert_sedd_checkpoint(directory)
+        network: Any = convert_checkpoint("sedd-small", directory)
     else:
         network = checks.load(directory, trust_remote_code=False)
     model: Any = network

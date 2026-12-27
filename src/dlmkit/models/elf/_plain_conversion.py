@@ -187,9 +187,8 @@ def convert_elf_checkpoint(
     copy of it, which does not change the source the configuration names.
 
     ``save_pretrained`` of the result writes the converted tensors, without
-    the encoder's, as a model that ``from_pretrained`` reads (and
-    ``AutoModel`` after ``register_plain_models()``), with the encoder from
-    its source.
+    the encoder's, as a model that ``from_pretrained`` and
+    ``AutoModel.from_pretrained`` read, with the encoder from its source.
 
     Args:
         directory: The directory of the two files.

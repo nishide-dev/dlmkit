@@ -3,16 +3,16 @@ T5-small encoder, on the CPU in float32 with one intra-op thread:
 
 - the identity of the files: their SHA-256, or nothing is read (every test on
   the files goes through this check);
-- the conversion (``convert_elf_checkpoint``): the model holds the names and
-  bits of the 167 tensors of the moving average, but for the two kernels,
+- the conversion (``convert_checkpoint("elf-b", ...)``): the model holds the
+  names and bits of the 167 tensors of the moving average, but for the two kernels,
   which are transposed under their layers' names, and the encoder's weights,
   frozen;
 - the save: the 167 tensors without the encoder's, read back by ``AutoModel``
   with nothing missing, unexpected or mismatched and the encoder from its
   referenced repository and revision; the model read back computes bit for bit
   what the first one does;
-- against the composed model that ``convert_checkpoint`` reads from the same
-  files, in the same process, bit for bit: the predictions of both modes, the
+- against the composed model that ``_convert_composed_checkpoint`` reads from
+  the same files, in the same process, bit for bit: the predictions of both modes, the
   encoder's states, the unembedding, a sample of ``elf_sampler()`` as it is and
   one with its options at 4 steps, and the loss, the metrics and the gradients
   of one batch. The two models share the computation, so an
@@ -40,7 +40,6 @@ the test.
 
 import json
 import sys
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -54,9 +53,8 @@ from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import elf_method, elf_sampler
 from dlmkit.models import DiffusionLanguageModel, convert_checkpoint
 from dlmkit.models._loading import _read
-from dlmkit.models._plain_registry import register_plain_models
+from dlmkit.models.conversion import _convert_composed_checkpoint
 from dlmkit.models.elf._frozen_encoder import T5_SMALL_REVISION, T5_SMALL_SOURCE
-from dlmkit.models.elf._plain_conversion import convert_elf_checkpoint
 from dlmkit.models.elf._plain_modeling import ELF
 from dlmkit.objectives import ELFState
 from dlmkit.registry import from_config, to_config
@@ -80,7 +78,6 @@ from tests.support.golden_samplers import PUBLISHED_SAMPLERS, run
 
 pytestmark = pytest.mark.filterwarnings("error")
 
-Register = Callable[[Callable[[], object]], None]
 
 VOCAB, WIDTH = 32100, 512
 WEIGHTS = {
@@ -130,7 +127,9 @@ def published_directories() -> tuple[Path, Path]:
 
 def _convert() -> ELF:
     weights, encoder = published_directories()
-    return convert_elf_checkpoint(weights, encoder=encoder, local_files_only=True)
+    model = convert_checkpoint("elf-b", weights, encoder=encoder, local_files_only=True)
+    assert isinstance(model, ELF)
+    return model
 
 
 def test_wrong_files_are_refused_before_they_are_read(
@@ -217,7 +216,6 @@ def _assert_same_outputs(actual: BoundMethod, expected: Any) -> None:
 @pytest.mark.golden_published
 def test_the_checkpoint_is_converted_saved_and_read_back(
     tmp_path: Path,
-    plain_auto: Register,
     one_thread: None,  # noqa: F811
 ) -> None:
     weights, encoder = published_directories()
@@ -243,7 +241,6 @@ def test_the_checkpoint_is_converted_saved_and_read_back(
     _assert_the_published_tensors(_without_encoder(model), tensors)
     layout.assert_same_encoder(model, source)
 
-    plain_auto(register_plain_models)
     remote = {module for module in sys.modules if "transformers_modules" in module}
     saved = tmp_path / "saved"
     try:
@@ -272,7 +269,7 @@ def _pair() -> tuple[DiffusionLanguageModel, BoundMethod]:
     """The composed and the bound model of the same files, whose digests are
     checked first."""
     weights, encoder = published_directories()
-    composed = convert_checkpoint(
+    composed = _convert_composed_checkpoint(
         "elf-b", weights / "checkpoint_95085", encoder=encoder, local_files_only=True
     )
     return composed, elf_method().bind(_convert())

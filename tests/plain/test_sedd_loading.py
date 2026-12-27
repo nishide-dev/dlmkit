@@ -19,26 +19,21 @@ import torch
 from safetensors.torch import load_file, save_file
 from torch import Tensor
 from transformers import AutoModel, PreTrainedModel
-from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
-import dlmkit.models
 from dlmkit.models import DDiTModel, convert_checkpoint
-from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
 from dlmkit.models._saving import OwnNamesOnSave
+from dlmkit.models.conversion import _convert_composed_checkpoint
 from dlmkit.models.ddit._plain_configuration import BD3LMConfig, SEDDConfig
 from dlmkit.models.ddit._plain_conversion import convert_sedd_checkpoint
 from dlmkit.models.ddit._plain_modeling import BD3LM, SEDD
 from tests.golden import golden
 from tests.models.test_udlm_duo import _published_layout
 from tests.plain.ddit_layouts import checks, files, sedd
-from tests.support.auto_registry import call_registration, restored_auto_registry
 from tests.support.bits import assert_same_bits
 from tests.support.copies import on_copies
 from tests.support.golden_models import golden_model
 from tests.support.stored_frequencies import check_stored_frequencies
 from tests.support.stored_time_range import NAMES
-
-Register = Callable[[Callable[[], object]], None]
 
 PREFIXED = f"backbone.{sedd.FREQUENCIES}"
 
@@ -64,15 +59,12 @@ def _change(directory: Path, name: str, change: Callable[[Tensor], Tensor]) -> N
 # --- the save checks -------------------------------------------------------------
 
 
-def test_the_converted_checkpoint_is_saved_and_read_back(
-    tmp_path: Path, plain_auto: Register
-) -> None:
+def test_the_converted_checkpoint_is_saved_and_read_back(tmp_path: Path) -> None:
     tensors, network = sedd.write_small(tmp_path / "published")
-    model = convert_sedd_checkpoint(tmp_path / "published")
+    model = convert_checkpoint("sedd-small", tmp_path / "published")
     assert type(model) is SEDD and not model.training
     assert {name: getattr(model.config, name) for name in files.SIZES} == files.SIZES
     checks.assert_same_tensors(model.state_dict(), tensors)
-    plain_auto(register_plain_models)
     again = checks.assert_saves_as_published(model, tmp_path / "saved", tensors)
     for read in (model, again):
         checks.assert_same_predictions(
@@ -83,10 +75,7 @@ def test_the_converted_checkpoint_is_saved_and_read_back(
     )
 
 
-def test_the_file_with_the_prefix_is_read_saved_and_read_back(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_the_file_with_the_prefix_is_read_saved_and_read_back(tmp_path: Path) -> None:
     tensors, network = sedd.write_noeos(tmp_path / "published")
     model = checks.load(tmp_path / "published")
     assert type(model) is BD3LM and model.reads_time
@@ -176,14 +165,14 @@ def test_settings_the_network_does_not_implement_are_not_converted(
 def test_the_existing_conversion_has_the_published_size_whatever_the_settings_say(
     tmp_path: Path,
 ) -> None:
-    """``convert_checkpoint("sedd-small", ...)`` with a ``config.json`` that
+    """``_convert_composed_checkpoint("sedd-small", ...)`` with a ``config.json`` that
     states the small sizes: a checkpoint of the published size is converted,
     and one of the stated size is refused."""
     sedd.write_small(tmp_path)
     with pytest.raises(
         ValueError, match=r"does not fit sedd-small: missing .*blocks\.11\."
     ):
-        convert_checkpoint("sedd-small", tmp_path)
+        _convert_composed_checkpoint("sedd-small", tmp_path)
     # Each tensor repeats one stored number, so the file is small.
     layout = {
         name.removeprefix("backbone."): size
@@ -195,7 +184,7 @@ def test_the_existing_conversion_has_the_published_size_whatever_the_settings_sa
     }
     tensors[sedd.FREQUENCIES] = files.stored_frequencies()
     torch.save(tensors, tmp_path / "pytorch_model.bin")
-    network = convert_checkpoint("sedd-small", tmp_path).network
+    network = _convert_composed_checkpoint("sedd-small", tmp_path).network
     found = {
         files.published_name(name, ""): value
         for name, value in network.state_dict().items()
@@ -222,12 +211,10 @@ def test_the_existing_conversion_has_the_published_size_whatever_the_settings_sa
 )
 def test_deviating_frequencies_fail_the_load(
     tmp_path: Path,
-    plain_auto: Register,
     layout: str,
     change: Callable[[Tensor], Tensor],
     info: bool,
 ) -> None:
-    plain_auto(register_plain_models)
     directory, name = _saved_model(tmp_path, layout)
     checks.load(directory)
     _change(directory, name, change)
@@ -401,7 +388,7 @@ def test_the_golden_network_outputs_by_the_goldens_rule(
     )
 
 
-# --- the class and its registration ------------------------------------------------
+# --- the class ---------------------------------------------------------------------
 
 
 def test_the_declarations_of_the_network() -> None:
@@ -415,21 +402,10 @@ def test_the_declarations_of_the_network() -> None:
         model(torch.zeros(2, 4, dtype=torch.long))
 
 
-@pytest.mark.parametrize("plain_first", [False, True])
-def test_the_pair_is_registered_only_when_called_and_in_either_order(
-    tmp_path: Path, plain_first: bool
-) -> None:
-    assert PLAIN_MODELS.count((SEDDConfig, SEDD)) == 1
-    assert "sedd" not in CONFIG_MAPPING
+def test_each_file_is_read_into_its_own_model(tmp_path: Path) -> None:
     small, _ = _saved_model(tmp_path / "small", "small")
     noeos, _ = _saved_model(tmp_path / "noeos", "noeos")
     files.todays_network(time_conditioning=True).save_pretrained(tmp_path / "today")
-    order = [dlmkit.models._register, register_plain_models]
-    with restored_auto_registry():
-        CONFIG_MAPPING._extra_content.clear()
-        AutoModel._model_mapping._extra_content.clear()
-        for register in reversed(order) if plain_first else order:
-            call_registration(register)
-        assert type(checks.load(small)) is SEDD
-        assert type(checks.load(noeos)) is BD3LM
-        assert type(checks.load(tmp_path / "today")) is DDiTModel
+    assert type(checks.load(small)) is SEDD
+    assert type(checks.load(noeos)) is BD3LM
+    assert type(checks.load(tmp_path / "today")) is DDiTModel

@@ -18,7 +18,6 @@ import pytest
 import torch
 from transformers import AutoConfig, AutoModel
 
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.llada._plain_configuration import (
     _LLADA_IGNORED,
     _LLADA_READ,
@@ -34,8 +33,6 @@ from tests.models.ports.test_ports import (
     _tiny_llada_published,
     _write_published,
 )
-
-Register = Callable[[Callable[[], object]], None]
 
 PUBLISHER_FIELDS = _LLADA_READ | set(_LLADA_REFUSED) | _LLADA_IGNORED
 
@@ -93,9 +90,8 @@ def _other(value: object) -> object:
 
 @pytest.mark.parametrize("key", sorted(_LLADA_REFUSED))
 def test_a_checked_field_at_another_value_is_refused_by_both(
-    tmp_path: Path, plain_auto: Register, key: str
+    tmp_path: Path, key: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = {**_tiny_llada_published(), key: _other(_LLADA_REFUSED[key])}
     with pytest.raises(ValueError, match=key) as today:
         llada_config_from_published(config)
@@ -104,10 +100,7 @@ def test_a_checked_field_at_another_value_is_refused_by_both(
     assert str(new.value) == str(today.value)
 
 
-def test_an_unknown_field_is_refused_by_both(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_an_unknown_field_is_refused_by_both(tmp_path: Path) -> None:
     config = {**_tiny_llada_published(), "new_option": 1}
     with pytest.raises(ValueError, match="new_option") as today:
         llada_config_from_published(config)
@@ -118,9 +111,8 @@ def test_an_unknown_field_is_refused_by_both(
 
 @pytest.mark.parametrize("published", ["tiny", "8b"])
 def test_the_published_files_are_accepted_by_both_with_the_same_network(
-    tmp_path: Path, plain_auto: Register, published: str
+    tmp_path: Path, published: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = _tiny_llada_published() if published == "tiny" else LLADA_8B_PUBLISHED
     today = llada_config_from_published(config)
     new = _from_file(tmp_path, config)
@@ -150,10 +142,7 @@ def test_the_published_files_are_accepted_by_both_with_the_same_network(
             assert getattr(new, key) == value, key
 
 
-def test_the_ignored_fields_take_any_value_in_both(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_the_ignored_fields_take_any_value_in_both(tmp_path: Path) -> None:
     for key, value in (
         ("precision", "fp32"),
         ("init_fn", "normal"),
@@ -278,9 +267,8 @@ def _saved(directory: Path) -> dict[str, Any]:
 
 
 def test_the_saved_fields_are_what_the_save_adds_to_a_published_file(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
-    plain_auto(register_plain_models)
     config = _from_file(tmp_path / "published", _tiny_llada_published())
     config.save_pretrained(tmp_path / "config")
     torch.manual_seed(0)
@@ -298,9 +286,8 @@ def test_the_saved_fields_are_what_the_save_adds_to_a_published_file(
 
 
 def test_a_saved_configuration_reads_back_with_every_field_equal(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
-    plain_auto(register_plain_models)
     config = _from_file(tmp_path / "published", _tiny_llada_published())
     config.save_pretrained(tmp_path / "saved")
     again = AutoConfig.from_pretrained(tmp_path / "saved")
@@ -350,19 +337,15 @@ def test_the_listed_keys_are_the_transformers_and_dlmkit_fields() -> None:
 
 @pytest.mark.parametrize("key", sorted(ACCEPTED_ONLY_BY_THE_NEW_CLASS))
 def test_a_loading_or_saved_field_in_a_publisher_file_is_refused_today_and_accepted(
-    tmp_path: Path, plain_auto: Register, key: str
+    tmp_path: Path, key: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = {**_tiny_llada_published(), key: ACCEPTED_ONLY_BY_THE_NEW_CLASS[key]}
     with pytest.raises(ValueError, match="does not know"):
         llada_config_from_published(config)
     assert type(_from_file(tmp_path, config)) is LLaDAConfig
 
 
-def test_tied_word_embeddings_are_refused_by_both(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_tied_word_embeddings_are_refused_by_both(tmp_path: Path) -> None:
     config = {**_tiny_llada_published(), "tie_word_embeddings": True}
     with pytest.raises(ValueError, match="tie_word_embeddings"):
         llada_config_from_published(config)
@@ -524,9 +507,8 @@ def test_a_configuration_changed_into_a_refused_state_builds_no_model(
     ],
 )
 def test_an_override_at_loading_is_refused_when_the_model_is_built(
-    tmp_path: Path, plain_auto: Register, override: dict[str, Any], match: str
+    tmp_path: Path, override: dict[str, Any], match: str
 ) -> None:
-    plain_auto(register_plain_models)
     directory = tmp_path / "published"
     _write_published(directory, "llada")
     # transformers sets these on the built configuration.
@@ -574,9 +556,8 @@ def test_the_configuration_reads_its_full_dictionary() -> None:
     ],
 )
 def test_a_save_with_base_fields_reads_back(
-    tmp_path: Path, plain_auto: Register, arguments: dict[str, Any]
+    tmp_path: Path, arguments: dict[str, Any]
 ) -> None:
-    plain_auto(register_plain_models)
     config = LLaDAConfig(**SMALL, **arguments)
     config.save_pretrained(tmp_path)
     again = AutoConfig.from_pretrained(tmp_path)
@@ -628,9 +609,8 @@ REQUIRED = (
 
 @pytest.mark.parametrize("key", REQUIRED)
 def test_a_file_without_a_required_field_is_refused_by_both(
-    tmp_path: Path, plain_auto: Register, key: str
+    tmp_path: Path, key: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = {k: v for k, v in _tiny_llada_published().items() if k != key}
     with pytest.raises(KeyError):
         llada_config_from_published(config)
@@ -646,9 +626,8 @@ def test_a_file_without_a_required_field_is_refused_by_both(
     ],
 )
 def test_a_file_without_either_alternative_is_refused_by_both(
-    tmp_path: Path, plain_auto: Register, missing: tuple[str, str], required: str
+    tmp_path: Path, missing: tuple[str, str], required: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = {k: v for k, v in _tiny_llada_published().items() if k not in missing}
     with pytest.raises(KeyError):
         llada_config_from_published(config)
@@ -666,9 +645,8 @@ def test_a_file_without_either_alternative_is_refused_by_both(
     ["n_kv_heads", "rope_full_precision", "init_std", "pad_token_id", "eos_token_id"],
 )
 def test_an_optional_field_missing_from_a_file_takes_the_conversions_value(
-    tmp_path: Path, plain_auto: Register, key: str
+    tmp_path: Path, key: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = {k: v for k, v in _tiny_llada_published().items() if k != key}
     today = llada_config_from_published(config)
     new = _from_file(tmp_path, config)
@@ -714,11 +692,10 @@ def test_the_fields_attached_while_loading_are_accepted() -> None:
     ],
 )
 def test_a_configuration_with_a_field_attached_while_loading_builds_a_model(
-    tmp_path: Path, plain_auto: Register, key: str, value: dict[str, Any]
+    tmp_path: Path, key: str, value: dict[str, Any]
 ) -> None:
     """Only that the configuration is not refused; whether a quantization
     method works with this network is not checked here."""
-    plain_auto(register_plain_models)
     config = LLaDAConfig(**SMALL)
     setattr(config, key, value)
     LLaDAModelLM(config)
@@ -757,9 +734,8 @@ def test_a_field_that_to_dict_drops_is_not_seen_by_the_check() -> None:
 
 
 def test_a_configuration_changed_and_saved_without_a_model_is_refused_on_reading(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
-    plain_auto(register_plain_models)
     config = LLaDAConfig.from_pretrained(
         _write(tmp_path / "file", _tiny_llada_published())
     )
@@ -771,11 +747,10 @@ def test_a_configuration_changed_and_saved_without_a_model_is_refused_on_reading
 
 
 def test_a_live_models_changed_configuration_is_saved_and_refused_on_reading(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
     """Nothing checks a built model's configuration again: the change is
     saved without an error, and the save is refused when it is read."""
-    plain_auto(register_plain_models)
     model = LLaDAModelLM(LLaDAConfig(**SMALL))
     model.config.weight_tying = True
     model.config.rope_theta = 10000.0
@@ -800,12 +775,11 @@ def test_a_live_models_changed_configuration_is_saved_and_refused_on_reading(
     [("vocab_size", 0), ("mlp_ratio", 0), ("vocab_size", None), ("mlp_ratio", "x")],
 )
 def test_the_unused_alternative_is_not_checked_as_in_the_conversion(
-    tmp_path: Path, plain_auto: Register, unused: str, value: object
+    tmp_path: Path, unused: str, value: object
 ) -> None:
     """The conversion takes the first set one of embedding_size and
     vocab_size, and of mlp_hidden_size and mlp_ratio, and reads nothing of
     the other."""
-    plain_auto(register_plain_models)
     config = {**_tiny_llada_published(), unused: value}
     today = llada_config_from_published(config)
     new = _from_file(tmp_path, config)
@@ -818,9 +792,8 @@ def test_the_unused_alternative_is_not_checked_as_in_the_conversion(
     [("embedding_size", "vocab_size", 64), ("mlp_hidden_size", "mlp_ratio", 3)],
 )
 def test_an_unset_first_alternative_selects_the_second_as_in_the_conversion(
-    tmp_path: Path, plain_auto: Register, first: str, second: str, value: int
+    tmp_path: Path, first: str, second: str, value: int
 ) -> None:
-    plain_auto(register_plain_models)
     for unset in (None, 0):
         config = {**_tiny_llada_published(), first: unset, second: value}
         today = llada_config_from_published(config)
@@ -853,11 +826,10 @@ def test_another_attention_implementation_is_kept_but_refused_by_the_model(
 
 
 def test_a_configuration_at_its_defaults_saves_every_required_field(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
     # The save writes a diff against transformers' base configuration, not
     # against this class's defaults: every required field is written.
-    plain_auto(register_plain_models)
     LLaDAConfig().save_pretrained(tmp_path)
     saved = _saved(tmp_path)
     for key in (*REQUIRED, "mlp_hidden_size", "mlp_ratio", "embedding_size"):
@@ -891,9 +863,8 @@ def _outcome(read: Callable[[], Any]) -> tuple[str, object]:
 )
 @pytest.mark.parametrize("value", SECOND_VALUES, ids=repr)
 def test_a_selected_second_alternative_gives_the_conversions_result(
-    tmp_path: Path, plain_auto: Register, first: str, second: str, value: object
+    tmp_path: Path, first: str, second: str, value: object
 ) -> None:
-    plain_auto(register_plain_models)
     config = {**_tiny_llada_published(), first: None, second: value}
     today = _outcome(lambda: llada_config_from_published(config))
     new = _outcome(lambda: _from_file(tmp_path, config))
@@ -934,9 +905,8 @@ def _sizes(config: Any) -> tuple[int, int]:
 
 @pytest.mark.parametrize("case", sorted(SECOND_ONLY))
 def test_a_supplied_second_alternative_is_selected_on_every_path(
-    tmp_path: Path, plain_auto: Register, case: str
+    tmp_path: Path, case: str
 ) -> None:
-    plain_auto(register_plain_models)
     removed, given = SECOND_ONLY[case]
     fields = _without(*removed, **given)
     expected = _sizes(llada_config_from_published(fields))

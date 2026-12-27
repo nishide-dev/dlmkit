@@ -15,7 +15,6 @@ checkpoint that holds two different tensors keeps them, whatever the flag.
 """
 
 import json
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -24,13 +23,11 @@ import torch
 from safetensors.torch import load_file
 from torch import Tensor, nn
 from transformers import (
-    AutoConfig,
     AutoModel,
     GenerationConfig,
     GenerationMixin,
     PreTrainedConfig,
 )
-from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 from transformers.models.ministral3.modeling_ministral3 import (
     Ministral3Model,
     Ministral3PreTrainedModel,
@@ -38,7 +35,6 @@ from transformers.models.ministral3.modeling_ministral3 import (
 
 from dlmkit.models import NemotronDiffusionModel
 from dlmkit.models._network import DiffusionNetwork, NetworkOutput
-from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.nemotron_diffusion._network_call import (
     NemotronDiffusionNetworkCall,
@@ -62,8 +58,6 @@ from tests.models.ports.test_nemotron_diffusion import (
 )
 from tests.models.test_tied_embeddings import _NOT_TIED, _transformers_warnings
 from tests.support.bits import assert_same_bits
-
-Register = Callable[[Callable[[], object]], None]
 
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
 
@@ -116,9 +110,8 @@ def _model(**fields: Any) -> NemotronLabsDiffusionModel:
 
 
 def test_a_published_checkpoint_loads_with_nothing_missing_unexpected_or_mismatched(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
-    plain_auto(register_plain_models)
     state, reference = _published(tmp_path)
     model = _load_auto(tmp_path)
     assert type(model.config) is NemotronLabsDiffusionConfig
@@ -132,9 +125,8 @@ def test_a_published_checkpoint_loads_with_nothing_missing_unexpected_or_mismatc
         assert_same_bits(value, reference_state[mapped], mapped)
 
 
-def test_the_class_loads_the_checkpoint_without_a_registration(tmp_path: Path) -> None:
+def test_the_class_itself_loads_the_checkpoint(tmp_path: Path) -> None:
     state, _ = _published(tmp_path)
-    assert "nemotron_labs_diffusion" not in CONFIG_MAPPING
     for name, value in _load(tmp_path).state_dict().items():
         assert_same_bits(value, state[name], name)
 
@@ -222,9 +214,8 @@ def test_the_save_writes_the_published_names_and_values(
 
 
 def test_a_saved_model_reads_back_with_nothing_missing_and_the_same_values(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
-    plain_auto(register_plain_models)
     _published(tmp_path / "published")
     model = _load_auto(tmp_path / "published")
     model.save_pretrained(tmp_path / "saved")
@@ -389,49 +380,3 @@ def test_the_network_generates_for_transformers() -> None:
     assert model.can_generate() is True
     assert "generate" in vars(NemotronLabsDiffusionModel)
     assert type(model.generation_config) is GenerationConfig
-
-
-# --- the registration --------------------------------------------------------
-
-
-def test_the_registry_holds_the_pair_and_registers_only_when_called(
-    plain_auto: Register,
-) -> None:
-    pair = (NemotronLabsDiffusionConfig, NemotronLabsDiffusionModel)
-    assert PLAIN_MODELS.count(pair) == 1
-    assert "nemotron_labs_diffusion" not in CONFIG_MAPPING
-    plain_auto(register_plain_models)
-    # Calling it again changes nothing.
-    register_plain_models()
-    assert CONFIG_MAPPING["nemotron_labs_diffusion"] is NemotronLabsDiffusionConfig
-    assert (
-        AutoModel._model_mapping[NemotronLabsDiffusionConfig]
-        is NemotronLabsDiffusionModel
-    )
-
-
-def test_the_registration_refuses_another_configuration_and_registers_nothing(
-    plain_auto: Register,
-) -> None:
-    class ThirdPartyConfig(PreTrainedConfig):
-        model_type = "nemotron_labs_diffusion"
-
-    plain_auto(lambda: AutoConfig.register("nemotron_labs_diffusion", ThirdPartyConfig))
-    with pytest.raises(ValueError, match="nemotron_labs_diffusion"):
-        register_plain_models()
-    assert CONFIG_MAPPING["nemotron_labs_diffusion"] is ThirdPartyConfig
-    for config, _ in PLAIN_MODELS:
-        assert config not in AutoModel._model_mapping, config
-
-
-def test_the_registration_refuses_another_model_for_the_configuration(
-    plain_auto: Register,
-) -> None:
-    class ThirdPartyModel(NemotronLabsDiffusionModel):
-        pass
-
-    plain_auto(lambda: AutoModel.register(NemotronLabsDiffusionConfig, ThirdPartyModel))
-    with pytest.raises(ValueError, match="already registered"):
-        register_plain_models()
-    assert AutoModel._model_mapping[NemotronLabsDiffusionConfig] is ThirdPartyModel
-    assert "nemotron_labs_diffusion" not in CONFIG_MAPPING

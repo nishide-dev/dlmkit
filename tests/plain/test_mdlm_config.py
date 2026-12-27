@@ -3,7 +3,6 @@ fields of a ``config.json`` are read, which are refused, and what a save
 keeps."""
 
 import json
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +10,6 @@ import pytest
 import torch
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.ddit._plain_configuration import (
     TRANSFORMERS_FIELDS,
     BD3LMConfig,
@@ -19,8 +17,6 @@ from dlmkit.models.ddit._plain_configuration import (
 )
 from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM
 from tests.plain.ddit_layouts import files
-
-Register = Callable[[Callable[[], object]], None]
 
 PUBLISHED: dict[str, Any] = {
     "_name_or_path": "kuleshov-group/mdlm-owt",
@@ -66,10 +62,7 @@ def _comparable(config: Any) -> dict[str, Any]:
     return {**config.to_dict(), "_name_or_path": None}
 
 
-def test_the_published_file_is_read_and_its_fields_saved(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_the_published_file_is_read_and_its_fields_saved(tmp_path: Path) -> None:
     config = _from_file(tmp_path / "published", PUBLISHED)
     assert type(config) is MDLMConfig
     for field in (*SIZES, "time_conditioning"):
@@ -96,10 +89,7 @@ def test_the_defaults_are_the_published_values(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("field", (*SIZES, "time_conditioning"))
-def test_an_absent_field_takes_the_published_value(
-    tmp_path: Path, plain_auto: Register, field: str
-) -> None:
-    plain_auto(register_plain_models)
+def test_an_absent_field_takes_the_published_value(tmp_path: Path, field: str) -> None:
     partial = {key: value for key, value in PUBLISHED.items() if key != field}
     assert getattr(_from_file(tmp_path, partial), field) == PUBLISHED[field]
 
@@ -130,13 +120,11 @@ REFUSED: list[tuple[str, object, type[Exception], str]] = [
 @pytest.mark.parametrize(("field", "value", "error", "match"), REFUSED)
 def test_a_field_the_network_does_not_implement_is_refused(
     tmp_path: Path,
-    plain_auto: Register,
     field: str,
     value: object,
     error: type[Exception],
     match: str,
 ) -> None:
-    plain_auto(register_plain_models)
     with pytest.raises(error, match=match):
         _from_file(tmp_path, {**PUBLISHED, field: value})
     with pytest.raises(error, match=match):
@@ -152,9 +140,8 @@ def test_a_field_the_network_does_not_implement_is_refused(
     "override", [{"time_conditioning": True}, {"rotary_frequencies": "reciprocal"}]
 )
 def test_an_override_at_loading_is_refused(
-    tmp_path: Path, plain_auto: Register, override: dict[str, Any]
+    tmp_path: Path, override: dict[str, Any]
 ) -> None:
-    plain_auto(register_plain_models)
     files.write(tmp_path, "mdlm")
     (field,) = override
     for load in (MDLM, AutoModel):
@@ -187,9 +174,8 @@ def test_transformers_fields_are_not_the_publishers() -> None:
     ],
 )
 def test_a_field_of_transformers_is_accepted(
-    tmp_path: Path, plain_auto: Register, field: str, value: object
+    tmp_path: Path, field: str, value: object
 ) -> None:
-    plain_auto(register_plain_models)
     small = {**PUBLISHED, **files.SIZES}
     MDLM(_from_file(tmp_path, {**small, field: value}))
 

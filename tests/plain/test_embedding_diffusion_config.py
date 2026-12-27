@@ -14,7 +14,6 @@ from dlmkit.models import (
     EmbeddingRepresentationConfig,
     TransformerConfig,
 )
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.ddit._plain_configuration import MDLMConfig
 from dlmkit.models.embedding._plain_configuration import EmbeddingDiffusionConfig
 from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
@@ -102,19 +101,10 @@ def test_the_field_that_trainer_writes_is_kept_and_read_back(tmp_path: Path) -> 
     assert again.config.use_cache is False
 
 
-def test_the_configuration_is_registered_only_when_called(
-    tmp_path: Path, plain_auto: Any
-) -> None:
+def test_auto_config_reads_a_saved_configuration(tmp_path: Path) -> None:
     EmbeddingDiffusionConfig(
         network=transformer(), representation=table()
     ).save_pretrained(tmp_path)
-    with pytest.raises(
-        ValueError,
-        match="model type `dlmkit_embedding_diffusion` but Transformers does not "
-        "recognize",
-    ):
-        AutoConfig.from_pretrained(tmp_path)
-    plain_auto(register_plain_models)
     assert type(AutoConfig.from_pretrained(tmp_path)) is EmbeddingDiffusionConfig
 
 
@@ -423,13 +413,12 @@ def test_an_override_with_the_dict_of_a_child_is_refused_by_the_child(
     ids=["tied", "tokens", "width", "network_value", "representation_value"],
 )
 def test_an_override_of_a_configuration_read_alone_is_refused_by_the_model(
-    tmp_path: Path, plain_auto: Any, override: dict[str, Any], match: str
+    tmp_path: Path, override: dict[str, Any], match: str
 ) -> None:
     """transformers sets the keyword arguments of a configuration's
     ``from_pretrained`` as attributes after the configuration was built and
     checked: it returns one with the refused value, and no model is built
     from it, nor read with it, nor is its save read back."""
-    plain_auto(register_plain_models)
     EmbeddingDiffusionModel(
         EmbeddingDiffusionConfig(network=transformer(), representation=table())
     ).save_pretrained(tmp_path)

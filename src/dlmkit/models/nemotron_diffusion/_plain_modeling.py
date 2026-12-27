@@ -28,7 +28,6 @@ from transformers.models.ministral3.modeling_ministral3 import (
 
 from dlmkit._validation import positive_int
 from dlmkit.functional._stopping import eos_ids
-from dlmkit.methods.presets import nemotron_diffusion_method
 from dlmkit.models._network import DiffusionNetwork
 from dlmkit.models.nemotron_diffusion._network_call import (
     NemotronDiffusionNetworkCall,
@@ -258,6 +257,10 @@ class NemotronLabsDiffusionModel(
             IncompatibleComponentsError: If the rotary embedding does not
                 allow the cache.
         """
+        # Imported here: dlmkit.methods imports dlmkit.models, which imports this
+        # module.
+        from dlmkit.methods import nemotron_diffusion_method
+
         refused = {
             "causal_context=False": not causal_context,
             "max_thinking_tokens": max_thinking_tokens is not None,

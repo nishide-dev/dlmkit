@@ -104,7 +104,8 @@ def _is_replaced(module: str) -> bool:
 def _new_side() -> set[str]:
     files = [*SOURCE.rglob("_plain_*.py"), *(SOURCE / "methods").rglob("*.py")]
     names = {file.relative_to(SOURCE).with_suffix("").parts for file in files}
-    return {".".join(("dlmkit", *name)).removesuffix(".__init__") for name in names}
+    found = {".".join(("dlmkit", *name)).removesuffix(".__init__") for name in names}
+    return found | {"dlmkit.models._convert_checkpoint"}
 
 
 def _reached() -> set[tuple[str, str]]:

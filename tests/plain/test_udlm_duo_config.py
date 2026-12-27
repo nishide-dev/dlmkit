@@ -3,7 +3,6 @@ names: which fields of a ``config.json`` are read, which are refused, and
 what a save keeps."""
 
 import json
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -11,12 +10,9 @@ import pytest
 import torch
 from transformers import AutoConfig, AutoModel
 
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.ddit._plain_configuration import PublishedDDiTConfig
 from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from tests.plain.ddit_layouts import checks, files, udlm_duo
-
-Register = Callable[[Callable[[], object]], None]
 
 CONFIGS: dict[str, type[PublishedDDiTConfig]] = {
     "udlm-lm1b": UDLMConfig,
@@ -48,9 +44,8 @@ def _comparable(config: Any) -> dict[str, Any]:
 
 @pytest.mark.parametrize("name", list(CONFIGS))
 def test_the_published_file_is_read_and_its_fields_saved(
-    tmp_path: Path, plain_auto: Register, name: str
+    tmp_path: Path, name: str
 ) -> None:
-    plain_auto(register_plain_models)
     published = udlm_duo.PUBLISHED[name]
     config = _from_file(tmp_path / "published", published)
     assert type(config) is CONFIGS[name]
@@ -73,9 +68,8 @@ def test_the_published_file_is_read_and_its_fields_saved(
 
 @pytest.mark.parametrize(("name", "field"), FIELDS)
 def test_an_absent_field_and_a_new_configuration_take_the_published_value(
-    tmp_path: Path, plain_auto: Register, name: str, field: str
+    tmp_path: Path, name: str, field: str
 ) -> None:
-    plain_auto(register_plain_models)
     published = udlm_duo.PUBLISHED[name]
     partial = {key: value for key, value in published.items() if key != field}
     assert getattr(_from_file(tmp_path, partial), field) == published[field]
@@ -117,14 +111,12 @@ REFUSED = [
 @pytest.mark.parametrize(("name", "field", "value", "error", "match"), REFUSED)
 def test_a_field_the_network_does_not_implement_is_refused(
     tmp_path: Path,
-    plain_auto: Register,
     name: str,
     field: str,
     value: object,
     error: type[Exception],
     match: str,
 ) -> None:
-    plain_auto(register_plain_models)
     with pytest.raises(error, match=match):
         _from_file(tmp_path, {**udlm_duo.PUBLISHED[name], field: value})
     with pytest.raises(error, match=match):
@@ -146,9 +138,8 @@ def test_a_field_the_network_does_not_implement_is_refused(
     ],
 )
 def test_an_override_at_loading_is_refused(
-    tmp_path: Path, plain_auto: Register, name: str, override: dict[str, Any]
+    tmp_path: Path, name: str, override: dict[str, Any]
 ) -> None:
-    plain_auto(register_plain_models)
     udlm_duo.write(tmp_path, name)
     (field,) = override
     for entry in (udlm_duo.CLASSES[name], AutoModel):
@@ -169,13 +160,12 @@ def test_an_override_at_loading_is_refused(
     ],
 )
 def test_an_override_of_a_configuration_read_alone_is_refused_by_the_model(
-    tmp_path: Path, plain_auto: Register, name: str, field: str, value: object
+    tmp_path: Path, name: str, field: str, value: object
 ) -> None:
     """transformers sets the keyword arguments of a configuration's
     ``from_pretrained`` as attributes after the configuration was built and
     checked: it returns one with the refused value, and no model is built
     from it, nor is its save read back."""
-    plain_auto(register_plain_models)
     udlm_duo.write(tmp_path, name)
     model_class = udlm_duo.CLASSES[name]
     override: dict[str, Any] = {field: value}

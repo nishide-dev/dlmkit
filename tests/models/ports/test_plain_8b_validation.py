@@ -24,10 +24,7 @@ import torch
 from safetensors.torch import load_file, save_file
 
 from dlmkit.methods.method import BoundMethod
-from dlmkit.models._plain_registry import register_plain_models
 from tests.models.ports import compare_plain_8b as plain
-
-Register = Callable[[Callable[[], object]], None]
 
 FAMILIES = ("flung", "sigma")
 FIXTURES = {
@@ -39,13 +36,12 @@ COMMIT = "a" * 40
 
 
 @pytest.fixture(autouse=True)
-def _process(monkeypatch: pytest.MonkeyPatch, plain_auto: Register) -> Iterator[None]:
+def _process(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """What the commands expect of the process and change in it: the offline
-    mode, no token, the registration of the models, torch's settings."""
+    mode, no token, torch's settings."""
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     monkeypatch.delenv("HF_TOKEN", raising=False)
     monkeypatch.delenv("HUGGING_FACE_HUB_TOKEN", raising=False)
-    plain_auto(register_plain_models)
     threads = torch.get_num_threads()
     tf32 = (torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32)
     dtype = torch.get_default_dtype()

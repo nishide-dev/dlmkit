@@ -16,7 +16,7 @@ the model holds are rounded; read in float32, they keep the file's values.
 import hashlib
 import json
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -25,14 +25,12 @@ import torch
 from safetensors import safe_open
 from safetensors.torch import save_file
 from torch import Tensor, nn
-from transformers import AutoConfig, AutoModel, PreTrainedConfig
-from transformers.models.auto.configuration_auto import CONFIG_MAPPING
+from transformers import AutoModel
 from transformers.models.ministral3.modeling_ministral3 import (
     Ministral3PreTrainedModel,
 )
 
 from dlmkit.models import DiffusionLanguageModel, DiffusionNetwork, NemotronSigmaModel
-from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.nemotron_sigma._network_call import NemotronSigmaNetworkCall
 from dlmkit.models.nemotron_sigma._plain_configuration import NemotronLabsSigmaConfig
@@ -47,8 +45,6 @@ from tests.models.ports.test_nemotron_sigma_published import write_published
 from tests.support.bits import assert_same_bits
 from tests.support.ignored_tensors import check_ignored_tensors
 from tests.support.plain_sigma import as_composed
-
-Register = Callable[[Callable[[], object]], None]
 
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
 DTYPES = port.DTYPES
@@ -164,13 +160,11 @@ def _tiny() -> NemotronLabsSigmaModel:
 @LAYOUTS
 def test_a_published_checkpoint_loads_with_nothing_missing_unexpected_or_mismatched(
     tmp_path: Path,
-    plain_auto: Register,
     setting: cases.Setting,
     distilled: bool,
     shards: int,
     dtype: str,
 ) -> None:
-    plain_auto(register_plain_models)
     state = write_published(
         tmp_path, DTYPES[dtype], setting, distilled=distilled, shards=shards
     )
@@ -185,9 +179,8 @@ def test_a_published_checkpoint_loads_with_nothing_missing_unexpected_or_mismatc
     assert set(parameters) == set(_held(state))
 
 
-def test_the_class_loads_the_checkpoint_without_a_registration(tmp_path: Path) -> None:
+def test_the_class_itself_loads_the_checkpoint(tmp_path: Path) -> None:
     state = write_published(tmp_path)
-    assert "nemotron_labs_sigma" not in CONFIG_MAPPING
     _assert_same(_load_clean(tmp_path).state_dict(), _held(state))
 
 
@@ -320,7 +313,6 @@ def test_the_8b_sizes_are_those_of_the_published_files() -> None:
 @LAYOUTS
 def test_a_save_keeps_the_published_names_and_the_models_values_and_predictions(
     tmp_path: Path,
-    plain_auto: Register,
     setting: cases.Setting,
     distilled: bool,
     shards: int,
@@ -328,7 +320,6 @@ def test_a_save_keeps_the_published_names_and_the_models_values_and_predictions(
 ) -> None:
     """The values are the file's, but for the float32 tensors of a bf16 file,
     which the load has rounded."""
-    plain_auto(register_plain_models)
     source, target = tmp_path / "published", tmp_path / "saved"
     state = write_published(
         source, DTYPES[dtype], setting, distilled=distilled, shards=shards
@@ -363,13 +354,12 @@ def test_the_save_writes_the_published_names_in_either_format(
 
 
 def test_the_composed_model_refuses_a_save_that_is_not_distilled(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
     """The save states the distilled checkpoints' two fields as null, which the
     composed reading refuses, while it takes the file that lacks them and the
     save of a distilled checkpoint. Pins today's behaviour, which is a known
     limitation and not intended. The class and ``AutoModel`` read the save."""
-    plain_auto(register_plain_models)
     saved = {}
     for name, distilled in (("base", False), ("distilled", True)):
         source, target = tmp_path / name, tmp_path / f"{name}-saved"
@@ -513,33 +503,3 @@ def test_a_new_model_starts_as_the_composed_network_does() -> None:
         model.state_dict(),
         {cases.published_name(name): value for name, value in composed.items()},
     )
-
-
-# --- the registration -----------------------------------------------------------
-
-
-def test_the_registry_holds_the_pair_and_registers_only_when_called(
-    plain_auto: Register,
-) -> None:
-    pair = (NemotronLabsSigmaConfig, NemotronLabsSigmaModel)
-    assert PLAIN_MODELS.count(pair) == 1
-    assert "nemotron_labs_sigma" not in CONFIG_MAPPING
-    plain_auto(register_plain_models)
-    # Calling it again changes nothing.
-    register_plain_models()
-    assert CONFIG_MAPPING["nemotron_labs_sigma"] is NemotronLabsSigmaConfig
-    assert AutoModel._model_mapping[NemotronLabsSigmaConfig] is NemotronLabsSigmaModel
-
-
-def test_the_registration_refuses_another_configuration_and_registers_nothing(
-    plain_auto: Register,
-) -> None:
-    class ThirdPartyConfig(PreTrainedConfig):
-        model_type = "nemotron_labs_sigma"
-
-    plain_auto(lambda: AutoConfig.register("nemotron_labs_sigma", ThirdPartyConfig))
-    with pytest.raises(ValueError, match="nemotron_labs_sigma"):
-        register_plain_models()
-    assert CONFIG_MAPPING["nemotron_labs_sigma"] is ThirdPartyConfig
-    for config, _ in PLAIN_MODELS:
-        assert config not in AutoModel._model_mapping, config

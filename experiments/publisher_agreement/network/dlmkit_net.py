@@ -1,6 +1,6 @@
-"""DLMKit's side of the Duo or UDLM network comparison: convert_checkpoint(NAME)
-on the CPU in float32, the network called with the same ids and time
-input (the total noise), against pub_net_duo.py's output.
+"""DLMKit's side of the Duo or UDLM network comparison: the network that
+_convert_composed_checkpoint(NAME) reads, on the CPU in float32, called with the
+same ids and time input (the total noise), against pub_net_duo.py's output.
 
 Usage: dlmkit_net.py WEIGHTS.safetensors INPUTS.pt PUB_OUT.pt NAME (duo, udlm-lm1b)
 """
@@ -10,12 +10,12 @@ import sys
 
 import torch
 
-from dlmkit.models import convert_checkpoint
+from dlmkit.models.conversion import _convert_composed_checkpoint
 
 
 def main() -> None:
     weights, inputs, pub_out = sys.argv[1:4]
-    model = convert_checkpoint(sys.argv[4], weights).eval()
+    model = _convert_composed_checkpoint(sys.argv[4], weights).eval()
     data, pub = torch.load(inputs), torch.load(pub_out)
     with torch.no_grad():
         logits = model.network(

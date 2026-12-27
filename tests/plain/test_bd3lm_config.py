@@ -3,7 +3,6 @@ fields of a ``config.json`` are read, which are refused, and what a save
 keeps. What it shares with MDLM's is tested in ``test_mdlm_config.py``."""
 
 import json
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -11,13 +10,10 @@ import pytest
 import torch
 from transformers import AutoConfig, AutoModel
 
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.ddit._plain_configuration import BD3LMConfig
 from dlmkit.models.ddit._plain_modeling import BD3LM
 from dlmkit.models.ddit.published import bd3lm_network_from_published
 from tests.plain.ddit_layouts import files
-
-Register = Callable[[Callable[[], object]], None]
 
 # The fields of the published files; the sizes are small.
 PUBLISHED = files.LAYOUTS["bd3lm"].config
@@ -41,10 +37,7 @@ def _from_file(directory: Path, config: dict[str, Any]) -> Any:
     return AutoConfig.from_pretrained(directory)
 
 
-def test_the_published_fields_are_read_and_saved(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_the_published_fields_are_read_and_saved(tmp_path: Path) -> None:
     config = _from_file(tmp_path / "published", PUBLISHED)
     assert type(config) is BD3LMConfig
     assert config.dtype == torch.float32
@@ -102,12 +95,10 @@ REFUSED: list[tuple[dict[str, object], type[Exception], str]] = [
 @pytest.mark.parametrize(("fields", "error", "match"), REFUSED)
 def test_a_field_the_network_does_not_implement_is_refused(
     tmp_path: Path,
-    plain_auto: Register,
     fields: dict[str, object],
     error: type[Exception],
     match: str,
 ) -> None:
-    plain_auto(register_plain_models)
     with pytest.raises(error, match=match):
         _from_file(tmp_path, PUBLISHED | fields)
     # Changed after it was built, the configuration builds no model.
@@ -125,10 +116,7 @@ def test_the_composed_reading_refuses_the_same_flags(field: str) -> None:
         bd3lm_network_from_published(changed)
 
 
-def test_an_override_at_loading_is_checked(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_an_override_at_loading_is_checked(tmp_path: Path) -> None:
     files.write(tmp_path, "bd3lm")
     for load in (BD3LM, AutoModel):
         with pytest.raises(ValueError, match="whole number of blocks"):
