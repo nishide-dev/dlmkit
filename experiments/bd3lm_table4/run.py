@@ -59,6 +59,22 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = json.loads(Path(__file__).with_name("config.json").read_text())
+# The SHA-256 of each checkpoint's config.json at its pinned revision, from which
+# the network, the block size and the time range are read.
+MODEL_CONFIG_SHA256 = {
+    "bd3lm-owt-block-size4": (
+        "d4b6d7f12f569849d0229a15871106b7e996edb7302b0e79756228e12f8a8ff5"
+    ),
+    "bd3lm-owt-block-size8": (
+        "97b4c3db030398969f25107b66f10e68250d7251aa046a26b30cbe787f684ccb"
+    ),
+    "bd3lm-owt-block-size16": (
+        "eb7a9564bff7af821f677872c1c0d4b1aa174f717b84b947b89df9fa32192730"
+    ),
+    "bd3lm-owt-block-size1024-pretrain": (
+        "498b56deacdef6a4b35be74be862016213c738df77dad2e005c0a1f8d467e9b0"
+    ),
+}
 OUT = ROOT / "outputs" / "bd3lm_table4"
 RECORDS = OUT / "records"
 
@@ -180,21 +196,32 @@ def _load_rows(out: Path) -> torch.Tensor:
 
 
 def _model(name: str, weights: str | None) -> tuple[Any, dict[str, Any]]:
+    from huggingface_hub import hf_hub_download
+
     from dlmkit.methods import bd3lm_method
     from dlmkit.models import BD3LM
 
     entry = CONFIG["checkpoints"][name]
     if weights is None:
-        network = BD3LM.from_pretrained(
-            entry["repository"], revision=entry["revision"], dtype=torch.float32
-        )
+        repository, revision = entry["repository"], entry["revision"]
+        for file in ("model.safetensors", "config.json"):
+            directory = Path(
+                hf_hub_download(repository, file, revision=revision)
+            ).parent
         origin = {"source": entry["repository"], "revision": entry["revision"]}
     else:
         directory = Path(weights) / name
         digest = _sha256_file(directory / "model.safetensors")
         assert digest == entry["model_sha256"], f"{name}: another model.safetensors"
-        network = BD3LM.from_pretrained(directory, dtype=torch.float32)
         origin = {"source": "local copy", "model_sha256": digest}
+    found = _sha256_file(directory / "config.json")
+    if found != MODEL_CONFIG_SHA256[name]:
+        raise ValueError(f"{name}: another config.json: SHA-256 {found}")
+    network, loading = BD3LM.from_pretrained(
+        directory, dtype=torch.float32, output_loading_info=True
+    )
+    if any(loading.values()):
+        raise ValueError(f"the checkpoint does not fit the network: {loading}")
     block_size = network.config.block_size
     assert block_size == entry["block_size"], (name, block_size)
     method = bd3lm_method(

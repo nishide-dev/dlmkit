@@ -186,7 +186,12 @@ def load_model(name: str, files: dict[str, Path], device: torch.device) -> Any:
     from dlmkit.models import LLaDAModelLM
 
     # A local copy of the published files, bound to the model's method.
-    network = LLaDAModelLM.from_pretrained(files[name], dtype=torch.bfloat16)
+    published: Any = LLaDAModelLM
+    network, loading = published.from_pretrained(
+        files[name], dtype=torch.bfloat16, output_loading_info=True
+    )
+    if any(loading.values()):
+        raise ValueError(f"the checkpoint does not fit the network: {loading}")
     return llada_method().bind(network).to(device).eval()
 
 

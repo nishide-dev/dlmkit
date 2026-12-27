@@ -317,8 +317,25 @@ def _device() -> torch.device:
 
 
 def _read(directory: Path) -> BoundMethod:
-    """A saved network, bound to the method, on the device of the runs."""
-    return _method().bind(DDiTModel.from_pretrained(directory)).to(_device())
+    """A saved network, bound to the method, on the device of the runs.
+
+    Raises:
+        ValueError: If the directory holds another format (the checkpoints of
+            earlier versions of this script), or tensors that are not exactly
+            the network's.
+    """
+    saved = json.loads((directory / "config.json").read_text()).get("model_type")
+    if saved != DDiTConfig.model_type:
+        raise ValueError(
+            f"{directory.name} holds a {saved!r} model, not {DDiTConfig.model_type!r}: "
+            "an earlier version of this script saved it. Train again, or evaluate "
+            "it with the version that trained it"
+        )
+    model: Any = DDiTModel
+    network, loading = model.from_pretrained(directory, output_loading_info=True)
+    if any(loading.values()):
+        raise ValueError(f"the checkpoint does not fit the network: {loading}")
+    return _method().bind(network).to(_device())
 
 
 def _run(model: Any, task: SudokuInfilling, sampler: Sampler) -> dict[str, Any]:

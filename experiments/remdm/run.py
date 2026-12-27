@@ -83,6 +83,12 @@ import torch
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 CONFIG = json.loads((HERE / "config.json").read_text())
+# The SHA-256 of each checkpoint's config.json at its pinned revision, from which
+# the network is built.
+MODEL_CONFIG_SHA256 = {
+    "mdlm-owt": "605429edee54b28322b94c3a018982ddb74bf94e3bf15f4ae7d5fbc73613138c",
+    "duo": "d133d602759160b42108668782c2ec154ddbb066873359cde89b42554af61c20",
+}
 RELATIVE_OUT = Path("outputs") / "remdm"
 REGISTERED_DIRECTORY = Path("experiments") / "remdm" / "registered"
 CONFIG_PATH = Path("experiments") / "remdm" / "config.json"
@@ -442,17 +448,29 @@ def _timed(
 def _bound(name: str, directory: Path) -> Any:
     """The published network of the checkpoint ``name`` in ``directory``, in
     float32, bound to its method (``mdlm-owt``, and ``duo`` for the Duo
-    experiment, which loads its checkpoint here)."""
+    experiment, which loads its checkpoint here).
+
+    Raises:
+        ValueError: For another name or ``config.json``, or if the tensors are
+            not exactly the network's.
+    """
     from dlmkit.methods import duo_method, mdlm_method
     from dlmkit.models import DUO, MDLM
 
+    if name not in MODEL_CONFIG_SHA256:
+        raise ValueError(f"no method for the checkpoint {name!r}")
+    found = hashlib.sha256((directory / "config.json").read_bytes()).hexdigest()
+    if found != MODEL_CONFIG_SHA256[name]:
+        raise ValueError(f"another config.json: SHA-256 {found}")
+    published: Any = {"mdlm-owt": MDLM, "duo": DUO}[name]
+    network, loading = published.from_pretrained(
+        directory, dtype=torch.float32, output_loading_info=True
+    )
+    if any(loading.values()):
+        raise ValueError(f"the checkpoint does not fit the network: {loading}")
     if name == "mdlm-owt":
-        network = MDLM.from_pretrained(directory, dtype=torch.float32)
         return mdlm_method(mask_token_id=50257).bind(network)
-    if name == "duo":
-        network = DUO.from_pretrained(directory, dtype=torch.float32)
-        return duo_method(vocab_size=50258).bind(network)
-    raise ValueError(f"no method for the checkpoint {name!r}")
+    return duo_method(vocab_size=50258).bind(network)
 
 
 def _model(

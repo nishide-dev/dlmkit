@@ -61,6 +61,9 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = json.loads(Path(__file__).with_name("config.json").read_text())
+# The SHA-256 of the checkpoint's config.json at the pinned revision, from which
+# the network is built.
+MODEL_CONFIG_SHA256 = "605429edee54b28322b94c3a018982ddb74bf94e3bf15f4ae7d5fbc73613138c"
 OUT = ROOT / "outputs" / "mdlm_owt_bound"
 RECORDS = OUT / "records"
 EVALUATION_PLANS = (
@@ -321,7 +324,14 @@ def _model() -> tuple[Any, dict[str, Any]]:
     assert digest == entry["model_sha256"], "another model.safetensors"
     # The network is built from the config.json beside the file just checked.
     hf_hub_download(entry["repository"], "config.json", revision=entry["revision"])
-    network = MDLM.from_pretrained(path.parent, dtype=torch.float32)
+    found = hashlib.sha256(path.with_name("config.json").read_bytes()).hexdigest()
+    if found != MODEL_CONFIG_SHA256:
+        raise ValueError(f"another config.json: SHA-256 {found}")
+    network, loading = MDLM.from_pretrained(
+        path.parent, dtype=torch.float32, output_loading_info=True
+    )
+    if any(loading.values()):
+        raise ValueError(f"the checkpoint does not fit the network: {loading}")
     model = mdlm_method(mask_token_id=50257).bind(network)
     process = model.process
     assert isinstance(process, MaskedDiffusion), type(process)
