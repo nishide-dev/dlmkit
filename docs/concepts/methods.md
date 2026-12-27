@@ -27,7 +27,7 @@ Up to 0.3.0, one `DiffusionLanguageModel` held the network and the components to
 
 ### The presets
 
-`dlmkit.methods` has a function for the method and one for the sampler of each family. They return the components only, without a network, and they do not look at a model.
+`dlmkit.methods` has a function for the method and one for the sampler of each family. They return the components only, without a network, and they do not look at a model. The two tables list all of them.
 
 | Method | Components |
 |---|---|

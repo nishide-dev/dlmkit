@@ -24,6 +24,15 @@ pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.3.0"
 pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.3.0"
 ```
 
+The examples on this page and in the rest of the documentation describe the
+development version, which is not released yet. They do not run with `v0.3.0`,
+which has no `dlmkit.methods`. To run them, install the development version,
+the repository's default branch:
+
+```bash
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git"
+```
+
 The required dependencies are torch, transformers, safetensors,
 huggingface_hub and PyYAML. Optional features are extras, imported only when
 used; a missing one is reported with the extra to install:
@@ -144,7 +153,7 @@ More examples, each on the page that describes it:
   Lightning, `Trainer` and a plain loop, saving, sampling and evaluation, and a
   short example of each family.
 - [Loading weights](models/loading.md): published models from their
-  repository, the known checkpoints at pinned revisions, local copies, and the converted MDLM, SEDD and ELF checkpoints;
+  repository, the known checkpoints at pinned revisions, local copies, and the converted SEDD and ELF checkpoints;
   [LLaDA and Dream](models/llada-and-dream.md): chat generation with the
   publishers' routines, and LoRA on 4-bit weights; [FLUNG 8B](models/flung-8b.md):
   chat generation with the publisher's routine.
