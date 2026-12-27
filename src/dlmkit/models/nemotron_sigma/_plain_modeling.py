@@ -26,7 +26,14 @@ from dlmkit.models.nemotron_sigma._network_call import (
     NemotronSigmaNetworkCall,
 )
 from dlmkit.models.nemotron_sigma._plain_configuration import NemotronLabsSigmaConfig
-from dlmkit.models.nemotron_sigma.published import NEMOTRON_SIGMA_IGNORED_KEYS
+
+NEMOTRON_SIGMA_IGNORED_KEYS = ("noise_schedule.increment_values", "ar_head.weight")
+"""The publisher's tensors that are not part of the network: the increments
+of the learned noise schedule (the schedule of training; the publisher's
+generation reads only the ends of the noise level), and the autoregressive
+output layer of the distilled checkpoints, which the publisher's generation
+does not evaluate. The network does not hold them, so a model saved with
+``save_pretrained`` has neither."""
 
 
 class NemotronLabsSigmaModel(

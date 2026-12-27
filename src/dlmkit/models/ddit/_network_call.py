@@ -36,6 +36,9 @@ TIME_MAX_PERIOD = 10_000.0
 ROPE_BASE = 10_000.0
 MLP_RATIO = 4
 NORM_EPS = 1e-5
+_ROTARY_TOLERANCE = 2.0**-20
+"""Relative tolerance of the published rotary frequencies (computed by the
+publishers in float32) against ``1 / 10000^(2j / d)``."""
 
 
 def _time_features(t: Tensor) -> Tensor:
@@ -182,6 +185,22 @@ def rotary_frequencies(
     if expression == "reciprocal":
         return 1.0 / ROPE_BASE**exponents
     return ROPE_BASE ** (-exponents)
+
+
+def _check_rotary(name: str, values: Tensor, head_dim: int) -> None:
+    exponents = torch.arange(0, head_dim, 2, dtype=torch.float64) / head_dim
+    expected = 1.0 / ROPE_BASE**exponents
+    if values.shape != expected.shape:
+        raise ValueError(
+            f"{name} has shape {tuple(values.shape)}, expected {(head_dim // 2,)}"
+        )
+    relative = ((values.double() - expected).abs() / expected).max().item()
+    if not relative <= _ROTARY_TOLERANCE:
+        raise ValueError(
+            f"{name} deviates from 1 / 10000^(2j / {head_dim}) by {relative} "
+            f"(relative), more than {_ROTARY_TOLERANCE}; the network computes the "
+            "rotation from that formula"
+        )
 
 
 class BackboneLayers(NamedTuple):

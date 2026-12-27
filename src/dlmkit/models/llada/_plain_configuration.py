@@ -8,8 +8,76 @@ from typing import Any, SupportsFloat, SupportsIndex
 from transformers import PreTrainedConfig
 
 from dlmkit._validation import check_vocab_size, positive_int
-from dlmkit.models._published import check_published
-from dlmkit.models.llada.published import _LLADA_IGNORED, _LLADA_READ, _LLADA_REFUSED
+from dlmkit.models._config import check_published
+
+_LLADA_READ = frozenset(
+    {
+        "d_model",
+        "embedding_size",
+        "vocab_size",
+        "mlp_hidden_size",
+        "mlp_ratio",
+        "n_layers",
+        "n_heads",
+        "n_kv_heads",
+        "rms_norm_eps",
+        "rope_theta",
+        "max_sequence_length",
+        "mask_token_id",
+        "rope_full_precision",
+        "init_std",
+        "pad_token_id",
+        "eos_token_id",
+    }
+)
+_LLADA_REFUSED: dict[str, object] = {
+    "activation_type": "silu",
+    "alibi": False,
+    "attention_layer_norm": False,
+    "block_type": "llama",
+    "block_group_size": 1,
+    "include_bias": False,
+    "include_qkv_bias": False,
+    "input_emb_norm": False,
+    "layer_norm_type": "rms",
+    "layer_norm_with_affine": True,
+    "bias_for_layer_norm": False,
+    "multi_query_attention": None,
+    "rope": True,
+    "scale_logits": False,
+    "weight_tying": False,
+    "attention_dropout": 0.0,
+    "residual_dropout": 0.0,
+    "embedding_dropout": 0.0,
+    "clip_qkv": None,
+    # Also where the publishers' network builds its rotary table: on the
+    # CPU for "meta", which the port reproduces.
+    "init_device": "meta",
+}
+_LLADA_IGNORED = frozenset(
+    {
+        # Not part of the network.
+        "_name_or_path",
+        "architectures",
+        "auto_map",
+        "model_type",
+        "transformers_version",
+        # Without effect when ALiBi or the attention normalisation is off,
+        # which the refused fields require.
+        "alibi_bias_max",
+        "attention_layer_norm_with_affine",
+        # Initialisation of fresh weights, irrelevant to loaded ones
+        # (init_std is read as initializer_range).
+        "init_cutoff_factor",
+        "init_fn",
+        # The publishers' training precision; the dtype is chosen at loading.
+        "precision",
+        # A kernel library of the publishers' network, not its function.
+        "flash_attention",
+        # The publishers' network has no cache either.
+        "use_cache",
+    }
+)
 
 _PUBLISHER_FIELDS = _LLADA_READ | set(_LLADA_REFUSED) | _LLADA_IGNORED
 

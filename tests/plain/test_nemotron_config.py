@@ -22,6 +22,9 @@ from transformers import AutoConfig, AutoModel
 from dlmkit.models import NemotronDiffusionConfig
 from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.nemotron_diffusion._plain_configuration import (
+    _NEMOTRON_DIFFUSION_IGNORED,
+    _NEMOTRON_DIFFUSION_READ,
+    _NEMOTRON_DIFFUSION_REFUSED,
     _REQUIRED,
     DLMKIT_FIELDS,
     TRANSFORMERS_FIELDS,
@@ -31,9 +34,6 @@ from dlmkit.models.nemotron_diffusion._plain_modeling import (
     NemotronLabsDiffusionModel,
 )
 from dlmkit.models.nemotron_diffusion.published import (
-    _NEMOTRON_DIFFUSION_IGNORED,
-    _NEMOTRON_DIFFUSION_READ,
-    _NEMOTRON_DIFFUSION_REFUSED,
     nemotron_diffusion_config_from_published,
 )
 from tests.models.ports.test_nemotron_diffusion import (

@@ -28,8 +28,7 @@ from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.flung._network_call import FLUNGNetworkCall
 from dlmkit.models.flung._plain_configuration import FlungConfig
-from dlmkit.models.flung._plain_modeling import FlungModel
-from dlmkit.models.flung.published import FLUNG_IGNORED_KEYS
+from dlmkit.models.flung._plain_modeling import FLUNG_IGNORED_KEYS, FlungModel
 from tests.models.ports import flung_cases as cases
 from tests.models.ports.test_flung_published import (
     PUBLISHED,

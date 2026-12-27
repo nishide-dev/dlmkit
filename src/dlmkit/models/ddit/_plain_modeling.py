@@ -40,10 +40,10 @@ from dlmkit.models._network import (
     refuse_output_replacement,
     refuse_resizing,
 )
-from dlmkit.models.conversion import _check_rotary
 from dlmkit.models.ddit._network_call import (
     BackboneLayers,
     DDiTBlock,
+    _check_rotary,
     _OutputLayer,
     _TimeEmbedding,
     network_capabilities,
