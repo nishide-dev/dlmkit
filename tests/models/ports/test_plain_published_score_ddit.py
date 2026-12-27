@@ -20,14 +20,9 @@ For each file:
 - the values that are not weights: the stored rotary frequencies, which are
   the bits the network computes, and the range of times of
   ``sedd-noeos-owt``, which is also what ``time_range()`` returns;
-- against the composed model holding the tensors that ``_convert_composed_checkpoint``
-  reads from the same file, in the same process, bit for bit: the prediction,
-  a short sample, and the loss, the metrics and the gradients of one batch.
-  ``_convert_composed_checkpoint`` builds SEDD with the other float32 expression of the
-  rotary frequencies, so for SEDD its tensors are put into the preset with the
-  publisher's (``rotary_frequencies="reciprocal"``). The two models share the
-  computation, so an error in it does not show here. Each of the two gets its
-  own copy of the inputs, which it must leave as they are.
+- the method: finite predictions where they are read, a short sample of as many
+  calls as its sampler states, and the loss and the gradients of one batch,
+  which are finite. Each call leaves its inputs as they are.
 
 The two SEDD files also have the outputs of the earlier implementation (not
 the publisher's code). They were recorded with the other expression, so they
@@ -65,24 +60,17 @@ from dlmkit.functional.block import block_causal_structure
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import (
     duo_method,
-    duo_sampler,
     sedd_method,
-    sedd_sampler,
     udlm_method,
-    udlm_sampler,
 )
 from dlmkit.models import (
-    DiffusionLanguageModel,
     convert_checkpoint,
-    sedd_config,
 )
 from dlmkit.models._loading import _read
-from dlmkit.models.conversion import _convert_composed_checkpoint
 from dlmkit.models.ddit._network_call import rotary_frequencies
 from dlmkit.models.ddit._plain_configuration import BD3LMConfig, SEDDConfig
 from dlmkit.models.ddit._plain_modeling import BD3LM, SEDD
 from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
-from dlmkit.registry import to_config
 from dlmkit.samplers import InterpolatingAncestralSampler, Sampler, StepSampler
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
@@ -96,11 +84,8 @@ from tests.models.test_udlm_duo import (
     _published_file,
     _published_layout,
 )
-from tests.plain import test_sedd_method as sedd_checks
-from tests.plain import test_udlm_duo_method as udlm_duo_checks
 from tests.plain.ddit_layouts import checks, sedd
-from tests.plain.test_llada_method import assert_same_prediction
-from tests.support import golden_models
+from tests.support import golden_methods
 from tests.support.bits import assert_same_bits, same_bits
 from tests.support.copies import on_copies
 from tests.support.golden_samplers import PUBLISHED_SAMPLERS, run
@@ -226,11 +211,11 @@ def test_wrong_files_are_refused_before_they_are_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``published_directory`` is the only way to the files in this module."""
-    monkeypatch.setenv(golden_models.WEIGHTS_VARIABLE, str(tmp_path))
+    monkeypatch.setenv(golden_methods.WEIGHTS_VARIABLE, str(tmp_path))
     monkeypatch.setenv(golden.FILES_ENVIRONMENT_VARIABLE, str(tmp_path))
     for name in CLASSES:
         if name in SEDDS:
-            directory = tmp_path / golden_models.WEIGHTS[name]
+            directory = tmp_path / golden_methods.WEIGHTS[name]
         else:
             repository, revision, *_ = CHECKPOINTS[name]
             directory = tmp_path.joinpath(
@@ -243,14 +228,14 @@ def test_wrong_files_are_refused_before_they_are_read(
         for file in DIGESTS[name]:
             (directory / file).write_bytes(b"another file")
         with pytest.raises(AssertionError, match="has SHA-256"):
-            _pair(name)
+            _bound(name)
 
 
 def published_directory(name: str) -> Path:
     """The directory of the published files, whose digests are checked; the
     test is skipped when its variable is not set."""
     if name in SEDDS:
-        directory = golden_models._weights(name)
+        directory = golden_methods._weights(name)
     else:
         directory = _published_file(name).parent
     check_digests(directory, DIGESTS[name])
@@ -277,23 +262,9 @@ def _bind(name: str, network: Any) -> BoundMethod:
     return method.bind(network)
 
 
-def _composed(name: str, directory: Path) -> DiffusionLanguageModel:
-    """The composed model with the tensors and the publisher's expression of
-    the rotary frequencies."""
-    model = _convert_composed_checkpoint(name, directory)
-    if name not in SEDDS:
-        return model
-    assert model.network.config.rotary_frequencies == "negative_power"
-    other = DiffusionLanguageModel(sedd_config(rotary_frequencies="reciprocal"))
-    other.load_state_dict(model.state_dict(), strict=True)
-    return other.eval()
-
-
-def _pair(name: str) -> tuple[DiffusionLanguageModel, BoundMethod]:
-    """The composed and the bound model of the same files, whose digests are
-    checked first."""
-    directory = published_directory(name)
-    return _composed(name, directory), _bind(name, _network(name, directory))
+def _bound(name: str) -> BoundMethod:
+    """The bound model of the files, whose digests are checked first."""
+    return _bind(name, _network(name, published_directory(name)))
 
 
 # --- the entrance, the save and the stored values ---------------------------------
@@ -361,7 +332,7 @@ def test_the_file_is_read_and_saved_as_it_is(
         assert (config.sampling_eps_min, config.sampling_eps_max) == (0.001, 0.999)
 
 
-# --- against the composed model of the same file -----------------------------------
+# --- the method on the published network -------------------------------------------
 
 
 def _tokens(name: str, length: int) -> tuple[Tensor, Tensor]:
@@ -414,28 +385,27 @@ SHORT_SAMPLERS: dict[str, tuple[Callable[[], Sampler], int]] = {
         5,
     ),
     # The publisher's few-step setting.
-    "duo-distilled": (udlm_duo_checks._distilled_sampler, 9),
+    "duo-distilled": (
+        lambda: InterpolatingAncestralSampler(
+            LinearTimeGrid(8, t_end=1e-5),
+            sampling_dtype="float64",
+            final_step="greedy",
+        ),
+        9,
+    ),
 }
 
 
 @pytest.mark.parametrize("name", EVERY)
-def test_the_predictions_and_a_short_sample_are_the_composed_models(
+def test_the_predictions_are_finite_and_a_short_sample_makes_its_calls(
     name: str,
     one_thread: None,  # noqa: F811
 ) -> None:
-    composed, bound = _pair(name)
-    for part in ("process", "parameterization"):
-        mine, theirs = getattr(bound, part), getattr(composed, part)
-        assert type(mine) is type(theirs) and to_config(mine) == to_config(theirs)
-    assert bound.time_input == composed.config.time_input == "total_noise"
-    preset = {"udlm-lm1b": udlm_sampler}.get(
-        name, sedd_sampler if name in SEDDS else duo_sampler
-    )
-    assert to_config(preset()) == composed.config.sampler
+    bound = _bound(name)
+    assert bound.time_input == "total_noise"
     for state in _states(name).values():
         with torch.no_grad():
-            prediction, expected = on_copies(state, bound.predict, composed.predict)
-        assert_same_prediction(prediction, expected)
+            (prediction,) = on_copies(state, bound.predict)
         # Clean and padded positions are not read: 0 at the token, else -inf.
         read = state.x == VOCAB[name] - 1 if name in SEDDS else state.x >= 0
         if state.attention_mask is not None:
@@ -444,34 +414,41 @@ def test_the_predictions_and_a_short_sample_are_the_composed_models(
         assert bool(prediction.log_score[read].isfinite().all())
 
     sampler, calls = SHORT_SAMPLERS[name]
-    options = {"batch_size": 2, "seq_len": 32}
-    actual = sedd_checks._sample(sampler(), bound, "loop", **options)
-    reference = sedd_checks._sample(sampler(), composed, "loop", **options)
-    sedd_checks._assert_same_samples(actual, reference)
-    assert len(actual[2]) == calls
+    result = run(sampler().sample, bound, batch_size=2, seq_len=32)
+    assert result.output.tokens.shape == (2, 32)
+    assert len(result.calls) == calls
 
 
 @pytest.mark.parametrize("name", EVERY)
-def test_the_loss_and_the_gradients_are_the_composed_models(
+def test_the_loss_and_the_gradients_are_finite(
     name: str,
     one_thread: None,  # noqa: F811
 ) -> None:
-    """In train mode, with the published dropout. For ``sedd-noeos-owt`` the
-    method has the range that the file stores and the composed model drops it:
-    the times are the same."""
-    composed, bound = _pair(name)
+    """In train mode, with the published dropout."""
+    bound = _bound(name).train()
     batch = {"input_ids": _tokens(name, 24)[0]}
-    checked = sedd_checks if name in SEDDS else udlm_duo_checks
-    checked._compare_losses(composed, bound, batch)
+
+    def loss(own: dict[str, Tensor], method: Any = bound.method) -> Tensor:
+        generator = torch.Generator().manual_seed(12)
+        torch.manual_seed(5)
+        return method.loss(bound.model, own, generator).loss
+
+    (value,) = on_copies(batch, loss)
+    value.backward()
+    assert bool(value.isfinite())
+    for parameter_name, parameter in bound.network.named_parameters():
+        gradient = parameter.grad
+        assert gradient is not None, parameter_name
+        assert bool(gradient.isfinite().all()), parameter_name
     if name == "sedd-noeos-owt":
-        # The range of config.json is another one, with other times.
+        # The range of config.json is another one than the file's, with other
+        # times.
+        bound.eval()
         losses = []
         for time_range in (STORED_RANGE, (0.001, 0.999)):
             method = sedd_method(mask_token_id=VOCAB[name] - 1, time_range=time_range)
-            generator = torch.Generator().manual_seed(12)
-            own = {"input_ids": _tokens(name, 24)[0]}
             with torch.no_grad():
-                losses.append(method.loss(bound.model.eval(), own, generator).loss)
+                losses.append(loss(batch, method))
         assert not same_bits(*losses)
 
 

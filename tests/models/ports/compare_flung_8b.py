@@ -19,8 +19,8 @@ bound to ``flung_8b_method()``) in bfloat16 on the one visible GPU
 (``device_map``), the tokenizer the way DLMKit documents it
 (``Qwen2Tokenizer`` and ``apply_chat_template``), and makes the registered
 cases with the port's sampler (``FLUNGBlockSampler``; the network cases
-through its run's own write and call, under its autocast), recording each ``model.predict`` call
-with the autocast in effect inside it. It refuses to run without
+through its run's own write and call, under its autocast), recording each
+``model.predict`` call with the autocast in effect inside it. It refuses to run without
 ``HF_HUB_OFFLINE=1``, with ``HF_TOKEN`` or ``HUGGING_FACE_HUB_TOKEN`` set
 (the commands read the local Hub cache only; this is not an isolation from
 the network), with torch's default dtype other than float32, with more than

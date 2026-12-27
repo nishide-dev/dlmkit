@@ -11,9 +11,9 @@ from typing import Any
 import pytest
 
 from dlmkit.models import convert_checkpoint
-from dlmkit.models.conversion import _CHECKPOINTS
+from tests.support.published_checkpoints import CHECKPOINTS
 
-READ_AS_THEY_ARE = sorted(set(_CHECKPOINTS) - {"sedd-small", "elf-b"})
+READ_AS_THEY_ARE = ["duo", "duo-distilled", "mdlm-owt", "sedd-noeos-owt", "udlm-lm1b"]
 
 
 @pytest.mark.parametrize("name", [*READ_AS_THEY_ARE, "llada-8b-instruct", "", "SEDD"])
@@ -28,14 +28,9 @@ def test_another_checkpoint_is_refused_with_how_it_is_read(
     assert "after import dlmkit.models" in message
 
 
-def test_the_refused_names_are_the_five_read_as_they_are() -> None:
-    assert READ_AS_THEY_ARE == [
-        "duo",
-        "duo-distilled",
-        "mdlm-owt",
-        "sedd-noeos-owt",
-        "udlm-lm1b",
-    ]
+def test_the_five_read_as_they_are_have_rows_of_their_own() -> None:
+    loaded_with = {row["name"]: row["loaded_with"] for row in CHECKPOINTS}
+    assert {loaded_with[name] for name in READ_AS_THEY_ARE} == {"AutoModel"}
 
 
 @pytest.mark.parametrize(

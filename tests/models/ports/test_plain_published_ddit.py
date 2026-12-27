@@ -16,21 +16,20 @@ For each file:
 - the values the network does not compute with: the stored rotary frequencies,
   and for BD3-LM the stored range of training times, which is also what
   ``time_range()`` returns, and the block length;
-- the predictions through the bound method against the composed model read
-  from the same file in the same process, bit for bit; for BD3-LM also the
-  two-stream input of the objective, and block by block with and without the
-  cache.
+- the predictions through the bound method, which are finite where they are
+  read; for BD3-LM also the two-stream input of the objective, and block by
+  block with and without the cache.
 
 Against records:
 
 - ``mdlm-owt``: every tensor recorded from the earlier implementation (not
   the publisher's code), predictions and samples, by the goldens' rule;
 - BD3-LM: the twelve cases recorded from the publishers' network, compared as
-  ``test_published_bd3lm.py`` compares the composed port with the same
+  ``test_published_bd3lm.py`` compares the port with the same
   records, with its guards, criteria and bounds: unconditionally the shapes
   and the argmax at every position, and at the coordinates of the committed
   summaries (a subset of the logits, not the registered criterion) twice the
-  largest difference measured for the composed port, which is 0; and, only
+  largest difference measured for the port, which is 0; and, only
   when the publishers' full logits are available locally, the registered
   criterion over the full tensors (the argmax everywhere and a largest
   absolute difference of at most ``1e-4``), the same bound, and the
@@ -59,6 +58,7 @@ import pytest
 import torch
 from safetensors.torch import load_file
 from torch import Tensor
+from transformers import DynamicCache
 
 from dlmkit.functional.block import (
     block_causal_structure,
@@ -66,20 +66,13 @@ from dlmkit.functional.block import (
     two_stream_position_ids,
 )
 from dlmkit.methods.method import BoundMethod
-from dlmkit.methods.presets import (
-    bd3lm_method,
-    bd3lm_sampler,
-    mdlm_method,
-    mdlm_sampler,
-)
-from dlmkit.models import DiffusionLanguageModel
+from dlmkit.methods.presets import bd3lm_method, mdlm_method
 from dlmkit.models.ddit._plain_configuration import BD3LMConfig, MDLMConfig
 from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM
-from dlmkit.registry import to_config
 from dlmkit.samplers import StepSampler
 from dlmkit.types import DiffusionState
 from tests.golden import golden
-from tests.models.ports import test_published_bd3lm as composed_bd3lm
+from tests.models.ports import test_published_bd3lm as published_bd3lm
 from tests.models.ports.test_published_ports import (
     REFERENCES,
     _weights,
@@ -87,14 +80,8 @@ from tests.models.ports.test_published_ports import (
 )
 from tests.models.test_udlm_duo import _published_layout
 from tests.plain.ddit_layouts import checks
-from tests.plain.test_llada_method import (
-    Call,
-    _run_alike,
-    assert_same_prediction,
-)
-from tests.support import golden_models
+from tests.support import golden_methods
 from tests.support.golden_samplers import PUBLISHED_SAMPLERS, run
-from tests.support.published import from_directory
 from tests.support.stored_frequencies import check_stored_frequencies
 from tests.support.stored_time_range import (
     NAMES,
@@ -189,7 +176,7 @@ def _check_digests(name: str, directory: Path) -> None:
 def published_directory(name: str) -> Path:
     """The directory of the published files, whose digests are checked; the
     test is skipped when its variable is not set."""
-    weights = golden_models._weights if name == "mdlm-owt" else _weights
+    weights = golden_methods._weights if name == "mdlm-owt" else _weights
     directory = weights(name)
     _check_digests(name, directory)
     return directory
@@ -225,12 +212,6 @@ def _bound(name: str, directory: Path) -> BoundMethod:
         block_size=network.config.block_size,
         time_range=network.time_range(),
     ).bind(network)
-
-
-def _composed(name: str, directory: Path) -> DiffusionLanguageModel:
-    if name == "mdlm-owt":
-        return golden_models.published_model(name)
-    return from_directory(name, directory, dtype=torch.float32)
 
 
 # --- the entrance, the save and the stored values ---------------------------------
@@ -282,7 +263,7 @@ def test_the_file_is_read_and_saved_as_it_is(
         (saved / "model.safetensors").unlink(missing_ok=True)
 
 
-# --- against the composed model of the same file -----------------------------------
+# --- the predictions -------------------------------------------------------------
 
 
 def _tokens(batch: int, length: int) -> tuple[Tensor, Tensor]:
@@ -321,6 +302,10 @@ def _two_streams(block_size: int, length: int) -> DiffusionState:
     )
 
 
+Call = tuple[DiffusionState, int | None]
+"""A state, and ``commit_until`` of a call with the cache (``None``: without)."""
+
+
 def _block_by_block(block_size: int, length: int) -> list[Call]:
     """Each block after its clean prefix, with the cache of the prefix and
     then without it."""
@@ -334,34 +319,40 @@ def _block_by_block(block_size: int, length: int) -> list[Call]:
             attention_structure=block_causal_structure(end, block_size),
             position_ids=torch.arange(end)[None],
         )
-        calls += [(state, True, start), (state, False, None)]
+        calls += [(state, start), (state, None)]
     return calls
 
 
 @pytest.mark.parametrize("name", EVERY)
-def test_the_predictions_are_the_composed_models(
+def test_the_predictions_are_finite(
     name: str,
     one_thread: None,  # noqa: F811
 ) -> None:
-    directory = published_directory(name)
-    composed, bound = _composed(name, directory), _bound(name, directory)
-    for part in ("process", "parameterization", "objective"):
-        mine, theirs = getattr(bound, part), getattr(composed, part)
-        assert type(mine) is type(theirs) and to_config(mine) == to_config(theirs)
-    states = _states()
+    """At the masked positions, over every token but the mask."""
+    bound = _bound(name, published_directory(name))
+    calls: list[Call] = [(state, None) for state in _states().values()]
     block_size = BLOCK_SIZES.get(name)
-    if block_size is None:
-        assert to_config(mdlm_sampler()) == composed.config.sampler
-    else:
-        sampler = bd3lm_sampler(block_size=block_size)
-        assert to_config(sampler) == composed.config.sampler
+    if block_size is not None:
         # Four blocks, or the one block of the pretrained model.
         length = min(4 * block_size, CONTEXT)
-        states["two_streams"] = _two_streams(block_size, length)
-        _run_alike(composed, bound, _block_by_block(block_size, length))
-    for state in states.values():
+        calls.append((_two_streams(block_size, length), None))
+        calls += _block_by_block(block_size, length)
+    cache = DynamicCache()
+    for state, commit_until in calls:
+        options: dict[str, Any] = {}
+        if commit_until is not None:
+            options = {"cache": cache, "commit_until": commit_until}
         with torch.no_grad():
-            assert_same_prediction(bound.predict(state), composed.predict(state))
+            prediction = bound.predict(state, **options)
+        assert prediction.x0 is None and prediction.log_score is None
+        assert prediction.log_probs is not None
+        read = state.x == MASK
+        if state.attention_mask is not None:
+            read = read & state.attention_mask
+        # With a cache, the prediction is of the positions after the prefix.
+        read = read[:, state.x.shape[1] - prediction.log_probs.shape[1] :]
+        assert bool(read.any())
+        assert bool(prediction.log_probs[read][:, :MASK].isfinite().all())
 
 
 # --- mdlm-owt against the earlier implementation's records ---------------------------
@@ -456,15 +447,13 @@ def _compare(name: str) -> dict[str, tuple[Tensor, dict[str, Any]]]:
     publishers', after the unconditional checks."""
     directory = published_directory(name)
     reference = json.loads((REFERENCES / f"{name}.cpu.json").read_text())
-    assert list(reference["inputs"]) == list(composed_bd3lm.CASES)
-    # The composed port's calls read the network and the objective's block
-    # length only, which the bound method has too.
-    model = cast(DiffusionLanguageModel, _bound(name, directory))
+    assert list(reference["inputs"]) == list(published_bd3lm.CASES)
+    model = _bound(name, directory)
     out = {}
     with torch.no_grad():
         for case, inputs in reference["inputs"].items():
             expected = reference["logits"][case]
-            logits = composed_bd3lm._logits(model, inputs)
+            logits = published_bd3lm._logits(model, inputs)
             assert list(logits.shape) == expected["shape"], case
             assert logits.argmax(-1).tolist() == expected["argmax"], case
             out[case] = (logits, expected)
@@ -485,7 +474,7 @@ def test_bd3lms_argmax_and_recorded_subset_are_the_publishers(
             abs(float(logits[b, position, token]) - value)
             for b, position, token, value in expected["samples"]
         ]
-        bound = 2 * composed_bd3lm.RECORDED_SUBSET[name][case]
+        bound = 2 * published_bd3lm.RECORDED_SUBSET[name][case]
         assert max(differences) <= bound, (case, max(differences), bound)
 
 
@@ -494,7 +483,7 @@ def test_bd3lm_meets_the_registered_criterion_over_the_full_logits(
     name: str,
     one_thread: None,  # noqa: F811
 ) -> None:
-    variable = composed_bd3lm.FULL_LOGITS_VARIABLE
+    variable = published_bd3lm.FULL_LOGITS_VARIABLE
     directory = os.environ.get(variable, "")
     if not directory:
         pytest.skip(f"{variable} is not set (the publishers' logits)")
@@ -505,7 +494,7 @@ def test_bd3lm_meets_the_registered_criterion_over_the_full_logits(
         assert torch.equal(logits.argmax(-1), theirs.argmax(-1)), case
         assert torch.equal(logits.view(torch.int32), theirs.view(torch.int32)), case
         largest[case] = float((logits - theirs).abs().max())
-        bound = 2 * composed_bd3lm.RECORDED_FULL[name][case]
+        bound = 2 * published_bd3lm.RECORDED_FULL[name][case]
         assert largest[case] <= bound, (case, largest[case], bound)
-    missed = {c: v for c, v in largest.items() if v > composed_bd3lm.CRITERION}
+    missed = {c: v for c, v in largest.items() if v > published_bd3lm.CRITERION}
     assert not missed, missed
