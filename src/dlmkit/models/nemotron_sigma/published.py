@@ -15,11 +15,12 @@ from collections.abc import Mapping
 from typing import Any
 
 from dlmkit.models._published import KnownCheckpoint, PublishedFormat
-from dlmkit.models.nemotron_sigma._plain_configuration import (
-    nemotron_sigma_config_from_published,
-)
+from dlmkit.models.nemotron_sigma._network_configuration import _check_generation
+from dlmkit.models.nemotron_sigma._plain_configuration import network_fields
 from dlmkit.models.nemotron_sigma._plain_modeling import NEMOTRON_SIGMA_IGNORED_KEYS
-from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import _check_generation
+from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
+    NemotronSigmaConfig,
+)
 from dlmkit.models.presets import nemotron_sigma_config
 from dlmkit.samplers import NemotronSigmaSampler
 
@@ -37,6 +38,20 @@ already); the projections (``replaid_input_linear``,
 ``replaid_selfcond_linear``, ``replaid_gamma_linear``), the embedding table
 (``replaid_embedding_matrix.matrix``) and the ends of the noise level
 (``gamma_bounds.endpoint_values``) keep their names in the network."""
+
+
+def nemotron_sigma_config_from_published(
+    config: Mapping[str, Any],
+) -> NemotronSigmaConfig:
+    """The :class:`~dlmkit.models.NemotronSigmaConfig` of a published
+    Nemotron-Labs-Sigma ``config.json`` (read as a dict), from the arguments
+    that :func:`~dlmkit.models.nemotron_sigma._plain_configuration.network_fields`
+    gives, which lists how every field is accounted for.
+
+    Raises:
+        TypeError, ValueError: As that function and the configuration.
+    """
+    return NemotronSigmaConfig(**network_fields(config))
 
 
 def nemotron_sigma_method_options(

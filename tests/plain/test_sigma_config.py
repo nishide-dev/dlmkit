@@ -20,15 +20,20 @@ from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
 from dlmkit.models import NemotronSigmaConfig
 from dlmkit.models._plain_registry import register_plain_models
+from dlmkit.models.nemotron_sigma._network_configuration import (
+    NemotronSigmaNetworkConfig,
+)
 from dlmkit.models.nemotron_sigma._plain_configuration import (
     _IGNORED,
     _READ,
     _REFUSED,
     TRANSFORMERS_FIELDS,
     NemotronLabsSigmaConfig,
-    nemotron_sigma_config_from_published,
 )
 from dlmkit.models.nemotron_sigma._plain_modeling import NemotronLabsSigmaModel
+from dlmkit.models.nemotron_sigma.published import (
+    nemotron_sigma_config_from_published,
+)
 from tests.models.ports import sigma_cases as cases
 from tests.models.ports import test_nemotron_sigma as port
 from tests.models.ports.test_nemotron_sigma_published import (
@@ -177,7 +182,7 @@ def test_the_published_files_give_the_conversions_network_and_keep_their_fields(
     new = _from_file(tmp_path / "published", published)
     assert type(new) is NemotronLabsSigmaConfig
     computed = new.network_config()
-    assert type(computed) is NemotronSigmaConfig
+    assert type(computed) is NemotronSigmaNetworkConfig
     assert computed.to_dict() == (
         nemotron_sigma_config_from_published(copy.deepcopy(published)).to_dict()
     )

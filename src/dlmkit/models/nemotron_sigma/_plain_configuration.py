@@ -13,9 +13,9 @@ from dlmkit.models.llada._plain_configuration import (
     _ATTACHED_WHILE_LOADING,
     _LOADING_ARGUMENTS,
 )
-from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
+from dlmkit.models.nemotron_sigma._network_configuration import (
     ORIGINAL_MAX_POSITIONS,
-    NemotronSigmaConfig,
+    NemotronSigmaNetworkConfig,
     published_rope,
 )
 
@@ -134,7 +134,7 @@ _NOT_STORED = frozenset({"model_type", "_name_or_path", "rope_scaling", "rope_th
 _DEFAULTS: dict[str, Any] = {
     **{
         field.name: field.default
-        for field in fields(NemotronSigmaConfig)
+        for field in fields(NemotronSigmaNetworkConfig)
         if field.name in _READ
     },
     **{key: value for key, value in _REFUSED.items() if key not in _NOT_STORED},
@@ -146,10 +146,10 @@ _PARAMETERIZATION = "projected_bernstein"
 _ABSENT_WHEN_NONE = ("native_family", "native_nfe")
 
 
-def nemotron_sigma_config_from_published(
-    config: Mapping[str, Any],
-) -> NemotronSigmaConfig:
-    """The :class:`~dlmkit.models.NemotronSigmaConfig` of a published
+def network_fields(config: Mapping[str, Any]) -> dict[str, Any]:
+    """The arguments of the configuration of the computation
+    (:class:`~dlmkit.models.nemotron_sigma._network_configuration.NemotronSigmaNetworkConfig`,
+    which checks the sizes and the generation settings) of a published
     Nemotron-Labs-Sigma ``config.json`` (read as a dict).
 
     Every field is accounted for:
@@ -211,7 +211,7 @@ def nemotron_sigma_config_from_published(
                 f"the published configuration has {key} = {config[key]!r}; the "
                 f"port accepts only {' or '.join(map(repr, accepted))}"
             )
-    defaults = NemotronSigmaConfig()
+    defaults = NemotronSigmaNetworkConfig()
     positions = config.get("max_position_embeddings", 4096)
     if positions > ORIGINAL_MAX_POSITIONS:
         raise ValueError(
@@ -220,7 +220,7 @@ def nemotron_sigma_config_from_published(
             "(beyond it, the published network scales the queries by the "
             "position in its cache, and transformers' by the position id)"
         )
-    return NemotronSigmaConfig(
+    return dict(
         vocab_size=config.get("vocab_size", defaults.vocab_size),
         hidden_size=config.get("hidden_size", defaults.hidden_size),
         intermediate_size=config.get("intermediate_size", defaults.intermediate_size),
@@ -245,16 +245,18 @@ def nemotron_sigma_config_from_published(
     )
 
 
-def _converted(values: Mapping[str, Any]) -> NemotronSigmaConfig:
+def _converted(values: Mapping[str, Any]) -> NemotronSigmaNetworkConfig:
     """The conversion of a published configuration, on ``values`` without
     transformers' own fields."""
-    return nemotron_sigma_config_from_published(
-        {
-            key: value
-            for key, value in values.items()
-            if key not in TRANSFORMERS_FIELDS
-            and not (key in _ABSENT_WHEN_NONE and value is None)
-        }
+    return NemotronSigmaNetworkConfig(
+        **network_fields(
+            {
+                key: value
+                for key, value in values.items()
+                if key not in TRANSFORMERS_FIELDS
+                and not (key in _ABSENT_WHEN_NONE and value is None)
+            }
+        )
     )
 
 
@@ -275,7 +277,7 @@ class NemotronLabsSigmaConfig(PreTrainedConfig):
 
     A field that is absent takes the published 8B Base model's value, as in
     the conversion of a published configuration
-    (``nemotron_sigma_config_from_published``). ``schedule_parameterization``
+    (:func:`network_fields`). ``schedule_parameterization``
     must be present in a serialised form (a ``config.json`` or a
     ``to_dict()``, which have a ``model_type``), as for that conversion; built
     in code, it takes the published value.
@@ -339,7 +341,7 @@ class NemotronLabsSigmaConfig(PreTrainedConfig):
                 setattr(self, key, value)
         super().__init__(**passed)
 
-    def network_config(self) -> NemotronSigmaConfig:
+    def network_config(self) -> NemotronSigmaNetworkConfig:
         """The configuration of the computation, a new object: the sizes, with
         the rotary factor the network computes with.
 

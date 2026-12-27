@@ -3,11 +3,8 @@ the modules they replace.
 
 The composed model, its presets and formats, and the networks and
 configurations that the classes with the publishers' names replaced are to be
-removed. What the new side still imports of them, directly or through a module
-that stays, is listed in ``STILL_IMPORTED`` as pairs of the importing module
-and the replaced one: a pair that is not listed fails here, and so does a
-listed pair that no longer exists. A pair says nothing about the names: another
-name imported within a listed pair passes.
+removed. The new side imports none of them, directly or through a module that
+stays.
 
 The imports are read from the source, those inside functions and under
 ``TYPE_CHECKING`` included, and not from what an import loads: importing any
@@ -47,17 +44,6 @@ REPLACED = {
     ),
 }
 COMPOSED = "dlmkit.models.diffusion_language_model"
-
-STILL_IMPORTED: set[tuple[str, str]] = {
-    (
-        "dlmkit.models.nemotron_sigma._network_call",
-        "dlmkit.models.nemotron_sigma.configuration_nemotron_sigma",
-    ),
-    (
-        "dlmkit.models.nemotron_sigma._plain_configuration",
-        "dlmkit.models.nemotron_sigma.configuration_nemotron_sigma",
-    ),
-}
 
 
 def _file(module: str) -> Path | None:
@@ -143,10 +129,6 @@ def test_the_replaced_modules_and_the_new_side_exist() -> None:
     assert "dlmkit.models.dream._plain_configuration" in _new_side()
 
 
-def test_the_new_side_imports_only_the_listed_replaced_modules() -> None:
-    reached = _reached()
-
-    assert reached - STILL_IMPORTED == set(), (
-        "new pairs of an importer and a replaced module"
-    )
-    assert STILL_IMPORTED - reached == set(), "listed pairs that no longer exist"
+def test_the_new_side_imports_no_replaced_module() -> None:
+    # Pairs of the importing module and the replaced one.
+    assert _reached() == set()
