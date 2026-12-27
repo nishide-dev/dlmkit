@@ -42,6 +42,7 @@ baseline does.
 import copy
 import hashlib
 import json
+import math
 from collections.abc import Callable
 from typing import Any, cast
 
@@ -56,6 +57,7 @@ from dlmkit.evaluation import (
     CountdownPrompted,
     EvaluationResult,
     GenerationTask,
+    HeldOutBatchOneLoss,
     MaskedLikelihoodBound,
     ModelScoringTask,
     SamplerSweep,
@@ -310,6 +312,89 @@ def test_every_task_gives_the_composed_models_record() -> None:
         "PromptedCopy",
         "TokenLoss",
     }
+
+
+def return_dict_pair(side: str) -> tuple[Any, Any]:
+    """Two composed (``"composed"``) or bound plain (``"bound"``) MDLMs, the
+    first with ``return_dict=False`` in its configuration and the second with
+    ``True``. They are built apart from different seeds, and the second is
+    given a copy of the first's weights."""
+    index = ("composed", "bound").index(side)
+    tuples, objects = (mdlm.pair(seed=seed)[index] for seed in (5, 6))
+    assert not same_values(tuples.state_dict(), objects.state_dict())
+    objects.load_state_dict(tuples.state_dict(), strict=True)
+    assert same_values(tuples.state_dict(), objects.state_dict())
+    assert not {id(p) for p in tuples.parameters()} & {
+        id(p) for p in objects.parameters()
+    }
+    tuples.config.return_dict = False
+    objects.config.return_dict = True
+    assert (tuples.config.return_dict, objects.config.return_dict) == (False, True)
+    return tuples, objects
+
+
+@pytest.mark.parametrize("side", ["composed", "bound"])
+def test_the_held_out_loss_does_not_depend_on_return_dict(side: str) -> None:
+    """``score_with_model`` directly, on a whole sequence and on one with
+    context: the composed model returns a tuple under ``return_dict=False``
+    unless asked for its output object, the bound model always returns the
+    objective's output object and takes no ``return_dict``."""
+    rows = []
+    for model in return_dict_pair(side):
+        before = model.config.return_dict
+        task = HeldOutBatchOneLoss(
+            [[1, 2, 3, 4], [5, 6, 7, 8, 9]],
+            target_masks=[[True] * 4, [False, False, True, True, True]],
+            num_replicates=2,
+        )
+        scores = task.score_with_model(
+            model, task.examples(), generator=record.seeded(7)
+        )
+        rows.append(scores.per_example)
+        assert model.config.return_dict is before
+    assert [row["context_tokens"] for row in rows[1]] == [0.0, 2.0]
+    assert all(math.isfinite(row["batch_one_loss"]) for row in rows[1])
+    assert same_values(rows[0], rows[1])
+
+
+def assert_same_but_for_the_config_hash(
+    actual: EvaluationResult, expected: EvaluationResult
+) -> None:
+    """The per-example values, the metrics and the records are the same,
+    except the hash of the configuration, which holds ``return_dict``."""
+    assert actual.metrics
+    assert actual.per_example
+    assert same_values(actual.metrics, expected.metrics)
+    assert same_values(actual.per_example, expected.per_example)
+    records = [copy.deepcopy(result.to_dict()) for result in (actual, expected)]
+    hashes = [r["conditions"]["model"].pop("config_sha256") for r in records]
+    assert hashes[0] != hashes[1]
+    assert same_values(records[0], records[1])
+
+
+@pytest.mark.parametrize("side", ["composed", "bound"])
+def test_the_held_out_record_does_not_depend_on_return_dict(side: str) -> None:
+    tuples, objects = (
+        evaluate(
+            model,
+            cases.evaluation_tasks()["heldout"],
+            generator=record.seeded(81),
+            batch_size=2,
+            weights_sha256=True,
+        )
+        for model in return_dict_pair(side)
+    )
+    assert_same_but_for_the_config_hash(tuples, objects)
+
+
+def test_no_bound_record_depends_on_return_dict() -> None:
+    """Every task of the baseline's evaluation case, a user's loss task that
+    reads ``.loss`` included. The composed model is not run here: it returns
+    that task a tuple under ``return_dict=False``."""
+    tuples, objects = (evaluations(model) for model in return_dict_pair("bound"))
+    assert list(tuples) == list(objects) == list(cases.evaluation_tasks())
+    for label, result in tuples.items():
+        assert_same_but_for_the_config_hash(result, objects[label])
 
 
 def test_a_sweep_gives_the_composed_models_records() -> None:
