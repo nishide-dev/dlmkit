@@ -16,7 +16,7 @@ publisher-named ``MDLM``, against two references:
   ``ReMDMSampler``, and the case with time conditioning is not compared: the
   class refuses that network.
 
-``tests/plain/test_weighted_baseline.py`` compares the prediction, the loss,
+``tests/baseline/test_weighted_baseline.py`` compares the prediction, the loss,
 the gradients and the samples with the recorded baseline, cases ``ddit_mdlm``
 and ``ddit_mdlm_sampler``.
 
@@ -48,17 +48,17 @@ from dlmkit.registry import to_config
 from dlmkit.samplers import MaskedAncestralSampler, Sampler, StepSampler
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
+from tests.baseline import inputs, procedures, weighted
 from tests.golden import golden
 from tests.golden.golden import GoldenCase
-from tests.plain.baseline import inputs, procedures, weighted
-from tests.plain.ddit_layouts import files
-from tests.plain.test_transformer_mdlm import (
+from tests.methods.test_transformer_mdlm import (
     GOLDEN_LOSSES,
     GOLDEN_SAMPLERS,
     _collated_labels,
 )
 from tests.support.bound_families import with_dropout
 from tests.support.comparisons import assert_same, assert_same_prediction
+from tests.support.ddit_layouts import files
 from tests.support.ddit_reference import (
     Call,
     assert_same_calls,

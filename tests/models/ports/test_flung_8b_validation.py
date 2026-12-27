@@ -782,7 +782,7 @@ def test_the_kept_records_give_the_manifest() -> None:
 
 @pytest.mark.experiment_records
 def test_the_kept_reference_gives_the_ignored_tensors_digests() -> None:
-    """Those that ``compare_plain_8b.py`` pins."""
+    """Those that ``compare_8b.py`` pins."""
     from tests.experiment_records import VARIABLE, mismatches
 
     (entry,) = (e for e in _manifest()["files"] if e["role"] == "reference")
@@ -790,7 +790,7 @@ def test_the_kept_reference_gives_the_ignored_tensors_digests() -> None:
     assert mismatches(base, [entry]) == []
     reference = json.loads((base / entry["path"]).read_text())
     held = {"flung-8b": reference["tensors"]}
-    file = Path(__file__).parent / "references" / "plain-8b.ignored-tensors.json"
+    file = Path(__file__).parent / "references" / "8b.ignored-tensors.json"
     kept = json.loads(file.read_text())["families"]["flung"]
     assert kept["source"]["sha256"] == entry["sha256"]
     assert set(kept["checkpoints"]) == set(held)

@@ -7,7 +7,7 @@ MDLM (``transformer``), or the publisher-named LLaDA (``llada``), Dream
 ``tests/support/bound_families.py``, with its method.
 
 Usage: python -m torch.distributed.run --standalone --nproc_per_node 2
-plain_trainer_ddp_script.py MODEL OUTPUT_DIRECTORY [--all-used], the last with
+trainer_ddp_script.py MODEL OUTPUT_DIRECTORY [--all-used], the last with
 ``ddp_find_unused_parameters=False``, which ELF needs. Each process writes
 ``rank<r>.pt``: for every step, the model that ``compute_loss`` received
 (its class), the batch, torch's CPU generator state when the loss starts

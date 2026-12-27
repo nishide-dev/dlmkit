@@ -20,10 +20,10 @@ from dlmkit.models import DDiTModel
 from dlmkit.models.ddit.modeling_published_ddit import BD3LM
 from dlmkit.models.ddit.modeling_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from tests.models.test_udlm_duo import _published_layout
-from tests.plain.ddit_layouts import checks
 from tests.support import udlm_duo_checkpoint as udlm_duo
 from tests.support.bits import assert_same_bits
 from tests.support.copies import on_copies
+from tests.support.ddit_layouts import checks
 from tests.support.stored_frequencies import check_stored_frequencies
 from tests.support.stored_time_range import NAMES
 

@@ -30,7 +30,7 @@ import torch  # noqa: E402
 from torch import Tensor, nn  # noqa: E402
 
 from dlmkit.training._lightning import DiffusionModule  # noqa: E402
-from tests.plain.baseline import inputs, procedures  # noqa: E402
+from tests.baseline import inputs, procedures  # noqa: E402
 from tests.support.bound_methods import network  # noqa: E402
 from tests.support.weighted_methods import weighted_method  # noqa: E402
 

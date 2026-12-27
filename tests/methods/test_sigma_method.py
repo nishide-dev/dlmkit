@@ -6,7 +6,7 @@ bit with the references recorded from the publisher's own ``generate``
 (``tests/models/ports/test_nemotron_sigma_generation.py`` describes them),
 where the environment is the recorded one (else skipped as not run).
 
-``tests/plain/test_weighted_baseline.py`` compares the predictions of the calls
+``tests/baseline/test_weighted_baseline.py`` compares the predictions of the calls
 of a generation and the samples with the recorded baseline (cases ``sigma`` and
 ``sigma_sampler``). The method computes no loss: the refusal is tested.
 """
@@ -31,11 +31,11 @@ from dlmkit.methods.presets import (
 from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import NemotronLabsSigmaModel
 from dlmkit.registry import to_config
 from dlmkit.samplers import NemotronSigmaSampler, SamplerOutput, nemotron_sigma
+from tests.baseline import inputs, procedures, weighted
 from tests.models.ports import sigma_cases
 from tests.models.ports import test_nemotron_sigma_generation as generation
 from tests.models.ports.test_nemotron_sigma_published import write_published
-from tests.plain.baseline import inputs, procedures, weighted
-from tests.plain.test_sigma_network import _skip_in_another_environment
+from tests.models.test_sigma_network import _skip_in_another_environment
 
 pytestmark = pytest.mark.filterwarnings("error")
 

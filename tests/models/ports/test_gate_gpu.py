@@ -1,7 +1,7 @@
-"""The comparisons of ``plain_gate_families.py --device cuda``, proven on the
+"""The comparisons of ``published_gate_families.py --device cuda``, proven on the
 CPU: tiny checkpoints in bfloat16, with references of the GPU's kinds recorded
 here from the publisher-named models and, for the generation set, from the reference
-of the routine (``test_plain_gate_families.py`` says how).
+of the routine (``test_gate_families.py`` says how).
 
 What this establishes: every registered GPU comparison is planned and the
 registered GPU references are the ones the entrance expects; the comparisons
@@ -26,9 +26,9 @@ from dlmkit.models.dream.modeling_dream import DreamModel
 from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
     NemotronLabsDiffusionModel,
 )
-from tests.models.ports import plain_gate
-from tests.models.ports import plain_gate_families as gate
-from tests.models.ports import test_plain_gate_families as families
+from tests.models.ports import published_gate
+from tests.models.ports import published_gate_families as gate
+from tests.models.ports import test_gate_families as families
 from tests.models.ports import test_published_generation as published_generation
 from tests.support.published_layouts import write_published
 
@@ -36,7 +36,9 @@ cases = gate.cases
 DREAM, NEMOTRON, PASSED = families.DREAM, families.NEMOTRON, families.PASSED
 DIFFUCODER = "diffucoder-7b-cpgrpo"
 # The GPU's comparisons on the CPU, whose references record its settings.
-MODE = dataclasses.replace(gate.GPU, device="cpu", conditions=plain_gate.CPU_CONDITIONS)
+MODE = dataclasses.replace(
+    gate.GPU, device="cpu", conditions=published_gate.CPU_CONDITIONS
+)
 # Every route of the registered criterion, over the runs at temperature 0.
 RUNS = (
     cases.Run("spider", "seed2", 8),
@@ -182,8 +184,8 @@ def test_the_registered_gpu_references_are_the_expected_ones(name: str) -> None:
     family = gate.CHECKPOINTS[name]
     references = {}
     for kind, suffix in family.files(gate.GPU).items():
-        path = plain_gate.REFERENCES / f"{name}.{suffix}.json"
-        reference, problems, _ = plain_gate.read_reference(kind, path)
+        path = published_gate.REFERENCES / f"{name}.{suffix}.json"
+        reference, problems, _ = published_gate.read_reference(kind, path)
         assert not problems and reference is not None
         references[kind] = reference
     assert gate.validate(family, references, gate.GPU, name) == []
@@ -194,7 +196,7 @@ def test_the_registered_gpu_references_are_the_expected_ones(name: str) -> None:
 
 
 def test_the_stored_verdict_of_the_gpu_set_is_a_pass() -> None:
-    path = plain_gate.REFERENCES / f"{gate.GPU_HISTORY}.{gate.GPU_SET}.json"
+    path = published_gate.REFERENCES / f"{gate.GPU_HISTORY}.{gate.GPU_SET}.json"
     stored = json.loads(path.read_text())["cached_bitwise_criterion"]
     assert stored["verdict"] == "pass"
     text = gate.GPU_CRITERIA["confirmation"]
@@ -225,7 +227,7 @@ def test_a_run_of_the_defaults_uses_the_familys_preset(name: str) -> None:
 def test_it_passes_when_the_plain_dream_reproduces_the_references(dream: Path) -> None:
     result = _run(DREAM, dream)
     assert families._not_passed(result) == []
-    assert [plain_gate._key(item) for item in result["comparisons"]] == (
+    assert [published_gate._key(item) for item in result["comparisons"]] == (
         gate.planned_comparisons(gate.DREAM, MODE, DREAM)
     )
     assert result["verdict"] == PASSED
@@ -238,7 +240,7 @@ def test_it_passes_when_the_plain_nemotron_reproduces_the_references(
 ) -> None:
     result = _run(NEMOTRON, nemotron)
     assert families._not_passed(result) == []
-    assert [plain_gate._key(item) for item in result["comparisons"]] == (
+    assert [published_gate._key(item) for item in result["comparisons"]] == (
         gate.planned_comparisons(gate.NEMOTRON, MODE, NEMOTRON)
     )
     assert result["generation_set"]["verdict"] == {"plain": PASSED}
@@ -452,7 +454,7 @@ def test_the_command_gives_the_mode_of_the_device(
         seen.append(mode)
         return {"comparisons": [], "verdict": "not_run"}
 
-    monkeypatch.setattr(plain_gate, "hub_offline", lambda: True)
+    monkeypatch.setattr(published_gate, "hub_offline", lambda: True)
     monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
     monkeypatch.setattr(gate, "run_gate", run_gate)
     output = tmp_path / "result.json"
@@ -472,7 +474,7 @@ def _results() -> list[dict[str, Any]]:
 
 
 def test_a_gpu_set_also_holds_diffusion_gemma() -> None:
-    assert DIFFUSION_GEMMA in plain_gate.KNOWN
+    assert DIFFUSION_GEMMA in published_gate.KNOWN
     assert gate.result_set_problems(_results()) == []
     assert gate.result_set_problems(_results()[:-1]) == [
         f"{DIFFUSION_GEMMA}: 0 results"

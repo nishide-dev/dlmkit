@@ -1,6 +1,6 @@
 """The spelling of the imports of the baseline's inputs and procedures.
 
-``tests/plain/baseline/inputs.py`` and ``procedures.py`` run at the pinned
+``tests/baseline/inputs.py`` and ``procedures.py`` run at the pinned
 commit too, so they should use only names that existed there, and the comparison
 should not route its expected values through code that later changes add.
 This test checks a convention on the import statements only: each module
@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-BASELINE = Path(__file__).resolve().parent / "baseline"
+BASELINE = Path(__file__).resolve().parent
 FILES = ("inputs.py", "procedures.py")
 SHARED = {"inputs", "procedures"}
 LIBRARIES = {"torch", "safetensors", "transformers"}
@@ -56,9 +56,9 @@ def _problems(module: str, names: list[str]) -> list[str]:
         private = [part for part in parts if part.startswith("_")]
         private += [name for name in names if name.startswith("_")]
         return [f"{module}: private {private}"] if private else []
-    if module == "tests.plain.baseline":
+    if module == "tests.baseline":
         return [] if set(names) <= SHARED else [f"{module}: {names}"]
-    if module in {f"tests.plain.baseline.{name}" for name in SHARED}:
+    if module in {f"tests.baseline.{name}" for name in SHARED}:
         return []
     if module == "tests.support.task_registry":
         return [] if names == ["restored_task_registry"] else [f"{module}: {names}"]
@@ -87,8 +87,10 @@ def test_the_baseline_imports_only_public_names(name: str) -> None:
         ("dlmkit.models.llada", ["modeling_llada"], False),
         ("dlmkit._optional", [], False),
         ("dlmkit.models", ["_loading"], False),
-        ("tests.plain.baseline", ["inputs"], True),
-        ("tests.plain.baseline", ["weighted"], False),
+        ("tests.baseline", ["inputs"], True),
+        ("tests.baseline", ["weighted"], False),
+        ("tests.baseline.weighted", [], False),
+        ("tests", ["baseline"], False),
         ("tests.support.auto_registry", [], False),
         ("tests.support.task_registry", ["restored_task_registry"], True),
         ("tests.support.task_registry", ["_tasks"], False),

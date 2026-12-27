@@ -5,7 +5,7 @@ Dream's published fine-tuning, and ``DreamSampler`` in its two forms.
 
 The values are compared elsewhere: the predictions with and without the shift
 and the cache, the losses, the gradients and the samples (in both forms) with
-the recorded baseline in ``tests/plain/test_weighted_baseline.py`` (cases
+the recorded baseline in ``tests/baseline/test_weighted_baseline.py`` (cases
 ``dream``, ``dream_unshifted``, ``dream_sampler`` and ``dream_sampler_step``),
 and the cached predictions with the uncached ones in
 ``tests/models/test_prefix_cache_ports.py``.
@@ -36,8 +36,8 @@ from dlmkit.processes import MaskedDiffusion
 from dlmkit.registry import to_config
 from dlmkit.samplers import DreamSampler
 from dlmkit.types import DiffusionState
-from tests.plain.baseline import inputs, procedures, weighted
-from tests.plain.test_llada_method import _Calls, _sample
+from tests.baseline import inputs, procedures, weighted
+from tests.methods.test_llada_method import _Calls, _sample
 from tests.support.comparisons import (
     assert_same,
     assert_same_caches,
@@ -355,7 +355,7 @@ def test_gradient_checkpointing_recomputes_and_gives_the_same_gradients(
 
 
 # With a cache, the calls whose layers transformers would run without it are
-# refused (``tests/plain/test_cache_under_checkpointing.py``, for every family);
+# refused (``tests/models/test_cache_under_checkpointing.py``, for every family);
 # the calls below checkpoint nothing.
 
 

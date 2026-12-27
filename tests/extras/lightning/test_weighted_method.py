@@ -36,7 +36,7 @@ from dlmkit.training import (
 )
 from dlmkit.training._lightning import DiffusionModule, _SeededModule
 from dlmkit.training._seeds import seeded_step
-from tests.plain.baseline import inputs
+from tests.baseline import inputs
 from tests.support.bits import assert_same_bits, same_values
 from tests.support.bound_methods import network
 from tests.support.sessions import run_sessions

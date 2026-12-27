@@ -6,7 +6,7 @@ from the publisher's generation routine
 the model read from a file in the published layout. That comparison is made
 only where the environment is the recorded one (else skipped as not run).
 
-``tests/plain/test_weighted_baseline.py`` compares the predictions of the calls
+``tests/baseline/test_weighted_baseline.py`` compares the predictions of the calls
 of the block generation and the samples with the recorded baseline (cases
 ``flung`` and ``flung_sampler``).
 
@@ -34,12 +34,12 @@ from dlmkit.processes import GaussianDiffusion
 from dlmkit.registry import to_config
 from dlmkit.samplers import FLUNGBlockSampler, SamplerOutput
 from dlmkit.schedules import LinearGaussianSchedule
+from tests.baseline import inputs, weighted
+from tests.baseline.procedures import one_thread as single_threaded
 from tests.models.ports import flung_cases
 from tests.models.ports import test_flung_generation as generation
 from tests.models.ports.test_flung_published import write_published
-from tests.plain.baseline import inputs, weighted
-from tests.plain.baseline.procedures import one_thread as single_threaded
-from tests.plain.test_flung_network import _skip_in_another_environment
+from tests.models.test_flung_network import _skip_in_another_environment
 from tests.support.comparisons import assert_same
 
 pytestmark = pytest.mark.filterwarnings("error")

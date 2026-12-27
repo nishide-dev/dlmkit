@@ -3,7 +3,7 @@ method.
 
 Its training of the Transformer with MDLM and of LLaDA, with AdamW and with
 Muon, is compared with the recorded baseline in
-``tests/plain/test_weighted_baseline.py``. Here:
+``tests/baseline/test_weighted_baseline.py``. Here:
 
 - for every kind of :data:`TRAINED_KINDS`: training moves the weights, the
   validation loss is the method's own on the same batch and seed, a resumed
@@ -60,7 +60,7 @@ from dlmkit.training import (
 from dlmkit.training._lightning import _SeededModule
 from dlmkit.training._seeds import seeded_step
 from dlmkit.types import LossOutput
-from tests.plain.baseline import inputs, procedures, weighted
+from tests.baseline import inputs, procedures, weighted
 from tests.support import bound_families as families
 from tests.support.bits import same_values
 from tests.support.bound_methods import TableSchedule, network, table_of
@@ -442,7 +442,7 @@ def test_the_module_holds_the_model_and_the_method_and_evaluates_with_it() -> No
 
 
 def test_a_frozen_parameter_of_the_method_is_held_and_not_trained() -> None:
-    # The trainable ones are trained: test_plain_weighted_method.py.
+    # The trainable ones are trained: test_weighted_method.py.
     method = mdlm_method(mask_token_id=inputs.MASK)
     method.objective.register_parameter("scale", nn.Parameter(torch.ones(())))
     method.objective.get_parameter("scale").requires_grad_(False)
@@ -1112,7 +1112,7 @@ def test_accumulated_micro_batches_average_their_means(
 
 # --- two processes under DDP ----------------------------------------------------------
 
-SCRIPT = Path(__file__).with_name("plain_ddp_script.py")
+SCRIPT = Path(__file__).with_name("ddp_script.py")
 ROOT = Path(__file__).resolve().parents[3]
 DDP_SEED = 61
 DDP_STEPS = 3
@@ -1157,7 +1157,7 @@ def _run_ddp(kind: str, output: Path) -> list[dict[str, Any]]:
 
 @cache
 def _script() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("plain_ddp_script", SCRIPT)
+    spec = importlib.util.spec_from_file_location("ddp_script", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

@@ -5,15 +5,15 @@ each checkpoint read with ``AutoModel.from_pretrained`` (no key mapping, no
 remote code) and compared, through its method and sampler presets, with the
 registered references in ``tests/models/ports/references``.
 
-It is the entrance of ``plain_gate.py`` (LLaDA) for these families: the
+It is the entrance of ``published_gate.py`` (LLaDA) for these families: the
 order of its checks, its verdicts, its result file and what it never writes
 are the ones that module's docstring states, and its code is used wherever
 it does not name LLaDA. Not run by the test suite
-(``test_plain_gate_families.py`` proves it with tiny checkpoints). From the
+(``test_gate_families.py`` proves it with tiny checkpoints). From the
 repository root, in a provisioned environment, offline::
 
     CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 .venv/bin/python -B \\
-        tests/models/ports/plain_gate_families.py \\
+        tests/models/ports/published_gate_families.py \\
         --checkpoint dream-v0-instruct-7b \\
         --model Dream-org/Dream-v0-Instruct-7B \\
         --revision 05334cb9faaf763692dcf9d8737c642be2b2a6ae \\
@@ -39,7 +39,7 @@ others. An unlisted file with a name the libraries are known to look for is
 refused; ``published_files.py`` has the names and says what they were
 compared with. Other files (the publisher's code) are not checked. The
 directory can have any layout; a snapshot of a Hub cache is also checked as
-``plain_gate.py`` checks it. For Nemotron-Labs-Diffusion the listed SHA-256
+``published_gate.py`` checks it. For Nemotron-Labs-Diffusion the listed SHA-256
 of the weights is the one the generation references record.
 
 What a ``pass`` requires beside the comparisons: the references and the
@@ -76,7 +76,7 @@ The comparisons, with the criteria the existing tests register
 The references hold no loss and no prediction of the method, so neither is
 compared. There is no control by a second implementation and no call is
 repeated to see whether it gives the same bits again: as in
-``plain_gate.py``, a ``pass`` means that the model matches the publisher's
+``published_gate.py``, a ``pass`` means that the model matches the publisher's
 references under these criteria, and nothing more.
 
 The strict check of the generation set is not a rerun of the registered
@@ -114,7 +114,7 @@ and the attention backends among them):
   the input of the check of the attention backends only.
 - both: the loading.
 
-DiffusionGemma has its own entrance, ``plain_gate_diffusion_gemma.py``.
+DiffusionGemma has its own entrance, ``published_gate_diffusion_gemma.py``.
 """
 
 import os
@@ -158,7 +158,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from tests.models.ports import compare_nemotron_generation as compare  # noqa: E402
-from tests.models.ports import plain_gate as base  # noqa: E402
+from tests.models.ports import published_gate as base  # noqa: E402
 from tests.models.ports import weights_identity  # noqa: E402
 from tests.models.ports.generate_references import environment  # noqa: E402
 from tests.models.ports.published_files import (  # noqa: E402
@@ -1283,7 +1283,7 @@ def compare_confirmation_set(
 def _load_plain(
     family: Family, weights: Path, mode: Mode = CPU
 ) -> tuple[Any, dict[str, Any]]:
-    """The network and its loading check, as ``plain_gate.py`` makes
+    """The network and its loading check, as ``published_gate.py`` makes
     it."""
     names = base._checkpoint_names(weights)
     network, info = AutoModel.from_pretrained(
@@ -1580,8 +1580,8 @@ def result_set_problems(results: Sequence[dict[str, Any]]) -> list[str]:
 
     The families are the two of this entrance on the CPU
     (:data:`CHECKPOINTS`), and DiffusionGemma with them on the GPU
-    (``plain_gate_diffusion_gemma.py``). The results of the two devices are two sets:
-    a mixture is refused. A result without a device is the CPU's."""
+    (``published_gate_diffusion_gemma.py``). The results of the two devices are
+    two sets: a mixture is refused. A result without a device is the CPU's."""
     devices = {str(result.get("device", "cpu")) for result in results} or {"cpu"}
     if len(devices) > 1 or not devices <= set(MODES):
         return ["the results are not all of the CPU or all of the GPU"]

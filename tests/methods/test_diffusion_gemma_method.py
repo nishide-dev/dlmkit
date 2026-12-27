@@ -7,7 +7,7 @@ CPU.
 The other side of the comparisons is transformers' own calls: the calls its
 generation makes (``_publisher_call`` of the port's tests) and its
 ``generate``, which use none of DLMKit's code.
-``tests/plain/test_weighted_baseline.py`` compares the predictions, the caches
+``tests/baseline/test_weighted_baseline.py`` compares the predictions, the caches
 and the samples with the recorded baseline, cases ``diffusion_gemma`` and
 ``diffusion_gemma_sampler``.
 
@@ -50,9 +50,9 @@ from dlmkit.processes import UniformDiffusion
 from dlmkit.registry import to_config
 from dlmkit.samplers import DiffusionGemmaSampler, SamplerOutput
 from dlmkit.types import DiffusionState
+from tests.models import test_diffusion_gemma_upstream as probe
 from tests.models.ports import test_diffusion_gemma as port
-from tests.plain import test_diffusion_gemma_upstream as probe
-from tests.plain.test_diffusion_gemma_network_call import (
+from tests.models.test_diffusion_gemma_network_call import (
     DAMAGES,
     check_a_wrong_number_of_kept_keys_is_refused,
 )

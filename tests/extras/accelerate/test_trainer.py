@@ -3,7 +3,7 @@ method.
 
 Its training of the Transformer with MDLM and of LLaDA, without and with
 gradient accumulation, is compared with the recorded baseline in
-``tests/plain/test_weighted_baseline.py``. Here, for every kind of
+``tests/baseline/test_weighted_baseline.py``. Here, for every kind of
 :data:`MODELS`: training moves the weights and the evaluation records name the
 average that was evaluated; ``evaluate`` and ``predict`` give the loss of a
 direct call of ``method.loss``; resuming gives the weights of an uninterrupted
@@ -47,8 +47,8 @@ from dlmkit.training import (
 )
 from dlmkit.training._diffusion_trainer import DiffusionTrainer
 from dlmkit.types import LossOutput
-from tests.plain import test_weighted_baseline as recorded_baseline
-from tests.plain.baseline import inputs, procedures, weighted
+from tests.baseline import inputs, procedures, weighted
+from tests.baseline import test_weighted_baseline as recorded_baseline
 from tests.support import bound_families as families
 from tests.support.bits import same_values
 from tests.support.comparisons import assert_same
@@ -57,7 +57,7 @@ from tests.support.weighted_methods import WEIGHTS, weighted_method
 
 pytestmark = pytest.mark.filterwarnings("error")
 
-SCRIPT = Path(__file__).with_name("plain_trainer_ddp_script.py")
+SCRIPT = Path(__file__).with_name("trainer_ddp_script.py")
 
 
 @pytest.fixture(autouse=True)
@@ -1115,7 +1115,7 @@ def test_compute_metrics_is_refused(tmp_path: Path) -> None:
 
 
 def _script() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("plain_trainer_ddp_script", SCRIPT)
+    spec = importlib.util.spec_from_file_location("trainer_ddp_script", SCRIPT)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

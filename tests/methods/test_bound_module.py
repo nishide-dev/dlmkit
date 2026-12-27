@@ -26,7 +26,7 @@ from dlmkit.methods.method import BoundMethod, DiffusionMethod, unwrapped
 from dlmkit.methods.presets import mdlm_method
 from dlmkit.samplers import MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
-from tests.plain.baseline import inputs, weighted
+from tests.baseline import inputs, weighted
 from tests.support.bound_methods import (
     Counter,
     TableSchedule,

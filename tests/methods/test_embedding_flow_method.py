@@ -16,7 +16,7 @@ references:
   method and the children, so a regression of that shared code does not show
   here;
 - the recorded baseline, cases ``embedding_flow`` and
-  ``embedding_flow_sampler``, which ``tests/plain/test_weighted_baseline.py``
+  ``embedding_flow_sampler``, which ``tests/baseline/test_weighted_baseline.py``
   compares.
 
 There are no golden outputs of the earlier implementation for this method
@@ -55,18 +55,18 @@ from dlmkit.objectives import GaussianCrossEntropyObjective
 from dlmkit.registry import to_config
 from dlmkit.samplers import FLUNGSampler, Sampler, StepSampler
 from dlmkit.schedules import LinearTimeGrid, LogitNormalMixtureTimeSampler
-from tests.plain.baseline import inputs, weighted
-from tests.plain.baseline.procedures import seeded
-from tests.plain.test_embedding_diffusion_loading import (
-    assert_same_tensors,
-    load,
-)
-from tests.plain.test_embedding_diffusion_method import (
+from tests.baseline import inputs, weighted
+from tests.baseline.procedures import seeded
+from tests.methods.test_embedding_diffusion_method import (
     DTYPES,
     _assert_same_gradients,
     _enable,
     _enable_by_the_older_name,
     _enable_non_reentrant,
+)
+from tests.models.test_embedding_diffusion_loading import (
+    assert_same_tensors,
+    load,
 )
 from tests.support.bound_families import with_dropout
 from tests.support.comparisons import assert_same, assert_same_prediction

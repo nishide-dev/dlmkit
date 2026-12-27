@@ -1,5 +1,5 @@
 """PEFT's LoRA on the DDiT with the published names: the classes of MDLM, SEDD
-and UDLM, and a trial class (``tests/plain/ddit_layouts``) of the body without
+and UDLM, and a trial class (``tests/support/ddit_layouts``) of the body without
 the prefix.
 
 The adapters target layers of the blocks and the token table, whose only
@@ -21,11 +21,11 @@ from dlmkit.models.ddit.configuration_published_ddit import SEDDConfig
 from dlmkit.models.ddit.conversion_published_ddit import convert_sedd_checkpoint
 from dlmkit.models.ddit.modeling_published_ddit import SEDD
 from dlmkit.models.ddit.modeling_udlm_duo import UDLM, UDLMConfig
-from tests.plain.ddit_layouts import checks, files, sedd
 from tests.support import udlm_duo_checkpoint as udlm_duo
 from tests.support.auto_registry import restored_auto_registry
 from tests.support.bits import assert_same_bits
 from tests.support.copies import on_copies
+from tests.support.ddit_layouts import checks, files, sedd
 
 LINEAR = ["attn_qkv", "attn_out"]
 LAYOUTS = ["mdlm", "sedd_small", "sedd", "udlm"]

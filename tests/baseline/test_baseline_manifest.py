@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from tests.plain.baseline import manifest
+from tests.baseline import manifest
 
 COMMIT = "0123456789ab" + "0" * 28
 

@@ -41,10 +41,10 @@ from dlmkit.protocols import (
     satisfies,
 )
 from dlmkit.schedules import LinearGaussianSchedule
-from tests.plain.ddit_layouts import checks
 from tests.support import elf_checkpoint as layout
 from tests.support.bits import assert_same_bits
 from tests.support.copies import on_copies
+from tests.support.ddit_layouts import checks
 
 
 @pytest.fixture

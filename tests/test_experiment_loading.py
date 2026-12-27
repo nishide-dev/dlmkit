@@ -15,8 +15,8 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 
-from tests.plain.ddit_layouts import files
 from tests.support import published_layouts, udlm_duo_checkpoint
+from tests.support.ddit_layouts import files
 
 EXPERIMENTS = Path(__file__).resolve().parents[1] / "experiments"
 CPU = torch.device("cpu")

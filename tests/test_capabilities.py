@@ -29,7 +29,7 @@ from dlmkit.schedules import (
     LinearTimeGrid,
     LogLinearInterpolatingSchedule,
 )
-from tests.plain.baseline import weighted
+from tests.baseline import weighted
 from tests.support import bound_families
 
 

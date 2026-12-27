@@ -5,7 +5,7 @@ the sizes, batches, states, samplers and tasks.
 (``weighted.py``), which this module does not import. It uses only public names
 that existed at the commit pinned in ``weighted.json`` (or, for a class renamed
 since, falls back to the name it had there)
-(``tests/plain/test_cases_imports.py``). No value is drawn from torch's
+(``tests/baseline/test_cases_imports.py``). No value is drawn from torch's
 default generator.
 
 Importing this module registers nothing: the user tasks are registered with

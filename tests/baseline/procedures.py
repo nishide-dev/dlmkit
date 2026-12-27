@@ -45,7 +45,7 @@ from dlmkit.evaluation import (
 from dlmkit.samplers import MaskedAncestralSampler, StepSampler
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.training import Muon, muon_param_groups
-from tests.plain.baseline import inputs
+from tests.baseline import inputs
 from tests.support.task_registry import restored_task_registry
 
 cases: Any = inputs

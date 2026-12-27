@@ -4,7 +4,7 @@ own rule (bit for bit with the torch release that recorded them); what they
 write is read back as it was; and what they check refuses what breaks the rule.
 
 The outputs of the baseline's models are compared with the records in
-``tests/plain/test_weighted_baseline.py``."""
+``tests/baseline/test_weighted_baseline.py``."""
 
 import copy
 import dataclasses
@@ -21,10 +21,9 @@ from dlmkit.objectives import ELFState
 from dlmkit.registry import to_config
 from dlmkit.samplers import NemotronDiffusionSampler
 from dlmkit.types import DiffusionState
+from tests.baseline import inputs
 from tests.golden import golden
 from tests.models.ports import test_flung as flung_port
-from tests.plain.baseline import inputs
-from tests.plain.ddit_layouts import files
 from tests.support import (
     bound_families,
     elf_checkpoint,
@@ -38,6 +37,7 @@ from tests.support import (
     target_time,
 )
 from tests.support.bits import same_values
+from tests.support.ddit_layouts import files
 
 pytestmark = pytest.mark.filterwarnings("error")
 

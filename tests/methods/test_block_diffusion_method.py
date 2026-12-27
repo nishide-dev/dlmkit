@@ -3,7 +3,7 @@ networks: ``BlockDiffusionObjective`` (with Nemotron's causal clean stream and
 autoregressive term too), ``BlockDiffusionSampler`` and the block likelihood
 bound on a bound method.
 
-``tests/plain/test_weighted_baseline.py`` compares the block-by-block
+``tests/baseline/test_weighted_baseline.py`` compares the block-by-block
 predictions with and without the cache and what the cache holds, the loss, the
 metrics and the gradients (with gradient checkpointing too, which changes no
 value), the samples and the bound with the recorded baseline, cases
@@ -47,9 +47,9 @@ from dlmkit.objectives import BlockDiffusionObjective
 from dlmkit.registry import to_config
 from dlmkit.samplers import BlockDiffusionSampler, StepSampler
 from dlmkit.types import DiffusionState
-from tests.plain import test_llada_method as llada
-from tests.plain import test_nemotron_method as nemotron
-from tests.plain.baseline import inputs, procedures, weighted
+from tests.baseline import inputs, procedures, weighted
+from tests.methods import test_llada_method as llada
+from tests.methods import test_nemotron_method as nemotron
 from tests.support.comparisons import assert_same, layer_tensors
 from tests.support.precision import (
     assert_bound_as_in_float64,

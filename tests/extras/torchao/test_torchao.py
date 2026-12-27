@@ -10,7 +10,7 @@ weights. Both predictions differ from the float32 model's. An MDLM's loss
 with int8 weights is within a tolerance of its float32 loss.
 
 The run at the lower bounds (``scripts/check_wheel.sh --lowest --tests``)
-takes every ``test_plain_*.py`` but this one: torchao is a dependency group,
+leaves this file out: torchao is a dependency group,
 not an extra, and torchao 0.18.0 cannot be imported with the lowest torch
 declared (2.7: it reads names of ``torch.nn.functional`` that a later release
 added). ``tests/test_packaging.py`` names this exception; the separate torchao
@@ -34,7 +34,7 @@ from transformers import AutoModel, PreTrainedModel, TorchAoConfig
 from dlmkit.methods import BoundMethod, mdlm_method
 from dlmkit.models import MDLM, MDLMConfig
 from dlmkit.types import DiffusionState
-from tests.plain.baseline import inputs
+from tests.baseline import inputs
 from tests.support import bound_families as families
 from tests.support.bits import assert_same_bits
 from tests.support.comparisons import assert_same_prediction

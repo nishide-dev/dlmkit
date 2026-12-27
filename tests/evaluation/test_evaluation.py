@@ -4,7 +4,7 @@ and the scheduled evaluation of the training callbacks.
 Two references:
 
 - the evaluation records of an earlier commit (:data:`RECORDS`, two files in
-  ``tests/plain/baseline`` that nothing makes again): every field of every record
+  ``tests/baseline`` that nothing makes again): every field of every record
   but the three that name another model there (``class``, ``config_sha256``,
   ``weights_sha256`` of ``conditions["model"]``), and every per-example
   value; compared only where the environment is the recorded one (else
@@ -20,7 +20,7 @@ tests establish that the tasks run, that the results are not empty, that the
 identity fields describe the bound object and, except for the scoring tasks of
 Dream and Nemotron-Labs-Diffusion, that another weight seed gives another
 output, which is not a correctness reference. ``test_weighted_baseline.py`` in
-``tests/plain`` compares with records what each family has a case for:
+``tests/baseline`` compares with records what each family has a case for:
 predictions and samples, and for some a loss or a likelihood bound.
 DiffusionGemma, FLUNG 8B and Nemotron-Labs-Sigma have no loss and run the
 prompted task only.
@@ -71,7 +71,7 @@ from dlmkit.samplers import (
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.training._evaluation import ScheduledEvaluation
 from dlmkit.training._seeds import derive_seed
-from tests.plain.baseline import inputs, procedures
+from tests.baseline import inputs, procedures
 from tests.support.bits import same_values
 from tests.support.bound_families import FAMILIES
 from tests.support.bound_families import bound as bound_family

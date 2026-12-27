@@ -16,7 +16,7 @@ from dlmkit.models.ddit.configuration_published_ddit import (
     MDLMConfig,
 )
 from dlmkit.models.ddit.modeling_published_ddit import BD3LM, MDLM
-from tests.plain.ddit_layouts import files
+from tests.support.ddit_layouts import files
 
 PUBLISHED: dict[str, Any] = {
     "_name_or_path": "kuleshov-group/mdlm-owt",

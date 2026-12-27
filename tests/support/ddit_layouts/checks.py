@@ -13,14 +13,14 @@ from transformers import AutoConfig, AutoModel, PreTrainedModel
 
 from dlmkit.models.ddit.configuration_published_ddit import BD3LMConfig, MDLMConfig
 from dlmkit.models.ddit.modeling_published_ddit import BD3LM, MDLM
-from tests.plain.ddit_layouts.trial_modeling import (
+from tests.support.bits import assert_same_bits
+from tests.support.copies import on_copies
+from tests.support.ddit_layouts.trial_modeling import (
     TrialDDiT,
     TrialDDiTConfig,
     TrialPrefixedDDiT,
     TrialPrefixedDDiTConfig,
 )
-from tests.support.bits import assert_same_bits
-from tests.support.copies import on_copies
 
 PAIRS = {
     "mdlm": (MDLMConfig, MDLM),

@@ -12,7 +12,7 @@ recorded with and one thread, every other value with equal bits; with
 another torch release (the predictions, the losses and the samples all
 also run at the lower bounds) within the goldens' stated tolerance.
 
-``tests/plain/test_weighted_baseline.py`` compares the prediction, the loss,
+``tests/baseline/test_weighted_baseline.py`` compares the prediction, the loss,
 the gradients and the samples (in both forms) with the recorded baseline,
 cases ``transformer_mdlm`` and ``transformer_mdlm_sampler``. Here, beside the
 goldens: the two forms of the preset sampler against each other, and the loss
@@ -34,8 +34,8 @@ from dlmkit.objectives import D3PMObjective, MDLMObjective
 from dlmkit.samplers import Sampler, StepSampler
 from dlmkit.schedules import UniformTimeSampler
 from dlmkit.types import DiffusionState
+from tests.baseline import inputs, weighted
 from tests.golden import golden
-from tests.plain.baseline import inputs, weighted
 from tests.support.bound_families import with_dropout
 from tests.support.comparisons import assert_same, assert_same_samples
 from tests.support.golden_methods import golden_method

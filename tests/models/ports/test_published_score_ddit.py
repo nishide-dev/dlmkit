@@ -76,7 +76,7 @@ from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
 from tests.golden import golden
 from tests.models.ports.complete_loading import read_complete
-from tests.models.ports.test_plain_published_ddit import _digest
+from tests.models.ports.test_published_ddit import _digest
 from tests.models.ports.test_published_ports import (
     one_thread,  # noqa: F401 (a fixture)
 )
@@ -85,10 +85,10 @@ from tests.models.test_udlm_duo import (
     _published_file,
     _published_layout,
 )
-from tests.plain.ddit_layouts import checks, sedd
 from tests.support import golden_methods
 from tests.support.bits import assert_same_bits, same_bits
 from tests.support.copies import on_copies
+from tests.support.ddit_layouts import checks, sedd
 from tests.support.golden_samplers import PUBLISHED_SAMPLERS, run
 from tests.support.stored_frequencies import check_stored_frequencies
 from tests.support.stored_time_range import NAMES, check_stored_time_range

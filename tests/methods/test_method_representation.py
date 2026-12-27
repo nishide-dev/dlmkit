@@ -48,7 +48,7 @@ from dlmkit.parameterizations import (
 from dlmkit.processes import GaussianDiffusion, GenerativeProcess, MaskedDiffusion
 from dlmkit.protocols import HasEncodingWithMask, HasTokenEncoding, HasUnembedding
 from dlmkit.schedules import CosineGaussianSchedule, LinearGaussianSchedule
-from tests.plain.baseline import inputs, weighted
+from tests.baseline import inputs, weighted
 from tests.support.bound_methods import TableSchedule
 from tests.support.comparisons import assert_same
 from tests.support.copies import on_copies

@@ -29,12 +29,12 @@ To record, run this file in a checkout of the pinned commit with that
 checkout's environment, with CUDA hidden and one OpenMP and MKL thread::
 
     PYTHONPATH=<this checkout> uv run --locked --all-extras python \\
-        <this checkout>/tests/plain/baseline/weighted.py \\
-        --out <this checkout>/tests/plain/baseline --part <N>
+        <this checkout>/tests/baseline/weighted.py \\
+        --out <this checkout>/tests/baseline --part <N>
 
 It writes ``<commit[:12]>-<N>.safetensors`` and ``.json`` with every case (or
 those of ``--cases``); list the part in ``weighted.json``, whose form is the
-one that ``manifest.py`` describes. ``tests/plain/test_weighted_baseline.py``
+one that ``manifest.py`` describes. ``tests/baseline/test_weighted_baseline.py``
 compares.
 """
 
@@ -74,7 +74,7 @@ from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import UniformDiffusion
 from dlmkit.schedules import LogLinearInterpolatingSchedule, UniformTimeSampler
 from dlmkit.types import LossOutput
-from tests.plain.baseline import inputs, procedures
+from tests.baseline import inputs, procedures
 
 # Recording runs this file with the library of the pinned commit, where the
 # modules of these models had other names. The first module imported below is

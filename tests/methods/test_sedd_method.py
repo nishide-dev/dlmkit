@@ -22,7 +22,7 @@ and on uniform diffusion, and ``BD3LM`` with time conditioning and one block
   of ``ddit_layouts/sedd.py`` compute, so they say nothing of the product
   classes' expression.
 
-``tests/plain/test_weighted_baseline.py`` compares ``SEDD`` with the recorded
+``tests/baseline/test_weighted_baseline.py`` compares ``SEDD`` with the recorded
 baseline, cases ``sedd`` and ``sedd_uniform`` with their ``_sampler`` and
 ``_bound``, and ``BD3LM`` with the three of ``sedd``.
 
@@ -67,14 +67,14 @@ from dlmkit.schedules import (
     UniformTimeSampler,
 )
 from dlmkit.types import DiffusionState
+from tests.baseline import inputs, procedures, weighted
 from tests.golden import golden
 from tests.golden.golden import GoldenCase
-from tests.plain.baseline import inputs, procedures, weighted
-from tests.plain.ddit_layouts import files, sedd
-from tests.plain.test_transformer_mdlm import _collated_labels
+from tests.methods.test_transformer_mdlm import _collated_labels
 from tests.support.bound_families import with_dropout
 from tests.support.comparisons import assert_same, assert_same_prediction
 from tests.support.copies import on_copies
+from tests.support.ddit_layouts import files, sedd
 from tests.support.ddit_reference import (
     assert_same_training,
     load_from_ddit,

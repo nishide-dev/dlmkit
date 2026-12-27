@@ -9,7 +9,7 @@ mixins' code is pinned below by digest: that of the networks it was moved
 from, but for the listed edits.
 
 The computation itself is covered by the recorded baseline
-(``tests/plain/test_weighted_baseline.py``).
+(``tests/baseline/test_weighted_baseline.py``).
 """
 
 import ast
@@ -43,7 +43,7 @@ from dlmkit.models.nemotron_diffusion._network_call import (
     NemotronDiffusionNetworkCall,
 )
 from dlmkit.protocols import _effective_capabilities
-from tests.plain.test_backbone_ends import _public_names
+from tests.models.test_backbone_ends import _public_names
 from tests.support.published_layouts import (
     tiny_dream_published,
     tiny_nemotron_published,

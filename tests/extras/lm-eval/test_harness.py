@@ -12,7 +12,7 @@ publisher-named LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM and SEDD
 last two only generate: the adapter's likelihood bound needs the
 log-probabilities of masked diffusion, SEDD predicts a log-score, and
 DiffusionGemma is no masked diffusion and has no loss. The model's identity in
-the adapter's record is checked in ``tests/evaluation/test_plain_evaluation.py``.
+the adapter's record is checked in ``tests/evaluation/test_evaluation.py``.
 """
 
 import copy
@@ -54,7 +54,7 @@ from dlmkit.samplers import (
     SamplerOutput,
 )
 from dlmkit.schedules import LinearTimeGrid
-from tests.plain.baseline import inputs
+from tests.baseline import inputs
 from tests.support import bound_families
 from tests.support.bits import same_values
 

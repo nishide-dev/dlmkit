@@ -8,7 +8,7 @@ the cache holds; the loss, the metrics and the gradients, with the whole range
 of times and with a clipped one; the output of ``BlockDiffusionSampler``, the
 generator afterwards and the lengths of the network's inputs; the estimate of
 the likelihood bound. The two share the method, so a regression of its code
-does not show here: ``tests/plain/test_weighted_baseline.py`` compares the
+does not show here: ``tests/baseline/test_weighted_baseline.py`` compares the
 prediction, the loss, the gradients, the samples and the bound with the
 recorded baseline, cases ``bd3lm``, ``bd3lm_sampler`` and ``bd3lm_bound``.
 
@@ -33,9 +33,8 @@ from dlmkit.objectives import BlockDiffusionObjective, MDLMObjective
 from dlmkit.registry import to_config
 from dlmkit.samplers import BlockDiffusionSampler
 from dlmkit.types import DiffusionState
-from tests.plain.baseline import inputs, procedures, weighted
-from tests.plain.ddit_layouts import files
-from tests.plain.test_block_diffusion_method import (
+from tests.baseline import inputs, procedures, weighted
+from tests.methods.test_block_diffusion_method import (
     SAMPLER_CALLS,
     _assert_same_samples,
     _likelihood,
@@ -43,6 +42,7 @@ from tests.plain.test_block_diffusion_method import (
 )
 from tests.support.bound_families import with_dropout
 from tests.support.comparisons import assert_same_prediction
+from tests.support.ddit_layouts import files
 from tests.support.ddit_reference import (
     Call,
     assert_same_calls,

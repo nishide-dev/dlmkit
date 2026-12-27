@@ -12,8 +12,8 @@ from transformers import AutoConfig, AutoModel
 
 from dlmkit.models.ddit.configuration_published_ddit import PublishedDDiTConfig
 from dlmkit.models.ddit.modeling_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
-from tests.plain.ddit_layouts import checks, files
 from tests.support import udlm_duo_checkpoint as udlm_duo
+from tests.support.ddit_layouts import checks, files
 
 CONFIGS: dict[str, type[PublishedDDiTConfig]] = {
     "udlm-lm1b": UDLMConfig,

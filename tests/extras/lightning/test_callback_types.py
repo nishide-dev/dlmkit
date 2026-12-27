@@ -25,7 +25,7 @@ from dlmkit.training import (
     derive_seed,
 )
 from dlmkit.training._lightning import _SeededModule
-from tests.plain.baseline import inputs
+from tests.baseline import inputs
 from tests.support.bound_methods import network
 
 

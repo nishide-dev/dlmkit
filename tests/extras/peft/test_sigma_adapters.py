@@ -23,9 +23,9 @@ from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import nemotron_sigma_method
 from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import NemotronLabsSigmaModel
 from dlmkit.samplers import NemotronSigmaSampler
+from tests.baseline import inputs, procedures
 from tests.models.ports import sigma_cases
 from tests.models.ports.test_nemotron_sigma_published import write_published
-from tests.plain.baseline import inputs, procedures
 from tests.support.bits import assert_same_bits
 
 # The suite's configuration does not turn warnings into errors; this does.

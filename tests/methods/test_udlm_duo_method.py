@@ -11,7 +11,7 @@ and the discrete-time likelihood bounds. The two share the method, so a
 regression of its code does not show here; one test computes the reading of
 the output from the formulas instead.
 
-``tests/plain/test_weighted_baseline.py`` compares the two with the recorded
+``tests/baseline/test_weighted_baseline.py`` compares the two with the recorded
 baseline, cases ``udlm`` and ``duo`` with their ``_sampler`` and ``_bound``.
 It is the only recorded reference of the two methods: ``tests/golden/tiny``
 has no case of them, and the baseline has none of ``duo-distilled``, whose
@@ -46,9 +46,8 @@ from dlmkit.registry import to_config
 from dlmkit.samplers import InterpolatingAncestralSampler
 from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState
-from tests.plain.baseline import inputs, procedures, weighted
-from tests.plain.ddit_layouts import files
-from tests.plain.test_sedd_method import (
+from tests.baseline import inputs, procedures, weighted
+from tests.methods.test_sedd_method import (
     _assert_same_samples,
     _enable,
     _enable_by_the_older_name,
@@ -59,6 +58,7 @@ from tests.support import udlm_duo_checkpoint as udlm_duo
 from tests.support.bound_families import with_dropout
 from tests.support.comparisons import assert_same, assert_same_prediction
 from tests.support.copies import on_copies
+from tests.support.ddit_layouts import files
 from tests.support.ddit_reference import assert_same_training, over_ddit
 from tests.support.likelihood_bounds import assert_same_bounds
 

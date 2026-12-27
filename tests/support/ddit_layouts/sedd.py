@@ -19,7 +19,7 @@ from torch import Tensor
 from dlmkit.models import DDiTModel
 from dlmkit.models.ddit.configuration_published_ddit import BD3LMConfig, SEDDConfig
 from dlmkit.models.ddit.modeling_published_ddit import BD3LM, SEDD
-from tests.plain.ddit_layouts import files
+from tests.support.ddit_layouts import files
 
 FREQUENCIES = "rotary_emb.inv_freq"
 HEAD_DIM = files.WIDTH // files.HEADS

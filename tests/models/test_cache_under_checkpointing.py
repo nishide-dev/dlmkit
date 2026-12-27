@@ -25,9 +25,9 @@ from transformers.modeling_layers import GradientCheckpointingLayer
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import NemotronLabsSigmaModel
 from dlmkit.models._prefix_cache import refuse_checkpointed_cache
+from tests.baseline import inputs, weighted
+from tests.methods import test_diffusion_gemma_method as gemma
 from tests.models import small_models
-from tests.plain import test_diffusion_gemma_method as gemma
-from tests.plain.baseline import inputs, weighted
 from tests.support.comparisons import assert_same_caches, assert_same_prediction
 
 pytestmark = pytest.mark.filterwarnings("error")

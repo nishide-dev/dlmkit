@@ -1,7 +1,7 @@
 """The publisher-named models with a method outside them against the baseline
 records.
 
-``tests/plain/baseline/weighted.py`` builds each case's model, runs the case and
+``tests/baseline/weighted.py`` builds each case's model, runs the case and
 records it; the manifest ``weighted.json`` names the pinned commit, the record
 part with the SHA-256 of its files, the cases, and the order in which each
 family's weights are drawn. A case is compared by bit patterns, and only in the
@@ -28,7 +28,7 @@ from dlmkit.methods.method import BoundMethod
 from dlmkit.models.ddit.configuration_published_ddit import BD3LMConfig
 from dlmkit.models.ddit.modeling_published_ddit import BD3LM
 from dlmkit.samplers import LLaDASampler, MaskedAncestralSampler, StepSampler
-from tests.plain.baseline import manifest, procedures, weighted
+from tests.baseline import manifest, procedures, weighted
 from tests.support.bits import bit_differences, same_values
 
 MANIFEST = manifest.load(procedures.HERE, weighted.MANIFEST)

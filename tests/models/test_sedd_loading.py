@@ -26,9 +26,9 @@ from dlmkit.models.ddit.conversion_published_ddit import convert_sedd_checkpoint
 from dlmkit.models.ddit.modeling_published_ddit import BD3LM, SEDD
 from tests.golden import golden
 from tests.models.test_udlm_duo import _published_layout
-from tests.plain.ddit_layouts import checks, files, sedd
 from tests.support.bits import assert_same_bits
 from tests.support.copies import on_copies
+from tests.support.ddit_layouts import checks, files, sedd
 from tests.support.golden_methods import golden_method
 from tests.support.stored_frequencies import check_stored_frequencies
 from tests.support.stored_time_range import NAMES

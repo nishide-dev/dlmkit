@@ -24,7 +24,7 @@ retirement names its reason and the case that replaces it, or ``"none"``
 order in which ``weighted.py`` draws a family's weights. The manifest names no
 test: the root ``conftest.py``, which reads it for the strict mode, names the
 tests elsewhere that compare with a case, so :func:`load` refuses the key
-``comparisons``. ``tests/plain/test_weighted_baseline.py`` runs the checks
+``comparisons``. ``tests/baseline/test_weighted_baseline.py`` runs the checks
 below.
 """
 

@@ -3,12 +3,12 @@ in bfloat16: transformers' ``DiffusionGemmaForBlockDiffusion``, loaded once,
 against the same object inside DLMKit's ``DiffusionGemmaWrapper``, bound to
 ``diffusion_gemma_method()``, in the same process.
 
-Not run by the test suite (``test_plain_gate_diffusion_gemma.py`` proves it
+Not run by the test suite (``test_gate_diffusion_gemma.py`` proves it
 with a tiny checkpoint on the CPU). From the repository root, in a
 provisioned environment, offline::
 
     CUDA_VISIBLE_DEVICES=<two devices> HF_HUB_OFFLINE=1 .venv/bin/python -B \\
-        tests/models/ports/plain_gate_diffusion_gemma.py \\
+        tests/models/ports/published_gate_diffusion_gemma.py \\
         --model google/diffusiongemma-26B-A4B-it \\
         --revision f7f5b7f5fa82ffc52addd066915886d497f5517b \\
         --output outputs/plain-gate/diffusiongemma-26b-a4b-it.cuda.json
@@ -24,7 +24,7 @@ the weights and their placement are the same by construction and are not
 compared; nothing is kept from one side to the other but each case's
 tensors, in a temporary file removed after the case. The outputs that the
 registered rule does not judge (the uncached second canvas) are
-``observations``. The verdicts are the words of ``plain_gate_families.py``;
+``observations``. The verdicts are the words of ``published_gate_families.py``;
 nothing here gives ``inconclusive``, since the reference is computed in the
 run.
 
@@ -91,8 +91,8 @@ from tests.models.ports import diffusion_gemma_validation as v  # noqa: E402
 from tests.models.ports import (  # noqa: E402
     generate_diffusion_gemma_references as ref,
 )
-from tests.models.ports import plain_gate as base  # noqa: E402
-from tests.models.ports import plain_gate_families as gate  # noqa: E402
+from tests.models.ports import published_gate as base  # noqa: E402
+from tests.models.ports import published_gate_families as gate  # noqa: E402
 from tests.models.ports import weights_identity  # noqa: E402
 
 SCHEMA = 1

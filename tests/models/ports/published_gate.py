@@ -3,7 +3,7 @@ read with ``AutoModel.from_pretrained`` into ``LLaDAModelLM`` (no key
 mapping), compared through ``llada_method`` and ``llada_sampler`` with the
 registered references ``tests/models/ports/references/llada-8b-instruct.*``.
 
-Not run by the test suite (``test_plain_gate.py`` proves it on the CPU with
+Not run by the test suite (``test_gate.py`` proves it on the CPU with
 a tiny checkpoint). It runs from the repository root, in an environment
 already provisioned with ``uv sync --locked --all-extras``, with the Hub's
 library offline, on one visible GPU or on the CPU. The recommended way calls
@@ -14,13 +14,13 @@ libraries it imports may write is not audited). Replace ``<one GPU>`` with
 the device to use::
 
     CUDA_VISIBLE_DEVICES=<one GPU> HF_HUB_OFFLINE=1 .venv/bin/python -B \\
-        tests/models/ports/plain_gate.py \\
+        tests/models/ports/published_gate.py \\
         --model GSAI-ML/LLaDA-8B-Instruct \\
         --revision 08b83a6feb34df1a6011b80c3c00c7563e963b07 \\
         --device cuda --dtype bfloat16 --output outputs/plain-gate/gpu.json
 
     CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 .venv/bin/python -B \\
-        tests/models/ports/plain_gate.py \\
+        tests/models/ports/published_gate.py \\
         --model GSAI-ML/LLaDA-8B-Instruct \\
         --revision 08b83a6feb34df1a6011b80c3c00c7563e963b07 \\
         --device cpu --dtype float32 --output outputs/plain-gate/cpu.json

@@ -6,12 +6,12 @@ without time conditioning. The classes in use fix those settings and have
 tests of their own (``test_mdlm_*.py``, ``test_bd3lm_*.py``,
 ``test_sedd_*.py``, ``test_udlm_duo_*.py``). Here ``BD3LM`` reads the BD3-LM
 layout with four tokens per block, and trial classes over the same body
-(``tests/plain/ddit_layouts``) read the layouts of SEDD, UDLM and Duo, which
+(``tests/support/ddit_layouts``) read the layouts of SEDD, UDLM and Duo, which
 shows that the body takes them unchanged. The trial SEDD layouts have the
 rotary expression of ``DDiTModel``'s default (``negative_power``), where
 ``SEDD`` and ``BD3LM``, which reads the time with one block only, compute the
 publishers' (``reciprocal``). The files are small, with random weights; their
-names are those of the published files (``tests/plain/ddit_layouts/files.py``
+names are those of the published files (``tests/support/ddit_layouts/files.py``
 says where each list comes from). What is compared: the loading information
 of ``AutoModel``, the names and bits of the save, and the logits of today's
 ``DDiTModel`` with the same weights, on the CPU. No published weights are
@@ -35,16 +35,16 @@ from dlmkit.models.ddit.modeling_published_ddit import (
     DDiTBody,
     VocabEmbedding,
 )
-from tests.plain.ddit_layouts import checks, files
-from tests.plain.ddit_layouts.trial_modeling import (
+from tests.support.auto_registry import restored_auto_registry
+from tests.support.bits import assert_same_bits
+from tests.support.ddit_layouts import checks, files
+from tests.support.ddit_layouts.trial_modeling import (
     CLIPPING,
     TrialDDiT,
     TrialDDiTConfig,
     TrialPrefixedDDiT,
     TrialPrefixedDDiTConfig,
 )
-from tests.support.auto_registry import restored_auto_registry
-from tests.support.bits import assert_same_bits
 
 CLASSES = {
     "bd3lm": BD3LM,

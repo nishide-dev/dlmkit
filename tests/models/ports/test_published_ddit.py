@@ -80,8 +80,8 @@ from tests.models.ports.test_published_ports import (
     one_thread,  # noqa: F401 (a fixture)
 )
 from tests.models.test_udlm_duo import _published_layout
-from tests.plain.ddit_layouts import checks
 from tests.support import golden_methods
+from tests.support.ddit_layouts import checks
 from tests.support.golden_samplers import PUBLISHED_SAMPLERS, run
 from tests.support.stored_frequencies import check_stored_frequencies
 from tests.support.stored_time_range import (

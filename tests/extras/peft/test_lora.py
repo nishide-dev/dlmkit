@@ -29,7 +29,7 @@ names.
 
 Merging, for every model but ELF and those of the DDiT family (the merged
 networks of MDLM, SEDD and UDLM are compared in
-``test_plain_ddit_adapters.py``) and both kinds of adapters: in eval mode, after
+``test_ddit_adapters.py``) and both kinds of adapters: in eval mode, after
 ``merge_and_unload()`` the model is the base model again (its class, no PEFT
 module) and the method binds it; every adapted weight is within the empirical
 ``WEIGHT_RTOL`` of ``W + scaling * (B @ A)`` computed in the test, and every
@@ -77,8 +77,8 @@ from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
 from dlmkit.training import StepSeedCallback
 from dlmkit.training._diffusion_trainer import DiffusionTrainer
 from dlmkit.training._lightning import DiffusionModule
-from tests.extras.accelerate.test_plain_trainer import record_arguments
-from tests.plain.baseline import inputs, procedures
+from tests.baseline import inputs, procedures
+from tests.extras.accelerate.test_trainer import record_arguments
 from tests.support import bound_families as families
 from tests.support.comparisons import FIELDS, assert_same, assert_same_prediction
 

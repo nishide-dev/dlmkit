@@ -94,7 +94,7 @@ def test_the_extras_of_the_tests_at_the_lower_bounds_each_have_one_lower_bound()
 # that run; its declared lowest version (0.18.0) cannot be imported with the
 # lowest torch declared (2.7). CI runs the file in its separate torchao step.
 #
-# The files named test_plain_gate*.py test the harnesses of the comparisons with
+# The files named test_gate*.py test the harnesses of the comparisons with
 # published weights.
 # Before loading, each harness compares the installed torch and transformers
 # with the versions in uv.lock, and on a difference it loads nothing and gives
@@ -102,45 +102,149 @@ def test_the_extras_of_the_tests_at_the_lower_bounds_each_have_one_lower_bound()
 # versions registered for a generation set) with ones recorded here, not the
 # lock file's versions, so those that expect a comparison to be made fail at
 # the lower bounds. Two files have a second reason there:
-# - test_plain_gate.py records torch's version with its build label
+# - test_gate.py records torch's version with its build label
 #   (`2.7.0+cpu`), and the harness compares it with the version without one.
-# - test_plain_gate_families.py has a test that needs dlmkit imported from the
+# - test_gate_families.py has a test that needs dlmkit imported from the
 #   repository's files, not from an installed wheel.
 #
-# test_plain_published_ddit.py needs the published weights of MDLM and BD3-LM,
-# test_plain_published_score_ddit.py those of SEDD, UDLM and Duo, and
-# test_plain_published_elf.py those of ELF-B and T5-small, which are not
+# test_published_ddit.py needs the published weights of MDLM and BD3-LM,
+# test_published_score_ddit.py those of SEDD, UDLM and Duo, and
+# test_published_elf.py those of ELF-B and T5-small, which are not
 # distributed: without them their tests skip, and that run fails on a skipped
 # test.
 NOT_AT_THE_LOWER_BOUNDS = {
-    "tests/extras/torchao/test_plain_torchao.py",
-    "tests/models/ports/test_plain_gate.py",
-    "tests/models/ports/test_plain_gate_diffusion_gemma.py",
-    "tests/models/ports/test_plain_gate_families.py",
-    "tests/models/ports/test_plain_gate_gpu.py",
-    "tests/models/ports/test_plain_published_ddit.py",
-    "tests/models/ports/test_plain_published_elf.py",
-    "tests/models/ports/test_plain_published_score_ddit.py",
+    "tests/extras/torchao/test_torchao.py",
+    "tests/models/ports/test_gate.py",
+    "tests/models/ports/test_gate_diffusion_gemma.py",
+    "tests/models/ports/test_gate_families.py",
+    "tests/models/ports/test_gate_gpu.py",
+    "tests/models/ports/test_published_ddit.py",
+    "tests/models/ports/test_published_elf.py",
+    "tests/models/ports/test_published_score_ddit.py",
 }
 
 
-def test_the_tests_at_the_lower_bounds_name_every_plain_test_file() -> None:
+# The other test files of the directories in LISTED_BY_FILE. They are not among
+# the tests that the run was made for, and no reason is recorded for each. They
+# are listed so that a new file of these directories is decided on: it is named
+# in the script, in NOT_AT_THE_LOWER_BOUNDS with its reason, or here.
+NOT_CHOSEN_FOR_THE_LOWER_BOUNDS = {
+    "tests/extras/accelerate/test_block_diffusion.py",
+    "tests/extras/accelerate/test_conditioning.py",
+    "tests/extras/accelerate/test_evaluation_trainer_callback.py",
+    "tests/extras/accelerate/test_offload.py",
+    "tests/extras/accelerate/test_published_device_map.py",
+    "tests/extras/accelerate/test_trainer_callbacks.py",
+    "tests/extras/datasets/test_datasets.py",
+    "tests/extras/datasets/test_sedd_zero_shot_grouping.py",
+    "tests/extras/lightning/test_block_diffusion.py",
+    "tests/extras/lightning/test_conditioning.py",
+    "tests/extras/lightning/test_ema.py",
+    "tests/extras/lightning/test_evaluation_callback.py",
+    "tests/extras/mauve/test_documented_examples.py",
+    "tests/extras/mauve/test_mauve.py",
+    "tests/extras/mauve/test_remdm_mauve.py",
+    "tests/extras/peft/test_documented_examples.py",
+    "tests/extras/peft/test_published_adapters.py",
+    "tests/models/ports/test_complete_loading.py",
+    "tests/models/ports/test_diffusion_gemma.py",
+    "tests/models/ports/test_diffusion_gemma_experts.py",
+    "tests/models/ports/test_diffusion_gemma_published.py",
+    "tests/models/ports/test_diffusion_gemma_validation.py",
+    "tests/models/ports/test_flung.py",
+    "tests/models/ports/test_flung_8b_validation.py",
+    "tests/models/ports/test_flung_generation.py",
+    "tests/models/ports/test_flung_published.py",
+    "tests/models/ports/test_nemotron_diffusion.py",
+    "tests/models/ports/test_nemotron_generation_cached_bitwise.py",
+    "tests/models/ports/test_nemotron_generation_comparison.py",
+    "tests/models/ports/test_nemotron_sigma.py",
+    "tests/models/ports/test_nemotron_sigma_generation.py",
+    "tests/models/ports/test_nemotron_sigma_published.py",
+    "tests/models/ports/test_ports.py",
+    "tests/models/ports/test_published_bd3lm.py",
+    "tests/models/ports/test_published_generation.py",
+    "tests/models/ports/test_published_nemotron_diffusion.py",
+    "tests/models/ports/test_published_nemotron_generation.py",
+    "tests/models/ports/test_published_nemotron_objective.py",
+    "tests/models/ports/test_published_ports.py",
+    "tests/models/ports/test_sigma_8b_validation.py",
+    "tests/models/test_backbone_attention_arguments.py",
+    "tests/models/test_bound_training.py",
+    "tests/models/test_clean_tokens_and_log_snr.py",
+    "tests/models/test_custom_code_sharing.py",
+    "tests/models/test_embedding_representation.py",
+    "tests/models/test_embedding_unit_init.py",
+    "tests/models/test_flung_preset.py",
+    "tests/models/test_golden_published.py",
+    "tests/models/test_golden_tiny.py",
+    "tests/models/test_initialisation.py",
+    "tests/models/test_module_calls.py",
+    "tests/models/test_network_contracts.py",
+    "tests/models/test_network_self_condition.py",
+    "tests/models/test_networks.py",
+    "tests/models/test_prediction_errors.py",
+    "tests/models/test_prefix_cache.py",
+    "tests/models/test_prefix_cache_llada.py",
+    "tests/models/test_prefix_cache_ports.py",
+    "tests/models/test_prefix_cache_self_condition.py",
+    "tests/models/test_quantized_layers.py",
+    "tests/models/test_self_condition.py",
+    "tests/models/test_single_query_attention.py",
+    "tests/models/test_state_to_logits.py",
+    "tests/models/test_structured_attention.py",
+    "tests/models/test_target_time.py",
+    "tests/models/test_targets.py",
+    "tests/models/test_tied_embeddings.py",
+    "tests/models/test_training_inputs.py",
+    "tests/models/test_udlm_duo.py",
+    "tests/models/test_user_network.py",
+}
+LISTED_BY_FILE = ("tests/extras", "tests/models")
+"""The directories whose test files the script names one by one."""
+LISTED_WHOLE = ("tests/baseline", "tests/methods")
+"""The directories that the script names, with every test file in them."""
+
+
+def _undecided(files: set[str], named: set[str]) -> set[str]:
+    """The test files that no entry of ``named`` runs, neither the file, nor
+    one of its tests, nor its directory, and that are not listed as left out."""
+    entries = {entry.split("::")[0] for entry in named}
+    return {
+        name
+        for name in files - NOT_AT_THE_LOWER_BOUNDS - NOT_CHOSEN_FOR_THE_LOWER_BOUNDS
+        if name not in entries
+        and not any(name.startswith(f"{entry}/") for entry in entries)
+    }
+
+
+def _named_at_the_lower_bounds() -> set[str]:
     script = (ROOT / "scripts" / "check_wheel.sh").read_text()
     match = re.search(r"^TESTS=\(\n(.*?)^\)$", script, re.MULTILINE | re.DOTALL)
     assert match is not None
-    named = {line.strip().strip('"') for line in match[1].splitlines()}
-    plain = {
+    return {line.strip().strip('"') for line in match[1].splitlines()}
+
+
+def test_the_tests_at_the_lower_bounds_name_every_plain_test_file() -> None:
+    named = _named_at_the_lower_bounds()
+    files = {
         path.relative_to(ROOT).as_posix()
-        for path in (ROOT / "tests").rglob("test_plain_*.py")
+        for directory in (*LISTED_BY_FILE, *LISTED_WHOLE)
+        for path in (ROOT / directory).rglob("test_*.py")
     }
     # An exception names a file that exists and that the run leaves out.
-    assert plain >= NOT_AT_THE_LOWER_BOUNDS
-    assert not NOT_AT_THE_LOWER_BOUNDS & named
-    assert plain - NOT_AT_THE_LOWER_BOUNDS <= named
-    # The entries that the pattern test_plain_*.py does not find.
+    left_out = NOT_AT_THE_LOWER_BOUNDS | NOT_CHOSEN_FOR_THE_LOWER_BOUNDS
+    assert files >= left_out
+    assert not left_out & {entry.split("::")[0] for entry in named}
+    assert not NOT_AT_THE_LOWER_BOUNDS & NOT_CHOSEN_FOR_THE_LOWER_BOUNDS
+    assert not _undecided(files, named)
+    # The entries in other directories, and those that are directories.
     assert {
         "tests/test_installed_package.py",
-        "tests/plain",
+        *LISTED_WHOLE,
+        "tests/evaluation/test_evaluation.py",
+        "tests/evaluation/test_task_registry_isolation.py",
+        "tests/samplers/test_sampler_contracts.py",
         # The plain BD3LM's time_range() reads its stored scalars with it.
         "tests/test_shortest_decimal.py",
         # The plain models' comparisons give each side its inputs with it.
@@ -150,6 +254,24 @@ def test_the_tests_at_the_lower_bounds_name_every_plain_test_file() -> None:
     } <= named
     for entry in named:
         assert (ROOT / entry.split("::")[0]).exists(), entry
+
+
+@pytest.mark.parametrize(
+    ("name", "undecided"),
+    [
+        ("tests/models/test_new_family_loading.py", True),
+        ("tests/models/ports/test_new_family.py", True),
+        ("tests/extras/peft/test_new_adapters.py", True),
+        ("tests/baseline/test_new_records.py", False),
+        ("tests/methods/test_new_method.py", False),
+    ],
+)
+def test_a_new_test_file_is_decided_on_or_in_a_directory_that_runs_whole(
+    name: str, undecided: bool
+) -> None:
+    assert _undecided({name}, _named_at_the_lower_bounds()) == (
+        {name} if undecided else set()
+    )
 
 
 def test_required_dependencies_each_have_one_lower_bound() -> None:

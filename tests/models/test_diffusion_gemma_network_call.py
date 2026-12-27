@@ -35,7 +35,7 @@ from dlmkit.models.diffusion_gemma._network_call import DiffusionGemmaNetworkCal
 from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
 from dlmkit.protocols import _effective_capabilities
 from tests.models.ports import test_diffusion_gemma as port
-from tests.plain.test_backbone_ends import _public_names
+from tests.models.test_backbone_ends import _public_names
 from tests.support import small_diffusion_gemma as small
 
 MODULE = "dlmkit.models.diffusion_gemma._network_call"

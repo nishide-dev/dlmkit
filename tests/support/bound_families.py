@@ -3,7 +3,7 @@ tests of the entrances share (training, evaluation, adapters, placement,
 saving): the model, states to predict on, and for the families whose training
 or evaluation is tested, the tasks, a short sampler and the training examples.
 
-The models are those of ``tests/plain/baseline/weighted.py`` (its sizes and its
+The models are those of ``tests/baseline/weighted.py`` (its sizes and its
 recipe of the weights), so what they compute can be compared with its records.
 ``sedd_noeos`` and ``flung`` are not among those and are built here.
 """
@@ -42,7 +42,7 @@ from dlmkit.samplers import (
 )
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
-from tests.plain.baseline import inputs, weighted
+from tests.baseline import inputs, weighted
 from tests.support import states
 
 Examples = list[dict[str, list[int]]]

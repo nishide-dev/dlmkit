@@ -2,7 +2,7 @@
 steps with Lightning's DDP on the CPU (gloo, two processes) through
 ``DiffusionModule``, and save from each process what the test compares.
 
-Usage: python plain_ddp_script.py OUTPUT_DIRECTORY KIND, with KIND a name of
+Usage: python ddp_script.py OUTPUT_DIRECTORY KIND, with KIND a name of
 ``bound_families.FAMILIES``. Lightning starts the second process by running
 this script again. Every process reads the same batches; the processes draw
 different numbers because the rank is part of each step's seed.
@@ -47,7 +47,7 @@ from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (  # no
 )
 from dlmkit.training._lightning import DiffusionModule  # noqa: E402
 from dlmkit.types import DiffusionState, Prediction  # noqa: E402
-from tests.plain.baseline import inputs, procedures  # noqa: E402
+from tests.baseline import inputs, procedures  # noqa: E402
 from tests.support import bound_families as families  # noqa: E402
 from tests.support.comparisons import FIELDS  # noqa: E402
 

@@ -1,5 +1,5 @@
 """States to predict on, for the small models of the baseline's sizes
-(``tests/plain/baseline/inputs.py``), by family."""
+(``tests/baseline/inputs.py``), by family."""
 
 from typing import Any
 
@@ -8,7 +8,7 @@ from torch import Tensor
 
 from dlmkit.functional.block import block_causal_structure
 from dlmkit.types import DiffusionState
-from tests.plain.baseline import inputs
+from tests.baseline import inputs
 
 
 def transformer_states() -> dict[str, DiffusionState]:

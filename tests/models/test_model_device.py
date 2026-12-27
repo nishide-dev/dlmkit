@@ -18,7 +18,7 @@ from dlmkit._devices import model_device
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.presets import mdlm_method
 from dlmkit.models import TransformerModel
-from tests.plain.baseline import inputs
+from tests.baseline import inputs
 
 
 def hooked(*devices: Any) -> nn.Sequential:

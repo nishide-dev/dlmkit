@@ -12,7 +12,7 @@ from transformers import AutoConfig, AutoModel
 
 from dlmkit.models.ddit.configuration_published_ddit import BD3LMConfig
 from dlmkit.models.ddit.modeling_published_ddit import BD3LM
-from tests.plain.ddit_layouts import files
+from tests.support.ddit_layouts import files
 
 # The fields of the published files; the sizes are small.
 PUBLISHED = files.LAYOUTS["bd3lm"].config

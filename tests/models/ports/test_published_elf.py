@@ -55,12 +55,11 @@ from dlmkit.models.elf.modeling_elf import ELF
 from dlmkit.objectives import ELFState
 from dlmkit.samplers import Sampler, StepSampler
 from tests.golden import golden
-from tests.models.ports.test_plain_published_score_ddit import check_digests
 from tests.models.ports.test_published_ports import (
     one_thread,  # noqa: F401 (a fixture)
 )
-from tests.plain.ddit_layouts import checks
-from tests.plain.test_elf_loading import (
+from tests.models.ports.test_published_score_ddit import check_digests
+from tests.models.test_elf_loading import (
     _assert_the_published_tensors,
     _without_encoder,
 )
@@ -69,6 +68,7 @@ from tests.support import golden_methods
 from tests.support.bits import same_bits
 from tests.support.comparisons import assert_same, assert_same_prediction
 from tests.support.copies import on_copies
+from tests.support.ddit_layouts import checks
 from tests.support.golden_samplers import PUBLISHED_SAMPLERS, run
 
 pytestmark = pytest.mark.filterwarnings("error")

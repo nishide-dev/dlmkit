@@ -3,9 +3,9 @@
 CPU: what the class does when it is built and loaded.
 
 The wrapper's calls are compared with transformers' in
-``tests/plain/test_diffusion_gemma_method.py`` and
+``tests/methods/test_diffusion_gemma_method.py`` and
 ``tests/models/ports/test_diffusion_gemma.py``, and with the recorded baseline
-in ``tests/plain/test_weighted_baseline.py``. The helpers that these tests
+in ``tests/baseline/test_weighted_baseline.py``. The helpers that these tests
 share with the first are here.
 """
 

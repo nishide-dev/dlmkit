@@ -31,30 +31,30 @@ ROOT = Path(__file__).resolve().parents[2]
 MARKER = "recorded_environment"
 
 RECORDED = [
-    "tests/models/ports/test_plain_8b_validation.py"
+    "tests/models/ports/test_8b_validation.py"
     "::test_every_item_passes_on_the_publishers_tiny_record",
-    "tests/models/ports/test_plain_8b_validation.py"
+    "tests/models/ports/test_8b_validation.py"
     "::test_a_changed_weight_fails_the_comparison",
-    "tests/plain/test_flung_method.py::test_the_tokens_and_calls_are_the_publishers",
-    "tests/evaluation/test_plain_evaluation.py"
+    "tests/methods/test_flung_method.py::test_the_tokens_and_calls_are_the_publishers",
+    "tests/evaluation/test_evaluation.py"
     "::test_the_bound_evaluation_matches_the_baseline",
-    "tests/evaluation/test_plain_evaluation.py"
+    "tests/evaluation/test_evaluation.py"
     "::test_the_bound_llada_evaluation_matches_the_baseline",
-    "tests/plain/test_weighted_baseline.py"
+    "tests/baseline/test_weighted_baseline.py"
     "::test_the_outputs_match_the_weighted_baseline",
-    "tests/plain/test_weighted_baseline.py"
+    "tests/baseline/test_weighted_baseline.py"
     "::test_the_step_form_matches_the_weighted_baseline",
-    "tests/plain/test_weighted_baseline.py"
+    "tests/baseline/test_weighted_baseline.py"
     "::test_the_checkpointed_losses_match_the_weighted_baseline",
-    "tests/plain/test_weighted_baseline.py"
+    "tests/baseline/test_weighted_baseline.py"
     "::test_sedd_in_bd3lms_layout_matches_the_weighted_baseline",
-    "tests/extras/accelerate/test_plain_trainer.py"
+    "tests/extras/accelerate/test_trainer.py"
     "::test_the_batches_reach_the_method_as_recorded",
-    "tests/plain/test_flung_network.py"
+    "tests/models/test_flung_network.py"
     "::test_the_calls_give_the_publishers_values_and_layouts",
-    "tests/plain/test_sigma_network.py"
+    "tests/models/test_sigma_network.py"
     "::test_the_calls_give_the_publishers_values_and_layouts",
-    "tests/plain/test_sigma_method.py::test_the_generation_gives_the_publishers_bits",
+    "tests/methods/test_sigma_method.py::test_the_generation_gives_the_publishers_bits",
 ]
 """The marked comparisons, by test function: those with the baseline (its cases,
 the cases computed by other paths, the batches that the trainer passes on, the
@@ -64,28 +64,28 @@ the bound models, and of the tool of their published comparisons on tiny
 checkpoints, with the outputs recorded from their publishers' code."""
 
 COMPARED_IN_ANY_ENVIRONMENT = [
-    "tests/plain/test_transformer_mdlm.py::test_the_golden_predictions",
-    "tests/plain/test_transformer_mdlm.py::test_the_golden_losses",
-    "tests/plain/test_transformer_mdlm.py::test_the_golden_samples",
-    "tests/plain/test_llada_method.py::test_the_recorded_samples",
-    "tests/plain/test_mdlm_network.py::test_the_golden_network_outputs",
-    "tests/plain/test_mdlm_method.py::test_the_golden_predictions",
-    "tests/plain/test_mdlm_method.py::test_the_golden_losses",
-    "tests/plain/test_mdlm_method.py::test_the_golden_samples",
-    "tests/plain/test_d3pm_method.py::test_the_golden_predictions",
-    "tests/plain/test_d3pm_method.py::test_the_golden_losses",
-    "tests/plain/test_d3pm_method.py::test_the_golden_samples",
-    "tests/plain/test_elf_method.py::test_the_golden_predictions",
-    "tests/plain/test_elf_method.py::test_the_golden_representation",
-    "tests/plain/test_elf_method.py::test_the_golden_losses",
-    "tests/plain/test_elf_method.py::test_the_golden_samples",
-    "tests/plain/test_embedding_diffusion_method.py::test_the_golden_predictions",
-    "tests/plain/test_embedding_diffusion_method.py::test_the_golden_representation",
-    "tests/plain/test_embedding_diffusion_method.py::test_the_golden_losses",
-    "tests/plain/test_embedding_diffusion_method.py::test_the_golden_samples",
-    "tests/plain/test_sedd_method.py::test_the_golden_predictions",
-    "tests/plain/test_sedd_method.py::test_the_golden_losses",
-    "tests/plain/test_sedd_method.py::test_the_golden_samples",
+    "tests/methods/test_transformer_mdlm.py::test_the_golden_predictions",
+    "tests/methods/test_transformer_mdlm.py::test_the_golden_losses",
+    "tests/methods/test_transformer_mdlm.py::test_the_golden_samples",
+    "tests/methods/test_llada_method.py::test_the_recorded_samples",
+    "tests/models/test_mdlm_network.py::test_the_golden_network_outputs",
+    "tests/methods/test_mdlm_method.py::test_the_golden_predictions",
+    "tests/methods/test_mdlm_method.py::test_the_golden_losses",
+    "tests/methods/test_mdlm_method.py::test_the_golden_samples",
+    "tests/methods/test_d3pm_method.py::test_the_golden_predictions",
+    "tests/methods/test_d3pm_method.py::test_the_golden_losses",
+    "tests/methods/test_d3pm_method.py::test_the_golden_samples",
+    "tests/methods/test_elf_method.py::test_the_golden_predictions",
+    "tests/methods/test_elf_method.py::test_the_golden_representation",
+    "tests/methods/test_elf_method.py::test_the_golden_losses",
+    "tests/methods/test_elf_method.py::test_the_golden_samples",
+    "tests/methods/test_embedding_diffusion_method.py::test_the_golden_predictions",
+    "tests/methods/test_embedding_diffusion_method.py::test_the_golden_representation",
+    "tests/methods/test_embedding_diffusion_method.py::test_the_golden_losses",
+    "tests/methods/test_embedding_diffusion_method.py::test_the_golden_samples",
+    "tests/methods/test_sedd_method.py::test_the_golden_predictions",
+    "tests/methods/test_sedd_method.py::test_the_golden_losses",
+    "tests/methods/test_sedd_method.py::test_the_golden_samples",
 ]
 """The comparisons with records that the lower-bound run selects, by test
 function. They pass at the declared lower bounds and at the locked versions;

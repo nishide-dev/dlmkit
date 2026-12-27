@@ -3,7 +3,7 @@ bound to its method, with the publishers' code on the published weights: the
 registered comparisons (``compare_flung_8b.py``, ``compare_sigma_8b.py``) and
 items about how the models were loaded.
 
-Not run by the test suite (``test_plain_8b_validation.py`` runs it in the tiny
+Not run by the test suite (``test_8b_validation.py`` runs it in the tiny
 mode). It runs like the registered tools: in this repository's environment,
 from the repository root, on one GPU, after the publisher's side has written
 its record (``generate_flung_8b_references.py``,
@@ -11,10 +11,10 @@ its record (``generate_flung_8b_references.py``,
 once)::
 
     CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \\
-        tests/models/ports/compare_plain_8b.py flung \\
+        tests/models/ports/compare_8b.py flung \\
         --reference outputs/flung-8b/reference --output outputs/flung-8b/plain
     CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \\
-        tests/models/ports/compare_plain_8b.py sigma \\
+        tests/models/ports/compare_8b.py sigma \\
         --reference outputs/nemotron-labs-sigma-8b/reference \\
         --output outputs/nemotron-labs-sigma-8b/plain
 
@@ -90,7 +90,7 @@ from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import (  # noqa: E402
 )
 from tests.models.ports import compare_flung_8b as flung  # noqa: E402
 from tests.models.ports import compare_sigma_8b as sigma  # noqa: E402
-from tests.models.ports import plain_gate  # noqa: E402
+from tests.models.ports import published_gate  # noqa: E402
 
 SCHEMA = 1
 ENTRANCE_ITEMS = ("loading", "names", "ignored_tensors")
@@ -109,7 +109,7 @@ class Ignored:
 
 # The digests are those of the publishers' loaded models (bfloat16) in the
 # reference records of the registered comparisons;
-# ``references/plain-8b.ignored-tensors.json`` holds them with their source.
+# ``references/8b.ignored-tensors.json`` holds them with their source.
 _INCREMENTS = Ignored(
     "float32",
     (32,),
@@ -166,7 +166,7 @@ def load_plain(
     (directory,) = {file.parent for file in files}
     model, info = AutoModel.from_pretrained(
         directory,
-        **plain_gate.from_pretrained_options(
+        **published_gate.from_pretrained_options(
             output_loading_info=True, use_safetensors=True, **options
         ),
     )
@@ -218,7 +218,7 @@ def entrance_items(
     if loaded is None:
         return [item(name, {}, "no model was loaded") for name in names]
     reference = reference_tensors if isinstance(reference_tensors, Mapping) else {}
-    kinds = plain_gate.LOADING_INFO
+    kinds = published_gate.LOADING_INFO
     loading = {
         "class": loaded.is_expected_class,
         "every_list_present": set(loaded.info) == set(kinds),

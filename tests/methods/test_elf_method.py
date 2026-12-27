@@ -11,7 +11,7 @@
   network). The random draws are not recomputed: the next two references hold
   them;
 - the recorded baseline, cases ``elf`` and ``elf_sampler``, which
-  ``tests/plain/test_weighted_baseline.py`` compares;
+  ``tests/baseline/test_weighted_baseline.py`` compares;
 - the golden outputs of the earlier implementation (``tests/golden/tiny/elf``),
   compared by the goldens' own rule: the network's output and the predictions,
   the representation's maps, the losses and metrics of the two recorded
@@ -58,19 +58,19 @@ from dlmkit.samplers import (
 )
 from dlmkit.schedules import LinearGaussianSchedule, LinearTimeGrid
 from dlmkit.types import DiffusionState
+from tests.baseline import inputs, weighted
+from tests.baseline.procedures import seeded
 from tests.golden import golden
 from tests.golden.golden import GoldenCase
-from tests.models.test_golden_tiny import OBJECTIVES, _collated_labels
-from tests.models.test_golden_tiny import _state as golden_state
-from tests.plain.baseline import inputs, weighted
-from tests.plain.baseline.procedures import seeded
-from tests.plain.test_embedding_diffusion_method import (
+from tests.methods.test_embedding_diffusion_method import (
     DTYPES,
     _enable,
     _enable_by_the_older_name,
     _enable_non_reentrant,
 )
-from tests.plain.test_embedding_diffusion_method import pair as gaussian_pair
+from tests.methods.test_embedding_diffusion_method import pair as gaussian_pair
+from tests.models.test_golden_tiny import OBJECTIVES, _collated_labels
+from tests.models.test_golden_tiny import _state as golden_state
 from tests.support import elf_checkpoint as layout
 from tests.support.bits import same_values
 from tests.support.comparisons import assert_same

@@ -8,7 +8,7 @@ integers.
 
 The values are compared elsewhere: the prediction, with and without the cache
 of a clean prefix, the loss, the gradients and the samples (in both forms) with
-the recorded baseline in ``tests/plain/test_weighted_baseline.py`` (cases
+the recorded baseline in ``tests/baseline/test_weighted_baseline.py`` (cases
 ``llada``, ``llada_sampler`` and ``llada_sampler_more``), and the cached
 predictions with the uncached ones in
 ``tests/models/test_prefix_cache_llada.py``.
@@ -44,7 +44,7 @@ from dlmkit.samplers import (
 )
 from dlmkit.schedules import LogLinearInterpolatingSchedule, UniformTimeSampler
 from dlmkit.types import DiffusionState
-from tests.plain.baseline import inputs, weighted
+from tests.baseline import inputs, weighted
 from tests.samplers import test_published_samplers as published_samplers
 from tests.samplers.test_llada_recorded import SAMPLES
 from tests.support.comparisons import assert_same, assert_same_samples

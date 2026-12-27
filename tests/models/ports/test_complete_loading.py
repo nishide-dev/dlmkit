@@ -16,8 +16,8 @@ from dlmkit.models.ddit.modeling_published_ddit import SEDD
 from dlmkit.models.elf.modeling_elf import ELF
 from tests.models import small_models
 from tests.models.ports.complete_loading import IncompleteCheckpoint, read_complete
-from tests.plain.ddit_layouts import sedd
 from tests.support import elf_checkpoint, published_checkpoints, small_diffusion_gemma
+from tests.support.ddit_layouts import sedd
 from tests.support.published_checkpoints import CHECKPOINTS
 
 CHANGES = ("missing", "unexpected", "mismatched")

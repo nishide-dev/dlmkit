@@ -91,7 +91,7 @@ jobs:
       # DLMKIT_TEST_EXTRAS names the extras installed above: the root
       # conftest.py fails the run if one of their tests is skipped or none ran.
       # DLMKIT_BASELINE_STRICT=1 fails it, likewise, unless every comparison
-      # with the baseline recorded at the pinned commit (tests/plain) ran and
+      # with the baseline recorded at the pinned commit (tests/baseline) ran and
       # passed: the runner's environment is the recorded one, so a skip there
       # (a changed environment) is a failure to look at, not a pass.
       - name: Pytest

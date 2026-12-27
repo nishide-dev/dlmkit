@@ -25,9 +25,9 @@ from dlmkit.methods.presets import flung_8b_method
 from dlmkit.models.flung.modeling_flung import FlungModel
 from dlmkit.samplers import SamplerOutput
 from dlmkit.types import DiffusionState, Prediction
+from tests.baseline import inputs
 from tests.models.ports import test_flung_generation as generation
 from tests.models.ports.test_flung_published import write_published
-from tests.plain.baseline import inputs
 from tests.support.comparisons import (
     assert_same,
     assert_same_prediction,

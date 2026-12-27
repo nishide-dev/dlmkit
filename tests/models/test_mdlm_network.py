@@ -21,12 +21,12 @@ from dlmkit.models import DDiTModel
 from dlmkit.models.ddit.configuration_published_ddit import MDLMConfig
 from dlmkit.models.ddit.modeling_published_ddit import MDLM
 from tests.golden import golden
-from tests.plain.ddit_layouts import checks, files
-from tests.plain.ddit_layouts.trial_modeling import (
+from tests.support.bits import assert_same_bits, same_bits
+from tests.support.ddit_layouts import checks, files
+from tests.support.ddit_layouts.trial_modeling import (
     TrialPrefixedDDiT,
     TrialPrefixedDDiTConfig,
 )
-from tests.support.bits import assert_same_bits, same_bits
 from tests.support.golden_methods import golden_method
 
 

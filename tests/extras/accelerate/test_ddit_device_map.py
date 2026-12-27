@@ -1,5 +1,5 @@
 """``device_map`` on the DDiT with the published names: the classes of
-MDLM and BD3-LM, and a trial class (``tests/plain/ddit_layouts``) of the same
+MDLM and BD3-LM, and a trial class (``tests/support/ddit_layouts``) of the same
 body without the prefix.
 
 The published files are read onto the CPU, with the raw table, the stored
@@ -19,9 +19,9 @@ from transformers import PreTrainedModel
 
 from dlmkit.models import DDiTModel
 from dlmkit.models.ddit.modeling_published_ddit import BD3LM, VocabEmbedding
-from tests.plain.ddit_layouts import checks, files
-from tests.plain.ddit_layouts.trial_modeling import CLIPPING
 from tests.support.auto_registry import restored_auto_registry
+from tests.support.ddit_layouts import checks, files
+from tests.support.ddit_layouts.trial_modeling import CLIPPING
 
 LAYOUTS = ["mdlm", "bd3lm", "sedd_small"]
 

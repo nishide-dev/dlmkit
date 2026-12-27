@@ -36,7 +36,7 @@ from dlmkit.samplers import (
 )
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
-from tests.plain.baseline import inputs, weighted
+from tests.baseline import inputs, weighted
 
 
 def mdlm() -> BoundMethod:

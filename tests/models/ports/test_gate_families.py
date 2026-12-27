@@ -1,5 +1,5 @@
 """The real-checkpoint entrance of the publisher-named Dream and
-Nemotron-Labs-Diffusion (``plain_gate_families.py``) and its check of the
+Nemotron-Labs-Diffusion (``published_gate_families.py``) and its check of the
 files (``published_files.py``), proven on the CPU with tiny checkpoints.
 
 Each tiny checkpoint has the published layout (names, configuration,
@@ -49,8 +49,8 @@ from dlmkit.models.dream.modeling_dream import DreamModel
 from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
     NemotronLabsDiffusionModel,
 )
-from tests.models.ports import plain_gate, weights_identity
-from tests.models.ports import plain_gate_families as gate
+from tests.models.ports import published_gate, weights_identity
+from tests.models.ports import published_gate_families as gate
 from tests.models.ports import test_nemotron_diffusion as nemotron_ports
 from tests.models.ports import test_ports as dream_ports
 from tests.models.ports.generate_references import environment, summarise
@@ -149,7 +149,7 @@ def _listed(name: str, directory: Path) -> dict[str, Any]:
             "digest": weights_identity._digests(path, algorithm)[0],
             "size": path.stat().st_size,
         }
-    known = plain_gate.KNOWN[name]
+    known = published_gate.KNOWN[name]
     return {
         "repository": known["repository"],
         "revision": known["revision"],
@@ -174,7 +174,7 @@ def _chat(tokenizer: Any) -> dict[str, Any]:
 
 
 def _header(name: str, mode: gate.Mode = gate.CPU) -> dict[str, Any]:
-    known = plain_gate.KNOWN[name]
+    known = published_gate.KNOWN[name]
     return {
         "model": name,
         "repository": known["repository"],
@@ -194,7 +194,7 @@ def _dream_reference(weights: Path, mode: gate.Mode = gate.CPU) -> dict[str, Any
     network.config.shift_logits = False
     generator = torch.Generator().manual_seed(5)
     inputs, logits = {}, {}
-    for case in plain_gate.cases_of(mode.name):
+    for case in published_gate.cases_of(mode.name):
         batch = 2 if case.endswith("pad") else 1
         ids = torch.randint(0, dream_ports.MASK, (batch, 16), generator=generator)
         mask = None
@@ -276,8 +276,8 @@ def _use_small_set(
     monkeypatch.setattr(cases, "WEIGHTS_SHA256", {"model.safetensors": digest})
     versions = {
         "python": ".".join(gate.guard.python_version().split(".")[:2]),
-        "torch": plain_gate._version("torch"),
-        "transformers": plain_gate._version("transformers"),
+        "torch": published_gate._version("torch"),
+        "transformers": published_gate._version("transformers"),
     }
     monkeypatch.setattr(cases, "DLMKIT_ENVIRONMENT", versions)
 
@@ -433,7 +433,7 @@ def _copy(root: Path, tmp_path: Path) -> Path:
 def _run(name: str, root: Path, **options: Any) -> dict[str, Any]:
     weights = options.pop("weights", root / "weights")
     arguments: dict[str, Any] = {
-        "revision": plain_gate.KNOWN[name]["revision"],
+        "revision": published_gate.KNOWN[name]["revision"],
         "references": root / "references",
         "listed": _listed(name, root / "weights"),
         **options,
@@ -453,7 +453,7 @@ def _verdicts(result: dict[str, Any], **match: Any) -> set[str]:
 
 def _not_passed(result: dict[str, Any]) -> list[tuple[Any, ...]]:
     return [
-        (*plain_gate._key(item), item["verdict"])
+        (*published_gate._key(item), item["verdict"])
         for item in result["comparisons"]
         if item["verdict"] != "pass"
     ]
@@ -499,12 +499,12 @@ def test_the_registered_references_and_published_files_are_the_expected_ones() -
     for name, family in gate.CHECKPOINTS.items():
         references = {}
         for kind, suffix in family.references.items():
-            path = plain_gate.REFERENCES / f"{name}.{suffix}.json"
-            reference, problems, _ = plain_gate.read_reference(kind, path)
+            path = published_gate.REFERENCES / f"{name}.{suffix}.json"
+            reference, problems, _ = published_gate.read_reference(kind, path)
             assert not problems and reference is not None
             references[kind] = reference
         assert gate.validate(family, references) == []
-        listed, known = published_files()[name], plain_gate.KNOWN[name]
+        listed, known = published_files()[name], published_gate.KNOWN[name]
         assert (listed["repository"], listed["revision"]) == (
             known["repository"],
             known["revision"],
@@ -522,7 +522,7 @@ def test_the_registered_references_and_published_files_are_the_expected_ones() -
 def test_it_passes_when_the_plain_dream_reproduces_the_references(dream: Path) -> None:
     result = _run(DREAM, dream)
     assert _not_passed(result) == []
-    assert [plain_gate._key(item) for item in result["comparisons"]] == (
+    assert [published_gate._key(item) for item in result["comparisons"]] == (
         gate.planned_comparisons(gate.DREAM)
     )
     assert result["verdict"] == PASSED
@@ -543,7 +543,7 @@ def test_it_passes_when_the_plain_nemotron_reproduces_the_references(
 ) -> None:
     result = _run(NEMOTRON, nemotron)
     assert _not_passed(result) == []
-    assert [plain_gate._key(item) for item in result["comparisons"]] == (
+    assert [published_gate._key(item) for item in result["comparisons"]] == (
         gate.planned_comparisons(gate.NEMOTRON)
     )
     assert result["generation_set"]["verdict"] == {"plain": PASSED}
@@ -559,7 +559,7 @@ def test_workers_give_the_comparisons_of_one_process(nemotron: Path) -> None:
 def test_a_snapshot_of_a_hub_cache_is_checked_as_one(
     dream: Path, tmp_path: Path
 ) -> None:
-    known = plain_gate.KNOWN[DREAM]
+    known = published_gate.KNOWN[DREAM]
     folder = tmp_path / weights_identity.cache_folder(known["repository"])
     snapshot = folder / "snapshots" / known["revision"]
     snapshot.mkdir(parents=True)
@@ -818,7 +818,7 @@ def _passing(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every check and comparison of a run passes, nothing being loaded."""
 
     def run(name: str, *_: Any) -> dict[str, dict[str, Any]]:
-        record = plain_gate._new_record()
+        record = published_gate._new_record()
         for key in gate.planned_comparisons(gate.CHECKPOINTS[name]):
             record["items"].append(gate._item(key, "pass"))
         return {"plain": record}
@@ -826,12 +826,12 @@ def _passing(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gate, "_run", run)
     monkeypatch.setattr(gate, "_checks", lambda *_: None)
     clean = {"commit": "0" * 40, "clean": True}
-    monkeypatch.setattr(plain_gate, "code_state", lambda: clean)
+    monkeypatch.setattr(published_gate, "code_state", lambda: clean)
     monkeypatch.setattr(gate, "modules_not_of_the_repository", list)
 
 
 def _registered(name: str, **options: Any) -> dict[str, Any]:
-    revision = plain_gate.KNOWN[name]["revision"]
+    revision = published_gate.KNOWN[name]["revision"]
     return gate.run_gate(name, Path("unused"), revision=revision, **options)
 
 
@@ -841,9 +841,9 @@ def tracked(monkeypatch: pytest.MonkeyPatch) -> None:
     the tests run (another file is not)."""
 
     def is_tracked(path: Path, data: bytes) -> bool:
-        return path.resolve().is_relative_to(plain_gate.ROOT)
+        return path.resolve().is_relative_to(published_gate.ROOT)
 
-    monkeypatch.setattr(plain_gate, "tracked_at_commit", is_tracked)
+    monkeypatch.setattr(published_gate, "tracked_at_commit", is_tracked)
 
 
 @pytest.mark.parametrize("name", sorted(gate.CHECKPOINTS))
@@ -864,7 +864,7 @@ def test_a_consistent_substituted_reference_gives_no_unqualified_pass(
     expected digest: they are valid, and every comparison may pass."""
     for suffix in gate.CHECKPOINTS[name].references.values():
         file = f"{name}.{suffix}.json"
-        shutil.copyfile(plain_gate.REFERENCES / file, tmp_path / file)
+        shutil.copyfile(published_gate.REFERENCES / file, tmp_path / file)
     path = tmp_path / f"{name}.cpu.json"
     reference = json.loads(path.read_text())
     reference["logits"]["m16"]["sha256"] = "0" * 64
@@ -892,14 +892,14 @@ def test_each_condition_of_an_unqualified_pass_is_needed(
     if wrong == "edited":
         # The registered path, with content that is not the commit's.
         monkeypatch.setattr(
-            plain_gate, "tracked_at_commit", lambda path, _: path == LISTING
+            published_gate, "tracked_at_commit", lambda path, _: path == LISTING
         )
         reason = "the cpu reference is not the registered file"
     elif wrong == "elsewhere":
         # Tracked, at another path of the repository.
-        monkeypatch.setattr(plain_gate, "tracked_at_commit", lambda *_: True)
+        monkeypatch.setattr(published_gate, "tracked_at_commit", lambda *_: True)
         file = f"{DREAM}.cpu.json"
-        shutil.copyfile(plain_gate.REFERENCES / file, tmp_path / file)
+        shutil.copyfile(published_gate.REFERENCES / file, tmp_path / file)
         options["references"] = tmp_path
         reason = "the cpu reference is not the registered file"
     elif wrong == "listing":
@@ -907,7 +907,7 @@ def test_each_condition_of_an_unqualified_pass_is_needed(
         reason = "the list of published files is not the registered one"
     else:
         dirty = {"commit": "0" * 40, "clean": False}
-        monkeypatch.setattr(plain_gate, "code_state", lambda: dirty)
+        monkeypatch.setattr(published_gate, "code_state", lambda: dirty)
         reason = "the code is not that of the recorded commit"
     result = _registered(DREAM, **options)
     assert result["not_authoritative_because"] == [reason]
@@ -953,7 +953,7 @@ def test_a_module_file_that_git_ignores_is_not_of_the_repository(
         module.__file__ = str(tmp_path / f"{name}.py")
         monkeypatch.setitem(sys.modules, f"dlmkit._{name}", module)
     git("add", "known.py", ".gitignore")
-    monkeypatch.setattr(plain_gate, "ROOT", tmp_path)
+    monkeypatch.setattr(published_gate, "ROOT", tmp_path)
     found = gate.modules_not_of_the_repository()
     assert "dlmkit._known" not in found
     assert {"dlmkit._ignored", "dlmkit._new"} <= set(found)
@@ -972,7 +972,7 @@ def test_only_a_namespace_package_inside_the_repository_needs_no_file(
     root = tmp_path / "repository"
     for directory in (root / "inside", tmp_path / "outside"):
         directory.mkdir(parents=True)
-    monkeypatch.setattr(plain_gate, "ROOT", root)
+    monkeypatch.setattr(published_gate, "ROOT", root)
     # A package that code made, with a path inside the repository.
     made = types.ModuleType("dlmkit._made")
     made.__path__ = [str(root / "inside")]
@@ -1021,15 +1021,15 @@ def test_a_process_that_imports_a_copy_of_the_library_is_recognised(
     """A fresh process with the entrance's imports: the repository's own
     modules hold, an identical copy of ``dlmkit`` earlier on the path does
     not."""
-    paths = [str(plain_gate.ROOT)]
+    paths = [str(published_gate.ROOT)]
     if copied:
-        source = plain_gate.ROOT / "src" / "dlmkit"
+        source = published_gate.ROOT / "src" / "dlmkit"
         ignored = shutil.ignore_patterns("__pycache__")
         shutil.copytree(source, tmp_path / "dlmkit", ignore=ignored)
         paths.insert(0, str(tmp_path))
     code = (
         "import json\n"
-        "from tests.models.ports import plain_gate_families as gate\n"
+        "from tests.models.ports import published_gate_families as gate\n"
         "print(json.dumps(gate.modules_not_of_the_repository()))\n"
     )
     done = subprocess.run(
@@ -1068,7 +1068,7 @@ def _generation_items(endings: dict[str, str], strict: str = "pass") -> list[Any
 
 
 def _recorded_endings() -> dict[str, str]:
-    path = plain_gate.REFERENCES / f"{NEMOTRON}.generation-comparison.cpu-2.json"
+    path = published_gate.REFERENCES / f"{NEMOTRON}.generation-comparison.cpu-2.json"
     return {run["name"]: run["ending"] for run in json.loads(path.read_text())["runs"]}
 
 
@@ -1354,7 +1354,7 @@ def test_other_versions_than_the_generation_sets_load_nothing(
 
 @pytest.fixture
 def offline(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(plain_gate, "hub_offline", lambda: True)
+    monkeypatch.setattr(published_gate, "hub_offline", lambda: True)
 
 
 def _command(root: Path, output: Path, *extra: str) -> list[str]:
@@ -1364,7 +1364,7 @@ def _command(root: Path, output: Path, *extra: str) -> list[str]:
         "--model",
         str(root / "weights"),
         "--revision",
-        plain_gate.KNOWN[DREAM]["revision"],
+        published_gate.KNOWN[DREAM]["revision"],
         "--output",
         str(output),
         *extra,
@@ -1424,6 +1424,6 @@ def test_the_command_bounds_the_workers(
 def test_the_command_refuses_to_run_online(
     dream: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(plain_gate, "hub_offline", lambda: False)
+    monkeypatch.setattr(published_gate, "hub_offline", lambda: False)
     with pytest.raises(SystemExit, match="HF_HUB_OFFLINE"):
         gate.main(_command(dream, tmp_path / "result.json"))

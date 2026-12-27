@@ -15,7 +15,7 @@ states), against three references:
   The two share the method and the children, so a regression of that shared
   code does not show here;
 - the recorded baseline, cases ``gaussian_x0`` and ``gaussian_velocity`` with
-  their ``_sampler``, which ``tests/plain/test_weighted_baseline.py``
+  their ``_sampler``, which ``tests/baseline/test_weighted_baseline.py``
   compares;
 - the golden outputs of the earlier implementation (``tests/golden/tiny``,
   ``gaussian_transformer`` and ``gaussian_velocity_ddit``), compared by the
@@ -64,11 +64,11 @@ from dlmkit.registry import to_config
 from dlmkit.samplers import Sampler, StepSampler
 from dlmkit.schedules import CosineGaussianSchedule, LinearGaussianSchedule
 from dlmkit.types import DiffusionState
+from tests.baseline import inputs, weighted
+from tests.baseline.procedures import seeded
 from tests.golden import golden
 from tests.golden.golden import GoldenCase
 from tests.models.test_golden_tiny import OBJECTIVES, _collated_labels
-from tests.plain.baseline import inputs, weighted
-from tests.plain.baseline.procedures import seeded
 from tests.support.bound_families import with_dropout
 from tests.support.comparisons import assert_same, assert_same_prediction
 from tests.support.copies import on_copies

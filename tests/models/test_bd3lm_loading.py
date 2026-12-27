@@ -23,8 +23,8 @@ from dlmkit.models import DDiTModel
 from dlmkit.models.ddit.configuration_published_ddit import BD3LMConfig
 from dlmkit.models.ddit.modeling_published_ddit import BD3LM
 from tests.models.test_udlm_duo import _published_layout
-from tests.plain.ddit_layouts import checks, files
 from tests.support.bits import assert_same_bits
+from tests.support.ddit_layouts import checks, files
 from tests.support.stored_frequencies import check_stored_frequencies
 from tests.support.stored_time_range import (
     NAMES,

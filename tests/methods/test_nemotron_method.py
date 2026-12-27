@@ -12,7 +12,7 @@ they check:
 - for the autoregressive mode, transformers' ``Ministral3ForCausalLM`` with
   the same weights, bit for bit, which does not share the network call either.
 
-``tests/plain/test_weighted_baseline.py`` compares the predictions of the calls
+``tests/baseline/test_weighted_baseline.py`` compares the predictions of the calls
 of the block decoding, the loss, the gradients (also with gradient
 checkpointing) and the samples with the recorded baseline (cases ``nemotron``
 and ``nemotron_sampler``). Everything here runs on the CPU with transformers'
@@ -53,8 +53,8 @@ from dlmkit.registry import to_config
 from dlmkit.samplers import NemotronDiffusionSampler, SamplerOutput
 from dlmkit.schedules import LogLinearInterpolatingSchedule, UniformTimeSampler
 from dlmkit.types import DiffusionState
+from tests.baseline import inputs, weighted
 from tests.models.ports.test_nemotron_diffusion import _causal_lm
-from tests.plain.baseline import inputs, weighted
 from tests.support import nemotron_reference as routine
 from tests.support.comparisons import (
     assert_same,

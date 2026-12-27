@@ -1,4 +1,4 @@
-"""``plain_gate_diffusion_gemma.py`` proven on the CPU with a tiny random
+"""``published_gate_diffusion_gemma.py`` proven on the CPU with a tiny random
 checkpoint in the publisher's layout: every registered comparison is planned
 and made, a wrapper that computes otherwise fails, what raises is not run,
 and what is refused before loading. Nothing here uses a GPU or the published
@@ -20,9 +20,9 @@ from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemm
 from tests.models.ports import compare_diffusion_gemma as compare
 from tests.models.ports import diffusion_gemma_validation as v
 from tests.models.ports import generate_diffusion_gemma_references as ref
-from tests.models.ports import plain_gate
-from tests.models.ports import plain_gate_diffusion_gemma as entry
-from tests.models.ports import plain_gate_families as gate
+from tests.models.ports import published_gate
+from tests.models.ports import published_gate_diffusion_gemma as entry
+from tests.models.ports import published_gate_families as gate
 from tests.models.ports.test_diffusion_gemma import C
 
 SECRET = "/a/path/that/must/not/be/written"
@@ -93,7 +93,7 @@ def test_the_registered_comparisons_are_planned() -> None:
 
 
 def test_the_checkpoint_is_the_known_one() -> None:
-    known = plain_gate.KNOWN[v.NAME]
+    known = published_gate.KNOWN[v.NAME]
     assert (known["repository"], known["revision"]) == (v.REPOSITORY, v.REVISION)
     assert v.NAME == gate.DIFFUSION_GEMMA
 
@@ -105,7 +105,7 @@ def test_the_wrapper_passes_and_leaves_nothing(
     assert result["execution_errors"] == {}
     bad = [i for i in result["comparisons"] if i["verdict"] != "pass"]
     assert bad == []
-    assert [plain_gate._key(i) for i in result["comparisons"]] == (
+    assert [published_gate._key(i) for i in result["comparisons"]] == (
         entry.planned_comparisons()
     )
     assert result["verdict"] == gate.NOT_AUTHORITATIVE

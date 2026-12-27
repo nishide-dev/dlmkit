@@ -1,7 +1,7 @@
 """D3PM (absorbing and uniform diffusion, the discrete-time objective on ``T``
 steps) as a method bound to DLMKit's own ``TransformerModel``.
 
-``tests/plain/test_weighted_baseline.py`` compares the prediction, the loss,
+``tests/baseline/test_weighted_baseline.py`` compares the prediction, the loss,
 the metrics, the gradients, the samples in the loop form and the discrete-time
 likelihood bound with the recorded baseline, cases ``d3pm_absorbing`` and
 ``d3pm_uniform`` with their ``_sampler`` and ``_bound``. Here:
@@ -44,10 +44,10 @@ from dlmkit.registry import to_config
 from dlmkit.samplers import InterpolatingAncestralSampler, StepSampler
 from dlmkit.schedules import LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState
+from tests.baseline import inputs, procedures, weighted
 from tests.golden import golden
 from tests.golden.golden import GoldenCase
-from tests.plain.baseline import inputs, procedures, weighted
-from tests.plain.test_transformer_mdlm import (
+from tests.methods.test_transformer_mdlm import (
     GOLDEN_LOSSES,
     GOLDEN_SAMPLERS,
     _collated_labels,

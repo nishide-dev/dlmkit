@@ -19,7 +19,7 @@ the dtype and the mode.
 The last tests offload the first parameter, whose device transformers gives
 as the model's, and sample from the bound models without naming a device.
 Nemotron-Labs-Sigma is not among them: it refuses to read some of its weights
-offloaded, and ``test_plain_sigma_offload.py`` tests which and its sampler.
+offloaded, and ``test_sigma_offload.py`` tests which and its sampler.
 
 Only the CPU and the disk are exercised: this machine's tests see no GPU, so
 a map over GPUs, a method on another device than the model's first
@@ -62,7 +62,7 @@ from dlmkit.samplers import (
     Sampler,
 )
 from dlmkit.schedules import LinearTimeGrid
-from tests.plain.baseline import inputs
+from tests.baseline import inputs
 from tests.support import bound_families as families
 from tests.support import elf_checkpoint as layout
 from tests.support.comparisons import FIELDS, assert_same

@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from dlmkit.evaluation import GenerationTask, register_task, registered_tasks
-from tests.plain.baseline import inputs, weighted
+from tests.baseline import inputs, weighted
 from tests.support.task_registry import restored_task_registry
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,7 +54,7 @@ def test_importing_the_baseline_registers_no_task() -> None:
         "import json\n"
         "from dlmkit.evaluation import registered_tasks\n"
         "before = registered_tasks()\n"
-        "import tests.plain.baseline.weighted\n"
+        "import tests.baseline.weighted\n"
         "print(json.dumps([before, registered_tasks()]))"
     )
     result = subprocess.run(

@@ -1,5 +1,5 @@
 """The small Transformer, the sampling call and the routing check that the
-tests of a bound method share (``tests/plain`` and the PEFT extra)."""
+tests of a bound method share (``tests/methods`` and the PEFT extra)."""
 
 from typing import Any
 
@@ -11,7 +11,7 @@ from dlmkit.methods.presets import mdlm_method
 from dlmkit.models import TransformerModel
 from dlmkit.samplers import MaskedAncestralSampler, StepSampler
 from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
-from tests.plain.baseline import inputs, weighted
+from tests.baseline import inputs, weighted
 
 DROPOUT = 0.3
 

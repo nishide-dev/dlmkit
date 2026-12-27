@@ -1,5 +1,5 @@
 """The comparison of the publisher-named FLUNG 8B and Nemotron-Labs-Sigma
-models with their publishers' code (``compare_plain_8b.py``), on the CPU with
+models with their publishers' code (``compare_8b.py``), on the CPU with
 small files.
 
 What is shown here: the published comparisons have the registered numbers of
@@ -25,7 +25,7 @@ from safetensors.torch import load_file, save_file
 
 from dlmkit.methods.method import BoundMethod
 from dlmkit.models import NemotronLabsSigmaModel
-from tests.models.ports import compare_plain_8b as plain
+from tests.models.ports import compare_8b as plain
 
 FAMILIES = ("flung", "sigma")
 FIXTURES = {
@@ -555,7 +555,7 @@ def test_a_published_ignored_tensor_other_than_the_pinned_one_fails(key: str) ->
     assert verdict(bfloat16_sha256="1" * 64, both_sides=True) == "fail"
 
 
-PINS_FILE = Path(__file__).parent / "references" / "plain-8b.ignored-tensors.json"
+PINS_FILE = Path(__file__).parent / "references" / "8b.ignored-tensors.json"
 VALIDATION_PAGE = plain.ROOT / "docs" / "validation" / "published-ports.md"
 RUN_HEADING = (
     "\n### The publisher-named FLUNG 8B and Nemotron-Labs-Sigma 8B models "

@@ -14,7 +14,7 @@ from transformers import TrainerControl, TrainerState, TrainingArguments
 from dlmkit.evaluation import evaluate
 from dlmkit.methods.presets import mdlm_method
 from dlmkit.training import EvaluationTrainerCallback, derive_seed
-from tests.plain.baseline import inputs
+from tests.baseline import inputs
 from tests.support.bound_methods import network
 
 

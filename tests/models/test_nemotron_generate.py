@@ -45,8 +45,8 @@ from dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion import (
 )
 from dlmkit.samplers import NemotronDiffusionSampler
 from dlmkit.types import DiffusionState
+from tests.models.test_nemotron_loading import _load, _published
 from tests.models.test_tied_embeddings import _transformers_warnings
-from tests.plain.test_nemotron_loading import _load, _published
 from tests.support import nemotron_reference as routine
 from tests.support import published_layouts
 from tests.support.comparisons import assert_same, assert_same_prediction
