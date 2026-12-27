@@ -424,7 +424,7 @@ def _load_rows(out: Path) -> tuple[torch.Tensor, dict[str, Any]]:
 def _model() -> tuple[Any, dict[str, Any]]:
     from huggingface_hub import hf_hub_download
 
-    from dlmkit.models import convert_checkpoint
+    from dlmkit.models.conversion import _convert_composed_checkpoint
     from dlmkit.processes import MaskedDiffusion
     from dlmkit.schedules import LogLinearInterpolatingSchedule
 
@@ -434,7 +434,7 @@ def _model() -> tuple[Any, dict[str, Any]]:
     )
     digest = _sha256_file(path)
     assert digest == entry["model_sha256"], "another checkpoint file"
-    model = convert_checkpoint(entry["name"], path)
+    model = _convert_composed_checkpoint(entry["name"], path)
     process = model.process
     assert isinstance(process, MaskedDiffusion), type(process)
     schedule = process.schedule

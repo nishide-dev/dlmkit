@@ -19,11 +19,11 @@ from dlmkit.models import (
     DiffusionLanguageModelConfig,
     EmbeddingRepresentationConfig,
     TransformerConfig,
-    convert_checkpoint,
     elf_config,
     mdlm_config,
     sedd_config,
 )
+from dlmkit.models.conversion import _convert_composed_checkpoint
 from dlmkit.objectives import D3PMObjective, GaussianX0Objective, ScoreEntropyObjective
 from dlmkit.parameterizations import (
     SoftmaxParameterization,
@@ -204,6 +204,8 @@ def published_model(name: str) -> DiffusionLanguageModel:
     (the test is skipped without it)."""
     path = _weights(name)
     if name != "elf-b":
-        return convert_checkpoint(name, path)
+        return _convert_composed_checkpoint(name, path)
     encoder = path.parents[2] / ELF_ENCODER
-    return convert_checkpoint(name, path, encoder=encoder, local_files_only=True)
+    return _convert_composed_checkpoint(
+        name, path, encoder=encoder, local_files_only=True
+    )

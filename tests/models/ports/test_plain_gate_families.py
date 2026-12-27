@@ -44,7 +44,6 @@ from torch import Tensor
 from transformers import PreTrainedTokenizerFast
 from transformers.models.qwen2 import Qwen2Tokenizer
 
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.dream._plain_modeling import DreamModel
 from dlmkit.models.nemotron_diffusion._plain_modeling import (
     NemotronLabsDiffusionModel,
@@ -64,8 +63,6 @@ from tests.models.ports.published_files import (
 )
 from tests.support import nemotron_routine as routine
 from tests.support.published import checkpoints, from_directory
-
-Register = Callable[[Callable[[], object]], None]
 
 cases = gate.cases
 DREAM = "dream-v0-instruct-7b"
@@ -415,16 +412,12 @@ def nemotron_files(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
 
 
 @pytest.fixture
-def dream(dream_files: Path, plain_auto: Register) -> Path:
-    plain_auto(register_plain_models)
+def dream(dream_files: Path) -> Path:
     return dream_files
 
 
 @pytest.fixture
-def nemotron(
-    nemotron_files: Path, plain_auto: Register, monkeypatch: pytest.MonkeyPatch
-) -> Path:
-    plain_auto(register_plain_models)
+def nemotron(nemotron_files: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     _use_small_set(monkeypatch, nemotron_files / "weights")
     return nemotron_files
 

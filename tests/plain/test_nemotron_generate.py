@@ -879,7 +879,7 @@ MODULES = (
     "dlmkit.models.nemotron_diffusion._plain_modeling",
     "dlmkit.methods.presets",
     "dlmkit.samplers",
-    "dlmkit.models._plain_registry",
+    "dlmkit.models",
 )
 
 
@@ -887,9 +887,9 @@ MODULES = (
 def test_the_model_the_presets_and_the_samplers_import_in_any_order(
     first: str,
 ) -> None:
-    """The model's module imports a method preset and a sampler, and the
-    presets import the package of the models: in a fresh interpreter, each
-    can be the first import, and ``generate`` then runs."""
+    """``generate`` uses a method preset, the presets import the package of the
+    models, and that package imports the model's module: in a fresh
+    interpreter, each can be the first import, and ``generate`` then runs."""
     rest = [name for name in MODULES if name != first]
     code = "\n".join(
         [

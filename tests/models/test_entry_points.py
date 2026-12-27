@@ -1,5 +1,5 @@
 """The entry points: a known published checkpoint read with
-``from_pretrained`` at its pinned revision, and ``convert_checkpoint`` (the
+``from_pretrained`` at its pinned revision, and ``_convert_composed_checkpoint`` (the
 checkpoints that are not in transformers' layout)."""
 
 import json
@@ -14,10 +14,14 @@ from dlmkit.models import (
     CheckpointOrigin,
     DiffusionLanguageModel,
     conversion,
-    convert_checkpoint,
     mdlm_config,
 )
-from dlmkit.models.conversion import _CHECKPOINTS, _convert_ddit, _Published
+from dlmkit.models.conversion import (
+    _CHECKPOINTS,
+    _convert_composed_checkpoint,
+    _convert_ddit,
+    _Published,
+)
 from tests.models.ports import test_ports as port_case
 from tests.support.published import checkpoints
 
@@ -90,7 +94,7 @@ def test_the_flattened_tables_are_gone() -> None:
         assert not hasattr(conversion, name), name
 
 
-# --- convert_checkpoint -------------------------------------------------------------
+# --- _convert_composed_checkpoint --------------------------------------------------
 
 
 def _tiny_mdlm(monkeypatch: pytest.MonkeyPatch) -> DiffusionLanguageModel:
@@ -124,12 +128,12 @@ def _published_names(model: DiffusionLanguageModel) -> dict[str, torch.Tensor]:
     return state
 
 
-def test_convert_checkpoint_reads_a_checkpoint_into_its_preset(
+def test_the_composed_conversion_reads_a_checkpoint_into_its_preset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reference = _tiny_mdlm(monkeypatch)
     save_file(_published_names(reference), tmp_path / "model.safetensors")
-    model = convert_checkpoint("mdlm-owt", tmp_path)
+    model = _convert_composed_checkpoint("mdlm-owt", tmp_path)
     assert not model.training
     assert {p.dtype for p in model.parameters()} == {torch.float32}
     assert {p.device.type for p in model.parameters()} == {"cpu"}
@@ -141,7 +145,7 @@ def test_convert_checkpoint_reads_a_checkpoint_into_its_preset(
 @pytest.mark.parametrize(
     "change", ["missing", "unexpected", "misshapen", "rotary", "no rotary"]
 )
-def test_convert_checkpoint_refuses_what_does_not_fit(
+def test_the_composed_conversion_refuses_what_does_not_fit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
     state = _published_names(_tiny_mdlm(monkeypatch))
@@ -168,7 +172,7 @@ def test_convert_checkpoint_refuses_what_does_not_fit(
         "no rotary": r"rotary_emb\.inv_freq",
     }[change]
     with pytest.raises(ValueError, match=match):
-        convert_checkpoint("mdlm-owt", tmp_path)
+        _convert_composed_checkpoint("mdlm-owt", tmp_path)
 
 
 # --- known checkpoints and output validation ---------------------------------------

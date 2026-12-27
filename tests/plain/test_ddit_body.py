@@ -18,8 +18,8 @@ of ``AutoModel``, the names and bits of the save, and the logits of today's
 read.
 """
 
-import itertools
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, cast
 
@@ -27,8 +27,8 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 from transformers import AutoConfig, AutoModel, DynamicCache, PreTrainedModel
+from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
-import dlmkit.models
 from dlmkit.models import DDiTModel, DiffusionLanguageModel
 from dlmkit.models.ddit._plain_modeling import (
     BD3LM,
@@ -46,7 +46,7 @@ from tests.plain.ddit_layouts.trial_modeling import (
     TrialPrefixedDDiT,
     TrialPrefixedDDiTConfig,
 )
-from tests.support.auto_registry import call_registration, restored_auto_registry
+from tests.support.auto_registry import restored_auto_registry
 from tests.support.bits import assert_same_bits
 
 CLASSES = {
@@ -59,8 +59,10 @@ CLASSES = {
 
 
 @pytest.fixture(autouse=True)
-def registered(plain_auto) -> None:
-    plain_auto(checks.register)
+def registered() -> Iterator[None]:
+    with restored_auto_registry():
+        checks.register()
+        yield
 
 
 # --- one body, with and without the prefix -------------------------------------
@@ -331,57 +333,42 @@ def test_a_bd3lm_file_that_says_it_stores_no_range_has_none(tmp_path: Path) -> N
 # --- the thin classes --------------------------------------------------------------
 
 
-ORDERS = list(itertools.permutations(["mdlm", "bd3lm", "today"]))
-
-
-@pytest.mark.parametrize("order", ORDERS, ids="-".join)
-def test_the_thin_classes_coexist_in_every_registration_order(
-    order: tuple[str, ...], tmp_path: Path
-) -> None:
-    """``today`` is what ``import dlmkit.models`` registers. Each file is read
-    with its own class. The composed model read from the BD3-LM file has the
-    same network output, process, objective (its block size and time
-    distribution included) and sampler as one read with no thin class
-    registered."""
+def test_the_thin_classes_coexist_with_dlmkits_own(tmp_path: Path) -> None:
+    """Each file is read with its own class. The composed model read from the
+    BD3-LM file has the same network output, process, objective (its block
+    size and time distribution included) and sampler as one read with only
+    the ``dlmkit_*`` types registered."""
     networks = {name: files.write(tmp_path / name, name) for name in ("mdlm", "bd3lm")}
     networks["mdlm"][1].save_pretrained(tmp_path / "today")
     with restored_auto_registry():
-        from transformers.models.auto.configuration_auto import CONFIG_MAPPING
-
-        CONFIG_MAPPING._extra_content.clear()
-        AutoModel._model_mapping._extra_content.clear()
-        with restored_auto_registry():
-            call_registration(dlmkit.models._register)
-            before = DiffusionLanguageModel.from_pretrained(tmp_path / "bd3lm")
-        for name in order:
-            if name == "today":
-                call_registration(dlmkit.models._register)
-            else:
-                checks.register(name)
-        for name, expected in (
-            ("mdlm", MDLM),
-            ("bd3lm", BD3LM),
-            ("today", DDiTModel),
-        ):
-            model = checks.load(tmp_path / name)
-            assert type(model) is expected
-            network = networks["mdlm" if name == "today" else name][1]
-            checks.assert_same_predictions(
-                model, network, files.VOCAB, time_conditioning=False
-            )
-        composed = DiffusionLanguageModel.from_pretrained(tmp_path / "bd3lm")
-        assert type(composed.network) is type(before.network) is DDiTModel
+        types = CONFIG_MAPPING._extra_content
+        for model_type in [name for name in types if not name.startswith("dlmkit_")]:
+            del AutoModel._model_mapping._extra_content[types.pop(model_type)]
+        before = DiffusionLanguageModel.from_pretrained(tmp_path / "bd3lm")
+    for name, expected in (
+        ("mdlm", MDLM),
+        ("bd3lm", BD3LM),
+        ("today", DDiTModel),
+    ):
+        model = checks.load(tmp_path / name)
+        assert type(model) is expected
+        network = networks["mdlm" if name == "today" else name][1]
         checks.assert_same_predictions(
-            composed.network, before.network, files.VOCAB, time_conditioning=False
+            model, network, files.VOCAB, time_conditioning=False
         )
-        objective = to_config(composed.objective)
-        assert objective == to_config(before.objective)
-        assert objective["block_size"] == 4
-        assert objective["time_sampler"] == to_config(
-            ClippedUniformTimeSampler(*files.STORED_RANGE)
-        )
-        assert to_config(composed.process) == to_config(before.process)
-        assert composed.config.sampler == before.config.sampler
+    composed = DiffusionLanguageModel.from_pretrained(tmp_path / "bd3lm")
+    assert type(composed.network) is type(before.network) is DDiTModel
+    checks.assert_same_predictions(
+        composed.network, before.network, files.VOCAB, time_conditioning=False
+    )
+    objective = to_config(composed.objective)
+    assert objective == to_config(before.objective)
+    assert objective["block_size"] == 4
+    assert objective["time_sampler"] == to_config(
+        ClippedUniformTimeSampler(*files.STORED_RANGE)
+    )
+    assert to_config(composed.process) == to_config(before.process)
+    assert composed.config.sampler == before.config.sampler
 
 
 def test_the_thin_configuration_keeps_the_published_fields(tmp_path: Path) -> None:

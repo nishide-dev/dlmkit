@@ -6,8 +6,8 @@ For each file:
 
 - its identity: the SHA-256 of ``config.json`` and ``model.safetensors``, or
   nothing is read (every test below goes through this check);
-- the entrance: ``AutoModel.from_pretrained`` after ``register_plain_models``
-  with ``trust_remote_code=False`` gives the plain class, and no module of the
+- the entrance: ``AutoModel.from_pretrained`` with
+  ``trust_remote_code=False`` gives the plain class, and no module of the
   publisher's code is imported. Nothing is missing, unexpected or mismatched,
   and, because transformers leaves some names out of that report, the names
   and bits in the file are those of the model's state;
@@ -51,7 +51,6 @@ import hashlib
 import json
 import os
 import sys
-from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 from typing import Any, cast
@@ -74,7 +73,6 @@ from dlmkit.methods.presets import (
     mdlm_sampler,
 )
 from dlmkit.models import DiffusionLanguageModel
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.ddit._plain_configuration import BD3LMConfig, MDLMConfig
 from dlmkit.models.ddit._plain_modeling import BD3LM, MDLM
 from dlmkit.registry import to_config
@@ -106,7 +104,6 @@ from tests.support.stored_time_range import (
 
 pytestmark = pytest.mark.filterwarnings("error")
 
-Register = Callable[[Callable[[], object]], None]
 
 VOCAB, MASK, CONTEXT, HEAD_DIM = 50258, 50257, 1024, 64
 FREQUENCIES = "backbone.rotary_emb.inv_freq"
@@ -242,7 +239,6 @@ def _composed(name: str, directory: Path) -> DiffusionLanguageModel:
 @pytest.mark.parametrize("name", EVERY)
 def test_the_file_is_read_and_saved_as_it_is(
     tmp_path: Path,
-    plain_auto: Register,
     name: str,
     one_thread: None,  # noqa: F811
 ) -> None:
@@ -256,7 +252,6 @@ def test_the_file_is_read_and_saved_as_it_is(
     )
     assert {value.dtype for value in tensors.values()} == {torch.float32}
 
-    plain_auto(register_plain_models)
     remote = {module for module in sys.modules if "transformers_modules" in module}
     model = checks.load(directory, trust_remote_code=False)
     assert {m for m in sys.modules if "transformers_modules" in m} == remote

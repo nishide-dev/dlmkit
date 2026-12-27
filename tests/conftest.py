@@ -30,11 +30,6 @@ Tests marked ``published_ports`` compare the ports of published networks
 with the publishers' logits on the published weights; they are skipped unless
 ``DLMKIT_PORT_WEIGHTS`` names the directory that holds the weights.
 
-``plain_auto`` gives a test a function that calls a registration function
-(one that registers classes with transformers' ``AutoConfig`` and
-``AutoModel``) for this test only: the registrations are undone after the
-test (``tests/support/auto_registry.py``), since they are process-wide.
-
 A test that leaves a torch function mode active (for instance a default
 device set with ``torch.set_default_device``) errors at its teardown. Such a
 mode changes how torch functions dispatch for every later test of the same
@@ -67,7 +62,6 @@ from tests.golden.golden import (
     published_or_skip,
     scorer_weights_directory,
 )
-from tests.support.auto_registry import call_registration, restored_auto_registry
 
 PORTS_MARKER = "published_ports"
 PORTS_ENVIRONMENT_VARIABLE = "DLMKIT_PORT_WEIGHTS"
@@ -177,12 +171,3 @@ def randomize_parameters() -> Callable[[nn.Module], nn.Module]:
         return module
 
     return randomize
-
-
-@pytest.fixture
-def plain_auto() -> Iterator[Callable[[Callable[[], object]], None]]:
-    """Return a function that calls a registration function; whatever it
-    registers with ``AutoConfig`` and ``AutoModel`` is undone after the
-    test, also when the test fails."""
-    with restored_auto_registry():
-        yield call_registration

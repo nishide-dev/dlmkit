@@ -12,11 +12,9 @@ import pytest
 import torch
 import yaml
 from transformers import AutoConfig, AutoModel
-from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 from transformers.models.t5.configuration_t5 import T5Config
 
 import dlmkit.models
-from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
 from dlmkit.models.elf._frozen_encoder import (
     T5_SMALL_ENCODER,
     T5_SMALL_REVISION,
@@ -172,10 +170,7 @@ def test_the_settings_of_the_run_are_ignored_whatever_their_values() -> None:
 # --- the configuration ----------------------------------------------------------
 
 
-def test_the_configuration_is_saved_and_read_back(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_the_configuration_is_saved_and_read_back(tmp_path: Path) -> None:
     config = _small(encoder_source="some/where", encoder_revision="abc")
     config.save_pretrained(tmp_path)
     saved = json.loads((tmp_path / "config.json").read_text())
@@ -346,14 +341,11 @@ def test_the_standard_names_are_the_same_fields() -> None:
         ELFConfig(num_hidden_layers=3, num_layers=4)
 
 
-def test_an_override_with_a_refused_value_builds_no_model(
-    tmp_path: Path, plain_auto: Register
-) -> None:
+def test_an_override_with_a_refused_value_builds_no_model(tmp_path: Path) -> None:
     """transformers sets the keyword arguments of a configuration's
     ``from_pretrained`` after building it, and drops the unknown ones: the
     configuration is returned with the refused value, and every way from it to
     a model refuses it."""
-    plain_auto(register_plain_models)
     refusal = r"latent_std must be positive, got -1\.0"
     ELF(_small(allow_random_encoder=True)).save_pretrained(tmp_path / "model")
     changed = ELFConfig.from_pretrained(tmp_path / "model", latent_std=-1.0)
@@ -373,23 +365,12 @@ def test_an_override_with_a_refused_value_builds_no_model(
         ELFConfig.from_pretrained(tmp_path / "changed")
 
 
-# --- the registration --------------------------------------------------------------
+# --- the two configurations of one name --------------------------------------------
 
 
-def test_the_pair_is_registered_only_on_request(plain_auto: Register) -> None:
-    assert PLAIN_MODELS.count((ELFConfig, ELF)) == 1
-    assert "elf" not in CONFIG_MAPPING
-    models: Any = AutoModel
-    assert ELFConfig not in models._model_mapping
-    with pytest.raises(ValueError, match="Unrecognized configuration class"):
-        AutoModel.from_config(_small())
-    # The classes of the same package registered at import stay.
+def test_each_elf_configuration_builds_its_own_model() -> None:
     today = dlmkit.models.ELFConfig
-    assert today is not ELFConfig and CONFIG_MAPPING["dlmkit_elf"] is today
-    plain_auto(register_plain_models)
-    assert CONFIG_MAPPING["elf"] is ELFConfig
-    assert models._model_mapping[ELFConfig] is ELF
-    assert CONFIG_MAPPING["dlmkit_elf"] is today
+    assert today is not ELFConfig and today.__name__ == ELFConfig.__name__
     with torch.device("meta"):
         assert type(AutoModel.from_config(_small())) is ELF
         assert type(AutoModel.from_config(today())) is dlmkit.models.ELFModel

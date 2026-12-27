@@ -24,7 +24,7 @@ from transformers.models.t5.modeling_t5 import T5EncoderModel
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import DiffusionMethod
-from dlmkit.models._plain_registry import register_plain_models
+from dlmkit.models import convert_checkpoint
 from dlmkit.models.conversion import _convert_elf
 from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model import (
     check_assembly,
@@ -47,8 +47,6 @@ from tests.plain import elf_layout as layout
 from tests.plain.ddit_layouts import checks
 from tests.support.bits import assert_same_bits
 from tests.support.copies import on_copies
-
-Register = Callable[[Callable[[], object]], None]
 
 
 @pytest.fixture
@@ -115,10 +113,9 @@ def test_the_names_and_shapes_are_the_published_ones() -> None:
 
 
 def test_the_converted_checkpoint_is_saved_and_read_back(
-    published: Any, tmp_path: Path, plain_auto: Register
+    published: Any, tmp_path: Path
 ) -> None:
-    plain_auto(register_plain_models)
-    model = convert_elf_checkpoint(published.directory)
+    model = convert_checkpoint("elf-b", published.directory)
     assert type(model) is ELF and not model.training
     _assert_the_published_tensors(_without_encoder(model), published.tensors)
     layout.assert_same_encoder(model, published.encoder)
@@ -141,7 +138,8 @@ def test_the_converted_checkpoint_is_saved_and_read_back(
 
 
 def test_the_conversion_agrees_with_the_existing_one(published: Any) -> None:
-    """The tensors of ``convert_checkpoint("elf-b", ...)``, under its names."""
+    """The tensors of ``_convert_composed_checkpoint("elf-b", ...)``, under
+    its names."""
     existing = _convert_elf(
         layout.checkpoint(published.tensors), published.composed.config
     )
@@ -159,7 +157,9 @@ def test_the_encoder_is_read_from_a_copy_when_given(
     layout.know_the_small_names(monkeypatch, tmp_path / "missing")
     with pytest.raises(OSError, match="cannot read the frozen T5 encoder of ELF"):
         convert_elf_checkpoint(published.directory, local_files_only=True)
-    model = convert_elf_checkpoint(published.directory, encoder=tmp_path / "copy")
+    model = convert_checkpoint(
+        "elf-b", published.directory, encoder=tmp_path / "copy", local_files_only=True
+    )
     layout.assert_same_encoder(model, published.encoder)
     assert model.config.encoder_source == str(tmp_path / "missing")
 

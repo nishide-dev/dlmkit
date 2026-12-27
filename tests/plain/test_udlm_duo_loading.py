@@ -16,23 +16,17 @@ import pytest
 import torch
 from torch import Tensor
 from transformers import AutoConfig, AutoModel, AutoModelForMaskedLM
-from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
-import dlmkit.models
 from dlmkit.models import DDiTModel
-from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.ddit._plain_modeling import BD3LM
 from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from tests.models.test_udlm_duo import _published_layout
 from tests.plain.ddit_layouts import checks, udlm_duo
-from tests.support.auto_registry import call_registration, restored_auto_registry
 from tests.support.bits import assert_same_bits
 from tests.support.copies import on_copies
 from tests.support.stored_frequencies import check_stored_frequencies
 from tests.support.stored_time_range import NAMES
-
-Register = Callable[[Callable[[], object]], None]
 
 FILES = list(udlm_duo.PUBLISHED)
 
@@ -49,9 +43,8 @@ def _change(directory: Path, change: Callable[[Tensor], Tensor]) -> None:
 
 @pytest.mark.parametrize("name", FILES)
 def test_a_published_checkpoint_is_read_saved_and_read_back(
-    tmp_path: Path, plain_auto: Register, name: str
+    tmp_path: Path, name: str
 ) -> None:
-    plain_auto(register_plain_models)
     tensors, network = udlm_duo.write(tmp_path / "published", name)
     model = checks.load(tmp_path / "published")
     assert type(model) is udlm_duo.CLASSES[name]
@@ -70,11 +63,8 @@ def test_a_published_checkpoint_is_read_saved_and_read_back(
 
 
 @pytest.mark.parametrize("name", FILES)
-def test_the_class_loads_the_checkpoint_without_a_registration(
-    tmp_path: Path, name: str
-) -> None:
+def test_the_class_itself_loads_the_checkpoint(tmp_path: Path, name: str) -> None:
     tensors, _ = udlm_duo.write(tmp_path, name)
-    assert udlm_duo.PUBLISHED[name]["model_type"] not in CONFIG_MAPPING
     model = udlm_duo.CLASSES[name].from_pretrained(tmp_path)
     checks.assert_same_tensors(model.state_dict(), tensors)
 
@@ -89,11 +79,8 @@ def test_the_names_and_shapes_are_the_published_ones() -> None:
 
 
 @pytest.mark.parametrize("name", ["udlm-lm1b", "duo"])
-def test_a_tensor_that_does_not_fit_is_reported(
-    tmp_path: Path, plain_auto: Register, name: str
-) -> None:
+def test_a_tensor_that_does_not_fit_is_reported(tmp_path: Path, name: str) -> None:
     """``cond_map`` is what a UDLM trained with labels also holds."""
-    plain_auto(register_plain_models)
     tensors, _ = udlm_duo.write(tmp_path, name)
     stray, missing = "backbone.cond_map.embedding_table.weight", "sigma_map.mlp.0.bias"
     del tensors[f"backbone.{missing}"]
@@ -121,12 +108,10 @@ def test_a_tensor_that_does_not_fit_is_reported(
 )
 def test_deviating_frequencies_fail_the_load(
     tmp_path: Path,
-    plain_auto: Register,
     name: str,
     change: Callable[[Tensor], Tensor],
     info: bool,
 ) -> None:
-    plain_auto(register_plain_models)
     udlm_duo.write(tmp_path, name)
     checks.load(tmp_path)
     _change(tmp_path, change)
@@ -255,36 +240,23 @@ def test_the_declarations_of_the_network(tmp_path: Path, name: str) -> None:
         model(torch.zeros(2, 4, dtype=torch.long))
 
 
-@pytest.mark.parametrize("plain_first", [False, True])
-def test_the_pairs_are_registered_only_when_called_and_in_either_order(
-    tmp_path: Path, plain_first: bool
-) -> None:
-    for pair in ((UDLMConfig, UDLM), (DUOConfig, DUO)):
-        assert PLAIN_MODELS.count(pair) == 1
-        assert pair[0].model_type not in CONFIG_MAPPING
+def test_each_file_is_read_into_its_own_model(tmp_path: Path) -> None:
     for name in FILES:
         udlm_duo.write(tmp_path / name, name)
     udlm_duo.composed_network("duo").save_pretrained(tmp_path / "today")
-    order = [dlmkit.models._register, register_plain_models]
-    with restored_auto_registry():
-        CONFIG_MAPPING._extra_content.clear()
-        AutoModel._model_mapping._extra_content.clear()
-        for register in reversed(order) if plain_first else order:
-            call_registration(register)
-        for name in FILES:
-            assert type(checks.load(tmp_path / name)) is udlm_duo.CLASSES[name]
-        assert type(checks.load(tmp_path / "today")) is DDiTModel
+    for name in FILES:
+        assert type(checks.load(tmp_path / name)) is udlm_duo.CLASSES[name]
+    assert type(checks.load(tmp_path / "today")) is DDiTModel
 
 
 @pytest.mark.parametrize("trust_remote_code", [None, False, True])
 @pytest.mark.parametrize("name", FILES)
 def test_the_registered_classes_come_before_the_publishers_code(
-    tmp_path: Path, plain_auto: Register, name: str, trust_remote_code: bool | None
+    tmp_path: Path, name: str, trust_remote_code: bool | None
 ) -> None:
     """The file's ``auto_map`` names modules that are not in the directory, so
     following it would fail. transformers prefers a registered class that is
     not its own, whatever ``trust_remote_code`` says."""
-    plain_auto(register_plain_models)
     udlm_duo.write(tmp_path, name)
     assert "AutoConfig" in udlm_duo.small_config(name)["auto_map"]
     options = {"trust_remote_code": trust_remote_code}
@@ -295,15 +267,12 @@ def test_the_registered_classes_come_before_the_publishers_code(
     assert type(config) not in AutoModelForMaskedLM._model_mapping
 
 
-def test_a_duo_file_goes_to_its_own_class_and_not_to_bd3lms(
-    tmp_path: Path, plain_auto: Register
-) -> None:
+def test_a_duo_file_goes_to_its_own_class_and_not_to_bd3lms(tmp_path: Path) -> None:
     """``BD3LMConfig`` accepts every field of Duo's file. The Auto classes go
     by the ``model_type``, so they give Duo's class. Read with ``BD3LM`` all
     the same, the file gives a network that does not read the time, and the
     loading information reports BD3-LM's two scalars as missing."""
     udlm_duo.write(tmp_path, "duo")
-    plain_auto(register_plain_models)
     assert type(AutoConfig.from_pretrained(tmp_path)) is DUOConfig
     model: Any = checks.load(tmp_path)
     assert type(model) is DUO and model.reads_time

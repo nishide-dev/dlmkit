@@ -152,7 +152,6 @@ from dlmkit.methods.presets import (
     dream_sampler,
     nemotron_diffusion_method,
 )
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.dream._plain_modeling import DreamModel
 from dlmkit.models.nemotron_diffusion._plain_modeling import (
     NemotronLabsDiffusionModel,
@@ -1339,7 +1338,6 @@ def _load_plain(
 ) -> tuple[Any, dict[str, Any]]:
     """The plain network and its loading check, as ``plain_gate.py`` makes
     it."""
-    register_plain_models()
     names = base._checkpoint_names(weights)
     network, info = AutoModel.from_pretrained(
         weights,

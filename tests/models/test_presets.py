@@ -16,12 +16,15 @@ from dlmkit.models import (
     DiffusionLanguageModelConfig,
     ELFConfig,
     ELFRepresentationConfig,
-    convert_checkpoint,
     elf_config,
     mdlm_config,
     sedd_config,
 )
-from dlmkit.models.conversion import _convert_ddit, _convert_elf
+from dlmkit.models.conversion import (
+    _convert_composed_checkpoint,
+    _convert_ddit,
+    _convert_elf,
+)
 from dlmkit.models.elf._frozen_encoder import T5_SMALL_REVISION, T5_SMALL_SOURCE
 
 MODEL_PAGE = Path(__file__).resolve().parents[2] / "docs" / "concepts" / "model.md"
@@ -207,16 +210,16 @@ def test_elf_checkpoint_is_renamed_and_transposed() -> None:
         _convert_elf({"params": {}}, elf_config())
 
 
-def test_convert_checkpoint_names_its_checkpoints(tmp_path: Path) -> None:
+def test_the_composed_conversion_names_its_checkpoints(tmp_path: Path) -> None:
     with pytest.raises(KeyError, match="mdlm-owt"):
-        convert_checkpoint("llada", tmp_path)
+        _convert_composed_checkpoint("llada", tmp_path)
     hint = r"from_pretrained\('GSAI-ML/LLaDA-8B-Instruct', revision='[0-9a-f]{40}'\)"
     with pytest.raises(KeyError, match=hint):
-        convert_checkpoint("llada-8b-instruct", tmp_path)
+        _convert_composed_checkpoint("llada-8b-instruct", tmp_path)
     with pytest.raises(TypeError, match="takes no options"):
-        convert_checkpoint("mdlm-owt", tmp_path, local_files_only=True)
+        _convert_composed_checkpoint("mdlm-owt", tmp_path, local_files_only=True)
     with pytest.raises(TypeError, match="takes no options"):
-        convert_checkpoint("sedd-small", tmp_path, encoder=tmp_path)
+        _convert_composed_checkpoint("sedd-small", tmp_path, encoder=tmp_path)
 
 
 def _documented_keywords() -> list[tuple[str, str, str]]:

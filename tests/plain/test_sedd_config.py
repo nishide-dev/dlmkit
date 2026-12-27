@@ -3,7 +3,6 @@
 one of ``sedd-noeos-owt``, which is BD3-LM's with time conditioning."""
 
 import json
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -11,14 +10,11 @@ import pytest
 import torch
 from transformers import AutoConfig, AutoModel
 
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.ddit._plain_configuration import BD3LMConfig, SEDDConfig
 from dlmkit.models.ddit._plain_conversion import sedd_config_from_published
 from dlmkit.models.ddit._plain_modeling import BD3LM, SEDD
 from dlmkit.models.ddit.published import bd3lm_network_from_published
 from tests.plain.ddit_layouts import files, sedd
-
-Register = Callable[[Callable[[], object]], None]
 
 SIZES: dict[str, Any] = {
     "vocab_size": 50258,
@@ -137,10 +133,7 @@ def test_a_dotted_key_does_not_stand_for_a_nested_setting(
 # --- the configuration ----------------------------------------------------------
 
 
-def test_the_configuration_is_saved_and_read_back(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_the_configuration_is_saved_and_read_back(tmp_path: Path) -> None:
     config = SEDDConfig(**files.SIZES)
     config.save_pretrained(tmp_path)
     saved = json.loads((tmp_path / "config.json").read_text())
@@ -188,10 +181,7 @@ def test_the_publishers_settings_are_not_read_as_a_configuration(
 # --- the configuration of sedd-noeos-owt ------------------------------------------
 
 
-def test_time_conditioning_is_accepted_with_one_block(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_time_conditioning_is_accepted_with_one_block(tmp_path: Path) -> None:
     published = files.LAYOUTS["bd3lm"].config | sedd.NOEOS
     (tmp_path / "config.json").write_text(json.dumps(published))
     config = AutoConfig.from_pretrained(tmp_path)
@@ -228,10 +218,7 @@ def test_time_conditioning_is_refused_otherwise(
         BD3LM(config)
 
 
-def test_an_override_at_loading_is_checked(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_an_override_at_loading_is_checked(tmp_path: Path) -> None:
     files.write(tmp_path, "bd3lm")
     for load in (BD3LM, AutoModel):
         with pytest.raises(ValueError, match="time_conditioning"):

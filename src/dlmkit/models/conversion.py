@@ -1,6 +1,6 @@
 """Reading weights saved under other names: the published checkpoints of
 MDLM, SEDD, ELF, UDLM and Duo, which are not in transformers' layout
-(:func:`convert_checkpoint`). A publisher's checkpoint of the ported families
+(:func:`_convert_composed_checkpoint`). A publisher's checkpoint of the ported families
 is read with ``DiffusionLanguageModel.from_pretrained`` from its repository.
 
 All are converted on load into DLMKit's names, so a model saved afterwards
@@ -197,7 +197,7 @@ _CHECKPOINTS: dict[str, _Published] = {
     "duo": _Published("model.safetensors", _duo, _convert_ddit("backbone.")),
     "duo-distilled": _Published("model.safetensors", _duo, _convert_ddit("backbone.")),
 }
-"""The checkpoints :func:`convert_checkpoint` reads, by name."""
+"""The checkpoints :func:`_convert_composed_checkpoint` reads, by name."""
 
 
 # --- the published models that DLMKit ports -------------------------------------
@@ -220,20 +220,20 @@ def _known_hint(name: str) -> str:
     return ""
 
 
-def convert_checkpoint(
+def _convert_composed_checkpoint(
     name: str,
     path: str | os.PathLike[str],
     *,
     encoder: str | os.PathLike[str] | None = None,
     **encoder_options: Any,
 ) -> DiffusionLanguageModel:
-    """Read a published checkpoint that is not in transformers' layout into a
-    DLMKit model: the published checkpoints of MDLM, SEDD and ELF, whose
-    outputs DLMKit reproduces (``docs/validation/reference-outputs.md``), and
-    those of UDLM and Duo. Of these, the ``udlm-lm1b`` and ``duo`` networks
-    were compared with the publishers' networks on the CPU in float32, with
-    flash-attn's GPU kernels replaced by PyTorch computations, and
-    ``duo-distilled`` was not (``docs/models/udlm-and-duo.md``).
+    """Read a published checkpoint into the composed model: the published
+    checkpoints of MDLM, SEDD and ELF, whose outputs DLMKit reproduces
+    (``docs/validation/reference-outputs.md``), and those of UDLM and Duo. Of
+    these, the ``udlm-lm1b`` and ``duo`` networks were compared with the
+    publishers' networks on the CPU in float32, with flash-attn's GPU kernels
+    replaced by PyTorch computations, and ``duo-distilled`` was not
+    (``docs/models/udlm-and-duo.md``).
 
     - ``"mdlm-owt"``: ``model.safetensors`` of ``kuleshov-group/mdlm-owt``
       (``mdlm_config()``).

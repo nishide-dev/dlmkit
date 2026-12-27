@@ -124,10 +124,10 @@ def convert_sedd_checkpoint(directory: str | os.PathLike[str]) -> SEDD:
     ``louaaron/sedd-small``) into the plain model.
 
     ``save_pretrained`` of the result writes a model that ``from_pretrained``
-    reads, and ``AutoModel`` too after ``register_plain_models()``. Every
-    tensor keeps its published name and its bits, the rotary frequencies
-    included. The size comes from ``config.json``; ``louaaron/sedd-medium``,
-    whose files have the same layout at another size, is not verified.
+    and ``AutoModel.from_pretrained`` read. Every tensor keeps its published
+    name and its bits, the rotary frequencies included. The size comes from
+    ``config.json``; ``louaaron/sedd-medium``, whose files have the same
+    layout at another size, is not verified.
 
     Returns:
         The model, in eval mode, on the CPU in float32.

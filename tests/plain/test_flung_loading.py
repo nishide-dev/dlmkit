@@ -10,7 +10,6 @@ is again empty and equal.
 """
 
 import re
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -18,12 +17,10 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 from torch import Tensor, nn
-from transformers import AutoConfig, AutoModel, PreTrainedConfig
-from transformers.models.auto.configuration_auto import CONFIG_MAPPING
+from transformers import AutoModel
 
 from dlmkit.models import DiffusionLanguageModel, DiffusionNetwork, FLUNGModel
 from dlmkit.models._network import SDPAAttention
-from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.flung._network_call import FLUNGNetworkCall
 from dlmkit.models.flung._plain_configuration import FlungConfig
@@ -36,8 +33,6 @@ from tests.models.ports.test_flung_published import (
     write_published,
 )
 from tests.support.ignored_tensors import check_ignored_tensors
-
-Register = Callable[[Callable[[], object]], None]
 
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
 DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16}
@@ -87,9 +82,8 @@ def _tiny() -> FlungModel:
 
 @pytest.mark.parametrize("dtype", sorted(DTYPES))
 def test_a_published_checkpoint_loads_with_nothing_missing_unexpected_or_mismatched(
-    tmp_path: Path, plain_auto: Register, dtype: str
+    tmp_path: Path, dtype: str
 ) -> None:
-    plain_auto(register_plain_models)
     state = write_published(tmp_path, DTYPES[dtype])
     model = _load_clean(tmp_path, AutoModel)
     _assert_same(model.state_dict(), _held(state))
@@ -106,9 +100,8 @@ def test_a_published_checkpoint_loads_with_nothing_missing_unexpected_or_mismatc
     )
 
 
-def test_the_class_loads_the_checkpoint_without_a_registration(tmp_path: Path) -> None:
+def test_the_class_itself_loads_the_checkpoint(tmp_path: Path) -> None:
     state = write_published(tmp_path)
-    assert "flung" not in CONFIG_MAPPING
     _assert_same(_load_clean(tmp_path).state_dict(), _held(state))
 
 
@@ -217,9 +210,8 @@ def test_the_save_writes_the_published_names_and_values(
 
 @pytest.mark.parametrize("dtype", sorted(DTYPES))
 def test_a_saved_model_reads_back_with_nothing_missing_and_the_same_values(
-    tmp_path: Path, plain_auto: Register, dtype: str
+    tmp_path: Path, dtype: str
 ) -> None:
-    plain_auto(register_plain_models)
     write_published(tmp_path / "published", DTYPES[dtype])
     model = _load_clean(tmp_path / "published", AutoModel)
     model.save_pretrained(tmp_path / "saved")
@@ -314,45 +306,3 @@ def test_a_new_model_starts_with_the_rules_of_the_composed_network() -> None:
     # N(0, 1): 97 * 64 draws, five standard errors of the deviation.
     table = state["embed_table.weight"]
     assert abs(float(table.std()) - 1) < 5 / (2 * table.numel()) ** 0.5
-
-
-# --- the registration -----------------------------------------------------------
-
-
-def test_the_registry_holds_the_pair_and_registers_only_when_called(
-    plain_auto: Register,
-) -> None:
-    assert PLAIN_MODELS.count((FlungConfig, FlungModel)) == 1
-    assert "flung" not in CONFIG_MAPPING
-    plain_auto(register_plain_models)
-    # Calling it again changes nothing.
-    register_plain_models()
-    assert CONFIG_MAPPING["flung"] is FlungConfig
-    assert AutoModel._model_mapping[FlungConfig] is FlungModel
-
-
-def test_the_registration_refuses_another_configuration_and_registers_nothing(
-    plain_auto: Register,
-) -> None:
-    class ThirdPartyConfig(PreTrainedConfig):
-        model_type = "flung"
-
-    plain_auto(lambda: AutoConfig.register("flung", ThirdPartyConfig))
-    with pytest.raises(ValueError, match="flung"):
-        register_plain_models()
-    assert CONFIG_MAPPING["flung"] is ThirdPartyConfig
-    for config, _ in PLAIN_MODELS:
-        assert config not in AutoModel._model_mapping, config
-
-
-def test_the_registration_refuses_another_model_for_the_configuration(
-    plain_auto: Register,
-) -> None:
-    class ThirdPartyModel(FlungModel):
-        pass
-
-    plain_auto(lambda: AutoModel.register(FlungConfig, ThirdPartyModel))
-    with pytest.raises(ValueError, match="already registered"):
-        register_plain_models()
-    assert AutoModel._model_mapping[FlungConfig] is ThirdPartyModel
-    assert "flung" not in CONFIG_MAPPING

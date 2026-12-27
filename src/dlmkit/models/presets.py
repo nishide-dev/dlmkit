@@ -5,8 +5,7 @@ Nemotron-Labs-Sigma).
 
 Each function returns a :class:`~dlmkit.models.DiffusionLanguageModelConfig`; build the
 model with ``DiffusionLanguageModel(config)`` (random weights, nothing downloaded)
-or load published weights with ``DiffusionLanguageModel.from_pretrained`` or
-:func:`dlmkit.models.convert_checkpoint`.
+or load the published weights of a port with ``DiffusionLanguageModel.from_pretrained``.
 With no arguments, MDLM, SEDD and ELF give the structure of the method's
 published OpenWebText weights and the training configuration of the recorded
 reference outputs (which approximates the papers' setups, checked against

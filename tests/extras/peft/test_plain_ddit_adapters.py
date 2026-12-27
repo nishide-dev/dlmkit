@@ -7,6 +7,7 @@ parameter is the raw ``embedding``. The reference is today's ``DDiTModel``
 with the same weights and the same adapters.
 """
 
+from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
 
@@ -21,6 +22,7 @@ from dlmkit.models.ddit._plain_conversion import convert_sedd_checkpoint
 from dlmkit.models.ddit._plain_modeling import SEDD
 from dlmkit.models.ddit._plain_udlm_duo import UDLM, UDLMConfig
 from tests.plain.ddit_layouts import checks, files, sedd, udlm_duo
+from tests.support.auto_registry import restored_auto_registry
 from tests.support.bits import assert_same_bits
 from tests.support.copies import on_copies
 
@@ -44,14 +46,13 @@ thresholds, so that the comparison after merging can see them."""
 
 
 @pytest.fixture(autouse=True)
-def registered(plain_auto) -> None:
-    def register() -> None:
+def registered() -> Iterator[None]:
+    with restored_auto_registry():
         checks.register()
         for config, model in ((SEDDConfig, SEDD), (UDLMConfig, UDLM)):
             AutoConfig.register(config.model_type, config)
             AutoModel.register(config, model)
-
-    plain_auto(register)
+        yield
 
 
 def _write(layout: str, directory: Path) -> tuple[dict[str, torch.Tensor], nn.Module]:

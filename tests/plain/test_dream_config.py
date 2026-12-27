@@ -22,7 +22,6 @@ from huggingface_hub.errors import StrictDataclassError
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
 from dlmkit.models import DreamConfig as PortedConfig
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.dream._plain_configuration import (
     _DREAM_IGNORED,
     _DREAM_READ,
@@ -38,8 +37,6 @@ from tests.models.ports.test_ports import (
     _tiny_dream_published,
     _write_published,
 )
-
-Register = Callable[[Callable[[], object]], None]
 
 PUBLISHER_FIELDS = _DREAM_READ | set(_DREAM_REFUSED) | _DREAM_IGNORED
 
@@ -89,9 +86,8 @@ def test_the_other_values_cover_the_checked_fields() -> None:
 
 @pytest.mark.parametrize("key", sorted(OTHER_VALUES))
 def test_a_checked_field_at_another_value_is_refused_by_both(
-    tmp_path: Path, plain_auto: Register, key: str
+    tmp_path: Path, key: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = {**_tiny_dream_published(), key: OTHER_VALUES[key]}
     with pytest.raises(ValueError, match=key) as today:
         dream_config_from_published(config)
@@ -112,9 +108,8 @@ def test_a_checked_field_at_another_value_is_refused_by_both(
     ],
 )
 def test_an_unknown_field_is_refused_by_both(
-    tmp_path: Path, plain_auto: Register, key: str, value: object
+    tmp_path: Path, key: str, value: object
 ) -> None:
-    plain_auto(register_plain_models)
     config = {**_tiny_dream_published(), key: value}
     with pytest.raises(ValueError, match=key) as today:
         dream_config_from_published(config)
@@ -125,9 +120,8 @@ def test_an_unknown_field_is_refused_by_both(
 
 @pytest.mark.parametrize("published", ["tiny", "7b"])
 def test_the_published_files_are_accepted_by_both_with_the_same_network(
-    tmp_path: Path, plain_auto: Register, published: str
+    tmp_path: Path, published: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = _tiny_dream_published() if published == "tiny" else DREAM_7B_PUBLISHED
     new = _from_file(tmp_path, config)
     assert type(new) is DreamConfig
@@ -196,10 +190,7 @@ def test_each_publishers_field_is_accepted_or_refused_as_by_the_conversion(
         assert _network_fields(new) == _network_fields(today), value
 
 
-def test_the_ignored_fields_are_accepted_at_other_values(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_the_ignored_fields_are_accepted_at_other_values(tmp_path: Path) -> None:
     for key, value, kept in (
         ("use_cache", False, False),
         # transformers clears the window when use_sliding_window is off. The
@@ -250,9 +241,8 @@ def test_the_transformers_and_dlmkit_fields_are_pinned() -> None:
 
 
 def test_the_save_writes_the_published_file_and_the_listed_fields(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
-    plain_auto(register_plain_models)
     published = _tiny_dream_published()
     config = _from_file(tmp_path / "published", published)
     torch.manual_seed(0)
@@ -340,9 +330,8 @@ def test_a_configuration_built_in_code_saves_only_known_fields(tmp_path: Path) -
     ids=str,
 )
 def test_a_save_reads_back_with_every_field_equal(
-    tmp_path: Path, plain_auto: Register, arguments: dict[str, Any]
+    tmp_path: Path, arguments: dict[str, Any]
 ) -> None:
-    plain_auto(register_plain_models)
     config = DreamConfig(**{**_tiny_dream_published(), **arguments})
     config.save_pretrained(tmp_path)
     again = AutoConfig.from_pretrained(tmp_path)
@@ -385,9 +374,8 @@ def test_the_listed_keys_are_the_transformers_and_dlmkit_fields() -> None:
 
 @pytest.mark.parametrize("key", sorted(ACCEPTED_ONLY_BY_THE_NEW_CLASS))
 def test_a_loading_or_saved_field_in_a_publisher_file_is_refused_today_and_accepted(
-    tmp_path: Path, plain_auto: Register, key: str
+    tmp_path: Path, key: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = {**_tiny_dream_published(), key: ACCEPTED_ONLY_BY_THE_NEW_CLASS[key]}
     with pytest.raises(ValueError, match="does not know"):
         dream_config_from_published(config)
@@ -436,9 +424,8 @@ REQUIRED = tuple(
 
 @pytest.mark.parametrize("key", sorted(PUBLISHER_FIELDS - {"model_type"}))
 def test_a_field_missing_from_a_file_is_refused_or_replaced_as_by_the_conversion(
-    tmp_path: Path, plain_auto: Register, key: str
+    tmp_path: Path, key: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = {k: v for k, v in _tiny_dream_published().items() if k != key}
     if key in REQUIRED:
         with pytest.raises(KeyError):
@@ -541,9 +528,8 @@ def test_a_configuration_changed_into_a_refused_state_builds_no_model(
     ids=str,
 )
 def test_an_override_at_loading_is_refused_when_the_model_is_built(
-    tmp_path: Path, plain_auto: Register, override: dict[str, Any], match: str
+    tmp_path: Path, override: dict[str, Any], match: str
 ) -> None:
-    plain_auto(register_plain_models)
     _write_published(tmp_path, "dream")
     # transformers sets these on the built configuration.
     config = DreamConfig.from_pretrained(tmp_path, **override)
@@ -617,11 +603,10 @@ def test_the_network_is_built_from_the_publishers_fields_after_a_change(
 
 @pytest.mark.parametrize("layers", [1, 3])
 def test_a_layer_count_given_at_loading_builds_that_many_layers(
-    tmp_path: Path, plain_auto: Register, layers: int
+    tmp_path: Path, layers: int
 ) -> None:
     # transformers sets it on the built configuration, whose layer types were
     # made for the file's two layers.
-    plain_auto(register_plain_models)
     _write_published(tmp_path, "dream")
     config = AutoConfig.from_pretrained(tmp_path, num_hidden_layers=layers)
     model = AutoModel.from_config(config)

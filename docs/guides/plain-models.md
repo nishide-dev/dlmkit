@@ -1,12 +1,12 @@
 # Train and sample a plain model
 
-This guide uses the plain form of a model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, with the diffusion method held outside it. You register the classes, build and save a small network, bind it to LLaDA's method, predict, compute the loss, sample, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. The later sections do the same, where they differ, with Dream, Nemotron-Labs-Diffusion, transformers' DiffusionGemma, MDLM, BD3-LM, FLUNG 8B and Nemotron-Labs-Sigma. SEDD, UDLM, Duo, ELF and the diffusion over an embedding table have no section here: [their sections of the concept page](../concepts/plain-models.md#sedd) have an example each. The test-suite runs the code blocks of this page on the CPU and without downloads: the blocks of sections 1 to 6 and 9 to 15 in order, like the cells of a notebook, and each training block (sections 7 and 8, which need an extra) in a separate run after the blocks of sections 1 to 6.
+This guide uses the plain form of a model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, with the diffusion method held outside it. You build and save a small network, bind it to LLaDA's method, predict, compute the loss, sample, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. The later sections do the same, where they differ, with Dream, Nemotron-Labs-Diffusion, transformers' DiffusionGemma, MDLM, BD3-LM, FLUNG 8B and Nemotron-Labs-Sigma. SEDD, UDLM, Duo, ELF and the diffusion over an embedding table have no section here: [their sections of the concept page](../concepts/plain-models.md#sedd) have an example each. The test-suite runs the code blocks of this page on the CPU and without downloads: the blocks of sections 1 to 6 and 9 to 15 in order, like the cells of a notebook, and each training block (sections 7 and 8, which need an extra) in a separate run after the blocks of sections 1 to 6.
 
-Status: implemented; not yet in a released version. The method and its presets are imported from `dlmkit.methods`, the models and the wrapper of DiffusionGemma from `dlmkit.models`, and the two training entry points from `dlmkit.training`. The registration and the classes `LLaDAConfig`, `DreamConfig` and `DreamModel` are imported from private modules (names starting with an underscore), because `dlmkit.models` still gives those three names to the classes of the composed models; those places will change. [Plain models and methods](../concepts/plain-models.md) describes the design and what was checked.
+Status: implemented; not yet in a released version. The method and its presets are imported from `dlmkit.methods`, the models and the wrapper of DiffusionGemma from `dlmkit.models`, and the two training entry points from `dlmkit.training`. The classes `LLaDAConfig`, `DreamConfig` and `DreamModel` are imported from private modules (names starting with an underscore), because `dlmkit.models` still gives those three names to the classes of the composed models; those places will change. [Plain models and methods](../concepts/plain-models.md) describes the design and what was checked.
 
-## 1. Register the classes and build a network
+## 1. Build a network
 
-Importing DLMKit registers no publisher-named class. One call registers the publisher-named configurations and networks of LLaDA (`model_type` `"llada"`), and of [the other families](../concepts/plain-models.md#the-families), all but DiffusionGemma, with `AutoConfig` and `AutoModel` for this process. LLaDA's configuration takes the publishers' field names; transformers' standard names read the same fields.
+`import dlmkit.models` registers the publisher-named configurations and networks of LLaDA (`model_type` `"llada"`), and of [the other families](../concepts/plain-models.md#the-families), all but DiffusionGemma, with `AutoConfig` and `AutoModel` for this process. LLaDA's configuration takes the publishers' field names; transformers' standard names read the same fields.
 
 ```python
 import tempfile
@@ -15,10 +15,7 @@ import torch
 from transformers import AutoConfig, AutoModel
 
 from dlmkit.models import LLaDAModelLM
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.llada._plain_configuration import LLaDAConfig
-
-register_plain_models()
 
 MASK = 63  # the last id of a vocabulary of 64
 config = LLaDAConfig(

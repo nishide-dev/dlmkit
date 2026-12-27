@@ -17,11 +17,9 @@ import torch
 from safetensors.torch import load_file
 from torch import Tensor
 from transformers import AutoModel, PreTrainedModel
-from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
 from dlmkit.methods.presets import gaussian_embedding_method
 from dlmkit.models import DiffusionLanguageModel, EmbeddingRepresentation
-from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.embedding._plain_configuration import EmbeddingDiffusionConfig
 from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
@@ -221,22 +219,10 @@ def test_the_call_is_the_networks(prediction: str) -> None:
         model(input_ids=torch.zeros(2, 4, dtype=torch.long), timestep=state.t)
 
 
-# --- the registration -----------------------------------------------------------
-
-
-def test_the_registry_holds_the_pair_and_registers_only_when_called(
-    tmp_path: Path, plain_auto: Any
-) -> None:
-    assert PLAIN_MODELS.count((EmbeddingDiffusionConfig, EmbeddingDiffusionModel)) == 1
-    assert "dlmkit_embedding_diffusion" not in CONFIG_MAPPING
+def test_a_save_is_read_by_its_class_and_by_auto_model(tmp_path: Path) -> None:
     model = plain_of(cases.gaussian(34, "x0"))
     model.save_pretrained(tmp_path)
-    # The class reads its save without the registration.
     load(EmbeddingDiffusionModel, tmp_path)
-    plain_auto(register_plain_models)
-    register_plain_models()
-    assert CONFIG_MAPPING["dlmkit_embedding_diffusion"] is EmbeddingDiffusionConfig
-    assert AutoModel._model_mapping[EmbeddingDiffusionConfig] is EmbeddingDiffusionModel
     again = load(AutoModel, tmp_path)
     assert type(again) is EmbeddingDiffusionModel
     assert_same_tensors(again.state_dict(), model.state_dict())

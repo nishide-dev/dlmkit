@@ -49,9 +49,10 @@ done
 # scalar that the plain BD3LM uses, the helper that gives each side of a
 # comparison its own inputs, the checks of the ELF configuration that share
 # their code with the plain one's, and the examples of their two
-# documents (their blocks of the extras too); and the training collator's
-# tests, with rows of datasets.Dataset among them, which every training path
-# shares. tests/test_installed_package.py
+# documents (their blocks of the extras too); the registration with the Auto
+# classes, which reads transformers' own tables, and the conversion of the
+# published checkpoints; and the training collator's tests, with rows of
+# datasets.Dataset among them, which every training path shares. tests/test_installed_package.py
 # checks where dlmkit is imported from, in the test process and in a child.
 # Each entry must run at least one test.
 TEST_EXTRAS="accelerate,datasets,lightning,lm-eval,peft"
@@ -61,6 +62,8 @@ TESTS=(
     tests/test_shortest_decimal.py
     tests/test_copies.py
     tests/models/test_elf_configuration.py
+    tests/models/test_registration.py
+    tests/models/test_convert_checkpoint.py
     tests/data/test_collator.py
     tests/extras/datasets/test_collator_datasets.py
     tests/evaluation/test_plain_evaluation.py

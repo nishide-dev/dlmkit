@@ -20,7 +20,6 @@ from huggingface_hub.errors import StrictDataclassClassValidationError
 from transformers import AutoConfig, AutoModel
 
 from dlmkit.models import NemotronDiffusionConfig
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.models.nemotron_diffusion._plain_configuration import (
     _NEMOTRON_DIFFUSION_IGNORED,
     _NEMOTRON_DIFFUSION_READ,
@@ -41,8 +40,6 @@ from tests.models.ports.test_nemotron_diffusion import (
     _tiny_published,
     _write_published,
 )
-
-Register = Callable[[Callable[[], object]], None]
 
 PUBLISHER_FIELDS = (
     _NEMOTRON_DIFFUSION_READ
@@ -115,9 +112,8 @@ def test_the_refused_values_cover_every_checked_field_but_the_tie() -> None:
 
 @pytest.mark.parametrize(("key", "value"), REFUSED_VALUES)
 def test_a_value_the_conversion_refuses_is_refused_with_the_same_message(
-    tmp_path: Path, plain_auto: Register, key: str, value: object
+    tmp_path: Path, key: str, value: object
 ) -> None:
-    plain_auto(register_plain_models)
     config = _tiny_published(**{key: value})
     with pytest.raises(ValueError, match=key) as today:
         nemotron_diffusion_config_from_published(config)
@@ -128,9 +124,8 @@ def test_a_value_the_conversion_refuses_is_refused_with_the_same_message(
 
 @pytest.mark.parametrize("published", ["tiny", "8b"])
 def test_the_published_files_are_accepted_by_both_with_the_same_network(
-    tmp_path: Path, plain_auto: Register, published: str
+    tmp_path: Path, published: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = _tiny_published() if published == "tiny" else NEMOTRON_8B_PUBLISHED
     today = nemotron_diffusion_config_from_published(config)
     new = _from_file(tmp_path, config)
@@ -147,10 +142,7 @@ def test_the_published_files_are_accepted_by_both_with_the_same_network(
             assert getattr(new, key) == value, key
 
 
-def test_the_ignored_fields_take_any_value_in_both(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_the_ignored_fields_take_any_value_in_both(tmp_path: Path) -> None:
     for key, value in (
         ("use_cache", True),
         ("block_size", 64),
@@ -164,11 +156,10 @@ def test_the_ignored_fields_take_any_value_in_both(
 
 
 def test_the_dtype_and_the_attention_of_a_file_are_read_by_transformers(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
     """Ignored by the conversion; a keyword of ``from_pretrained`` reaches
     the configuration as the file's field does, so both are handed on."""
-    plain_auto(register_plain_models)
     config = _tiny_published(torch_dtype="bfloat16", attn_implementation="eager")
     today = nemotron_diffusion_config_from_published(config)
     assert today.dtype is None
@@ -185,9 +176,8 @@ def test_the_dtype_and_the_attention_of_a_file_are_read_by_transformers(
 
 @pytest.mark.parametrize("key", _REQUIRED)
 def test_a_file_without_a_required_field_is_refused_by_both(
-    tmp_path: Path, plain_auto: Register, key: str
+    tmp_path: Path, key: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = {k: v for k, v in _tiny_published().items() if k != key}
     with pytest.raises(KeyError, match=key):
         nemotron_diffusion_config_from_published(config)
@@ -200,9 +190,8 @@ OPTIONAL = sorted(_NEMOTRON_DIFFUSION_READ - set(_REQUIRED))
 
 @pytest.mark.parametrize("key", OPTIONAL)
 def test_an_optional_field_missing_from_a_file_takes_the_conversions_value(
-    tmp_path: Path, plain_auto: Register, key: str
+    tmp_path: Path, key: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = {
         k: v for k, v in {**_tiny_published(), "pad_token_id": 3}.items() if k != key
     }
@@ -211,10 +200,7 @@ def test_an_optional_field_missing_from_a_file_takes_the_conversions_value(
 
 
 @pytest.mark.parametrize("key", sorted(_NEMOTRON_DIFFUSION_REFUSED))
-def test_a_checked_field_may_be_missing_in_both(
-    tmp_path: Path, plain_auto: Register, key: str
-) -> None:
-    plain_auto(register_plain_models)
+def test_a_checked_field_may_be_missing_in_both(tmp_path: Path, key: str) -> None:
     config = {k: v for k, v in _tiny_published().items() if k != key}
     nemotron_diffusion_config_from_published(config)
     NemotronLabsDiffusionModel(_from_file(tmp_path, config))
@@ -301,9 +287,8 @@ def test_the_listed_keys_are_the_transformers_and_dlmkit_fields() -> None:
 
 @pytest.mark.parametrize("key", sorted(ACCEPTED_ONLY_BY_THE_NEW_CLASS))
 def test_a_loading_or_saved_field_in_a_publisher_file_is_refused_today_and_accepted(
-    tmp_path: Path, plain_auto: Register, key: str
+    tmp_path: Path, key: str
 ) -> None:
-    plain_auto(register_plain_models)
     config = _tiny_published(**{key: ACCEPTED_ONLY_BY_THE_NEW_CLASS[key]})
     with pytest.raises(ValueError, match="does not know"):
         nemotron_diffusion_config_from_published(config)
@@ -311,9 +296,8 @@ def test_a_loading_or_saved_field_in_a_publisher_file_is_refused_today_and_accep
 
 
 def test_the_saved_fields_are_what_the_save_adds_to_a_published_file(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
-    plain_auto(register_plain_models)
     published = _tiny_published()
     config = _from_file(tmp_path / "published", published)
     config.save_pretrained(tmp_path / "saved")
@@ -347,10 +331,7 @@ def test_a_causal_configuration_is_refused(tmp_path: Path) -> None:
 # --- built in code -----------------------------------------------------------
 
 
-def test_the_defaults_are_the_published_8b_values(
-    tmp_path: Path, plain_auto: Register
-) -> None:
-    plain_auto(register_plain_models)
+def test_the_defaults_are_the_published_8b_values(tmp_path: Path) -> None:
     config = NemotronLabsDiffusionConfig()
     for key in _NEMOTRON_DIFFUSION_READ:
         # The published file has no pad_token_id: None.
@@ -397,9 +378,8 @@ def test_the_configuration_reads_its_full_dictionary() -> None:
 
 
 def test_tying_is_refused_by_the_conversion_and_accepted_from_every_source(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
-    plain_auto(register_plain_models)
     published = _tiny_published(tie_word_embeddings=True)
     with pytest.raises(ValueError, match="tie_word_embeddings"):
         nemotron_diffusion_config_from_published(published)
@@ -469,9 +449,8 @@ def test_a_changed_number_of_layers_builds_that_many_layers() -> None:
     [{"dlm_paradigm": "autoregressive"}, {"attention_bias": True}, {"is_causal": True}],
 )
 def test_an_override_at_loading_is_refused_when_the_model_is_built(
-    tmp_path: Path, plain_auto: Register, override: dict[str, Any]
+    tmp_path: Path, override: dict[str, Any]
 ) -> None:
-    plain_auto(register_plain_models)
     _write_published(tmp_path)
     (key,) = override
     for load in (

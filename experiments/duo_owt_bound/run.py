@@ -442,7 +442,7 @@ def _model(
 ) -> tuple[Any, dict[str, Any]]:
     from huggingface_hub import hf_hub_download
 
-    from dlmkit.models import convert_checkpoint
+    from dlmkit.models.conversion import _convert_composed_checkpoint
 
     path = Path(
         hf_hub_download(entry["repository"], entry["file"], revision=entry["revision"])
@@ -453,7 +453,7 @@ def _model(
             digest.update(block)
     if digest.hexdigest() != entry["model_sha256"]:
         raise ValueError(f"another {entry['file']}: SHA-256 {digest.hexdigest()}")
-    model = convert_checkpoint(entry["name"], path).to(device).eval()
+    model = _convert_composed_checkpoint(entry["name"], path).to(device).eval()
     keys = ("name", "repository", "revision", "file", "model_sha256")
     return model, {key: entry[key] for key in keys}
 

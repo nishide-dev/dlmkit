@@ -12,7 +12,6 @@ The small file says ``torch_dtype: bfloat16``, as the published ones do, and
 holds float32 tensors, so the tests that compare values ask for float32.
 """
 
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
@@ -20,14 +19,12 @@ import pytest
 import torch
 from safetensors.torch import load_file
 from torch import Tensor
-from transformers import AutoConfig, AutoModel, DynamicCache, PreTrainedConfig
-from transformers.models.auto.configuration_auto import CONFIG_MAPPING
+from transformers import AutoModel, DynamicCache
 from transformers.models.qwen2.modeling_qwen2 import Qwen2Model, Qwen2PreTrainedModel
 
 import dlmkit.models
 from dlmkit.models import DreamModel as PortedDreamModel
 from dlmkit.models._network import DiffusionNetwork
-from dlmkit.models._plain_registry import PLAIN_MODELS, register_plain_models
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.dream._network_call import DreamNetworkCall
 from dlmkit.models.dream._plain_configuration import DreamConfig
@@ -39,8 +36,6 @@ from tests.models.ports.test_ports import (
     _write_published,
 )
 from tests.support.bits import assert_same_bits
-
-Register = Callable[[Callable[[], object]], None]
 
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
 
@@ -61,9 +56,8 @@ def _load_auto(directory: Path) -> DreamModel:
 
 
 def test_a_published_checkpoint_loads_with_nothing_missing_unexpected_or_mismatched(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
-    plain_auto(register_plain_models)
     state, reference = _write_published(tmp_path / "published", "dream")
     model = _load_auto(tmp_path / "published")
     assert type(model.config) is DreamConfig
@@ -74,7 +68,7 @@ def test_a_published_checkpoint_loads_with_nothing_missing_unexpected_or_mismatc
         assert_same_bits(value, state[name], name)
 
 
-def test_the_class_loads_the_checkpoint_without_a_registration(tmp_path: Path) -> None:
+def test_the_class_itself_loads_the_checkpoint(tmp_path: Path) -> None:
     state, _ = _write_published(tmp_path / "published", "dream")
     # transformers' annotation (the model alone) does not describe the pair.
     model, info = cast(
@@ -90,11 +84,10 @@ def test_the_class_loads_the_checkpoint_without_a_registration(tmp_path: Path) -
 
 @pytest.mark.parametrize("original_format", [None, True, False])
 def test_the_save_writes_the_published_names_and_values(
-    tmp_path: Path, plain_auto: Register, original_format: bool | None
+    tmp_path: Path, original_format: bool | None
 ) -> None:
     """With no renaming at loading, the save writes the published names
     whatever the value of ``save_original_format`` (and by default)."""
-    plain_auto(register_plain_models)
     state, _ = _write_published(tmp_path / "published", "dream")
     model = _load_auto(tmp_path / "published")
     if original_format is None:
@@ -108,9 +101,8 @@ def test_the_save_writes_the_published_names_and_values(
 
 
 def test_a_saved_model_reads_back_with_nothing_missing_and_the_same_values(
-    tmp_path: Path, plain_auto: Register
+    tmp_path: Path,
 ) -> None:
-    plain_auto(register_plain_models)
     _write_published(tmp_path / "published", "dream")
     model = _load_auto(tmp_path / "published")
     model.save_pretrained(tmp_path / "saved")
@@ -274,37 +266,6 @@ def test_the_embeddings_are_the_published_modules() -> None:
     assert model.get_output_embeddings() is model.lm_head
     assert model.vocab_size == 64
     assert model.lm_head.weight is not model.model.embed_tokens.weight
-
-
-# --- The registration --------------------------------------------------------
-
-
-def test_the_registry_holds_the_dream_pair_and_registers_only_when_called(
-    plain_auto: Register,
-) -> None:
-    assert (DreamConfig, DreamModel) in PLAIN_MODELS
-    assert "Dream" not in CONFIG_MAPPING
-    plain_auto(register_plain_models)
-    assert CONFIG_MAPPING["Dream"] is DreamConfig
-    assert AutoModel._model_mapping[DreamConfig] is DreamModel
-    # Calling it again changes nothing.
-    register_plain_models()
-    assert CONFIG_MAPPING["Dream"] is DreamConfig
-
-
-def test_the_registration_refuses_another_dream_configuration(
-    plain_auto: Register,
-) -> None:
-    class ThirdPartyConfig(PreTrainedConfig):
-        model_type = "Dream"
-
-    plain_auto(lambda: AutoConfig.register("Dream", ThirdPartyConfig))
-    with pytest.raises(ValueError, match="Dream"):
-        register_plain_models()
-    # Nothing was replaced or added, for the other pairs either.
-    assert CONFIG_MAPPING["Dream"] is ThirdPartyConfig
-    for config, _ in PLAIN_MODELS:
-        assert config not in AutoModel._model_mapping
 
 
 def test_the_public_names_are_still_the_ports() -> None:

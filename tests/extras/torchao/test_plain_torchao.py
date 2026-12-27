@@ -39,7 +39,6 @@ from torchao.quantization import (  # ty: ignore[import-not-found]
 from transformers import AutoModel, TorchAoConfig
 
 from dlmkit.models import DiffusionLanguageModel
-from dlmkit.models._plain_registry import register_plain_models
 from dlmkit.types import DiffusionState
 from tests.plain import test_dream_method as dream
 from tests.plain import test_nemotron_method as nemotron
@@ -73,13 +72,11 @@ def _states() -> dict[str, DiffusionState]:
 def test_an_int8_plain_model_predicts_as_the_int8_composed_model(
     family: str,
     tmp_path: Path,
-    plain_auto: Callable[[Callable[[], object]], None],
 ) -> None:
     module, port_name = FAMILIES[family]
     composed, bound = module.pair(seed=8)
     composed.save_pretrained(tmp_path / "composed")
     bound.network.save_pretrained(tmp_path / "plain")
-    plain_auto(register_plain_models)
 
     theirs = DiffusionLanguageModel.from_pretrained(
         tmp_path / "composed", quantization_config=TorchAoConfig(Int8WeightOnlyConfig())
