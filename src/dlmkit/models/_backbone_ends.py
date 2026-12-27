@@ -2,16 +2,15 @@
 (private).
 
 :class:`BackboneEnds` is a mixin, not a model: a class that uses it also
-subclasses a ``PreTrainedModel`` (today :class:`DiffusionNetwork`, through
-the public :class:`~dlmkit.models._network.BackboneNetwork`), which gives the
-model machinery, and puts the mixin before that base so that its methods
-come first.
+subclasses a ``PreTrainedModel``
+(:class:`~dlmkit.models._network.DiffusionNetwork` for
+:class:`~dlmkit.models.DDiTModel` and
+:class:`~dlmkit.models.TransformerModel`), which gives the model machinery,
+and puts the mixin before that base so that its methods come first.
 
 The helpers the methods call (the refusals and the self-conditioning
 projection) are shared with networks that do not use this mixin and stay in
-``dlmkit.models._network``. That module defines the public class built on
-this mixin and so imports this one; the methods import the helpers when
-called, since importing them at the top would be circular.
+``dlmkit.models._network``.
 """
 
 from typing import Any
@@ -24,6 +23,11 @@ from dlmkit.models._layers import (
     TokenEmbedding,
     ZeroLinear,
     input_dtype,
+)
+from dlmkit.models._network import (
+    refuse_output_replacement,
+    refuse_resizing,
+    self_conditioned,
 )
 
 
@@ -102,14 +106,10 @@ class BackboneEnds:
 
     def set_output_embeddings(self, new_embeddings: nn.Module) -> None:
         """Refused (:func:`~dlmkit.models._network.refuse_output_replacement`)."""
-        from dlmkit.models._network import refuse_output_replacement
-
         refuse_output_replacement(self)
 
     def resize_token_embeddings(self, *args: Any, **kwargs: Any) -> nn.Embedding:
         """Refused (:func:`~dlmkit.models._network.refuse_resizing`)."""
-        from dlmkit.models._network import refuse_resizing
-
         refuse_resizing(self)
 
     def self_conditioned(self, state: Tensor, self_condition: Tensor | None) -> Tensor:
@@ -131,8 +131,6 @@ class BackboneEnds:
                     "it with self_condition=True in its configuration"
                 )
             return state
-        from dlmkit.models._network import self_conditioned
-
         return self_conditioned(self.self_condition_proj, state, self_condition)
 
     def run_ends(

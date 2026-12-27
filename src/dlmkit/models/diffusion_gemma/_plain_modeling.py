@@ -40,12 +40,14 @@ class DiffusionGemmaWrapper(DiffusionGemmaNetworkCall):
     only child) with the declarations and the network call that DLMKit's
     methods and samplers use, for text and for inference.
 
-    The call is the one of :class:`~dlmkit.models.DiffusionGemmaModel`, run
-    on the upstream object's text encoder, decoder and output layer: the same
-    one accepted state, cache (``new_cache()``), window, self-conditioning
-    input, output and errors (the module docstring of
-    ``dlmkit.models.diffusion_gemma.modeling_diffusion_gemma``). It does not
-    go through the upstream object's ``forward``.
+    The call runs the upstream object's text encoder, decoder and output
+    layer. The module docstring of
+    ``dlmkit.models.diffusion_gemma._network_call`` gives the one accepted
+    state, the cache (``new_cache()``), the window, the self-conditioning
+    input, the output and the errors. It does not go through the upstream
+    object's ``forward``. The time 0 marks the clean positions, which go
+    through the encoder, and a positive time the canvas, which goes through
+    the decoder.
 
     The upstream object is not changed: it keeps its ``forward``,
     ``generate``, ``save_pretrained``, names and configuration, and is what
@@ -108,8 +110,8 @@ class DiffusionGemmaWrapper(DiffusionGemmaNetworkCall):
         # starts in training mode, a loaded model in evaluation mode.
         self.training = upstream.training
 
-    # The call is shared with DiffusionGemmaModel; it is stated on this class,
-    # which declares the capabilities for its own forward.
+    # The call is stated on this class, which declares the capabilities for its
+    # own forward.
     cache_layer_types = DiffusionGemmaNetworkCall.cache_layer_types
     capabilities = DiffusionGemmaNetworkCall.capabilities
     new_cache = DiffusionGemmaNetworkCall.new_cache
@@ -117,8 +119,8 @@ class DiffusionGemmaWrapper(DiffusionGemmaNetworkCall):
 
     # What the call reads. Properties, so that the modules keep one name each in
     # the module tree, the upstream object's. The mixin annotates them as
-    # attributes, which DiffusionGemmaModel assigns; here they are only read,
-    # and ty reports a read-only override of each.
+    # attributes; here they are only read, and ty reports a read-only override
+    # of each.
 
     @property
     def encoder(self) -> DiffusionGemmaEncoderTextModel:  # ty: ignore[incompatible-property-override]

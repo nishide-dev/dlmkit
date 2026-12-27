@@ -1,13 +1,12 @@
 """The Nemotron-Labs-Sigma network under the publisher's parameter names
 (private).
 
-The computation is that of :class:`~dlmkit.models.NemotronSigmaModel` (one
-copy, ``dlmkit.models.nemotron_sigma._network_call``; the module docstring of
-``dlmkit.models.nemotron_sigma.modeling_nemotron_sigma`` describes it), with
-the modules named as in the published checkpoints, so that a checkpoint is
-read and written without a renaming: the backbone ``encoder`` (transformers'
-``Ministral3Model``, whose inner names are the publisher's already), the
-output layer ``diffusion_head``, ``replaid_{input, selfcond, gamma}_linear``,
+The computation is in ``dlmkit.models.nemotron_sigma._network_call``, whose
+module docstring describes it. The modules are named as in the published
+checkpoints, so that a checkpoint is read and written without a renaming: the
+backbone ``encoder`` (transformers' ``Ministral3Model``, whose inner names are
+the publisher's already), the output layer ``diffusion_head``,
+``replaid_{input, selfcond, gamma}_linear``,
 ``replaid_embedding_matrix.matrix`` and ``gamma_bounds.endpoint_values``. Only
 the names are the publisher's; the code is DLMKit's own.
 """
@@ -44,16 +43,33 @@ class NemotronLabsSigmaModel(
     ``"nemotron_labs_sigma"``).
 
     A published checkpoint is read with ``from_pretrained`` as it is, and
-    ``save_pretrained`` writes the same names. The call, its options and its
-    refusals are those of :class:`~dlmkit.models.NemotronSigmaModel`, and so
-    are ``normalized_embedding_matrix`` and ``gamma_endpoints``.
+    ``save_pretrained`` writes the same names. The network reads a
+    continuous state ``[B, L, E]`` (``latents``) with a time per position, the
+    clean tokens at the positions of time 0 (``clean_tokens``), the log
+    signal-to-noise ratio at the positions of positive time (``log_snr``) and
+    a self-conditioning input, and returns logits over the vocabulary. The
+    embedding table and the ends of the noise level are read through
+    :meth:`normalized_embedding_matrix` and :meth:`gamma_endpoints`.
+
+    ``clean_tokens`` has a meaning only at the positions of time 0 and
+    ``log_snr`` only at those of positive time; nothing the network computes
+    depends on either elsewhere. A call with a position of time 0 and no
+    ``clean_tokens``, or a positive time and no ``log_snr``, is refused, as
+    are, at the positions where they have a meaning, an id outside ``0 .. V -
+    1`` and a log-SNR that is not finite.
+
+    The attention is the network's own function, and no other implementation
+    is taken (``ValueError`` when one is asked for at construction, at loading
+    or with ``set_attn_implementation``). New weights are drawn by
+    transformers' Ministral 3 rule for the backbone and by the layers' own
+    rules for the rest.
 
     Precision. The published files are bf16 but for three float32 tensors, of
     which the model holds the embedding table
     (``replaid_embedding_matrix.matrix``) and the ends of the noise level
     (``gamma_bounds.endpoint_values``). ``from_pretrained`` without a dtype
     reads every tensor in bf16, which rounds these two. The default follows
-    :class:`~dlmkit.models.NemotronSigmaModel` and the publisher's model card,
+    the publisher's model card,
     whose ``.to(torch.bfloat16)`` rounds them too. The cost is that loading a
     published file and saving it writes the two rounded, not with the file's
     values. Loaded with ``dtype=torch.float32``, the model has the file's values,
@@ -102,8 +118,7 @@ class NemotronLabsSigmaModel(
     def _output_layer(self) -> nn.Linear:
         return self.diffusion_head
 
-    # The call is shared with the other Nemotron-Labs-Sigma network class; it
-    # is stated on this class, which declares the capabilities for its own
+    # Stated on this class, which declares the capabilities for its own
     # forward.
     capabilities = NemotronSigmaNetworkCall.capabilities
     forward = NemotronSigmaNetworkCall.forward

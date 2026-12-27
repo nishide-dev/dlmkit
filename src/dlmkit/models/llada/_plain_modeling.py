@@ -1,13 +1,69 @@
 """The LLaDA network under the publishers' parameter names (private).
 
-The same computation as :class:`~dlmkit.models.LLaDAModel` (the module
-docstring of ``dlmkit.models.llada.modeling_llada`` lists what it reproduces
-of the published network), with the modules named as in the published
-checkpoint, so that the checkpoint is read and written without a renaming:
-``model.transformer.wte``, ``model.transformer.blocks.N.{attn_norm, q_proj,
-k_proj, v_proj, attn_out, ff_norm, ff_proj, up_proj, ff_out}``,
-``model.transformer.ln_f`` and ``model.transformer.ff_out``. Only the names
-are the publishers'; the code is DLMKit's own.
+Written from the description of the published network's behaviour (Nie et
+al., 2025, and the published checkpoint's names and shapes), with
+transformers' building blocks for the normalisation and the feed-forward
+layer. No code of the publishers is copied (``docs/licensing.md``). The
+modules are named as in the published checkpoint, so that the checkpoint is
+read and written without a renaming: ``model.transformer.wte``,
+``model.transformer.blocks.N.{attn_norm, q_proj, k_proj, v_proj, attn_out,
+ff_norm, ff_proj, up_proj, ff_out}``, ``model.transformer.ln_f`` and
+``model.transformer.ff_out``.
+
+What the port reproduces of the published network, because its logits depend
+on it bit for bit in bfloat16:
+
+- the rotary embedding's sine and cosine table is computed once in float32 on
+  the CPU, for ``max_position_embeddings`` positions, and moved to the
+  activations' device (CPU and CUDA give different last bits for sin and cos);
+- queries and keys are rotated in float32 and returned to their dtype
+  (``rope_full_precision``);
+- key padding enters the attention as an additive float32 bias (zero for
+  valid keys, float32's lowest value for padded ones), which each layer casts
+  to the activations' dtype and clamps to that dtype's lowest finite value;
+  without padding no mask is passed;
+- with ``exact_attention_kernel`` (the default), the attention calls do not
+  use torch's memory-efficient backend. The published network disables it
+  for the whole process when it is built; the port sets torch's process-wide
+  backend flags with ``torch.nn.attention.sdpa_kernel`` for the duration of
+  each attention call and restores them afterwards. Other threads of the
+  process see the restricted setting during the call, so with the option on
+  the model must not run concurrently with other attention calls in the same
+  process. With the option off, the flags are never touched.
+
+Beyond the published network's call, the port takes a structured attention
+mask and position ids (the capabilities ``"attention_structure"`` and
+``"position_ids"``). The published weights were not trained with structured
+masks or explicit position ids. Their behaviour and output quality under these
+inputs have not been validated; training may be needed for a particular use.
+The port handles them as follows:
+
+- a structured mask ``[B, 1, L, L]`` (True where the query may attend to the
+  key) enters the attention as a float32 bias of the same form as the
+  padding bias (zero where allowed, float32's lowest value elsewhere), cast
+  and clamped by each layer in the same way;
+- position ids select the rows of the rotary table at those positions, so
+  the ids ``0 .. L - 1`` give the default call bit for bit; for ids beyond
+  the table or below 0, a table is computed in the same way for that call
+  only, and not kept.
+
+The port also takes the cache of a clean prefix (the capability
+``"prefix_cache"``): with a transformers ``DynamicCache`` holding the rotated
+keys and the values of ``p`` earlier positions in every layer, the call on
+the next ``q`` positions appends theirs (``cache.update``, before the keys
+and values are shared among the query heads) and attends to all ``p + q``;
+the mask is then ``[B, 1, q, p + q]`` (the same float32 bias as above) or
+``[B, p + q]``, and the positions default to ``p .. p + q - 1``. Every other
+part of the computation is per position, and the rotary frequencies depend
+on ``rope_theta`` alone, so this gives the rows of the call on all ``p + q``
+positions in every configuration. The published weights were trained with
+bidirectional attention, under which the cached positions would see later
+ones: :meth:`BoundMethod.predict <dlmkit.methods.BoundMethod.predict>`, the
+``predict`` of a method bound to the network, refuses such a call on a
+non-empty cache. A direct call of the network does not check this.
+Declaring the capability is a statement about the exactness of the cached
+call under a structure whose prefix does not look forward, not about what
+the published weights produce under such a structure.
 """
 
 from typing import Any
@@ -185,8 +241,7 @@ class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionNetwork):
     configuration (:class:`LLaDAConfig`, ``model_type`` ``"llada"``).
 
     The published checkpoint is read with ``from_pretrained`` as it is, and
-    ``save_pretrained`` writes the same names. The call and its options are
-    those of :class:`~dlmkit.models.LLaDAModel`: the network is not
+    ``save_pretrained`` writes the same names. The network is not
     conditioned on time (``timestep`` is accepted and not read); it takes a
     structured attention mask, position ids and the cache of a clean prefix;
     attention is computed with ``scaled_dot_product_attention`` only.
@@ -218,11 +273,11 @@ class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionNetwork):
     supports_gradient_checkpointing = True
 
     # The initialisation of transformers' models, not DiffusionNetwork's rule
-    # of the layers' reset_parameters (as LLaDAModel).
+    # of the layers' reset_parameters.
     _init_weights = PreTrainedModel._init_weights
 
     reads_time = False
-    # As LLaDAModel: the time is not read, so a time per position is accepted
+    # The time is not read, so a time per position is accepted
     # (and ignored); structured masks, position ids and the cache of a clean
     # prefix are taken.
     capabilities: tuple[str, ...] = (
@@ -266,9 +321,55 @@ class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionNetwork):
         position_ids: Tensor | None = None,
         cache: Cache | None = None,
     ) -> NetworkOutput:
-        """Logits ``[B, L, V]`` for the tokens ``input_ids`` ``[B, L]``; the
-        arguments, checks and errors are those of
-        :meth:`dlmkit.models.LLaDAModel.forward`."""
+        """Logits ``[B, L, V]`` for the tokens ``input_ids`` ``[B, L]``.
+
+        Args:
+            input_ids: The tokens.
+            timestep: Not read (the network has no time input).
+            attention_mask: Either a padding mask ``[B, L]``, true (or 1) at
+                valid positions, whose padded keys are not attended to; or a
+                structured mask ``[B, 1, L, L]``, true (or 1) where the query
+                may attend to the key, applied as given. Every query must
+                allow at least one key: :meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` builds the mask from
+                the state's structure and validity mask and adds each
+                query's own key; in a direct call, the output of a row
+                that allows none is unspecified (it is not refused). A
+                ``[B, L]`` mask is converted to booleans without a check of
+                its shape or values; a mask of another number of dimensions
+                is checked as a structured one.
+            latents: Not accepted (the network reads tokens).
+            position_ids: The positions to encode, ``[B, L]`` or ``[1, L]``
+                integers; ``None`` is ``0 .. L - 1`` (also with padding;
+                ``p .. p + L - 1`` after ``p`` cached positions).
+                With a position beyond ``max_position_embeddings - 1`` or
+                below 0, the call computes a rotary table spanning from the
+                smaller of zero and the lowest position through the largest
+                position, so its time and temporary memory grow with that
+                span, not with the sequence length.
+            cache: A transformers ``DynamicCache`` holding the keys and
+                values of ``p`` earlier positions in every layer (one per
+                layer when ``p > 0``; an empty one to start). Each layer
+                appends those of the ``L`` positions given and attends to all
+                ``p + L``; the mask is then ``[B, p + L]`` or ``[B, 1, L, p +
+                L]``, checked. The cache keeps what was appended
+                (:meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` cuts it back).
+
+        Raises:
+            ValueError: If ``latents`` is given, ``input_ids`` is missing, or
+                a mask that is not 2-dimensional is not ``[B, 1, L, L]`` or
+                holds other values than 0 and 1, or the position ids have
+                another shape or dtype; or, with a ``cache``, the mask is not
+                ``[B, p + L]`` or ``[B, 1, L, p + L]``, or the cache holds
+                positions in another number of layers than the network's, or
+                in layers of different lengths.
+            TypeError: If ``cache`` is not a ``DynamicCache``.
+            IncompatibleComponentsError: If a ``cache`` is given in training
+                mode with gradients enabled while gradient checkpointing is
+                on: transformers would run the checkpointed layers without
+                it.
+        """
         del timestep
         tokens = check_inputs(self, input_ids, latents)
         transformer = self.model.transformer

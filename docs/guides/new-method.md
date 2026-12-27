@@ -1134,8 +1134,8 @@ These are the limits you will meet, with what to do today.
   ([Resumable training](../concepts/data-and-training.md#resumable-training)).
 - **User networks.** Writing one works as shown in section 4, but the
   library has no helper for the transformers registration, and the layers
-  the built-in networks share (`BackboneNetwork`'s embedding and output
-  head) are private. Today: write the layers yourself with torch.
+  the built-in networks share (the embedding and output head of `DDiTModel`
+  and `TransformerModel`) are private. Today: write the layers yourself with torch.
 - **Closed sets of names.** The fields of `Prediction`, the network and
   process capabilities (`dlmkit.protocols.NETWORK_CAPABILITIES`,
   `PROCESS_CAPABILITIES`) and the guarantee names are fixed; an unknown name

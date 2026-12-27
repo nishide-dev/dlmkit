@@ -365,7 +365,7 @@ The last step stops after the prediction, and the tokens are its argmax. `nfe` i
 
 ## 8. ELF
 
-ELF (Embedded Language Flows) is a flow on the states of a frozen T5 encoder. Its components are `ELFRepresentation`, `ELFModel` (the network, with the inputs of `ELFState`), `ELFObjective` and `ELFSampler`, with `GaussianDiffusion(LinearGaussianSchedule(noise_scale=2))` and `X0Parameterization`. The functions are `elf_*` and `sample_logit_normal` in `dlmkit.functional.gaussian`.
+ELF (Embedded Language Flows) is a flow on the states of a frozen T5 encoder. Its components are `ELF` (the network, with the inputs of `ELFState`, and the representation: the frozen encoder and the unembedding), `ELFObjective` and `ELFSampler`, with `GaussianDiffusion(LinearGaussianSchedule(noise_scale=2))` and `X0Parameterization`. The functions are `elf_*` and `sample_logit_normal` in `dlmkit.functional.gaussian`.
 
 ### 8.1 How ELF differs from the Gaussian pieces above
 

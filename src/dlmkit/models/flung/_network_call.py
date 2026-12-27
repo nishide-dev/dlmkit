@@ -1,14 +1,95 @@
-"""The network call of the FLUNG 8B networks (private).
+"""The network call of FLUNG 8B, the network of the published weights
+(Abdessaied et al., 2026, "Towards Training Your Language Flow Model from
+Scratch"; ``black-forest-labs/flung-8b``) (private).
 
-The computation of :class:`~dlmkit.models.FLUNGModel`, moved here unchanged
-but for how it reaches the layers, so that network classes that hold them
-under other names (DLMKit's, or the publisher's) share one copy of it: the
-order of the operations, their precision and the memory layout of the
-attention's inputs decide the last bits of the output. Each class gives its
-own layers through ``_ends`` (the network), ``_layers`` (a block) and the
-arguments of the functions below, so that every layer stays a real attribute
-under one name. The module docstring of
-``dlmkit.models.flung.modeling_flung`` describes the computation.
+The computation is written apart from the names under which a class holds the
+layers. A class gives its layers through ``_ends`` (the network), ``_layers``
+(a block) and the arguments of the functions below, so that every layer stays
+a real attribute under one name. The names in the description below are those
+of :class:`NetworkEnds`.
+
+The publisher's code is under a non-commercial licence and is not used: this
+network is written from a description of the computation, the order of the
+operations, their precision and the memory layout of the attention's inputs
+included. On the CPU, in the configurations, weights and calls recorded from
+the publisher's code (``tests/models/ports/test_flung.py``: float32 weights
+without autocast and bf16 weights under the bf16 autocast, one thread), its
+outputs equal the publisher's network bit for bit; other devices and inputs
+are not compared. It returns the
+publisher's logits; the velocity head of the published checkpoint, which
+the publisher's generation never uses, is not part of it.
+
+Computation (H the hidden size, h the heads, d = H / h, I the MLP width):
+
+- Input: a continuous state ``[B, L, H]`` and a self-conditioning input of
+  the same shape (zeros when absent), joined as ``[state, self_condition]``
+  and mapped back to ``H`` by a linear layer with a bias
+  (``self_condition_proj``). There is no other input projection and no
+  input norm.
+- Condition: two time embeddings of the same form, one of the state's time
+  ``t`` (``time_embedding``) and one of the target time
+  (``target_time_embedding``). Each takes 256 sinusoidal features of its
+  time, read as given (no scaling): with ``f_k = exp(k * (-ln 10000) /
+  128)`` for ``k = 0 .. 127`` (the product with ``-ln 10000`` formed
+  first, then divided by 128, in float32), the cosines of ``time * f_k``
+  then their sines, in float32; then a linear layer to ``H``, SiLU and a
+  linear layer, both with biases. A time is one per row ``[B]`` or one per
+  position ``[B, L]``, and the condition keeps that form (``[B, H]`` or
+  ``[B, L, H]``). When some time is positive, the target time must have
+  the time's form (a single value counts as one per row), as the published
+  network takes the two in one shape; another form raises ``ValueError``.
+  The condition of
+  a position whose time is positive is ``time_embedding(t) +
+  target_time_embedding(target)``; that of a position whose time is 0 is
+  ``time_embedding(t)`` alone, chosen per position, so that nothing at such
+  a position depends on its target time (a NaN or an infinity there
+  included). A state whose times are all 0 is computed as without a target
+  time: same forms, same shapes, same operations.
+- Blocks: each has two stages, attention then MLP. Each stage has its own
+  bias-free linear map of ``SiLU(condition)`` to ``3H``, read as three
+  consecutive parts of width ``H``: shift, scale and gate (one per row, or
+  per position, applied to every position of the row). A stage computes
+  ``(1 + scale) * LN(x) + shift`` (a layer norm without weights, eps 1e-6),
+  its branch, and ``x + gate * branch``.
+- Attention: a bias-free projection to ``3H``, laid out ``[3, h, d]``
+  (queries, keys, values); an RMS norm of each query and key over ``d``
+  (computed in float32 as ``x * rsqrt(mean(x^2) + 1e-6)``, rounded back to
+  the input's dtype, then multiplied by a learned weight) and the result
+  given the values' dtype; the rotary embedding; scaled dot-product
+  attention (``torch.nn.functional.scaled_dot_product_attention``), and a
+  bias-free output projection. With every key allowed to every query, no
+  mask is passed. The attention is given its inputs in the publisher's
+  memory layout, ``[B, h, L, d]`` views of position-major storage: the
+  queries and keys are normalised and rotated while position-major (``[B,
+  L, h, d]``) and then viewed head-first; the values are a view of the
+  projection; with cached positions, the keys and values are the cache's
+  (contiguous), and with none, the call's own. Its output is viewed back as
+  ``[B, L, H]`` for the output projection.
+- Rotary embedding: element ``2i`` paired with element ``2i + 1`` (adjacent
+  pairs), with the frequencies ``1 / 10000^(2i / d)`` in float64. The angle
+  of a position is its index, made float32 and then float64, times the
+  frequency, in float64, and its cosine and sine are rounded to float32;
+  all of this runs with autocast disabled, since bf16 represents integers
+  exactly only up to 256. The rotation is elementwise, in float32 (the
+  queries and keys made float32): ``cos * even - sin * odd`` and ``sin *
+  even + cos * odd``, each product rounded and then the two added, with no
+  matrix product; the result is rounded back to the dtype of the queries
+  and keys.
+- MLP: a bias-free linear layer to ``2I``, split in halves ``(a, b)``,
+  ``SiLU(a) * b``, a bias-free linear layer to ``H``.
+- Output: two layer norms without weights (eps 1e-6) in a row, then a linear
+  layer with a bias to the vocabulary (``head``).
+
+Precision: with float32 weights and without autocast everything is float32,
+apart from the rotary frequencies and angles (float64). The time features and the joined
+state and self-conditioning input are cast to the weights' dtype before
+their first linear layers, so that bf16 weights also run without autocast.
+Under an autocast whose dtype is the weights' dtype (the publisher's
+generation enters the bf16 autocast for bf16 weights), autocast would give
+those linear layers the same inputs, so the cast changes nothing there. No
+agreement is claimed for other combinations of autocast and weights'
+dtype; the comparison with the publisher covers float32 weights without
+autocast and bf16 weights under the CPU bf16 autocast.
 """
 
 import math
@@ -277,8 +358,9 @@ class FLUNGNetworkCall(PreTrainedModel):
                 values of ``p`` earlier positions in every layer (one per
                 layer when ``p > 0``; an empty one to start). Each layer
                 appends those of the ``L`` positions given and attends to
-                all ``p + L``. The cache keeps what was appended (the
-                model's ``predict`` cuts it back).
+                all ``p + L``. The cache keeps what was appended
+                (:meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` cuts it back).
             self_condition: A previous estimate of the clean state, the
                 shape of ``latents``; ``None`` reads zeros.
             target_time: The target time, in the forms of ``timestep``; read

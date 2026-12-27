@@ -1,8 +1,8 @@
 """The Dream network under the publishers' configuration (private).
 
 The computation is :class:`~dlmkit.models.dream._network_call.DreamNetworkCall`
-(the module docstring of ``dlmkit.models.dream.modeling_dream`` lists the
-conventions of the published network it follows). The parameter names are the
+(its module docstring lists the conventions of the published network it
+follows). The parameter names are the
 published checkpoint's, which are transformers' Qwen2 names
 (``model.layers.N...``, ``lm_head``), so the checkpoint is read and written
 without a renaming.
@@ -39,7 +39,10 @@ class DreamModel(DreamNetworkCall, DiffusionNetwork, Qwen2PreTrainedModel):
     conditioned on time (``timestep`` is accepted and not read); with
     ``config.shift_logits`` (the default) the output at a position is the
     prediction for that position; without it, the network takes a structured
-    attention mask, position ids and the cache of a clean prefix.
+    attention mask, position ids and the cache of a clean prefix. A causal
+    structure sets the configuration's ``is_causal`` for the duration of the
+    call, so the network and its configuration object must not be used by
+    another call meanwhile.
 
     The network refuses, when it is built, a configuration that
     :meth:`DreamConfig.check` refuses (one changed after it was built). The

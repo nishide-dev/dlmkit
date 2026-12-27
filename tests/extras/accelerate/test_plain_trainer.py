@@ -11,8 +11,8 @@ run; and (but ``gaussian_velocity``) in two processes, on the CPU, the loss
 goes through the DDP wrapper. Also the recorded batches reaching the method
 (from the rows of one ``datasets.Dataset`` of mixed forms and from a list), the
 columns it keeps, mixed precision (``bf16`` on the CPU), the checkpoints, the
-handing of the method to the evaluation callbacks and their ownership, and the
-refusals.
+handing of the method to the evaluation callbacks and their ownership, resuming
+a model that was read with ``key_mapping``, and the refusals.
 
 BD3-LM trains on examples of whole blocks (``bound_families.block_examples``).
 """
@@ -20,7 +20,9 @@ BD3-LM trains on examples of whole blocks (``bound_families.block_examples``).
 import copy
 import gc
 import importlib.util
+import logging
 import os
+import re
 import sys
 import warnings
 import weakref
@@ -30,7 +32,7 @@ from typing import Any
 
 import pytest
 import torch
-from safetensors.torch import load_file
+from safetensors.torch import load_file, save_file
 from torch import Tensor, nn
 from transformers import PreTrainedModel, Trainer, TrainingArguments
 
@@ -643,6 +645,163 @@ def resume_run(
         seen["losses"] = taken
         seen["optimizer"] = trainer.optimizer.state_dict()
     return model
+
+
+# --- resuming after a load with key_mapping ----------------------------------------
+
+OUTPUT_LAYER = {
+    "llada": "model.transformer.ff_out.",
+    "nemotron": "diffusion_head.",
+}
+"""The prefix of the output layer's names, by kind."""
+
+SOURCE_PREFIX = "lm_head."
+"""The output layer's prefix in the source files of these tests."""
+
+
+class _Messages(logging.Handler):
+    """Keeps the messages of the logger it is added to."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(record.getMessage())
+
+
+def network_of(kind: str) -> PreTrainedModel:
+    network = model_of(kind).network
+    assert isinstance(network, PreTrainedModel)
+    return network
+
+
+def source_files(kind: str, directory: Path) -> Path:
+    """A saved model whose output layer has another name in the file, so that
+    ``key_mapping`` renames that layer only."""
+    network_of(kind).save_pretrained(directory)
+    file = directory / "model.safetensors"
+    renamed = {
+        name.replace(OUTPUT_LAYER[kind], SOURCE_PREFIX): value
+        for name, value in load_file(file).items()
+    }
+    save_file(renamed, file, metadata={"format": "pt"})
+    return directory
+
+
+def read_with_mapping(kind: str, directory: Path) -> Any:
+    model_class: Any = type(network_of(kind))
+    model, info = model_class.from_pretrained(
+        directory,
+        key_mapping={rf"^{re.escape(SOURCE_PREFIX)}": OUTPUT_LAYER[kind]},
+        output_loading_info=True,
+    )
+    assert not info["missing_keys"]
+    assert not info["unexpected_keys"]
+    return model
+
+
+def weights(model: nn.Module) -> dict[str, Tensor]:
+    return {name: value.clone() for name, value in model.state_dict().items()}
+
+
+def assert_same_weights(actual: dict[str, Tensor], expected: dict[str, Tensor]) -> None:
+    assert actual.keys() == expected.keys()
+    for name, value in expected.items():
+        assert_same(actual[name], value, name)
+
+
+def resumed_at_the_end(
+    kind: str, work: Path, model: nn.Module
+) -> tuple[dict[str, Tensor], list[str]]:
+    """The weights after resuming ``model`` from the checkpoint of the last
+    step (so no step follows), and what ``Trainer`` logged."""
+    trainer = DiffusionTrainer(
+        model,
+        model_of(kind).method,
+        resume_arguments(work, 2),
+        train_dataset=inputs.examples(),
+        data_collator=inputs.collator(),
+        callbacks=[StepSeedCallback()],
+    )
+    handler = _Messages()
+    logger = logging.getLogger("transformers.trainer")
+    logger.addHandler(handler)
+    try:
+        trainer.train(resume_from_checkpoint=str(work / "checkpoint-2"))
+    finally:
+        logger.removeHandler(handler)
+    return weights(model), handler.messages
+
+
+def names_warnings(messages: list[str]) -> list[str]:
+    return [
+        text for text in messages if "missing keys" in text or "unexpected keys" in text
+    ]
+
+
+@pytest.mark.parametrize("kind", list(OUTPUT_LAYER))
+def test_resuming_after_a_key_mapping_does_not_read_the_renamed_tensors(
+    kind: str, tmp_path: Path
+) -> None:
+    """transformers' behaviour, which the documentation warns of: the
+    checkpoint has the source's names, and ``Trainer`` reads it without the
+    mapping."""
+    source = source_files(kind, tmp_path / "source")
+    model = read_with_mapping(kind, source)
+    start = weights(model)
+    work = tmp_path / "run"
+    resume_run(kind, work, 2, model=model)
+    trained = weights(model)
+    renamed = f"{OUTPUT_LAYER[kind]}weight"
+    assert not torch.equal(trained[renamed], start[renamed])
+
+    resumed, messages = resumed_at_the_end(kind, work, read_with_mapping(kind, source))
+    assert not torch.equal(resumed[renamed], trained[renamed]), (
+        "transformers' Trainer now restores the tensors that key_mapping "
+        "renamed: remove the warnings about it from the guide "
+        "docs/guides/from-causal-lm.md and from docs/concepts/internals.md"
+    )
+    assert torch.equal(resumed[renamed], start[renamed])
+    # The tensors the mapping did not rename are the checkpoint's.
+    for name in trained.keys() - {renamed}:
+        assert torch.equal(resumed[name], trained[name]), name
+    missing, unexpected = names_warnings(messages)
+    assert "missing keys" in missing
+    assert renamed in missing
+    assert "unexpected keys" in unexpected
+    assert f"{SOURCE_PREFIX}weight" in unexpected
+
+    # Read with the mapping again, the checkpoint gives the trained weights,
+    # and resuming leaves them; the warnings are still logged.
+    recovered = read_with_mapping(kind, work / "checkpoint-2")
+    assert_same_weights(weights(recovered), trained)
+    resumed, messages = resumed_at_the_end(kind, work, recovered)
+    assert_same_weights(resumed, trained)
+    assert len(names_warnings(messages)) == 2
+
+
+@pytest.mark.parametrize("kind", list(OUTPUT_LAYER))
+def test_a_model_saved_once_under_its_own_names_resumes_with_the_trained_weights(
+    kind: str, tmp_path: Path
+) -> None:
+    converted = tmp_path / "converted"
+    read = read_with_mapping(kind, source_files(kind, tmp_path / "source"))
+    read.save_pretrained(converted, save_original_format=False)
+    model_class = type(network_of(kind))
+    model: Any = model_class.from_pretrained(converted)
+    assert_same_weights(weights(model), weights(read))
+    start = weights(model)
+    work = tmp_path / "run"
+    resume_run(kind, work, 2, model=model)
+    trained = weights(model)
+    renamed = f"{OUTPUT_LAYER[kind]}weight"
+    assert not torch.equal(trained[renamed], start[renamed])
+
+    again: Any = model_class.from_pretrained(converted)
+    resumed, messages = resumed_at_the_end(kind, work, again)
+    assert_same_weights(resumed, trained)
+    assert names_warnings(messages) == []
 
 
 CHECKPOINT_FILES = {

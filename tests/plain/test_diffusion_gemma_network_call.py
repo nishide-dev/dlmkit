@@ -1,19 +1,13 @@
-"""The private mixin that holds the network call of the DiffusionGemma
-networks, and the public ``DiffusionGemmaModel`` that now takes it from there.
+"""The private mixin that holds the network call of DiffusionGemma, which
+``DiffusionGemmaWrapper`` takes from it.
 
-What stays as it was: the public name and import path, the public classes of
-the method resolution order and their order, the state-dict keys and the
-ties, the signatures and docstrings of the public members, the messages, and
-the source of the moved code (pinned below by digest, but for the listed
-edits). ``capabilities``, ``new_cache`` and ``forward`` are still in the
-public class's own namespace; they are the mixin's objects.
-
-What is observably different, and intended: the mixin appears in the method
-resolution order right after the public class, and the moved functions name
-the mixin and its module.
+``cache_layer_types``, ``capabilities``, ``new_cache`` and ``forward`` are in
+the wrapper's own namespace; they are the mixin's objects. The source of the
+mixin's code is pinned below by digest: that of the network it was moved from,
+but for the listed edits.
 
 The computation itself is covered by the recorded baseline (strict mode) and
-by the port's tests under ``tests/models/ports``.
+by the comparison with transformers' model under ``tests/models/ports``.
 
 Added since the move: after a write, the call also checks how many keys and
 values each layer holds, not only the length it reports; and it refuses a
@@ -35,15 +29,8 @@ import pytest
 import torch
 from torch import nn
 from transformers import DynamicCache, PreTrainedModel
-from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
-    DiffusionGemmaPreTrainedModel,
-)
 
-import dlmkit.models
-from dlmkit.models import DiffusionGemmaConfig, DiffusionGemmaModel, DiffusionNetwork
-from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.diffusion_gemma import _network_call as call
-from dlmkit.models.diffusion_gemma import modeling_diffusion_gemma as modeling
 from dlmkit.models.diffusion_gemma._network_call import DiffusionGemmaNetworkCall
 from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 from dlmkit.protocols import _effective_capabilities
@@ -89,6 +76,18 @@ SOURCE_SHA256 = {
 its module, as they were before the move."""
 
 SUBSTITUTIONS: dict[str, tuple[tuple[str, str], ...]] = {
+    # The messages name the call, not a class.
+    "_clean_length": (
+        ("the DiffusionGemma call needs one", "DiffusionGemmaModel needs one"),
+    ),
+    "_check_structure": (
+        (
+            '"the DiffusionGemma call takes no padding: a [B, L] "\n'
+            '                "attention_mask must be all true"',
+            '"DiffusionGemmaModel takes no padding: a [B, L] attention_mask "\n'
+            '                "must be all true"',
+        ),
+    ),
     # The mixin's module does not import the port's configuration class,
     # which the function only named for the type checker.
     "_text": (
@@ -210,60 +209,14 @@ def test_the_moved_source_is_the_source_before_but_for_the_listed_edits(
     assert hashlib.sha256(source.encode()).hexdigest() == SOURCE_SHA256[name]
 
 
-def test_there_is_one_copy_of_the_moved_code() -> None:
-    """The port's module defines none of the moved functions, and the public
-    class none of the moved methods."""
-    tree = ast.parse(inspect.getsource(modeling))
-    defined = {
-        node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
-    }
-    assert defined.isdisjoint(SOURCE_SHA256)
-
-
-def test_the_port_keeps_its_public_name_and_import_path() -> None:
-    assert "DiffusionGemmaModel" in dlmkit.models.__all__
-    assert dlmkit.models.DiffusionGemmaModel is modeling.DiffusionGemmaModel
-    assert DiffusionGemmaModel.__module__ == modeling.__name__
-    assert DiffusionGemmaModel.__qualname__ == "DiffusionGemmaModel"
-
-
-def test_the_public_classes_of_the_order_are_those_before() -> None:
-    mro = DiffusionGemmaModel.__mro__
-    assert mro[1] is DiffusionGemmaNetworkCall
-    assert tuple(cls for cls in mro if cls is not DiffusionGemmaNetworkCall) == (
-        DiffusionGemmaModel,
-        DiffusionNetwork,
-        OwnNamesOnSave,
-        DiffusionGemmaPreTrainedModel,
-        *PreTrainedModel.__mro__,
-    )
-
-
-def test_the_state_dict_keys_are_those_before() -> None:
-    """The names are the port's own (``encoder.``, ``decoder.``,
-    ``lm_head.``); transformers' model has the same ones under its own
-    prefixes, apart from its vision part."""
-    config = DiffusionGemmaConfig(text_config=dict(small.TEXT), canvas_length=small.C)
-    keys = set(DiffusionGemmaModel(config).state_dict())
-    expected = {
-        name.replace("model.encoder.language_model.", "encoder.").replace(
-            "model.decoder.", "decoder."
-        )
-        for name in small.upstream().state_dict()
-        if ".vision_tower." not in name and ".embed_vision." not in name
-    }
-    assert keys == expected
-    assert {name.split(".")[0] for name in keys} == {"encoder", "decoder", "lm_head"}
-
-
-def test_the_public_class_states_the_mixins_call_on_itself() -> None:
+def test_the_wrapper_states_the_mixins_call_on_itself() -> None:
+    assert DiffusionGemmaWrapper.__bases__ == (DiffusionGemmaNetworkCall,)
     for name in STATED_ON_THE_CLASS:
-        mine = vars(DiffusionGemmaModel)[name]
+        mine = vars(DiffusionGemmaWrapper)[name]
         assert mine is vars(DiffusionGemmaNetworkCall)[name], name
-    # The mixin holds the call only: the model setup stays on the public class.
-    for name in ("__init__", "config_class", "_tied_weights_keys", "_init_weights"):
-        assert name not in vars(DiffusionGemmaNetworkCall), name
-        assert name in vars(DiffusionGemmaModel), name
+    # The mixin holds the call only: the setup is the wrapper's.
+    assert "__init__" not in vars(DiffusionGemmaNetworkCall)
+    assert "__init__" in vars(DiffusionGemmaWrapper)
 
 
 def test_the_mixin_is_a_module_and_not_a_pretrained_model() -> None:
@@ -326,7 +279,7 @@ def test_the_mixin_module_imports_first_without_a_cycle() -> None:
         f"import {MODULE} as call\n"
         "import dlmkit.models as models\n"
         "mixin = call.DiffusionGemmaNetworkCall\n"
-        "assert models.DiffusionGemmaModel.__mro__[1] is mixin\n"
+        "assert models.DiffusionGemmaWrapper.__mro__[1] is mixin\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
 

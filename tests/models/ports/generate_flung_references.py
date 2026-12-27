@@ -1,6 +1,6 @@
 """Record the outputs of the publisher's FLUNG 8B network and generation
 routine at small sizes with DLMKit's seeded weights, for the bit-for-bit
-tests of ``FLUNGModel`` (``test_flung.py``) and ``FLUNGBlockSampler``
+tests of ``FlungModel`` (``test_flung.py``) and ``FLUNGBlockSampler``
 (``test_flung_generation.py``).
 
 This script is not run by the test suite, and it does not run in this

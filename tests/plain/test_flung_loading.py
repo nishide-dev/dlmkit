@@ -22,7 +22,6 @@ from transformers.cache_utils import DynamicLayer
 
 from dlmkit.models import DiffusionNetwork
 from dlmkit.models._network import SDPAAttention
-from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.flung._network_call import FLUNGNetworkCall
 from dlmkit.models.flung._plain_configuration import FlungConfig
 from dlmkit.models.flung._plain_modeling import FLUNG_IGNORED_KEYS, FlungModel
@@ -247,8 +246,6 @@ def test_the_names_are_those_the_published_file_points_to() -> None:
 
 def test_the_declarations_of_the_network() -> None:
     assert FlungModel.__bases__ == (FLUNGNetworkCall, SDPAAttention, DiffusionNetwork)
-    # The save of the model's own names, which are the publisher's.
-    assert issubclass(FlungModel, OwnNamesOnSave)
     assert FlungModel._no_split_modules == ["FlungBlock"]
     assert FlungModel.supports_gradient_checkpointing is False
     for name in ("capabilities", "forward"):

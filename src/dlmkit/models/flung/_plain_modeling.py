@@ -1,15 +1,13 @@
 """The FLUNG 8B network under the publisher's parameter names (private).
 
-The computation is that of :class:`~dlmkit.models.FLUNGModel` (one copy,
-``dlmkit.models.flung._network_call``; the module docstring of
-``dlmkit.models.flung.modeling_flung`` describes it), with the modules named
-as in the published checkpoint, so that the checkpoint is read and written
-without a renaming: ``embed_table``, ``self_cond_proj``, ``time_embed.mlp.
-{in_layer, out_layer}``, ``ref_time_embed.mlp.{in_layer, out_layer}``,
-``blocks.N.{mod1.lin, attn.qkv, attn.norm.query_norm.scale,
-attn.norm.key_norm.scale, attn.proj, mod2.lin, mlp.0, mlp.2}`` and
-``output_head.proj``. Only the names are the publisher's; the code is
-DLMKit's own.
+The computation is in ``dlmkit.models.flung._network_call``, whose module
+docstring describes it. The modules are named as in the published checkpoint,
+so that the checkpoint is read and written without a renaming: ``embed_table``,
+``self_cond_proj``, ``time_embed.mlp.{in_layer, out_layer}``,
+``ref_time_embed.mlp.{in_layer, out_layer}``, ``blocks.N.{mod1.lin, attn.qkv,
+attn.norm.query_norm.scale, attn.norm.key_norm.scale, attn.proj, mod2.lin,
+mlp.0, mlp.2}`` and ``output_head.proj``. Only the names are the publisher's;
+the code is DLMKit's own.
 """
 
 import re
@@ -197,11 +195,21 @@ class FlungModel(FLUNGNetworkCall, SDPAAttention, DiffusionNetwork):
     configuration (:class:`FlungConfig`, ``model_type`` ``"flung"``).
 
     The published checkpoint is read with ``from_pretrained`` as it is, and
-    ``save_pretrained`` writes the same names. The call and its options are
-    those of :class:`~dlmkit.models.FLUNGModel`: it reads a continuous state
+    ``save_pretrained`` writes the same names. The network reads a continuous state
     (``latents``) with its time, target time and self-conditioning input, and
     takes a structured attention mask, position ids and the cache of a clean
     prefix; attention is computed with ``scaled_dot_product_attention`` only.
+
+    The target time has a meaning only at the positions whose time is
+    positive, and the network computes nothing from it at a position whose
+    time is 0. A call with a positive time and no target time is refused,
+    since the publisher's generation always gives the published network one
+    there; a call whose times are all 0 needs none.
+
+    Outside the attention every position is computed from its own state,
+    time, target time (when its time is positive), self-conditioning input
+    and position, with rotary frequencies that do not depend on the call, so
+    the network declares ``"prefix_cache"``.
 
     The model holds the embedding table (``embed_table``), whose rows give
     the clean states. ``forward`` reads states and not the table; the table's
@@ -285,7 +293,7 @@ class FlungModel(FLUNGNetworkCall, SDPAAttention, DiffusionNetwork):
         """Refused (:func:`~dlmkit.models._network.refuse_resizing`)."""
         refuse_resizing(self)
 
-    # The call is shared with the other FLUNG network class; it is stated on
-    # this class, which declares the capabilities for its own forward.
+    # Stated on this class, which declares the capabilities for its own
+    # forward.
     capabilities = FLUNGNetworkCall.capabilities
     forward = FLUNGNetworkCall.forward

@@ -55,8 +55,9 @@ import torch
 from torch import Tensor, nn
 from transformers import Cache
 
+from dlmkit.models._backbone_ends import BackboneEnds
 from dlmkit.models._network import (
-    BackboneNetwork,
+    DiffusionNetwork,
     NetworkOutput,
     SDPAAttention,
     check_inputs,
@@ -140,7 +141,7 @@ class DDiTBackbone(nn.Module):
         return rotary_frequencies(self.head_dim, self.rotary_frequencies, device)
 
 
-class DDiTModel(SDPAAttention, BackboneNetwork):
+class DDiTModel(SDPAAttention, BackboneEnds, DiffusionNetwork):
     """The DDiT network as a standalone ``PreTrainedModel``.
 
     A network that reads tokens embeds them (``embedding``), runs the
@@ -212,8 +213,9 @@ class DDiTModel(SDPAAttention, BackboneNetwork):
             attention_mask: ``[B, L]``, true or 1 at valid positions; or a
                 structured mask ``[B, 1, L, L]``, true (or 1) where the query
                 may attend to the key, applied as given (every query must
-                allow at least one key; the model's ``predict`` builds it from
-                the state's structure and validity mask).
+                allow at least one key; :meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` builds it from the
+                state's structure and validity mask).
             latents: A continuous state ``[B, L, D]``, for a network that
                 reads continuous states.
             position_ids: The positions to encode, ``[B, L]`` or ``[1, L]``
@@ -229,7 +231,8 @@ class DDiTModel(SDPAAttention, BackboneNetwork):
                 empty one to start). Each layer appends those of the ``L``
                 positions given and attends to all ``p + L``; the mask is
                 then ``[B, p + L]`` or ``[B, 1, L, p + L]``. The cache keeps
-                what was appended (the model's ``predict`` cuts it back).
+                what was appended (:meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` cuts it back).
 
         Returns:
             ``NetworkOutput`` whose ``logits`` are ``[B, L, V]`` (tokens) or

@@ -1,15 +1,55 @@
-"""The network call of the Nemotron-Labs-Diffusion networks (private).
+"""The network call of the Nemotron-Labs-Diffusion network (private).
 
-The capabilities and ``forward`` of
-:class:`~dlmkit.models.NemotronDiffusionModel`, unchanged but for how they
-reach the backbone and the output layer, so that network classes that hold
-them under other names (``model`` and ``lm_head``, or the publishers'
-``encoder`` and ``diffusion_head``) share one copy of the computation. Each
-class gives its own modules through ``_backbone_module`` and
+The capabilities and ``forward``. The class that takes them gives its
+backbone and its output layer through ``_backbone_module`` and
 ``_output_layer``, so that the modules stay real attributes under one name
 each (PEFT's adapters do not train a module reached under a second name).
-The masks the call takes are listed in the module docstring of
-``dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion``.
+
+The published models are Ministral 3 networks whose diffusion mode attends
+bidirectionally, so the port runs transformers' own ``Ministral3Model`` with
+``config.is_causal = False`` and adds the output layer (untied, as published;
+tied to the input embedding when ``config.tie_word_embeddings`` is set, as in
+transformers' ``Ministral3ForCausalLM``):
+
+- the output at position ``i`` is the prediction for position ``i`` (no
+  shift), as in the publishers' diffusion mode;
+- without a mask, attention is bidirectional over the whole sequence: the
+  publishers' diffusion-mode call on a sequence without a cache;
+- a structured mask ``[B, 1, L, L]`` (True where the query may attend to the
+  key) is given to the attention as an additive bias, with the positions
+  ``0 .. L - 1`` unless ``position_ids`` are given; it needs the SDPA or
+  eager attention. Two structures are given with transformers' own
+  mechanisms instead, unless a sliding window or chunked attention is
+  configured, under which no mask would let the backbone restrict attention
+  by itself, or, for more than one query position, the configuration is
+  causal by itself (``config.is_causal`` true; the port defines it as False,
+  and its configuration refuses True), under which no mask would attend
+  causally (``structured_backbone_arguments``): a structure that allows
+  every key in every row is given as no mask (the bidirectional call), and
+  a causal one, over more than one position with consecutive positions, as
+  no mask with transformers' per-call ``is_causal=True``. A causal prefix
+  followed by a block that attends to every position is what the
+  publishers' block decoding computes with a cache of the prefix;
+- ``position_ids`` from the caller are used as given;
+- a padding mask ``[B, L]`` hides the padded keys, and the positions are
+  counted from each row's first valid token, so that a left-padded row gives
+  the outputs of the sequence alone. The publishers' diffusion mode ignores
+  padding masks, so there is no reference for padded inputs;
+- with a transformers ``DynamicCache`` holding the keys and values of ``p``
+  earlier positions (``cache``), the call on the next ``q`` positions passes
+  it to the backbone, whose attention appends theirs and attends to all
+  ``p + q``: the mask is then ``[B, 1, q, p + q]`` (given as above: no mask
+  when it allows every key, ``is_causal=True`` when its rows are causal,
+  otherwise the additive bias) or ``[B, p + q]``, and the positions default
+  to ``p .. p + q - 1``. Taken only under the rotary embeddings ``"default"`` and
+  ``"yarn"`` (the published models use ``"yarn"``), whose frequencies the
+  call does not change; the query scaling of Ministral 3 depends on the
+  query's own position only, so it leaves the cached keys alone.
+
+The autoregressive mode of the same weights is this network under a causal
+attention structure (a causal ``attention_mask``), as the publishers switch the
+attention of their one model. No code of the publishers is copied
+(``docs/licensing.md``).
 """
 
 from typing import Any
@@ -108,8 +148,9 @@ class NemotronDiffusionNetworkCall(PreTrainedModel):
                 layer when ``p > 0``; an empty one to start). Each layer
                 appends those of the ``L`` positions given and attends to all
                 ``p + L``; the mask is then ``[B, p + L]`` or ``[B, 1, L, p +
-                L]``. The cache keeps what was appended (the model's
-                ``predict`` cuts it back).
+                L]``. The cache keeps what was appended
+                (:meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` cuts it back).
 
         Raises:
             ValueError: If ``latents`` is given, ``input_ids`` is missing, the

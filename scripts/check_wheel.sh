@@ -47,8 +47,8 @@ done
 # models with a method outside them, their evaluation, their integrations
 # with the extras (the DDP tests included), the reading of a stored float32
 # scalar that the plain BD3LM uses, the helper that gives each side of a
-# comparison its own inputs, the checks of the ELF configuration that share
-# their code with the plain one's, and the examples of their two
+# comparison its own inputs, the order in which ELF's configuration checks
+# its arguments, and the examples of their two
 # documents (their blocks of the extras too); the registration with the Auto
 # classes, which reads transformers' own tables, and the conversion of the
 # published checkpoints; the methods and samplers of the documented table of

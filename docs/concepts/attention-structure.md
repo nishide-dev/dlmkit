@@ -26,7 +26,7 @@ The two fields are keyword-only, so the four positional arguments of the state a
 - A time per position is passed as `timestep` (with `time_input = "total_noise"`, its total noise, of the same shape).
 - A state without any of them gives the network exactly the call it has without these fields (the recorded reference outputs still agree bit for bit). A state with one that the network does not declare is refused with `IncompatibleComponentsError` before the network is called.
 - The arguments `predict` fills itself (`input_ids`, `latents`, `timestep`, `attention_mask`, `position_ids`, `self_condition`, `target_time`, `clean_tokens`, `log_snr`) are reserved: a network whose `state_inputs` maps a state field to one of them would replace the checked state, time, mask, positions, self-conditioning input, target time, clean tokens or log-SNR, so it is refused with `IncompatibleComponentsError` by `method.bind` (and by `predict`). No built-in network maps one.
-- `BackboneNetwork.run_ends` calls the backbone as `backbone(h, time, mask)` without position ids, and adds `position_ids` as a fourth argument only when there are some; a backbone written for the three-argument call keeps working.
+- `run_ends` of `DDiTModel` and `TransformerModel` calls the backbone as `backbone(h, time, mask)` without position ids, and adds `position_ids` as a fourth argument only when there are some; a backbone written for the three-argument call keeps working.
 
 Capabilities are names, declared by the part that provides them and required by the component that needs them:
 

@@ -33,7 +33,6 @@ from transformers.models.ministral3.modeling_ministral3 import (
 
 from dlmkit.methods import nemotron_sigma_method
 from dlmkit.models import DiffusionNetwork
-from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.nemotron_sigma._network_call import NemotronSigmaNetworkCall
 from dlmkit.models.nemotron_sigma._plain_configuration import NemotronLabsSigmaConfig
 from dlmkit.models.nemotron_sigma._plain_modeling import (
@@ -451,8 +450,6 @@ def test_the_declarations_of_the_network() -> None:
     for name in ("capabilities", "forward"):
         # Stated on the class for its own forward.
         assert vars(network)[name] is vars(NemotronSigmaNetworkCall)[name]
-    # The save of the model's own names.
-    assert issubclass(network, OwnNamesOnSave)
     assert network.state_type is DiffusionState
     assert network.state_inputs == {}
     assert network.cache_layer_types == (DynamicLayer,)

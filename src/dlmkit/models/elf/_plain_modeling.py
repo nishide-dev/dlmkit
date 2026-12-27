@@ -2,10 +2,9 @@
 Embedded Language Flows (Hu et al., 2026), its frozen T5 encoder and its
 unembedding as one plain ``PreTrainedModel``.
 
-The computation is that of :class:`~dlmkit.models.ELFModel` and
-:class:`~dlmkit.models.ELFRepresentation`
-(:mod:`dlmkit.models.elf._network_call`, with the specification); this module
-holds the layers whose names differ there.
+The network's computation and its specification are in
+:mod:`dlmkit.models.elf._network_call`, and what the model does with the
+encoder in :mod:`dlmkit.models.elf._frozen_encoder`.
 
 165 of the 167 tensors of the publisher's checkpoint keep their names. The
 two kernels it stores as ``(in, out)``, ``proj_kernel`` and
@@ -104,9 +103,12 @@ class _FinalLayer(nn.Module):
 
 class ELFTokenRepresentation(nn.Module):
     """How tokens and the states of an :class:`ELF` relate: what ELF's
-    objective and samplers ask of a representation, as
-    :class:`~dlmkit.models.ELFRepresentation` declares it (``embedding_dim``
-    and ``vocab_size``, the unembedding's tokens).
+    objective and samplers ask of a representation, with its ``embedding_dim``
+    and ``vocab_size`` (the unembedding's tokens). The output of the network's
+    decoding head, which the unembedding takes, need not lie in the encoder's
+    space, so the view satisfies ``HasUnembedding`` and
+    ``HasEncodingWithMask``, and neither ``HasTokenEncoding`` nor
+    ``HasTokenDecoding``.
 
     A view: every call is the model's own method, and the view holds no tensor
     of its own."""
@@ -133,17 +135,24 @@ class ELFTokenRepresentation(nn.Module):
 class ELF(FrozenEncoderModel, SDPAAttention, DiffusionNetwork):
     """The plain ELF model (``model_type`` ``"elf"``).
 
-    ``forward`` is the network's call, that of
-    :class:`~dlmkit.models.ELFModel`: it reads continuous states and an
-    ``ELFState``'s other inputs, and does not run the encoder. The model also
-    holds what the network's method needs of the representation: ``encode``
-    (the normalised states of the frozen encoder, which reads the attention
-    mask), ``unembed_logits`` and ``unembed``, as
-    :class:`~dlmkit.models.ELFRepresentation` has them.
+    ``forward`` is the network's call: it reads continuous states
+    (``latents``, ``[B, L, D]``) and an ``ELFState``'s other inputs
+    (``self_condition``, the previous prediction of the clean state;
+    ``guidance_scale``, ``[B]``; and ``decode``, ``[B]`` bool, the mode of each
+    row), and does not run the encoder. Its output is ``[B, L, D]`` float32:
+    the clean state in a denoising row, the input of the unembedding in a
+    decoding row.
+
+    The model also holds what the network's method needs of the
+    representation. ``encode(input_ids, attention_mask)`` maps tokens to ``(h -
+    latent_mean) / latent_std``, ``h`` the last hidden state of the frozen
+    encoder, ``[B, L, D]``. ``unembed_logits(y)`` maps the output of the
+    decoding head to logits ``y U^T + c`` over ``config.vocab_size`` tokens,
+    in float32, and ``unembed`` takes their argmax.
     ``token_representation`` declares them, so a method whose objective
     requires them binds to the model. The number of tokens is declared there
     too, and not as a ``vocab_size`` of the model: the network reads and
-    returns states, and like :class:`~dlmkit.models.ELFModel` it declares no
+    returns states, and it declares no
     vocabulary for a process or a prompt to be checked against.
 
     The encoder (the child ``encoder``) is frozen: its parameters do not
@@ -258,8 +267,24 @@ class ELF(FrozenEncoderModel, SDPAAttention, DiffusionNetwork):
         guidance_scale: Tensor | None = None,
         decode: Tensor | None = None,
     ) -> NetworkOutput:
-        """Run the network (:meth:`dlmkit.models.ELFModel.forward`, with its
-        arguments, output and errors). The encoder is not run."""
+        """Run the network. The encoder is not run.
+
+        Args:
+            input_ids: Not read (the network reads continuous states); must be
+                ``None``.
+            timestep: The time ``t`` ``[B]`` (``t = 0`` data).
+            attention_mask: ``[B, L]``, true or 1 at valid positions.
+            latents: The state ``[B, L, D]``.
+            self_condition: The previous prediction of the clean state, the
+                shape of ``latents``; zeros when ``None``.
+            guidance_scale: ``[B]``.
+            decode: ``[B]`` bool, True for a row in the decoding mode.
+
+        Raises:
+            ValueError: If an input is missing or of the wrong shape, or
+                ``input_ids`` is given.
+            TypeError: If ``decode`` is not ``torch.bool``.
+        """
         return run_network(
             self,
             self._run_backbone,

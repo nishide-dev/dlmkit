@@ -301,6 +301,46 @@ torch.testing.assert_close(causal_logits(llada, ids), expected)
 > network has no dropout either, so Llama's `attention_dropout` is not
 > reproduced. The assertions above refuse these cases.
 
+## Before training: save the converted model once
+
+This concerns every model read with `key_mapping`, so both
+Nemotron-Labs-Diffusion and LLaDA above (Dream was read without it).
+transformers saves the tensors that the mapping renamed under their names in
+the source checkpoint, and `Trainer` (`DiffusionTrainer` included) writes its
+checkpoints this way too. Without the same `key_mapping` these tensors are not
+matched when the files are read back: `from_pretrained` draws them anew, and a
+run resumed from such a checkpoint keeps the values they had before resuming,
+not the trained ones. Nothing is raised; there are only warnings. So before
+training, save the converted model once with `save_original_format=False`,
+which writes the model's own names, and go on with the model read back:
+
+```python
+from safetensors.torch import load_file
+
+
+def under_its_own_names(converted, directory):
+    converted.save_pretrained(directory, save_original_format=False)
+    model, info = type(converted).from_pretrained(directory, output_loading_info=True)
+    assert not info["missing_keys"] and not info["unexpected_keys"]
+    # From here on, save_pretrained writes the model's own names.
+    model.save_pretrained(directory / "again")
+    saved = load_file(directory / "again" / "model.safetensors")
+    assert saved.keys() == model.state_dict().keys()
+    return model.eval()
+
+
+nemotron = under_its_own_names(nemotron, Path(workdir.name, "nemotron"))
+llada = under_its_own_names(llada, Path(workdir.name, "llada"))
+```
+
+A training checkpoint already written under the source's names holds the
+trained weights. To resume from it, read the model from that checkpoint with
+the same `key_mapping`, then train with `resume_from_checkpoint` set to it.
+`Trainer` still logs its two warnings (`There were missing keys in the
+checkpoint model loaded` and `There were unexpected keys ...`), but the model
+already has the weights. This was tried on tiny models on the CPU in one
+process only.
+
 ## The mask token
 
 Masked diffusion needs a mask token id below the network's `vocab_size`. A

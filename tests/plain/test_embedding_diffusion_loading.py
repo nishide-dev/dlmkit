@@ -23,7 +23,6 @@ from transformers import AutoModel, PreTrainedModel
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import gaussian_embedding_method
 from dlmkit.models import EmbeddingRepresentation
-from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.embedding._plain_modeling import EmbeddingDiffusionModel
 from dlmkit.types import DiffusionState
 from tests.plain.baseline import inputs, weighted
@@ -145,7 +144,6 @@ def test_the_model_declares_its_networks_declarations_and_the_table(
 ) -> None:
     model = model_of(prediction)
     network = model.network
-    assert isinstance(model, OwnNamesOnSave)
     assert model.token_representation is model.representation
     assert isinstance(model.representation, EmbeddingRepresentation)
     assert list(dict(model.named_children())) == ["network", "representation"]

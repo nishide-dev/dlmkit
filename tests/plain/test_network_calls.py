@@ -1,28 +1,15 @@
-"""The private mixins that hold the network call of the Dream and
-Nemotron-Labs-Diffusion ports, and DLMKit's own ``DreamModel`` (of
-``dlmkit.models.dream.modeling_dream``) and ``NemotronDiffusionModel`` that take
-it from them.
+"""The private mixins that hold the network call of Dream and
+Nemotron-Labs-Diffusion, and the public ``DreamModel`` and
+``NemotronLabsDiffusionModel`` that take it from them.
 
-What stays as it was: the public names and import paths, the public classes
-of the method resolution order and their order, ``isinstance`` relations,
-the state-dict keys, ``_tied_weights_keys``, the saved configuration, the
-docstrings and signatures of the public members, the messages, and the
-source of the moved code (pinned below by digest, but for the substitutions
-the move needs). ``capabilities`` and ``forward`` are still in each public
-class's own namespace (the capability rule reads the class that declares
-them for its own ``forward``, and names it in its message); they are the
-mixin's objects.
+``capabilities`` and ``forward`` are in each public class's own namespace (the
+capability rule reads the class that declares them for its own ``forward``,
+and names it in its message); they are the mixin's objects. The source of the
+mixins' code is pinned below by digest: that of the networks it was moved
+from, but for the listed edits.
 
-What is observably different, and intended at this stage: the mixin appears
-in the method resolution order right after the public class; ``forward``,
-``capabilities`` and Dream's ``_run_cached`` are defined in the mixin's
-module, so their ``__qualname__`` and ``__module__`` name the mixin; the
-Nemotron-Labs-Diffusion port gives its backbone and output layer through two
-private methods.
-
-The computation itself is covered by the recorded baseline of the classes with
-the publishers' names (``tests/plain/test_weighted_baseline.py``), which take
-the same mixins.
+The computation itself is covered by the recorded baseline
+(``tests/plain/test_weighted_baseline.py``).
 """
 
 import ast
@@ -36,26 +23,21 @@ from typing import Any
 
 import pytest
 import torch
-from torch import nn
 from transformers import PreTrainedModel
-from transformers.models.ministral3.modeling_ministral3 import (
-    Ministral3Model,
-    Ministral3PreTrainedModel,
-)
-from transformers.models.qwen2.modeling_qwen2 import Qwen2Model, Qwen2PreTrainedModel
+from transformers.models.ministral3.modeling_ministral3 import Ministral3PreTrainedModel
+from transformers.models.qwen2.modeling_qwen2 import Qwen2PreTrainedModel
 
 import dlmkit
 import dlmkit.models
 from dlmkit.models import (
     DiffusionNetwork,
-    NemotronDiffusionConfig,
-    NemotronDiffusionModel,
+    DreamConfig,
+    DreamModel,
+    NemotronLabsDiffusionConfig,
+    NemotronLabsDiffusionModel,
 )
-from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.dream import _network_call as dream_call
 from dlmkit.models.dream._network_call import DreamNetworkCall
-from dlmkit.models.dream.configuration_dream import DreamConfig
-from dlmkit.models.dream.modeling_dream import DreamModel
 from dlmkit.models.nemotron_diffusion import _network_call as nemotron_call
 from dlmkit.models.nemotron_diffusion._network_call import (
     NemotronDiffusionNetworkCall,
@@ -70,7 +52,7 @@ from tests.support.published_layouts import (
 PORTS = {
     "dream": (DreamModel, DreamNetworkCall, Qwen2PreTrainedModel),
     "nemotron": (
-        NemotronDiffusionModel,
+        NemotronLabsDiffusionModel,
         NemotronDiffusionNetworkCall,
         Ministral3PreTrainedModel,
     ),
@@ -117,11 +99,55 @@ CHECKPOINTING_ERROR = (
 """The docstrings name the refusal of a cache that gradient checkpointing would
 drop, which the shared call of the backbone makes."""
 
+BOUND_PREDICT = {
+    "dream": (
+        (
+            """\
+                allow at least one key: :meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` builds the mask from
+                the state's structure and validity mask and adds each
+                query's own key; in a direct call, the output of a row
+""",
+            """\
+                allow at least one key: the model's ``predict`` builds the
+                mask from the state's structure and validity mask and adds
+                each query's own key; in a direct call, the output of a row
+""",
+        ),
+        (
+            """\
+                cache keeps what was appended (:meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` cuts it back).
+""",
+            """\
+                cache keeps what was appended (the model's ``predict`` cuts
+                it back).
+""",
+        ),
+    ),
+    "nemotron": (
+        (
+            """\
+                L]``. The cache keeps what was appended
+                (:meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` cuts it back).
+""",
+            """\
+                L]``. The cache keeps what was appended (the model's
+                ``predict`` cuts it back).
+""",
+        ),
+    ),
+}
+"""The docstrings of ``forward`` name the bound method's ``predict``, not the
+model's (a network has none)."""
+
 SUBSTITUTIONS = {
     # The mixin does not import the port's configuration class, which the
     # call only named for the type checker.
     "dream": (
         CHECKPOINTING_ERROR,
+        *BOUND_PREDICT["dream"],
         ("self.config.shift_logits", "cast(DreamConfig, self.config).shift_logits"),
         # The backbone is asked for an output with names, also under a
         # configuration with return_dict=False (it returned a tuple, and the
@@ -162,6 +188,7 @@ SUBSTITUTIONS = {
     ),
     "nemotron": (
         CHECKPOINTING_ERROR,
+        *BOUND_PREDICT["nemotron"],
         # The backbone is asked for a model output, whose field the call reads
         # (with config.return_dict False it gave a tuple).
         (
@@ -189,10 +216,10 @@ SUBSTITUTIONS = {
 """The only edits of the moved text: each pair is (now, before)."""
 
 
-def _layer_keys(layers: int, *, biases: bool) -> set[str]:
-    keys = set()
+def _layer_keys(backbone: str, layers: int, *, biases: bool) -> set[str]:
+    keys = {f"{backbone}.embed_tokens.weight", f"{backbone}.norm.weight"}
     for i in range(layers):
-        prefix = f"model.layers.{i}."
+        prefix = f"{backbone}.layers.{i}."
         keys |= {
             f"{prefix}input_layernorm.weight",
             f"{prefix}post_attention_layernorm.weight",
@@ -207,120 +234,52 @@ def _layer_keys(layers: int, *, biases: bool) -> set[str]:
     return keys
 
 
-ENDS = {"lm_head.weight", "model.embed_tokens.weight", "model.norm.weight"}
 STATE_KEYS = {
-    "dream": ENDS | _layer_keys(2, biases=True),
-    "nemotron": ENDS | _layer_keys(2, biases=False),
+    "dream": {"lm_head.weight"} | _layer_keys("model", 2, biases=True),
+    "nemotron": {"diffusion_head.weight"} | _layer_keys("encoder", 2, biases=False),
 }
 
 
-SIZES = (
-    "vocab_size",
-    "hidden_size",
-    "intermediate_size",
-    "num_hidden_layers",
-    "num_attention_heads",
-    "num_key_value_heads",
-    "hidden_act",
-    "max_position_embeddings",
-    "rms_norm_eps",
-    "mask_token_id",
-    "pad_token_id",
-    "bos_token_id",
-    "eos_token_id",
-)
-"""The settings of a published file that the ports take under the same names."""
-
-
-def _dream(**options: Any) -> DreamConfig:
-    published = tiny_dream_published()
-    rope = {"rope_type": "default", "rope_theta": published["rope_theta"]}
-    settings: dict[str, Any] = {name: published[name] for name in SIZES}
-    settings |= {"rope_parameters": rope} | options
-    return DreamConfig(**settings)
-
-
-def _nemotron_config(**options: Any) -> NemotronDiffusionConfig:
-    published = tiny_nemotron_published()
-    names = (*SIZES, "head_dim", "rope_parameters")
-    settings: dict[str, Any] = {name: published.get(name) for name in names}
-    settings |= options
-    return NemotronDiffusionConfig(**settings)
-
-
-def _config(port: str, **options: Any) -> Any:
-    return _dream(**options) if port == "dream" else _nemotron_config(**options)
-
-
-def _randomised(network: nn.Module, seed: int = 0) -> nn.Module:
-    generator = torch.Generator().manual_seed(seed)
-    with torch.no_grad():
-        for parameter in network.parameters():
-            parameter.copy_(torch.randn(parameter.shape, generator=generator) * 0.3)
-    return network.eval()
+def _config(port: str) -> Any:
+    if port == "dream":
+        return DreamConfig(**tiny_dream_published())
+    return NemotronLabsDiffusionConfig(**tiny_nemotron_published())
 
 
 # --- The public classes ------------------------------------------------------
 
 
 @pytest.mark.parametrize("port", PORTS)
-def test_the_ports_keep_their_names_and_import_paths(port: str) -> None:
-    network, _, _ = PORTS[port]
-    module = {
-        "dream": "dlmkit.models.dream.modeling_dream",
-        "nemotron": "dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion",
-    }[port]
-    # The public ``DreamModel`` is the class with the publishers' name.
-    public = getattr(dlmkit.models, network.__name__)
-    assert (public is network) == (port == "nemotron")
-    assert network.__module__ == module
-    assert network.__qualname__ == network.__name__
-
-
-@pytest.mark.parametrize("port", PORTS)
-def test_the_public_classes_of_the_order_are_those_before(port: str) -> None:
+def test_the_mixin_comes_first_in_the_order_of_the_classes(port: str) -> None:
     network, mixin, family = PORTS[port]
-    assert network.__bases__ == (mixin, DiffusionNetwork, family)
     mro = network.__mro__
-    # The mixin is new in the order, right after the public class; the
-    # classes that were there before keep their relative order.
-    assert mro[1] is mixin
-    assert tuple(cls for cls in mro if cls is not mixin) == (
-        network,
-        DiffusionNetwork,
-        OwnNamesOnSave,
-        family,
-        *PreTrainedModel.__mro__,
-    )
+    # The call, then DLMKit's declarations, then transformers' family.
+    assert mro[1:3] == (mixin, DiffusionNetwork)
+    assert mro.index(DiffusionNetwork) < mro.index(family)
+    assert mro.index(family) < mro.index(PreTrainedModel)
 
 
-@pytest.mark.parametrize("port", PORTS)
-def test_the_isinstance_relations_are_those_before(port: str) -> None:
-    network_class, _, family = PORTS[port]
+def test_the_networks_are_not_instances_of_one_another() -> None:
     torch.manual_seed(0)
-    network = network_class(_config(port))
-    for cls in (DiffusionNetwork, OwnNamesOnSave, family, PreTrainedModel, nn.Module):
-        assert isinstance(network, cls), cls
-    other = {DreamModel: NemotronDiffusionModel, NemotronDiffusionModel: DreamModel}
-    assert not isinstance(network, other[network_class])
-    assert not issubclass(DreamNetworkCall, NemotronDiffusionNetworkCall)
-    assert not issubclass(NemotronDiffusionNetworkCall, DreamNetworkCall)
+    dream = DreamModel(_config("dream"))
+    nemotron = NemotronLabsDiffusionModel(_config("nemotron"))
+    assert not isinstance(dream, NemotronDiffusionNetworkCall)
+    assert not isinstance(nemotron, DreamNetworkCall)
 
 
 @pytest.mark.parametrize("port", PORTS)
-@pytest.mark.parametrize("tie", [False, True], ids=["untied", "tied"])
-def test_the_state_dict_keys_and_the_tied_keys_are_those_before(
-    port: str, tie: bool
-) -> None:
+def test_the_state_dict_keys_and_the_tied_keys(port: str) -> None:
     network_class, _, _ = PORTS[port]
     torch.manual_seed(0)
-    network = network_class(_config(port, tie_word_embeddings=tie))
+    network = network_class(_config(port))
     assert set(network.state_dict()) == STATE_KEYS[port]
-    assert network_class._tied_weights_keys == {
-        "lm_head.weight": "model.embed_tokens.weight"
-    }
-    tied = network.lm_head.weight is network.model.embed_tokens.weight
-    assert tied == tie
+    head, embedding = {
+        "dream": ("lm_head.weight", "model.embed_tokens.weight"),
+        "nemotron": ("diffusion_head.weight", "encoder.embed_tokens.weight"),
+    }[port]
+    assert network_class._tied_weights_keys == {head: embedding}
+    state = network.state_dict(keep_vars=True)
+    assert state[head] is not state[embedding]
 
 
 @pytest.mark.parametrize("port", PORTS)
@@ -328,7 +287,7 @@ def test_the_saved_network_and_its_pickle_are_those_of_the_public_class(
     port: str, tmp_path: Path
 ) -> None:
     network_class, _, _ = PORTS[port]
-    config_class = {"dream": DreamConfig, "nemotron": NemotronDiffusionConfig}[port]
+    config_class = type(_config(port))
     torch.manual_seed(0)
     network = network_class(_config(port)).eval()
     network.save_pretrained(tmp_path)
@@ -347,7 +306,7 @@ def test_the_saved_network_and_its_pickle_are_those_of_the_public_class(
         assert torch.equal(copied(input_ids=tokens).logits, expected)
 
 
-# --- The mixins (what this stage intends) ------------------------------------
+# --- The mixins --------------------------------------------------------------
 
 
 @pytest.mark.parametrize("port", PORTS)
@@ -407,14 +366,19 @@ def test_a_subclass_that_overrides_forward_is_told_the_public_class(
     )
 
 
-def test_the_nemotron_port_gives_its_own_modules_through_the_accessors() -> None:
+def test_nemotron_gives_its_own_modules_through_the_accessors() -> None:
     torch.manual_seed(0)
-    network = NemotronDiffusionModel(_nemotron_config())
-    assert network._backbone_module() is network.model
-    assert network._output_layer() is network.lm_head
+    network = NemotronLabsDiffusionModel(_config("nemotron"))
+    assert network._backbone_module() is network.encoder
+    assert network._output_layer() is network.diffusion_head
     for name in ("_backbone_module", "_output_layer"):
-        assert name in vars(NemotronDiffusionModel), name
+        assert name in vars(NemotronLabsDiffusionModel), name
         assert name in vars(NemotronDiffusionNetworkCall), name
+    # Real attributes under the publishers' names, and no second name.
+    modules = dict(network.named_modules(remove_duplicate=False))
+    assert [name for name, m in modules.items() if m is network.encoder] == ["encoder"]
+    head = network.diffusion_head
+    assert [name for name, m in modules.items() if m is head] == ["diffusion_head"]
 
 
 def test_the_nemotron_accessors_must_be_given() -> None:
@@ -426,106 +390,6 @@ def test_the_nemotron_accessors_must_be_given() -> None:
         holder._backbone_module()
     with pytest.raises(NotImplementedError, match="Ungiven does not give its"):
         holder._output_layer()
-
-
-# --- Another class shares the call without the public class ------------------
-
-
-class _PublisherNamedNemotron(
-    NemotronDiffusionNetworkCall, DiffusionNetwork, Ministral3PreTrainedModel
-):
-    """A network under the publishers' names (``encoder``, ``diffusion_head``)
-    that takes the call from the mixin and is not a ``NemotronDiffusionModel``."""
-
-    config_class = NemotronDiffusionConfig
-    base_model_prefix = "encoder"
-    _init_weights = Ministral3PreTrainedModel._init_weights
-    reads_time = False
-
-    def __init__(self, config: NemotronDiffusionConfig) -> None:
-        super().__init__(config)
-        self.encoder = Ministral3Model(config)
-        self.diffusion_head = nn.Linear(
-            config.hidden_size, config.vocab_size, bias=False
-        )
-        self.post_init()
-
-    def _backbone_module(self) -> Ministral3Model:
-        return self.encoder
-
-    def _output_layer(self) -> nn.Linear:
-        return self.diffusion_head
-
-    capabilities = NemotronDiffusionNetworkCall.capabilities
-    forward = NemotronDiffusionNetworkCall.forward
-
-
-class _OtherDream(DreamNetworkCall, DiffusionNetwork, Qwen2PreTrainedModel):
-    """A Dream network that takes the call from the mixin and is not a
-    ``DreamModel``."""
-
-    config_class = DreamConfig
-    _init_weights = Qwen2PreTrainedModel._init_weights
-    reads_time = False
-
-    def __init__(self, config: DreamConfig) -> None:
-        super().__init__(config)
-        self.model = Qwen2Model(config)
-        self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
-        self.post_init()
-
-    capabilities = DreamNetworkCall.capabilities
-    forward = DreamNetworkCall.forward
-
-
-def _renamed(state: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
-    return {
-        key.replace("model.", "encoder.", 1).replace(
-            "lm_head.", "diffusion_head.", 1
-        ): value
-        for key, value in state.items()
-    }
-
-
-@pytest.mark.parametrize("shift_logits", [False, True], ids=["unshifted", "shifted"])
-def test_another_dream_class_computes_as_the_port(shift_logits: bool) -> None:
-    config = _dream(shift_logits=shift_logits)
-    torch.manual_seed(0)
-    port = _randomised(DreamModel(config))
-    other = _OtherDream(config).eval()
-    other.load_state_dict(port.state_dict())
-    assert not isinstance(other, DreamModel)
-    assert other.capabilities == port.capabilities
-    tokens = torch.randint(0, 60, (2, 7), generator=torch.Generator().manual_seed(1))
-    valid = torch.ones(2, 7, dtype=torch.bool)
-    valid[0, :2] = False
-    with torch.no_grad():
-        for mask in (None, valid):
-            got = other(input_ids=tokens, attention_mask=mask).logits
-            assert torch.equal(got, port(input_ids=tokens, attention_mask=mask).logits)
-
-
-def test_a_publisher_named_nemotron_class_computes_as_the_port() -> None:
-    config = _nemotron_config()
-    torch.manual_seed(0)
-    port = _randomised(NemotronDiffusionModel(config))
-    named = _PublisherNamedNemotron(config).eval()
-    named.load_state_dict(_renamed(port.state_dict()))
-    assert not isinstance(named, NemotronDiffusionModel)
-    # Real attributes under the publishers' names, and no second name.
-    modules = dict(named.named_modules())
-    assert modules["encoder"] is named.encoder
-    assert modules["diffusion_head"] is named.diffusion_head
-    assert "model" not in modules
-    assert "lm_head" not in modules
-    assert set(named.state_dict()) == set(_renamed(port.state_dict()))
-    assert named.capabilities == port.capabilities
-    tokens = torch.randint(0, 60, (2, 7), generator=torch.Generator().manual_seed(1))
-    causal = torch.ones(7, 7, dtype=torch.bool).tril().expand(2, 1, 7, 7)
-    with torch.no_grad():
-        for mask in (None, causal):
-            got = named(input_ids=tokens, attention_mask=mask).logits
-            assert torch.equal(got, port(input_ids=tokens, attention_mask=mask).logits)
 
 
 # --- The mixin modules are private and import only what the call needs -------
@@ -580,12 +444,11 @@ def test_no_all_lists_a_mixin() -> None:
 
 @pytest.mark.parametrize("port", PORTS)
 def test_the_mixin_module_imports_first_without_a_cycle(port: str) -> None:
-    _, mixin, _ = PORTS[port]
-    public = {"dream": "DreamModel", "nemotron": "NemotronDiffusionModel"}[port]
+    network, mixin, _ = PORTS[port]
     code = (
         f"import {MIXIN_MODULES[port]} as call\n"
         "import dlmkit.models as models\n"
         f"mixin = vars(call)[{mixin.__name__!r}]\n"
-        f"assert mixin in models.{public}.__mro__\n"
+        f"assert mixin in models.{network.__name__}.__mro__\n"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
