@@ -5,6 +5,7 @@ eval mode and restore them (also after an exception), reads the
 declarations from the model inside a wrapper and calls the network through
 the wrapper's ``__call__``."""
 
+import copy
 import os
 from collections.abc import Iterator
 from pathlib import Path
@@ -23,10 +24,9 @@ from dlmkit.evaluation import HeldOutBatchOneLoss, masked_diffusion_nelbo
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod, DiffusionMethod, unwrapped
 from dlmkit.methods.presets import mdlm_method
-from dlmkit.models import DiffusionLanguageModel, TransformerModel
 from dlmkit.samplers import MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
-from tests.plain.baseline import cases
+from tests.plain.baseline import inputs, weighted
 from tests.support.bound_methods import (
     Counter,
     TableSchedule,
@@ -37,11 +37,10 @@ from tests.support.bound_methods import (
 )
 
 
-def composed_twin(model: TransformerModel) -> DiffusionLanguageModel:
-    """The composed MDLM with the same network weights."""
-    composed = cases.transformer_mdlm(dropout=model.config.dropout)
-    composed.network.load_state_dict(model.state_dict(), strict=True)
-    return composed
+def evaluated_twin(bound: BoundMethod) -> BoundMethod:
+    """A copy of the model and the method, every module in evaluation mode
+    (the network's dropout is 0.3, so another mode gives other results)."""
+    return copy.deepcopy(bound).eval()
 
 
 def modes(module: nn.Module) -> list[tuple[str, bool]]:
@@ -53,7 +52,7 @@ def modes(module: nn.Module) -> list[tuple[str, bool]]:
 
 def test_the_children_are_the_objects_given() -> None:
     model = network()
-    method = mdlm_method(mask_token_id=cases.MASK)
+    method = mdlm_method(mask_token_id=inputs.MASK)
     bound = method.bind(model)
     assert isinstance(bound, nn.Module)
     children = dict(bound.named_children())
@@ -69,7 +68,7 @@ def test_the_children_are_the_objects_given() -> None:
 
 def test_binding_changes_no_owner() -> None:
     model = network()
-    method = mdlm_method(mask_token_id=cases.MASK)
+    method = mdlm_method(mask_token_id=inputs.MASK)
     before_method = dict(method.named_children())
     before_model = dict(model.named_children())
     bound = method.bind(model)
@@ -87,13 +86,13 @@ def test_binding_changes_no_owner() -> None:
 
 def test_the_state_dict_holds_each_tensor_once() -> None:
     model = network()
-    bound = mdlm_method(mask_token_id=cases.MASK).bind(model)
+    bound = mdlm_method(mask_token_id=inputs.MASK).bind(model)
     keys = list(bound.state_dict())
     assert len(keys) == len(set(keys))
     assert keys == [f"model.{name}" for name in model.state_dict()]
     assert all(key.startswith(("model.", "method.")) for key in keys)
     assert len(list(bound.parameters())) == len(list(model.parameters()))
-    wrapped = mdlm_method(mask_token_id=cases.MASK).bind(DataParallel(model))
+    wrapped = mdlm_method(mask_token_id=inputs.MASK).bind(DataParallel(model))
     assert list(wrapped.state_dict()) == [
         f"model.module.{name}" for name in model.state_dict()
     ]
@@ -103,31 +102,29 @@ def test_the_state_dict_holds_each_tensor_once() -> None:
 
 
 @pytest.mark.parametrize("step", [False, True], ids=["loop", "step"])
-def test_sampling_a_training_model_is_the_composed_models_and_restores_modes(
+def test_sampling_a_training_model_runs_in_eval_mode_and_restores_modes(
     step: bool,
 ) -> None:
     model = network().train()
-    bound = mdlm_method(mask_token_id=cases.MASK).bind(model)
+    bound = mdlm_method(mask_token_id=inputs.MASK).bind(model)
     # A mixture of modes, to see each one restored.
     model.backbone.blocks[0].eval()
     bound.method.objective.eval()
     before = modes(bound)
-    composed = composed_twin(model).train()
+    twin = evaluated_twin(bound)
     tokens, nfe = sample(bound, step=step)
-    expected_tokens, expected_nfe = sample(composed, step=step)
+    expected_tokens, expected_nfe = sample(twin, step=step)
     assert torch.equal(tokens, expected_tokens)
     assert nfe == expected_nfe
     assert modes(bound) == before
 
 
-def test_evaluating_a_training_model_is_the_composed_models_and_restores_modes() -> (
-    None
-):
+def test_evaluating_a_training_model_runs_in_eval_mode_and_restores_modes() -> None:
     model = network().train()
-    bound = mdlm_method(mask_token_id=cases.MASK).bind(model)
+    bound = mdlm_method(mask_token_id=inputs.MASK).bind(model)
     before = modes(bound)
-    composed = composed_twin(model).train()
-    ids = cases.tokens(3, 8, seed=6)
+    twin = evaluated_twin(bound)
+    ids = inputs.tokens(3, 8, seed=6)
 
     def bound_of(model: Any) -> Tensor:
         return masked_diffusion_nelbo(
@@ -138,7 +135,7 @@ def test_evaluating_a_training_model_is_the_composed_models_and_restores_modes()
             generator=torch.Generator().manual_seed(7),
         ).per_sequence
 
-    assert torch.equal(bound_of(bound), bound_of(composed))
+    assert torch.equal(bound_of(bound), bound_of(twin))
     assert modes(bound) == before
     task = HeldOutBatchOneLoss(ids.tolist(), num_replicates=2)
     examples = task.examples()
@@ -149,17 +146,16 @@ def test_evaluating_a_training_model_is_the_composed_models_and_restores_modes()
         )
         return [dict(row) for row in scores.per_example]
 
-    assert held_out(bound) == held_out(composed)
+    assert held_out(bound) == held_out(twin)
     assert modes(bound) == before
 
 
 @pytest.mark.parametrize("training", [False, True], ids=["eval", "train"])
 def test_the_bound_object_takes_the_models_mode(training: bool) -> None:
-    # The composed model's own flag is its mode: the bound object's is the
-    # model's, set on the bound object alone.
+    # The bound object's mode is the model's, set on the bound object alone.
     model = network().train(training)
     model.backbone.blocks[0].train(not training)
-    method = mdlm_method(mask_token_id=cases.MASK)
+    method = mdlm_method(mask_token_id=inputs.MASK)
     method.objective.eval()
     before = (modes(model), modes(method))
     bound = method.bind(model)
@@ -169,7 +165,7 @@ def test_the_bound_object_takes_the_models_mode(training: bool) -> None:
 
 def test_sampling_and_evaluating_an_eval_model_restore_every_mode() -> None:
     model = network().eval()
-    bound = mdlm_method(mask_token_id=cases.MASK).bind(model)
+    bound = mdlm_method(mask_token_id=inputs.MASK).bind(model)
     # A mixture of modes, to see each one restored.
     model.head.train()
     bound.method.process.train()
@@ -179,7 +175,7 @@ def test_sampling_and_evaluating_an_eval_model_restore_every_mode() -> None:
     assert modes(bound) == before
     masked_diffusion_nelbo(
         bound,
-        cases.tokens(3, 8, seed=6),
+        inputs.tokens(3, 8, seed=6),
         num_time_samples=2,
         num_replicates=2,
         generator=torch.Generator().manual_seed(7),
@@ -193,7 +189,7 @@ class _Interrupted(Exception):
 
 def test_an_exception_in_the_sampler_restores_the_modes() -> None:
     model = network().train()
-    bound = mdlm_method(mask_token_id=cases.MASK).bind(model)
+    bound = mdlm_method(mask_token_id=inputs.MASK).bind(model)
     model.head.eval()
     before = modes(bound)
     calls: list[bool] = []
@@ -228,11 +224,11 @@ def test_a_wrapper_that_skips_its_hooks_would_be_seen() -> None:
     inner = network(dropout=0.0)
     wrapper = DataParallel(inner)
     outer = Counter(wrapper)
-    inputs = {"input_ids": cases.tokens(1, 4, seed=0), "timestep": torch.tensor([0.5])}
-    wrapper.forward(**inputs)
-    wrapper.module(**inputs)
+    call = {"input_ids": inputs.tokens(1, 4, seed=0), "timestep": torch.tensor([0.5])}
+    wrapper.forward(**call)
+    wrapper.module(**call)
     assert outer.calls == 0
-    wrapper(**inputs)
+    wrapper(**call)
     assert outer.calls == 1
 
 
@@ -271,31 +267,29 @@ def test_wrappers_inside_wrappers_are_removed() -> None:
 
 def test_the_device_is_the_inner_models() -> None:
     inner = network()
-    bound = mdlm_method(mask_token_id=cases.MASK).bind(DataParallel(inner))
+    bound = mdlm_method(mask_token_id=inputs.MASK).bind(DataParallel(inner))
     assert bound.device == inner.device == torch.device("cpu")
 
 
 def test_a_model_without_weights_has_no_device_to_run_on() -> None:
     """On the meta device, without an Accelerate hook that names another: the
     error says so, and a sampler raises it before it builds a canvas."""
-    composed = cases.transformer_mdlm(seed=0).to("meta")
-    network = TransformerModel(cases.transformer_network()).to("meta")
-    bound = mdlm_method(mask_token_id=cases.MASK).bind(network)
+    network = weighted.transformer_mdlm(seed=0).network.to("meta")
+    bound = mdlm_method(mask_token_id=inputs.MASK).bind(network)
     with pytest.raises(
         IncompatibleComponentsError, match="no device to run TransformerModel on"
     ):
         _ = bound.device
     sampler = MaskedAncestralSampler(LinearTimeGrid(2))
-    for model in (bound, composed):
-        with pytest.raises(IncompatibleComponentsError, match="no device to run"):
-            sampler.sample(model, batch_size=1, seq_len=4)
+    with pytest.raises(IncompatibleComponentsError, match="no device to run"):
+        sampler.sample(bound, batch_size=1, seq_len=4)
 
 
 def test_the_bound_object_is_a_child_like_any_module() -> None:
     # A bound object held by a training module is moved and switched with it.
     holder = nn.Module()
     model = network()
-    holder.bound = mdlm_method(mask_token_id=cases.MASK).bind(model)
+    holder.bound = mdlm_method(mask_token_id=inputs.MASK).bind(model)
     holder.eval()
     assert not model.training
     assert isinstance(holder.bound, BoundMethod)
@@ -308,7 +302,7 @@ def test_the_bound_object_is_a_child_like_any_module() -> None:
 
 def buffered_method() -> DiffusionMethod:
     """MDLM whose schedule holds a buffer (``TableSchedule``)."""
-    return mdlm_method(mask_token_id=cases.MASK, schedule=TableSchedule())
+    return mdlm_method(mask_token_id=inputs.MASK, schedule=TableSchedule())
 
 
 def test_the_state_dict_of_a_method_with_tensors() -> None:

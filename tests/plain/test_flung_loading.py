@@ -18,13 +18,15 @@ import torch
 from safetensors.torch import load_file, save_file
 from torch import Tensor, nn
 from transformers import AutoModel
+from transformers.cache_utils import DynamicLayer
 
-from dlmkit.models import DiffusionLanguageModel, DiffusionNetwork, FLUNGModel
+from dlmkit.models import DiffusionNetwork
 from dlmkit.models._network import SDPAAttention
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.flung._network_call import FLUNGNetworkCall
 from dlmkit.models.flung._plain_configuration import FlungConfig
 from dlmkit.models.flung._plain_modeling import FLUNG_IGNORED_KEYS, FlungModel
+from dlmkit.types import DiffusionState
 from tests.models.ports import flung_cases as cases
 from tests.models.ports.test_flung_published import (
     PUBLISHED,
@@ -111,11 +113,7 @@ def test_the_model_holds_the_embedding_table(tmp_path: Path) -> None:
     assert isinstance(model.embed_table, nn.Embedding)
     assert model.get_input_embeddings() is model.embed_table
     assert torch.equal(model.embed_table.weight, state["embed_table.weight"])
-    # One tensor under one name, the composed model's table.
-    composed = DiffusionLanguageModel.from_pretrained(tmp_path)
-    table = composed.representation
-    assert table is not None
-    assert torch.equal(model.embed_table.weight, table.embedding.weight)
+    # One tensor under one name.
     assert [name for name, _ in model.named_parameters() if "embed_table" in name] == [
         "embed_table.weight"
     ]
@@ -251,16 +249,15 @@ def test_the_declarations_of_the_network() -> None:
     assert FlungModel.__bases__ == (FLUNGNetworkCall, SDPAAttention, DiffusionNetwork)
     # The save of the model's own names, which are the publisher's.
     assert issubclass(FlungModel, OwnNamesOnSave)
-    assert not issubclass(FlungModel, FLUNGModel)
     assert FlungModel._no_split_modules == ["FlungBlock"]
-    assert FlungModel.supports_gradient_checkpointing is (
-        FLUNGModel.supports_gradient_checkpointing
-    )
+    assert FlungModel.supports_gradient_checkpointing is False
     for name in ("capabilities", "forward"):
-        # One copy, stated on each class for its own forward.
-        assert vars(FlungModel)[name] is vars(FLUNGModel)[name]
-    for name in ("state_type", "state_inputs", "cache_layer_types", "reads_time"):
-        assert getattr(FlungModel, name) is getattr(FLUNGModel, name)
+        # Stated on the class for its own forward.
+        assert vars(FlungModel)[name] is vars(FLUNGNetworkCall)[name]
+    assert FlungModel.state_type is DiffusionState
+    assert FlungModel.state_inputs == {}
+    assert FlungModel.cache_layer_types == (DynamicLayer,)
+    assert FlungModel.reads_time is True
     model = _tiny()
     assert not model.reads_tokens
     assert (model.vocab_size, model.embedding_dim) == (cases.VOCAB, cases.HIDDEN)
@@ -279,7 +276,7 @@ def test_the_embeddings_are_not_replaced_nor_resized() -> None:
         model.set_output_embeddings(nn.Linear(cases.HIDDEN, cases.VOCAB))
 
 
-def test_a_new_model_starts_with_the_rules_of_the_composed_network() -> None:
+def test_a_new_model_starts_with_the_rules_of_the_family() -> None:
     model = _tiny()
     state = model.state_dict()
     zero = {name for name, value in state.items() if not value.any()}

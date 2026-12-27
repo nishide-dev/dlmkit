@@ -6,7 +6,6 @@ with the port that holds the same weights. They go with the composed model."""
 import json
 import re
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import torch
@@ -23,8 +22,6 @@ from transformers.models.diffusion_gemma.configuration_diffusion_gemma import (
 from dlmkit.models import (
     DiffusionGemmaConfig,
     DiffusionGemmaModel,
-    DiffusionLanguageModel,
-    DiffusionLanguageModelConfig,
     DreamConfig,
     DreamModel,
     FLUNGConfig,
@@ -35,9 +32,7 @@ from dlmkit.models import (
     NemotronDiffusionModel,
     NemotronSigmaConfig,
     NemotronSigmaModel,
-    nemotron_sigma_config,
 )
-from dlmkit.models import llada_config as llada_preset
 from dlmkit.models.diffusion_gemma.published import (
     diffusion_gemma_config_from_published,
 )
@@ -50,18 +45,13 @@ from dlmkit.models.nemotron_diffusion.published import (
     NEMOTRON_DIFFUSION_KEY_MAPPING,
     nemotron_diffusion_config_from_published,
 )
-from dlmkit.models.nemotron_sigma.published import nemotron_sigma_config_from_published
-from dlmkit.objectives import D3PMObjective
-from dlmkit.parameterizations import SoftmaxParameterization
-from dlmkit.processes import UniformDiffusion
-from dlmkit.schedules import LogLinearInterpolatingSchedule
 from tests.models.ports import flung_cases, sigma_cases
 from tests.support.published_layouts import (
     tiny_dream_published,
     tiny_llada_published,
     tiny_nemotron_published,
 )
-from tests.support.small_diffusion_gemma import TEXT, VISION, C, V, perturb
+from tests.support.small_diffusion_gemma import TEXT, VISION, C, perturb
 
 
 def llada_config(**options: Any) -> LLaDAConfig:
@@ -69,21 +59,6 @@ def llada_config(**options: Any) -> LLaDAConfig:
     for key, value in options.items():
         setattr(config, key, value)
     return config
-
-
-def llada_cache_model(
-    *, layers: int = 2, dtype: torch.dtype = torch.float32, seed: int = 0, **options
-) -> DiffusionLanguageModel:
-    """The composed model of the sizes, options and random weights of
-    ``tests/models/test_prefix_cache_llada.py``."""
-    from tests.models.test_prefix_cache_llada import SIZES, _randomize
-
-    arguments: dict[str, Any] = {**SIZES, "num_hidden_layers": layers, **options}
-    arguments["intermediate_size"] = arguments.pop("mlp_hidden_size")
-    config = llada_preset(network=LLaDAConfig(**arguments))
-    model = DiffusionLanguageModel(config)
-    _randomize(model.network, seed)
-    return model.to(dtype).eval()
 
 
 def dream_config(**options: Any) -> DreamConfig:
@@ -219,23 +194,6 @@ def gemma_publisher(network: DiffusionGemmaModel) -> DiffusionGemmaForBlockDiffu
     return publisher.eval()
 
 
-def gemma_model(
-    dtype: torch.dtype = torch.float64, **text: Any
-) -> DiffusionLanguageModel:
-    config = DiffusionLanguageModelConfig(
-        network=gemma_config(**text),
-        process=UniformDiffusion(LogLinearInterpolatingSchedule(eps=0.0), V),
-        parameterization=SoftmaxParameterization(),
-        objective=D3PMObjective(),
-    )
-    torch.manual_seed(0)
-    model = DiffusionLanguageModel(config)
-    # transformers' default experts take no float64.
-    model.network.set_experts_implementation("eager")
-    perturb(model.network, 0)
-    return model.to(dtype).eval()
-
-
 def flung_reference_network(
     dtype: torch.dtype = torch.float32, setting: flung_cases.Setting = flung_cases.TINY
 ) -> FLUNGModel:
@@ -282,34 +240,6 @@ def sigma_reference_network(
     network = NemotronSigmaModel(sigma_network_config(setting))
     network.load_state_dict(sigma_cases.weights(dtype, setting), strict=True)
     return network.to(dtype).eval()
-
-
-def sigma_generation_model(
-    dtype: torch.dtype, case: sigma_cases.GenerationCase
-) -> DiffusionLanguageModel:
-    """The composed model of a run of ``sigma_cases.GENERATION_CASES``."""
-    published = sigma_cases.generation_config(case)
-    network = nemotron_sigma_config_from_published(published)
-    model = DiffusionLanguageModel(nemotron_sigma_config(network=network))
-    weights = sigma_cases.weights(torch.float32, case.setting)
-    model.network.load_state_dict(weights, strict=True)
-    return model.to(dtype).eval()
-
-
-def sigma_view(model: DiffusionLanguageModel) -> Any:
-    """What ``test_nemotron_sigma`` and ``test_nemotron_sigma_generation`` read
-    of a bound model, with the backbone and the output layer of the composed one
-    under the publisher's names."""
-    network = model.network
-    assert isinstance(network, NemotronSigmaModel)
-    named = SimpleNamespace(
-        encoder=network.model,
-        diffusion_head=network.lm_head,
-        normalized_embedding_matrix=network.normalized_embedding_matrix,
-        gamma_endpoints=network.gamma_endpoints,
-        register_forward_hook=network.register_forward_hook,
-    )
-    return SimpleNamespace(network=named, predict=model.predict)
 
 
 def gemma_reference_network(

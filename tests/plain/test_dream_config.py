@@ -2,12 +2,11 @@
 names.
 
 Its arguments fall in four groups: (A) the publishers' fields (read, checked
-and refused unless at the implemented value, or ignored, by the rules of the
-conversion of a published configuration); (B) the arguments transformers adds
-while loading; (C) the fields its own save writes that a publisher's file
-lacks; and (D) everything else, refused. The same dictionaries go to the
-conversion (``dream_config_from_published``) and to the new class through a
-file read by ``AutoConfig.from_pretrained``.
+and refused unless at the implemented value, or ignored); (B) the arguments
+transformers adds while loading; (C) the fields its own save writes that a
+publisher's file lacks; and (D) everything else, refused. The files are read
+by ``AutoConfig.from_pretrained``. What the network must read of a file is
+stated here (``_expected_fields``), apart from the code.
 """
 
 import json
@@ -18,10 +17,12 @@ from typing import Any
 
 import pytest
 import torch
-from huggingface_hub.errors import StrictDataclassError
+from huggingface_hub.errors import (
+    StrictDataclassError,
+    StrictDataclassFieldValidationError,
+)
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
-from dlmkit.models import DreamConfig as PortedConfig
 from dlmkit.models.dream._plain_configuration import (
     _DREAM_IGNORED,
     _DREAM_READ,
@@ -31,12 +32,13 @@ from dlmkit.models.dream._plain_configuration import (
     DreamConfig,
 )
 from dlmkit.models.dream._plain_modeling import DreamModel
-from dlmkit.models.dream.published import dream_config_from_published
-from tests.models.ports.test_ports import (
+from tests.support.published_layouts import (
     DREAM_7B_PUBLISHED,
-    _tiny_dream_published,
-    _write_published,
+    tiny_dream_published,
+    write_published,
 )
+
+FULL = "full_attention"
 
 PUBLISHER_FIELDS = _DREAM_READ | set(_DREAM_REFUSED) | _DREAM_IGNORED
 
@@ -56,9 +58,9 @@ def _saved(directory: Path) -> dict[str, Any]:
 
 
 def _network_fields(config: Any) -> dict[str, Any]:
-    """What the network reads of either configuration, as transformers holds
-    it: every publishers' field that changes the network, the rotary
-    embedding, the layers' types and DLMKit's own fields."""
+    """What the network reads of a configuration, as transformers holds it:
+    every publishers' field that changes the network, the rotary embedding,
+    the layers' types and DLMKit's own fields."""
     names = (_DREAM_READ - {"rope_theta"}) | {
         "rope_parameters",
         "layer_types",
@@ -70,7 +72,40 @@ def _network_fields(config: Any) -> dict[str, Any]:
     return {name: getattr(config, name) for name in sorted(names)}
 
 
-# --- (A) and (D): refused as the conversion refuses -------------------------
+def _expected_fields(file: dict[str, Any]) -> dict[str, Any]:
+    """``_network_fields`` for a published file: its own values, and those of
+    transformers' ``Qwen2Config`` for the optional fields it leaves out."""
+    layers = file["num_hidden_layers"]
+    heads = file["num_attention_heads"]
+    kv_heads = file["num_key_value_heads"]
+    return {
+        "attention_dropout": file.get("attention_dropout", 0.0),
+        "bos_token_id": file.get("bos_token_id"),
+        "eos_token_id": file.get("eos_token_id"),
+        "hidden_act": file["hidden_act"],
+        "hidden_size": file["hidden_size"],
+        "initializer_range": file.get("initializer_range", 0.02),
+        "intermediate_size": file["intermediate_size"],
+        "is_causal": False,
+        "layer_types": [FULL] * layers,
+        "mask_token_id": file["mask_token_id"],
+        "max_position_embeddings": file["max_position_embeddings"],
+        "max_window_layers": file.get("max_window_layers", 28),
+        "num_attention_heads": heads,
+        "num_hidden_layers": layers,
+        "num_key_value_heads": heads if kv_heads is None else kv_heads,
+        "pad_token_id": file.get("pad_token_id"),
+        "rms_norm_eps": file["rms_norm_eps"],
+        "rope_parameters": {"rope_type": "default", "rope_theta": file["rope_theta"]},
+        "shift_logits": True,
+        "sliding_window": None,
+        "tie_word_embeddings": False,
+        "use_sliding_window": False,
+        "vocab_size": file["vocab_size"],
+    }
+
+
+# --- (A) and (D): what is refused --------------------------------------------
 
 OTHER_VALUES: dict[str, Any] = {
     "use_sliding_window": True,
@@ -85,19 +120,21 @@ def test_the_other_values_cover_the_checked_fields() -> None:
 
 
 @pytest.mark.parametrize("key", sorted(OTHER_VALUES))
-def test_a_checked_field_at_another_value_is_refused_by_both(
+def test_a_checked_field_at_another_value_is_refused_with_its_message(
     tmp_path: Path, key: str
 ) -> None:
-    config = {**_tiny_dream_published(), key: OTHER_VALUES[key]}
-    with pytest.raises(ValueError, match=key) as today:
-        dream_config_from_published(config)
-    with pytest.raises(ValueError, match=key) as new:
+    config = {**tiny_dream_published(), key: OTHER_VALUES[key]}
+    with pytest.raises(ValueError, match=key) as error:
         _from_file(tmp_path, config)
-    assert str(new.value) == str(today.value)
+    implemented = None if key == "rope_scaling" else False
+    assert str(error.value) == (
+        f"the published configuration has {key} = {OTHER_VALUES[key]!r}; the port "
+        f"implements only {implemented!r}"
+    )
 
 
 # The names transformers gives fields that the publishers' files hold under
-# others, or not at all, are unknown to both like any other name.
+# others, or not at all, are unknown like any other name.
 @pytest.mark.parametrize(
     ("key", "value"),
     [
@@ -107,25 +144,26 @@ def test_a_checked_field_at_another_value_is_refused_by_both(
         ("head_dim", 8),
     ],
 )
-def test_an_unknown_field_is_refused_by_both(
+def test_an_unknown_field_is_refused_with_its_message(
     tmp_path: Path, key: str, value: object
 ) -> None:
-    config = {**_tiny_dream_published(), key: value}
-    with pytest.raises(ValueError, match=key) as today:
-        dream_config_from_published(config)
-    with pytest.raises(ValueError, match=key) as new:
+    config = {**tiny_dream_published(), key: value}
+    with pytest.raises(ValueError, match=key) as error:
         _from_file(tmp_path, config)
-    assert str(new.value) == str(today.value)
+    assert str(error.value) == (
+        "the published configuration has fields the port does not know: "
+        f"['{key}']; they may change the network"
+    )
 
 
 @pytest.mark.parametrize("published", ["tiny", "7b"])
-def test_the_published_files_are_accepted_by_both_with_the_same_network(
+def test_the_published_files_are_accepted_with_their_values(
     tmp_path: Path, published: str
 ) -> None:
-    config = _tiny_dream_published() if published == "tiny" else DREAM_7B_PUBLISHED
+    config = tiny_dream_published() if published == "tiny" else DREAM_7B_PUBLISHED
     new = _from_file(tmp_path, config)
     assert type(new) is DreamConfig
-    assert _network_fields(new) == _network_fields(dream_config_from_published(config))
+    assert _network_fields(new) == _expected_fields(config)
     # Every field of the file is kept under its name and value, but for the
     # precision, which transformers keeps as dtype, and rope_scaling (None),
     # which transformers deprecates.
@@ -144,50 +182,87 @@ SWEEP: tuple[Any, ...] = (
     None, True, False, 0, 1, 3, -1, 2.0, 2.5, "x", [1, 2], {}, {"a": 1},
 )  # fmt: skip
 
-# Where the two differ on a value of the sweep: always a value the conversion
-# accepts and the new class refuses. The conversion compares a checked field
-# with == and never looks at an ignored one; the new class hands them to
-# transformers, whose fields are typed. No published file has such a value.
-STRICTER: dict[str, tuple[Any, ...]] = {
-    # Ignored by the conversion, typed by transformers' Qwen2Config.
-    "use_cache": (None, 0, 1, 3, -1, 2.0, 2.5, "x", [1, 2], {}, {"a": 1}),
-    "sliding_window": (True, False, 2.0, 2.5, "x", [1, 2], {}, {"a": 1}),
-    # Ignored by the conversion, read by transformers as the dtype.
-    "torch_dtype": ("x", [1, 2]),
-    # Equal to False, and not a bool.
-    "tie_word_embeddings": (0,),
-    "use_sliding_window": (0,),
-    # Refused by transformers' check of the number of layer types.
-    "num_hidden_layers": (-1,),
+
+def _integer(value: object) -> bool:
+    return type(value) is int
+
+
+def _integer_or_none(value: object) -> bool:
+    return value is None or type(value) is int
+
+
+def _anything(_: object) -> bool:
+    return True
+
+
+# The values of the sweep that each field takes; any other is refused.
+TAKES: dict[str, Callable[[Any], bool]] = {
+    # Checked: the implemented value alone.
+    "rope_scaling": lambda v: v is None,
+    "use_mrope": lambda v: v is False or (type(v) is int and v == 0),
+    "tie_word_embeddings": lambda v: v is False,
+    "use_sliding_window": lambda v: v is False,
+    # Read, and typed by transformers' Qwen2Config.
+    "attention_dropout": lambda v: type(v) in (int, float),
+    "hidden_act": lambda v: type(v) is str,
+    "hidden_size": _integer,
+    "initializer_range": lambda v: type(v) is float,
+    "intermediate_size": _integer,
+    "max_position_embeddings": _integer,
+    "max_window_layers": _integer,
+    "num_attention_heads": _integer,
+    # The number of layer types, none for -1, must be the number of layers.
+    "num_hidden_layers": lambda v: type(v) is int and v >= 0,
+    "num_key_value_heads": _integer_or_none,
+    "rms_norm_eps": lambda v: type(v) is float,
+    "vocab_size": _integer,
+    "bos_token_id": _integer_or_none,
+    "pad_token_id": _integer_or_none,
+    "eos_token_id": lambda v: _integer_or_none(v) or type(v) is list,
+    # Read, and not typed.
+    "mask_token_id": _anything,
+    "rope_theta": _anything,
+    # Not read by the network, but typed by transformers.
+    "use_cache": lambda v: type(v) is bool,
+    "sliding_window": _integer_or_none,
+    "torch_dtype": lambda v: v != "x" and type(v) is not list,
+    "_name_or_path": _anything,
+    "architectures": _anything,
+    "auto_map": _anything,
+    "model_type": _anything,
+    "transformers_version": _anything,
 }
 
 
-def _listed(key: str, value: object) -> bool:
-    return any(
-        type(value) is type(other) and value == other for other in STRICTER.get(key, ())
-    )
+def test_the_table_covers_the_publishers_fields() -> None:
+    assert set(TAKES) == PUBLISHER_FIELDS
 
 
 @pytest.mark.parametrize("key", sorted(PUBLISHER_FIELDS))
-def test_each_publishers_field_is_accepted_or_refused_as_by_the_conversion(
+def test_each_publishers_field_takes_its_values_and_refuses_the_others(
     key: str,
 ) -> None:
+    refusal: tuple[type[Exception], ...] = (StrictDataclassFieldValidationError,)
+    if key in _DREAM_REFUSED:
+        refusal = (ValueError, StrictDataclassFieldValidationError)
+    elif key == "num_hidden_layers":
+        refusal = (StrictDataclassError,)
+    elif key == "torch_dtype":
+        # transformers' own, while it looks the dtype up.
+        refusal = (AttributeError, IndexError)
     for value in SWEEP:
-        config = {**_tiny_dream_published(), key: value}
-        try:
-            today = dream_config_from_published(dict(config))
-        except (TypeError, ValueError, StrictDataclassError) as error:
-            # Refused by both, with the same type of error.
-            with pytest.raises(type(error)):
-                DreamConfig.from_dict(dict(config))
-            continue
-        if _listed(key, value):
-            # The last two are transformers' own, for torch_dtype.
-            with pytest.raises((StrictDataclassError, AttributeError, IndexError)):
+        config = {**tiny_dream_published(), key: value}
+        if not TAKES[key](value):
+            with pytest.raises(refusal):
                 DreamConfig.from_dict(dict(config))
             continue
         new = DreamConfig.from_dict(dict(config))
-        assert _network_fields(new) == _network_fields(today), value
+        expected = _expected_fields(config)
+        assert _network_fields(new) == expected, value
+        # 1, 1.0 and True are equal in Python and not the same value.
+        assert json.dumps(_network_fields(new), sort_keys=True) == json.dumps(
+            expected, sort_keys=True
+        ), value
 
 
 def test_the_ignored_fields_are_accepted_at_other_values(tmp_path: Path) -> None:
@@ -199,11 +274,9 @@ def test_the_ignored_fields_are_accepted_at_other_values(tmp_path: Path) -> None
         ("architectures", ["Other"], ["Other"]),
         ("auto_map", {"AutoModel": "other.Other"}, {"AutoModel": "other.Other"}),
     ):
-        config = {**_tiny_dream_published(), key: value}
-        dream_config_from_published(config)
+        config = {**tiny_dream_published(), key: value}
         assert getattr(_from_file(tmp_path / key, config), key) == kept, key
-    config = {**_tiny_dream_published(), "torch_dtype": "float16"}
-    dream_config_from_published(config)
+    config = {**tiny_dream_published(), "torch_dtype": "float16"}
     assert _from_file(tmp_path / "dtype", config).dtype == torch.float16
 
 
@@ -243,7 +316,7 @@ def test_the_transformers_and_dlmkit_fields_are_pinned() -> None:
 def test_the_save_writes_the_published_file_and_the_listed_fields(
     tmp_path: Path,
 ) -> None:
-    published = _tiny_dream_published()
+    published = tiny_dream_published()
     config = _from_file(tmp_path / "published", published)
     torch.manual_seed(0)
     DreamModel(config).save_pretrained(tmp_path / "model")
@@ -269,7 +342,7 @@ def test_a_save_is_read_as_a_bare_configuration_without_a_warning(
 ) -> None:
     """As transformers' ``Trainer`` reads a checkpoint's ``config.json`` when
     it resumes. The publishers' file itself warns there."""
-    published = _tiny_dream_published()
+    published = tiny_dream_published()
     with pytest.warns(FutureWarning, match="`rope_scaling` is deprecated"):
         PreTrainedConfig.from_json_file(
             _write(tmp_path / "published", published) / "config.json"
@@ -287,7 +360,7 @@ def test_the_publishers_file_is_read_without_transformers_rope_scaling(
     """transformers announces the removal of ``rope_scaling``. Simulated here
     by a transformers without the alias that treats the field as one it does
     not know: the publishers' file gives the same configuration and save."""
-    published = _tiny_dream_published()
+    published = tiny_dream_published()
     expected = DreamConfig.from_dict(dict(published))
     standard = PreTrainedConfig.convert_rope_params_to_dict
 
@@ -332,7 +405,7 @@ def test_a_configuration_built_in_code_saves_only_known_fields(tmp_path: Path) -
 def test_a_save_reads_back_with_every_field_equal(
     tmp_path: Path, arguments: dict[str, Any]
 ) -> None:
-    config = DreamConfig(**{**_tiny_dream_published(), **arguments})
+    config = DreamConfig(**{**tiny_dream_published(), **arguments})
     config.save_pretrained(tmp_path)
     again = AutoConfig.from_pretrained(tmp_path)
     assert type(again) is DreamConfig
@@ -344,10 +417,10 @@ def test_a_save_reads_back_with_every_field_equal(
     assert DreamConfig.from_dict(config.to_dict()).to_dict() == config.to_dict()
 
 
-# --- the difference with the conversion (B and C in a publisher's file) ------
+# --- B and C in a publisher's file --------------------------------------------
 
 # A value each field may have in a file.
-ACCEPTED_ONLY_BY_THE_NEW_CLASS: dict[str, Any] = {
+NOT_THE_PUBLISHERS: dict[str, Any] = {
     "attn_implementation": "sdpa",
     "chunk_size_feed_forward": 2,
     "dtype": "bfloat16",
@@ -369,16 +442,14 @@ ACCEPTED_ONLY_BY_THE_NEW_CLASS: dict[str, Any] = {
 
 
 def test_the_listed_keys_are_the_transformers_and_dlmkit_fields() -> None:
-    assert set(ACCEPTED_ONLY_BY_THE_NEW_CLASS) == TRANSFORMERS_FIELDS | DLMKIT_FIELDS
+    assert set(NOT_THE_PUBLISHERS) == TRANSFORMERS_FIELDS | DLMKIT_FIELDS
 
 
-@pytest.mark.parametrize("key", sorted(ACCEPTED_ONLY_BY_THE_NEW_CLASS))
-def test_a_loading_or_saved_field_in_a_publisher_file_is_refused_today_and_accepted(
+@pytest.mark.parametrize("key", sorted(NOT_THE_PUBLISHERS))
+def test_a_loading_or_saved_field_in_a_publisher_file_is_accepted(
     tmp_path: Path, key: str
 ) -> None:
-    config = {**_tiny_dream_published(), key: ACCEPTED_ONLY_BY_THE_NEW_CLASS[key]}
-    with pytest.raises(ValueError, match="does not know"):
-        dream_config_from_published(config)
+    config = {**tiny_dream_published(), key: NOT_THE_PUBLISHERS[key]}
     assert type(_from_file(tmp_path, config)) is DreamConfig
 
 
@@ -398,8 +469,8 @@ def test_dlmkits_fields_are_checked(
     with pytest.raises(error, match=key):
         DreamConfig(**{key: value})
     with pytest.raises(error, match=key):
-        DreamConfig.from_dict({**_tiny_dream_published(), key: value})
-    config = DreamConfig(**_tiny_dream_published())
+        DreamConfig.from_dict({**tiny_dream_published(), key: value})
+    config = DreamConfig(**tiny_dream_published())
     setattr(config, key, value)
     with pytest.raises(error, match=key):
         DreamModel(config)
@@ -423,18 +494,16 @@ REQUIRED = tuple(
 
 
 @pytest.mark.parametrize("key", sorted(PUBLISHER_FIELDS - {"model_type"}))
-def test_a_field_missing_from_a_file_is_refused_or_replaced_as_by_the_conversion(
+def test_a_field_missing_from_a_file_is_refused_or_replaced(
     tmp_path: Path, key: str
 ) -> None:
-    config = {k: v for k, v in _tiny_dream_published().items() if k != key}
+    config = {k: v for k, v in tiny_dream_published().items() if k != key}
     if key in REQUIRED:
-        with pytest.raises(KeyError):
-            dream_config_from_published(config)
         with pytest.raises(ValueError, match=key):
             _from_file(tmp_path, config)
     else:
-        today = dream_config_from_published(config)
-        assert _network_fields(_from_file(tmp_path, config)) == _network_fields(today)
+        new = _from_file(tmp_path, config)
+        assert _network_fields(new) == _expected_fields(config)
 
 
 # --- built in code -----------------------------------------------------------
@@ -445,7 +514,7 @@ def test_the_defaults_are_the_published_7b_values() -> None:
     config = DreamConfig()
     for key in _DREAM_READ:
         assert getattr(config, key) == DREAM_7B_PUBLISHED[key], key
-    assert _network_fields(config) == _network_fields(PortedConfig())
+    assert _network_fields(config) == _expected_fields(DREAM_7B_PUBLISHED)
     assert config.model_type == "Dream"
     # A given field leaves the others at the defaults.
     assert DreamConfig(hidden_size=32).rope_theta == 1000000.0
@@ -461,14 +530,14 @@ def test_the_unknown_arguments_are_refused_without_a_model_type() -> None:
 
 
 def test_rope_theta_reads_and_writes_transformers_parameters(tmp_path: Path) -> None:
-    config = DreamConfig(**{**_tiny_dream_published(), "rope_theta": 5000.0})
+    config = DreamConfig(**{**tiny_dream_published(), "rope_theta": 5000.0})
     assert config.rope_parameters == {"rope_type": "default", "rope_theta": 5000.0}
     config.rope_theta = 7000.0
     assert config.rope_parameters == {"rope_type": "default", "rope_theta": 7000.0}
     assert config.to_dict()["rope_theta"] == 7000.0
     config.check()
     # A keyword of from_pretrained reaches the backbone.
-    _write_published(tmp_path, "dream")
+    write_published(tmp_path, "dream")
     model = DreamModel.from_pretrained(tmp_path, rope_theta=100.0)
     dim = 32 // 4
     expected = 1.0 / (100.0 ** (torch.arange(0, dim, 2).float() / dim))
@@ -508,7 +577,7 @@ def test_a_configuration_changed_into_a_refused_state_builds_no_model(
     tmp_path: Path, mutation: str
 ) -> None:
     change, match = MUTATIONS[mutation]
-    config = DreamConfig.from_pretrained(_write(tmp_path, _tiny_dream_published()))
+    config = DreamConfig.from_pretrained(_write(tmp_path, tiny_dream_published()))
     DreamModel(config)
     change(config)
     with pytest.raises(ValueError, match=match):
@@ -530,7 +599,7 @@ def test_a_configuration_changed_into_a_refused_state_builds_no_model(
 def test_an_override_at_loading_is_refused_when_the_model_is_built(
     tmp_path: Path, override: dict[str, Any], match: str
 ) -> None:
-    _write_published(tmp_path, "dream")
+    write_published(tmp_path, "dream")
     # transformers sets these on the built configuration.
     config = DreamConfig.from_pretrained(tmp_path, **override)
     with pytest.raises(ValueError, match=match):
@@ -553,7 +622,7 @@ def test_a_configuration_with_a_field_attached_while_loading_builds_a_model(
 ) -> None:
     """transformers sets these on the configuration before it builds the
     model. Only that the configuration is not refused is checked."""
-    config = DreamConfig(**_tiny_dream_published())
+    config = DreamConfig(**tiny_dream_published())
     setattr(config, key, value)
     DreamModel(config)
     config.save_pretrained(tmp_path)
@@ -561,8 +630,6 @@ def test_a_configuration_with_a_field_attached_while_loading_builds_a_model(
 
 
 # --- the state derived from the publishers' fields ---------------------------
-
-FULL = "full_attention"
 
 # Changes that leave transformers' own fields (a type per layer, the rotary
 # parameters) out of step with the publishers' fields they follow from, and
@@ -586,7 +653,7 @@ def test_the_network_is_built_from_the_publishers_fields_after_a_change(
     tmp_path: Path, change: str
 ) -> None:
     apply, layers = DERIVED[change]
-    config = DreamConfig(**_tiny_dream_published())
+    config = DreamConfig(**tiny_dream_published())
     apply(config)
     model = DreamModel(config)
     assert len(model.model.layers) == layers
@@ -607,7 +674,7 @@ def test_a_layer_count_given_at_loading_builds_that_many_layers(
 ) -> None:
     # transformers sets it on the built configuration, whose layer types were
     # made for the file's two layers.
-    _write_published(tmp_path, "dream")
+    write_published(tmp_path, "dream")
     config = AutoConfig.from_pretrained(tmp_path, num_hidden_layers=layers)
     model = AutoModel.from_config(config)
     assert len(model.model.layers) == layers

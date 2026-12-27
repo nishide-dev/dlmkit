@@ -56,13 +56,17 @@ ran fails the check (read from pytest's JUnit report). CI runs it after the
 import checks.
 
 The marker `recorded_environment` is carried by the plain models' comparisons
-with the baseline of `tests/plain/baseline`: those the baseline's manifest
-lists, the comparison of the current classes with it, and the comparison of the
-plain models with the second record set there (`weighted.json`), whose initial
-weights are drawn from a recorded recipe and need no composed model (in any
-other environment, only the integrity of that record set is checked, and none of
-its computations), and that of the batches `DiffusionTrainer` passes on with the
-same set. They are bit for bit, and they run only when every item of the record's environment (library
+with the baseline of `tests/plain/baseline`: the evaluations' comparisons that
+the baseline's manifest lists, the comparison of the current classes with it,
+and the comparison of the plain models with the second record set there
+(`weighted.json`), whose initial weights are drawn from a recorded recipe and
+need no composed model (in any other environment, only the integrity of that
+record set is checked, and none of its computations). Three more tests compare
+with the second set what gives the same outputs by another path: the samplers'
+step forms, the losses with gradient checkpointing, and SEDD's weights in the
+layout of `sedd-noeos-owt`; and one compares the batches that `DiffusionTrainer`
+passes on. `WEIGHTED_COMPARISONS` in the root `conftest.py` names these four, so
+that the strict run requires them. They are bit for bit, and they run only when every item of the record's environment (library
 versions, torch's build, the BLAS and parallel libraries, the CPU capability)
 is the one here, and skip otherwise; bitwise equality is not expected across
 torch versions. The lower-bound check deselects them. The comparisons
@@ -88,7 +92,7 @@ exactly). They pass at the declared lower bounds and at the locked versions;
 that is not a promise for the versions in between. Other comparisons with
 goldens in the repository carry no marker and are not among the tests of the
 plain models. `tests/plain/test_recorded_environment.py` checks explicit
-lists: the manifest's comparisons, the current-class comparison, the two with
+lists: the manifest's comparisons, the current-class comparison, those with
 the second record set and the FLUNG and Nemotron-Labs-Sigma comparisons carry
 the marker, and the twenty-two functions of the goldens and the LLaDA samples do
 not. It does not discover a new comparison with records.

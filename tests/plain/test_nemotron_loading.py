@@ -5,13 +5,13 @@ A small checkpoint in the published layout (``config.json`` and safetensors
 under ``encoder.*`` and ``diffusion_head.*``) is read with ``from_pretrained``
 alone: no renaming, no conversion. The loading information is checked
 explicitly to be empty, the modules are real attributes under one name each,
-the outputs are those of the network with transformers' names given the same
-weights, the default save writes the published names and values, and reading
-the save back is again empty and equal. "Published layout" here means a
-synthetic checkpoint: the publishers' names, with random values taken from the
-composed network. The output layer shares the input embedding's tensor in a
-network built, or saved and read back, with ``tie_word_embeddings``; a
-checkpoint that holds two different tensors keeps them, whatever the flag.
+the outputs are those of transformers' backbone and an output layer given the
+same tensors, the default save writes the published names and values, and
+reading the save back is again empty and equal. "Published layout" here means
+a synthetic checkpoint: the publishers' names, with random values. The output
+layer shares the input embedding's tensor in a network built, or saved and
+read back, with ``tie_word_embeddings``; a checkpoint that holds two different
+tensors keeps them, whatever the flag.
 """
 
 import json
@@ -26,14 +26,15 @@ from transformers import (
     AutoModel,
     GenerationConfig,
     GenerationMixin,
+    Ministral3Config,
     PreTrainedConfig,
 )
+from transformers.cache_utils import DynamicLayer
 from transformers.models.ministral3.modeling_ministral3 import (
     Ministral3Model,
     Ministral3PreTrainedModel,
 )
 
-from dlmkit.models import NemotronDiffusionModel
 from dlmkit.models._network import DiffusionNetwork, NetworkOutput
 from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.nemotron_diffusion._network_call import (
@@ -45,19 +46,17 @@ from dlmkit.models.nemotron_diffusion._plain_configuration import (
 from dlmkit.models.nemotron_diffusion._plain_modeling import (
     NemotronLabsDiffusionModel,
 )
-from dlmkit.models.nemotron_diffusion.published import NEMOTRON_DIFFUSION_KEY_MAPPING
 from dlmkit.protocols import _effective_capabilities
+from dlmkit.types import DiffusionState
 from tests.models.ports.test_nemotron_diffusion import (
     NEMOTRON_8B_PUBLISHED,
     VOCAB,
     _published_names,
-    _rename,
-    _tiny_published,
     _tokens,
-    _write_published,
 )
 from tests.models.test_tied_embeddings import _NOT_TIED, _transformers_warnings
 from tests.support.bits import assert_same_bits
+from tests.support.published_layouts import tiny_nemotron_published, write_published
 
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
 
@@ -89,17 +88,21 @@ def _load_auto(directory: Path) -> NemotronLabsDiffusionModel:
 
 def _published(
     directory: Path, **fields: Any
-) -> tuple[dict[str, Tensor], NemotronDiffusionModel]:
+) -> tuple[dict[str, Tensor], NemotronLabsDiffusionModel]:
     """The published layout with float32 tensors, which its ``torch_dtype``
-    says (transformers loads a model in the dtype its file names)."""
-    return _write_published(directory, torch_dtype="float32", **fields)
+    says (transformers loads a model in the dtype its file names), and the
+    model built in code that holds them."""
+    state, model = write_published(
+        directory, "nemotron", torch_dtype="float32", **fields
+    )
+    return state, cast(NemotronLabsDiffusionModel, model)
 
 
 def _model(**fields: Any) -> NemotronLabsDiffusionModel:
     torch.manual_seed(0)
     options = {
         k: v
-        for k, v in _tiny_published(torch_dtype="float32").items()
+        for k, v in tiny_nemotron_published(torch_dtype="float32").items()
         if k != "model_type"
     }
     config = NemotronLabsDiffusionConfig(**{**options, **fields})
@@ -112,17 +115,14 @@ def _model(**fields: Any) -> NemotronLabsDiffusionModel:
 def test_a_published_checkpoint_loads_with_nothing_missing_unexpected_or_mismatched(
     tmp_path: Path,
 ) -> None:
-    state, reference = _published(tmp_path)
+    state, _ = _published(tmp_path)
     model = _load_auto(tmp_path)
     assert type(model.config) is NemotronLabsDiffusionConfig
     # The tensors are the published ones, under the published names.
     names = _published_names(model.config.num_hidden_layers)
     assert sorted(model.state_dict()) == sorted(names) == sorted(state)
-    reference_state = reference.state_dict()
     for name, value in model.state_dict().items():
         assert_same_bits(value, state[name], name)
-        mapped = _rename(name, NEMOTRON_DIFFUSION_KEY_MAPPING)
-        assert_same_bits(value, reference_state[mapped], mapped)
 
 
 def test_the_class_itself_loads_the_checkpoint(tmp_path: Path) -> None:
@@ -136,7 +136,7 @@ def test_the_checkpoint_loads_in_the_dtype_its_file_names_unless_one_is_given(
 ) -> None:
     # The published files hold bfloat16 tensors and say so; here the tensors
     # are float32, so the file's field is what decides.
-    state, _ = _write_published(tmp_path, torch_dtype="bfloat16")
+    state, _ = write_published(tmp_path, "nemotron", torch_dtype="bfloat16")
     assert _load(tmp_path).dtype == torch.bfloat16
     model = _load(tmp_path, dtype=torch.float32)
     for name, value in model.state_dict().items():
@@ -161,18 +161,29 @@ def test_the_modules_are_real_attributes_under_one_name_each(tmp_path: Path) -> 
 
 
 @pytest.mark.parametrize("use_cache", [False, True])
-def test_the_bidirectional_outputs_are_those_of_the_composed_network(
+def test_the_bidirectional_outputs_are_those_of_transformers_backbone(
     tmp_path: Path, use_cache: bool
 ) -> None:
     # use_cache is kept from the file; without a cache argument it changes
     # no output.
-    _, reference = _published(tmp_path, use_cache=use_cache)
+    state, _ = _published(tmp_path, use_cache=use_cache)
     model = _load(tmp_path).eval()
     assert model.config.use_cache is use_cache
     tokens = _tokens()
     with torch.no_grad():
         logits = model(input_ids=tokens, timestep=torch.rand(2)).logits
-        expected = reference(input_ids=tokens).logits
+        fields: dict[str, Any] = model.config.to_dict()
+        backbone = Ministral3Model(Ministral3Config(**fields)).eval()
+        backbone.load_state_dict(
+            {
+                name.removeprefix("encoder."): value
+                for name, value in state.items()
+                if name.startswith("encoder.")
+            },
+            strict=True,
+        )
+        hidden = backbone(input_ids=tokens, is_causal=False).last_hidden_state
+        expected = hidden @ state["diffusion_head.weight"].T
     assert logits.shape == (2, 12, VOCAB)
     assert_same_bits(logits, expected, "logits")
 
@@ -180,18 +191,18 @@ def test_the_bidirectional_outputs_are_those_of_the_composed_network(
 def test_the_outputs_do_not_depend_on_return_dict(tmp_path: Path) -> None:
     # The backbone returns a tuple under config.return_dict False unless it is
     # asked for a model output; the network returns its own output either way.
-    _, composed = _published(tmp_path)
+    _published(tmp_path)
     tokens = _tokens()
     causal = torch.ones(12, 12, dtype=torch.bool).tril().expand(2, 1, 12, 12)
-    for network in (_load(tmp_path).eval(), composed):
-        for mask in (None, causal):
-            network.config.return_dict = True
-            with torch.no_grad():
-                expected = network(input_ids=tokens, attention_mask=mask)
-                network.config.return_dict = False
-                got = network(input_ids=tokens, attention_mask=mask)
-            assert type(got) is type(expected) is NetworkOutput
-            assert_same_bits(got.logits, expected.logits, type(network).__name__)
+    network = _load(tmp_path).eval()
+    for mask in (None, causal):
+        network.config.return_dict = True
+        with torch.no_grad():
+            expected = network(input_ids=tokens, attention_mask=mask)
+            network.config.return_dict = False
+            got = network(input_ids=tokens, attention_mask=mask)
+        assert type(got) is type(expected) is NetworkOutput
+        assert_same_bits(got.logits, expected.logits, "logits")
 
 
 # --- saving and reading back -------------------------------------------------
@@ -230,7 +241,7 @@ def test_a_saved_model_reads_back_with_nothing_missing_and_the_same_values(
     saved = PreTrainedConfig.get_config_dict(tmp_path / "saved")[0]
     assert saved["model_type"] == "nemotron_labs_diffusion"
     assert saved["architectures"] == ["NemotronLabsDiffusionModel"]
-    for key, value in _tiny_published().items():
+    for key, value in tiny_nemotron_published().items():
         if key not in ("torch_dtype", "attn_implementation", "transformers_version"):
             assert saved[key] == value, key
 
@@ -267,7 +278,7 @@ def test_two_different_tensors_stay_untied_with_a_warning_although_the_flag_is_s
         options["tie_word_embeddings"] = True
     else:
         written = {
-            **_tiny_published(torch_dtype="float32"),
+            **tiny_nemotron_published(torch_dtype="float32"),
             "tie_word_embeddings": True,
         }
         (tmp_path / "config.json").write_text(json.dumps(written))
@@ -341,8 +352,6 @@ def test_the_declarations_of_the_network() -> None:
     )
     # The save of the model's own names, which are the publishers'.
     assert issubclass(cls, OwnNamesOnSave)
-    # Independent of the composed port's public class.
-    assert not issubclass(cls, NemotronDiffusionModel)
     assert cls.config_class is NemotronLabsDiffusionConfig
     assert cls.base_model_prefix == "encoder"
     assert cls._tied_weights_keys == {
@@ -352,14 +361,14 @@ def test_the_declarations_of_the_network() -> None:
     assert cls.supports_gradient_checkpointing is True
     assert cls._init_weights is Ministral3PreTrainedModel._init_weights
     assert cls.reads_time is False
-    assert cls.state_type is NemotronDiffusionModel.state_type
-    assert cls.cache_layer_types == NemotronDiffusionModel.cache_layer_types
+    assert cls.state_type is DiffusionState
+    assert cls.cache_layer_types == (DynamicLayer,)
     model = _model()
     assert model.base_model is model.encoder
     assert model.vocab_size == VOCAB
 
 
-def test_the_capabilities_are_the_class_s_own_and_those_of_the_port() -> None:
+def test_the_capabilities_are_the_class_s_own() -> None:
     model = _model()
     assert "capabilities" in vars(NemotronLabsDiffusionModel)
     assert "forward" in vars(NemotronLabsDiffusionModel)

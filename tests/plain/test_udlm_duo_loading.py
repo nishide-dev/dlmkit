@@ -3,8 +3,7 @@
 Small checkpoints in the published layouts (the published ``config.json`` at
 small sizes, seeded random weights) are read with ``from_pretrained`` alone:
 no renaming, no conversion. The predictions are compared, bit for bit on the
-CPU, with those of the network of the composed presets (``udlm_config``,
-``duo_config``) with the same weights in the same process. No published
+CPU, with those of ``DDiTModel`` with the same weights in the same process. No published
 weights are read.
 """
 
@@ -22,7 +21,8 @@ from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.ddit._plain_modeling import BD3LM
 from dlmkit.models.ddit._plain_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from tests.models.test_udlm_duo import _published_layout
-from tests.plain.ddit_layouts import checks, udlm_duo
+from tests.plain.ddit_layouts import checks
+from tests.support import udlm_duo_checkpoint as udlm_duo
 from tests.support.bits import assert_same_bits
 from tests.support.copies import on_copies
 from tests.support.stored_frequencies import check_stored_frequencies
@@ -198,11 +198,11 @@ def test_the_logits_are_the_last_layers_output(tmp_path: Path, name: str) -> Non
 def test_the_time_and_the_rotary_expression_change_the_logits(
     tmp_path: Path, name: str
 ) -> None:
-    """So the comparisons with the composed network tell another time and the
+    """So the comparisons with ``DDiTModel`` tell another time and the
     other float32 expression apart."""
     udlm_duo.write(tmp_path, name)
     model = udlm_duo.CLASSES[name].from_pretrained(tmp_path)
-    other = udlm_duo.composed_network(name, rotary_frequencies="negative_power")
+    other = udlm_duo.network(name, rotary_frequencies="negative_power")
     call = next(iter(checks.inputs(udlm_duo.VOCAB[name], time_conditioning=True)))
     with torch.no_grad():
         logits, others, later = on_copies(
@@ -243,7 +243,7 @@ def test_the_declarations_of_the_network(tmp_path: Path, name: str) -> None:
 def test_each_file_is_read_into_its_own_model(tmp_path: Path) -> None:
     for name in FILES:
         udlm_duo.write(tmp_path / name, name)
-    udlm_duo.composed_network("duo").save_pretrained(tmp_path / "today")
+    udlm_duo.network("duo").save_pretrained(tmp_path / "today")
     for name in FILES:
         assert type(checks.load(tmp_path / name)) is udlm_duo.CLASSES[name]
     assert type(checks.load(tmp_path / "today")) is DDiTModel

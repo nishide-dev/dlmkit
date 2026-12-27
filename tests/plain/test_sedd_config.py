@@ -13,7 +13,6 @@ from transformers import AutoConfig, AutoModel
 from dlmkit.models.ddit._plain_configuration import BD3LMConfig, SEDDConfig
 from dlmkit.models.ddit._plain_conversion import sedd_config_from_published
 from dlmkit.models.ddit._plain_modeling import BD3LM, SEDD
-from dlmkit.models.ddit.published import bd3lm_network_from_published
 from tests.plain.ddit_layouts import files, sedd
 
 SIZES: dict[str, Any] = {
@@ -223,12 +222,6 @@ def test_an_override_at_loading_is_checked(tmp_path: Path) -> None:
     for load in (BD3LM, AutoModel):
         with pytest.raises(ValueError, match="time_conditioning"):
             load.from_pretrained(tmp_path, time_conditioning=True)
-
-
-def test_the_composed_reading_still_refuses_time_conditioning() -> None:
-    published = files.LAYOUTS["bd3lm"].config | sedd.NOEOS
-    with pytest.raises(ValueError, match="time_conditioning"):
-        bd3lm_network_from_published(published)
 
 
 def test_the_networks_read_the_time_as_configured() -> None:

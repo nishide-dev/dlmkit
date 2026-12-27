@@ -1,12 +1,10 @@
 """The configuration of LLaDA under the publishers' field names.
 
 Its arguments fall in four groups: the publishers' fields (read, checked and
-refused unless at the implemented value, or ignored, by the rules of the
-conversion of a published configuration); the arguments transformers adds
-while loading; the fields its own save writes that a publisher's file lacks;
-and everything else, refused. The same dictionaries go to the conversion
-(``llada_config_from_published``) and to the new class through a file read
-by ``AutoConfig.from_pretrained``.
+refused unless at the implemented value, or ignored); the arguments
+transformers adds while loading; the fields its own save writes that a
+publisher's file lacks; and everything else, refused. The files are read by
+``AutoConfig.from_pretrained``.
 """
 
 import json
@@ -27,11 +25,10 @@ from dlmkit.models.llada._plain_configuration import (
     LLaDAConfig,
 )
 from dlmkit.models.llada._plain_modeling import LLaDAModelLM
-from dlmkit.models.llada.published import llada_config_from_published
-from tests.models.ports.test_ports import (
+from tests.support.published_layouts import (
     LLADA_8B_PUBLISHED,
-    _tiny_llada_published,
-    _write_published,
+    tiny_llada_published,
+    write_published,
 )
 
 PUBLISHER_FIELDS = _LLADA_READ | set(_LLADA_REFUSED) | _LLADA_IGNORED
@@ -85,71 +82,88 @@ def _other(value: object) -> object:
     return f"{value}-other"
 
 
-# --- (A) and (D): refused as the conversion refuses -------------------------
+# --- (A) and (D): what is refused --------------------------------------------
 
 
-@pytest.mark.parametrize("key", sorted(_LLADA_REFUSED))
-def test_a_checked_field_at_another_value_is_refused_by_both(
+# The values of the published LLaDA-8B models, the only ones implemented.
+IMPLEMENTED: dict[str, object] = {
+    "activation_type": "silu",
+    "alibi": False,
+    "attention_dropout": 0.0,
+    "attention_layer_norm": False,
+    "bias_for_layer_norm": False,
+    "block_group_size": 1,
+    "block_type": "llama",
+    "clip_qkv": None,
+    "embedding_dropout": 0.0,
+    "include_bias": False,
+    "include_qkv_bias": False,
+    "init_device": "meta",
+    "input_emb_norm": False,
+    "layer_norm_type": "rms",
+    "layer_norm_with_affine": True,
+    "multi_query_attention": None,
+    "residual_dropout": 0.0,
+    "rope": True,
+    "scale_logits": False,
+    "weight_tying": False,
+}
+
+
+def test_the_checked_fields_and_their_values() -> None:
+    assert dict(_LLADA_REFUSED) == IMPLEMENTED
+
+
+@pytest.mark.parametrize("key", sorted(IMPLEMENTED))
+def test_a_checked_field_at_another_value_is_refused_with_its_message(
     tmp_path: Path, key: str
 ) -> None:
-    config = {**_tiny_llada_published(), key: _other(_LLADA_REFUSED[key])}
-    with pytest.raises(ValueError, match=key) as today:
-        llada_config_from_published(config)
-    with pytest.raises(ValueError, match=key) as new:
+    config = {**tiny_llada_published(), key: _other(IMPLEMENTED[key])}
+    with pytest.raises(ValueError, match=key) as error:
         _from_file(tmp_path, config)
-    assert str(new.value) == str(today.value)
+    assert str(error.value) == (
+        f"the published configuration has {key} = {config[key]!r}; the port "
+        f"implements only {IMPLEMENTED[key]!r}"
+    )
 
 
-def test_an_unknown_field_is_refused_by_both(tmp_path: Path) -> None:
-    config = {**_tiny_llada_published(), "new_option": 1}
-    with pytest.raises(ValueError, match="new_option") as today:
-        llada_config_from_published(config)
-    with pytest.raises(ValueError, match="new_option") as new:
+def test_an_unknown_field_is_refused_with_its_message(tmp_path: Path) -> None:
+    config = {**tiny_llada_published(), "new_option": 1}
+    with pytest.raises(ValueError, match="new_option") as error:
         _from_file(tmp_path, config)
-    assert str(new.value) == str(today.value)
+    assert str(error.value) == (
+        "the published configuration has fields the port does not know: "
+        "['new_option']; they may change the network"
+    )
 
 
 @pytest.mark.parametrize("published", ["tiny", "8b"])
-def test_the_published_files_are_accepted_by_both_with_the_same_network(
+def test_the_published_files_are_accepted_with_their_values(
     tmp_path: Path, published: str
 ) -> None:
-    config = _tiny_llada_published() if published == "tiny" else LLADA_8B_PUBLISHED
-    today = llada_config_from_published(config)
+    config = tiny_llada_published() if published == "tiny" else LLADA_8B_PUBLISHED
     new = _from_file(tmp_path, config)
     assert type(new) is LLaDAConfig
-    for name in (
-        "hidden_size",
-        "intermediate_size",
-        "num_hidden_layers",
-        "num_attention_heads",
-        "num_key_value_heads",
-        "rms_norm_eps",
-        "rope_theta",
-        "max_position_embeddings",
-        "mask_token_id",
-        "rope_full_precision",
-        "exact_attention_kernel",
-        "initializer_range",
-        "pad_token_id",
-        "eos_token_id",
-        "tie_word_embeddings",
-    ):
-        assert getattr(new, name) == getattr(today, name), name
-    assert new.network_vocab_size == today.vocab_size
+    for name, field in STANDARD_NAMES.items():
+        assert getattr(new, name) == config[field], name
+    assert new.intermediate_size == config["mlp_hidden_size"]
+    assert new.network_vocab_size == config["embedding_size"]
+    # DLMKit's own fields, which the file lacks.
+    assert new.exact_attention_kernel is True
+    assert new.tie_word_embeddings is False
     # Every field of the file is kept under its name and value.
     for key, value in config.items():
         if key not in ("_name_or_path", "model_type"):
             assert getattr(new, key) == value, key
 
 
-def test_the_ignored_fields_take_any_value_in_both(tmp_path: Path) -> None:
+def test_the_ignored_fields_take_any_value(tmp_path: Path) -> None:
     for key, value in (
         ("precision", "fp32"),
         ("init_fn", "normal"),
         ("flash_attention", True),
     ):
-        config = {**_tiny_llada_published(), key: value}
-        llada_config_from_published(config)
+        config = {**tiny_llada_published(), key: value}
         assert getattr(_from_file(tmp_path / key, config), key) == value
 
 
@@ -218,13 +232,13 @@ LOADING_ARGUMENTS: dict[str, Any] = {
 def _added_while_loading(load: Callable[[], object]) -> set[str]:
     _CALLS.clear()
     load()
-    published = set(_tiny_llada_published())
+    published = set(tiny_llada_published())
     return set().union(*_CALLS) - published
 
 
 def test_the_loading_fields_are_what_transformers_adds(tmp_path: Path) -> None:
     directory = tmp_path / "published"
-    _write_published(directory, "llada")
+    write_published(directory, "llada")
     assert set(LOADING_ARGUMENTS) <= TRANSFORMERS_FIELDS
     # Each argument of from_pretrained that reaches the configuration's
     # arguments is a loading field, and each loading field reaches them.
@@ -269,11 +283,11 @@ def _saved(directory: Path) -> dict[str, Any]:
 def test_the_saved_fields_are_what_the_save_adds_to_a_published_file(
     tmp_path: Path,
 ) -> None:
-    config = _from_file(tmp_path / "published", _tiny_llada_published())
+    config = _from_file(tmp_path / "published", tiny_llada_published())
     config.save_pretrained(tmp_path / "config")
     torch.manual_seed(0)
     LLaDAModelLM(config).save_pretrained(tmp_path / "model")
-    published = set(_tiny_llada_published())
+    published = set(tiny_llada_published())
     assert set(_saved(tmp_path / "model")) - published == DLMKIT_FIELDS | {"dtype"}
     # The configuration alone has no dtype until a model is built with it.
     assert set(_saved(tmp_path / "config")) - published == DLMKIT_FIELDS
@@ -288,7 +302,7 @@ def test_the_saved_fields_are_what_the_save_adds_to_a_published_file(
 def test_a_saved_configuration_reads_back_with_every_field_equal(
     tmp_path: Path,
 ) -> None:
-    config = _from_file(tmp_path / "published", _tiny_llada_published())
+    config = _from_file(tmp_path / "published", tiny_llada_published())
     config.save_pretrained(tmp_path / "saved")
     again = AutoConfig.from_pretrained(tmp_path / "saved")
     assert type(again) is LLaDAConfig
@@ -298,18 +312,18 @@ def test_a_saved_configuration_reads_back_with_every_field_equal(
     }
     # The saved file is the published one with the saved fields added.
     saved = _saved(tmp_path / "saved")
-    published = _tiny_llada_published()
+    published = tiny_llada_published()
     assert set(saved) == set(published) | DLMKIT_FIELDS
     for key, value in published.items():
         if key != "transformers_version":
             assert saved[key] == value, key
 
 
-# --- the difference with the conversion (B and C in a publisher's file) ------
+# --- B and C in a publisher's file --------------------------------------------
 
 # A value each field may have in a file; the consequence of accepting it is
 # measured separately and reported, not asserted here.
-ACCEPTED_ONLY_BY_THE_NEW_CLASS: dict[str, Any] = {
+NOT_THE_PUBLISHERS: dict[str, Any] = {
     "attn_implementation": "sdpa",
     "chunk_size_feed_forward": 2,
     "dtype": "bfloat16",
@@ -332,23 +346,19 @@ ACCEPTED_ONLY_BY_THE_NEW_CLASS: dict[str, Any] = {
 
 
 def test_the_listed_keys_are_the_transformers_and_dlmkit_fields() -> None:
-    assert set(ACCEPTED_ONLY_BY_THE_NEW_CLASS) == TRANSFORMERS_FIELDS | DLMKIT_FIELDS
+    assert set(NOT_THE_PUBLISHERS) == TRANSFORMERS_FIELDS | DLMKIT_FIELDS
 
 
-@pytest.mark.parametrize("key", sorted(ACCEPTED_ONLY_BY_THE_NEW_CLASS))
-def test_a_loading_or_saved_field_in_a_publisher_file_is_refused_today_and_accepted(
+@pytest.mark.parametrize("key", sorted(NOT_THE_PUBLISHERS))
+def test_a_loading_or_saved_field_in_a_publisher_file_is_accepted(
     tmp_path: Path, key: str
 ) -> None:
-    config = {**_tiny_llada_published(), key: ACCEPTED_ONLY_BY_THE_NEW_CLASS[key]}
-    with pytest.raises(ValueError, match="does not know"):
-        llada_config_from_published(config)
+    config = {**tiny_llada_published(), key: NOT_THE_PUBLISHERS[key]}
     assert type(_from_file(tmp_path, config)) is LLaDAConfig
 
 
-def test_tied_word_embeddings_are_refused_by_both(tmp_path: Path) -> None:
-    config = {**_tiny_llada_published(), "tie_word_embeddings": True}
-    with pytest.raises(ValueError, match="tie_word_embeddings"):
-        llada_config_from_published(config)
+def test_tied_word_embeddings_are_refused(tmp_path: Path) -> None:
+    config = {**tiny_llada_published(), "tie_word_embeddings": True}
     with pytest.raises(ValueError, match="tie_word_embeddings"):
         _from_file(tmp_path, config)
     with pytest.raises(ValueError, match="tie_word_embeddings"):
@@ -488,7 +498,7 @@ def test_a_configuration_changed_into_a_refused_state_builds_no_model(
     tmp_path: Path, mutation: str
 ) -> None:
     change, match = MUTATIONS[mutation]
-    config = LLaDAConfig.from_pretrained(_write(tmp_path, _tiny_llada_published()))
+    config = LLaDAConfig.from_pretrained(_write(tmp_path, tiny_llada_published()))
     LLaDAModelLM(config)
     change(config)
     with pytest.raises(ValueError, match=match):
@@ -510,7 +520,7 @@ def test_an_override_at_loading_is_refused_when_the_model_is_built(
     tmp_path: Path, override: dict[str, Any], match: str
 ) -> None:
     directory = tmp_path / "published"
-    _write_published(directory, "llada")
+    write_published(directory, "llada")
     # transformers sets these on the built configuration.
     config = LLaDAConfig.from_pretrained(directory, **override)
     with pytest.raises(ValueError, match=match):
@@ -525,9 +535,9 @@ def test_a_checked_field_changed_at_loading_is_refused_as_in_a_file(
     tmp_path: Path,
 ) -> None:
     directory = tmp_path / "published"
-    _write_published(directory, "llada")
+    write_published(directory, "llada")
     with pytest.raises(ValueError) as in_file:
-        LLaDAConfig(**{**_tiny_llada_published(), "weight_tying": True})
+        LLaDAConfig(**{**tiny_llada_published(), "weight_tying": True})
     with pytest.raises(ValueError) as at_loading:
         LLaDAModelLM.from_pretrained(directory, weight_tying=True)
     assert str(at_loading.value) == str(in_file.value)
@@ -540,7 +550,7 @@ def test_the_configuration_reads_its_full_dictionary() -> None:
     config = LLaDAConfig(**SMALL)
     again = LLaDAConfig.from_dict(config.to_dict())
     assert again.to_dict() == config.to_dict()
-    published = LLaDAConfig.from_dict(_tiny_llada_published())
+    published = LLaDAConfig.from_dict(tiny_llada_published())
     assert LLaDAConfig.from_dict(published.to_dict()).to_dict() == published.to_dict()
 
 
@@ -594,8 +604,7 @@ def test_an_explicit_none_for_the_key_value_heads_means_the_query_heads() -> Non
 
 # --- fields a publisher's file must have -------------------------------------
 
-# The fields the conversion requires (it indexes them), with the alternatives
-# it reads first.
+# The fields that have no alternative and no default.
 REQUIRED = (
     "d_model",
     "n_layers",
@@ -608,12 +617,8 @@ REQUIRED = (
 
 
 @pytest.mark.parametrize("key", REQUIRED)
-def test_a_file_without_a_required_field_is_refused_by_both(
-    tmp_path: Path, key: str
-) -> None:
-    config = {k: v for k, v in _tiny_llada_published().items() if k != key}
-    with pytest.raises(KeyError):
-        llada_config_from_published(config)
+def test_a_file_without_a_required_field_is_refused(tmp_path: Path, key: str) -> None:
+    config = {k: v for k, v in tiny_llada_published().items() if k != key}
     with pytest.raises(ValueError, match=key):
         _from_file(tmp_path, config)
 
@@ -625,39 +630,45 @@ def test_a_file_without_a_required_field_is_refused_by_both(
         (("embedding_size", "vocab_size"), "vocab_size"),
     ],
 )
-def test_a_file_without_either_alternative_is_refused_by_both(
+def test_a_file_without_either_alternative_is_refused(
     tmp_path: Path, missing: tuple[str, str], required: str
 ) -> None:
-    config = {k: v for k, v in _tiny_llada_published().items() if k not in missing}
-    with pytest.raises(KeyError):
-        llada_config_from_published(config)
+    config = {k: v for k, v in tiny_llada_published().items() if k not in missing}
     with pytest.raises(ValueError, match=required):
         _from_file(tmp_path, config)
-    # Either one alone is enough, in both.
+    # Either one alone is enough.
     for kept in missing:
-        alone = {**config, kept: _tiny_llada_published()[kept]}
-        llada_config_from_published(alone)
+        alone = {**config, kept: tiny_llada_published()[kept]}
         _from_file(tmp_path / kept, alone)
 
 
-@pytest.mark.parametrize(
-    "key",
-    ["n_kv_heads", "rope_full_precision", "init_std", "pad_token_id", "eos_token_id"],
-)
-def test_an_optional_field_missing_from_a_file_takes_the_conversions_value(
+# What a file that leaves the field out means: as many key-value heads as
+# query heads, and transformers' or the publishers' defaults.
+OPTIONAL: dict[str, tuple[str, object]] = {
+    "n_kv_heads": ("num_key_value_heads", 4),
+    "rope_full_precision": ("rope_full_precision", True),
+    "init_std": ("initializer_range", 0.02),
+    "pad_token_id": ("pad_token_id", None),
+    "eos_token_id": ("eos_token_id", None),
+}
+
+
+@pytest.mark.parametrize("key", list(OPTIONAL))
+def test_an_optional_field_missing_from_a_file_takes_its_value(
     tmp_path: Path, key: str
 ) -> None:
-    config = {k: v for k, v in _tiny_llada_published().items() if k != key}
-    today = llada_config_from_published(config)
+    config = {k: v for k, v in tiny_llada_published().items() if k != key}
     new = _from_file(tmp_path, config)
-    for name in (
-        "num_key_value_heads",
-        "rope_full_precision",
-        "initializer_range",
-        "pad_token_id",
-        "eos_token_id",
-    ):
-        assert getattr(new, name) == getattr(today, name), name
+    given = {
+        "num_key_value_heads": 4,
+        "rope_full_precision": True,
+        "initializer_range": 0.02,
+        "pad_token_id": 0,
+        "eos_token_id": 0,
+    }
+    name, value = OPTIONAL[key]
+    for each, expected in {**given, name: value}.items():
+        assert getattr(new, each) == expected, each
 
 
 def test_a_configuration_built_in_code_takes_the_8b_defaults() -> None:
@@ -710,7 +721,7 @@ def test_a_fusion_config_given_at_loading_reaches_the_model(tmp_path: Path) -> N
     # transformers sets it on the configuration before it builds the model.
     # LLaDA has no patch embeddings, so nothing is fused.
     directory = tmp_path / "published"
-    state, _ = _write_published(directory, "llada")
+    state, _ = write_published(directory, "llada")
     model = LLaDAModelLM.from_pretrained(
         directory, fusion_config={"patch_embeddings": True}
     )
@@ -737,7 +748,7 @@ def test_a_configuration_changed_and_saved_without_a_model_is_refused_on_reading
     tmp_path: Path,
 ) -> None:
     config = LLaDAConfig.from_pretrained(
-        _write(tmp_path / "file", _tiny_llada_published())
+        _write(tmp_path / "file", tiny_llada_published())
     )
     config.weight_tying = True
     config.save_pretrained(tmp_path / "saved")
@@ -767,39 +778,37 @@ def test_a_live_models_changed_configuration_is_saved_and_refused_on_reading(
     assert again.config.rope_theta == 1000.0
 
 
-# --- the alternatives, as the conversion selects them ------------------------
+# --- the alternatives --------------------------------------------------------
 
 
 @pytest.mark.parametrize(
     ("unused", "value"),
     [("vocab_size", 0), ("mlp_ratio", 0), ("vocab_size", None), ("mlp_ratio", "x")],
 )
-def test_the_unused_alternative_is_not_checked_as_in_the_conversion(
+def test_the_unused_alternative_is_not_checked(
     tmp_path: Path, unused: str, value: object
 ) -> None:
-    """The conversion takes the first set one of embedding_size and
-    vocab_size, and of mlp_hidden_size and mlp_ratio, and reads nothing of
-    the other."""
-    config = {**_tiny_llada_published(), unused: value}
-    today = llada_config_from_published(config)
+    """The network has the first set one of embedding_size and
+    vocab_size, and of mlp_hidden_size and mlp_ratio, and nothing is read
+    of the other."""
+    config = {**tiny_llada_published(), unused: value}
     new = _from_file(tmp_path, config)
-    assert new.network_vocab_size == today.vocab_size
-    assert new.intermediate_size == today.intermediate_size
+    assert new.network_vocab_size == 64
+    assert new.intermediate_size == 48
 
 
 @pytest.mark.parametrize(
     ("first", "second", "value"),
     [("embedding_size", "vocab_size", 64), ("mlp_hidden_size", "mlp_ratio", 3)],
 )
-def test_an_unset_first_alternative_selects_the_second_as_in_the_conversion(
+def test_an_unset_first_alternative_selects_the_second(
     tmp_path: Path, first: str, second: str, value: int
 ) -> None:
     for unset in (None, 0):
-        config = {**_tiny_llada_published(), first: unset, second: value}
-        today = llada_config_from_published(config)
+        config = {**tiny_llada_published(), first: unset, second: value}
         new = _from_file(tmp_path / str(unset), config)
-        assert new.network_vocab_size == today.vocab_size
-        assert new.intermediate_size == today.intermediate_size
+        assert new.network_vocab_size == 64
+        assert new.intermediate_size == (3 * 32 if first == "mlp_hidden_size" else 48)
 
 
 # --- the attention implementation --------------------------------------------
@@ -813,7 +822,7 @@ def test_another_attention_implementation_is_kept_but_refused_by_the_model(
     with pytest.raises(ValueError, match="eager"):
         LLaDAModelLM(config)
     directory = tmp_path / "published"
-    _write_published(directory, "llada")
+    write_published(directory, "llada")
     with pytest.raises(ValueError, match="eager"):
         LLaDAModelLM.from_pretrained(directory, attn_implementation="eager")
     model = LLaDAModelLM.from_pretrained(directory, attn_implementation="sdpa")
@@ -841,36 +850,55 @@ def test_a_configuration_at_its_defaults_saves_every_required_field(
     }
 
 
-# --- the selected second alternative, as the conversion computes it ----------
+# --- the selected second alternative ------------------------------------------
 
-SECOND_VALUES: list[object] = [True, False, 2.0, 2.5, "x", None, 0, -1, 3]
-
-
-def _outcome(read: Callable[[], Any]) -> tuple[str, object]:
-    """``("sizes", (vocabulary, feed-forward width))``, or ``("refused",
-    exception type)``."""
-    try:
-        config = read()
-    except (TypeError, ValueError, KeyError) as error:
-        return "refused", type(error)
-    vocab = getattr(config, "network_vocab_size", None) or config.vocab_size
-    return "sizes", (vocab, config.intermediate_size)
+# With the first alternative unset: the feed-forward width that mlp_ratio
+# gives, or the exception type; the mask token 63 is outside a vocabulary of 3.
+SECOND_WIDTHS: list[tuple[object, int | type[Exception]]] = [
+    (True, 32),
+    (False, ValueError),
+    (2.0, TypeError),
+    (2.5, TypeError),
+    ("x", TypeError),
+    (None, TypeError),
+    (0, ValueError),
+    (-1, ValueError),
+    (3, 96),
+]
+SECOND_VOCABULARIES: list[tuple[object, type[Exception]]] = [
+    (True, TypeError),
+    (False, TypeError),
+    (2.0, TypeError),
+    (2.5, TypeError),
+    ("x", TypeError),
+    (None, TypeError),
+    (0, ValueError),
+    (-1, ValueError),
+    (3, ValueError),
+]
 
 
 @pytest.mark.parametrize(
-    ("first", "second"),
-    [("mlp_hidden_size", "mlp_ratio"), ("embedding_size", "vocab_size")],
+    ("first", "second", "value", "expected"),
+    [
+        *(("mlp_hidden_size", "mlp_ratio", *each) for each in SECOND_WIDTHS),
+        *(("embedding_size", "vocab_size", *each) for each in SECOND_VOCABULARIES),
+    ],
 )
-@pytest.mark.parametrize("value", SECOND_VALUES, ids=repr)
-def test_a_selected_second_alternative_gives_the_conversions_result(
-    tmp_path: Path, first: str, second: str, value: object
+def test_a_selected_second_alternative_is_checked(
+    tmp_path: Path,
+    first: str,
+    second: str,
+    value: object,
+    expected: int | type[Exception],
 ) -> None:
-    config = {**_tiny_llada_published(), first: None, second: value}
-    today = _outcome(lambda: llada_config_from_published(config))
-    new = _outcome(lambda: _from_file(tmp_path, config))
-    # The same sizes, or both refuse with the same exception type (for the
-    # values tested; a missing field is refused with another type).
-    assert new == today
+    config = {**tiny_llada_published(), first: None, second: value}
+    if isinstance(expected, int):
+        assert _sizes(_from_file(tmp_path, config)) == (64, expected)
+        return
+    with pytest.raises(expected) as error:
+        _from_file(tmp_path, config)
+    assert type(error.value) is expected
 
 
 # --- a supplied second alternative without a model_type ----------------------
@@ -881,36 +909,39 @@ def _without(*keys: str, **values: Any) -> dict[str, Any]:
     ``values``."""
     fields = {
         k: v
-        for k, v in _tiny_llada_published().items()
+        for k, v in tiny_llada_published().items()
         if k not in {"model_type", *keys}
     }
     return {**fields, **values}
 
 
-# Each pair alone, and both: (fields removed, fields given).
-SECOND_ONLY: dict[str, tuple[tuple[str, ...], dict[str, Any]]] = {
+# Each pair alone, and both: (fields removed, fields given, the vocabulary and
+# the feed-forward width).
+SECOND_ONLY: dict[str, tuple[tuple[str, ...], dict[str, Any], tuple[int, int]]] = {
     "both": (
         ("mlp_hidden_size", "embedding_size"),
         {"mlp_ratio": 3, "vocab_size": 1000, "mask_token_id": 10},
+        (1000, 96),
     ),
-    "mlp": (("mlp_hidden_size",), {"mlp_ratio": 3}),
-    "vocab": (("embedding_size",), {"vocab_size": 1000, "mask_token_id": 10}),
+    "mlp": (("mlp_hidden_size",), {"mlp_ratio": 3}, (64, 96)),
+    "vocab": (
+        ("embedding_size",),
+        {"vocab_size": 1000, "mask_token_id": 10},
+        (1000, 48),
+    ),
 }
 
 
 def _sizes(config: Any) -> tuple[int, int]:
-    vocab = getattr(config, "network_vocab_size", None) or config.vocab_size
-    return vocab, config.intermediate_size
+    return config.network_vocab_size, config.intermediate_size
 
 
 @pytest.mark.parametrize("case", sorted(SECOND_ONLY))
 def test_a_supplied_second_alternative_is_selected_on_every_path(
     tmp_path: Path, case: str
 ) -> None:
-    removed, given = SECOND_ONLY[case]
+    removed, given, expected = SECOND_ONLY[case]
     fields = _without(*removed, **given)
-    expected = _sizes(llada_config_from_published(fields))
-    assert expected[1] in (96, 48)
     code = LLaDAConfig(**fields)
     assert _sizes(code) == expected
     assert _sizes(LLaDAConfig.from_dict(fields)) == expected
@@ -926,7 +957,7 @@ def test_a_supplied_second_alternative_is_selected_on_every_path(
     assert _sizes(AutoConfig.from_pretrained(tmp_path / "saved")) == expected
 
 
-def test_the_example_without_a_model_type_has_the_conversions_widths() -> None:
+def test_the_example_without_a_model_type_has_the_given_widths() -> None:
     fields = _without(
         "mlp_hidden_size",
         "embedding_size",
@@ -935,7 +966,6 @@ def test_the_example_without_a_model_type_has_the_conversions_widths() -> None:
         vocab_size=1000,
         mask_token_id=10,
     )
-    assert _sizes(llada_config_from_published(fields)) == (1000, 96)
     assert _sizes(LLaDAConfig.from_dict(fields)) == (1000, 96)
 
 
@@ -944,10 +974,10 @@ def test_the_first_alternatives_default_applies_when_neither_is_supplied() -> No
     assert _sizes(config) == (126464, 12288)
 
 
-# --- the special token ids, as the conversion treats them ---------------------
+# --- the special token ids ----------------------------------------------------
 
-# JSON values: the conversion passes ``pad_token_id`` and ``eos_token_id``
-# through unchanged (transformers allows a list), and checks ``mask_token_id``.
+# JSON values: ``pad_token_id`` and ``eos_token_id`` are passed through
+# unchanged (transformers allows a list), and ``mask_token_id`` is checked.
 TOKEN_ID_VALUES: list[Any] = [
     None,
     0,
@@ -981,13 +1011,18 @@ def _token_outcome(
 @pytest.mark.parametrize("serialised", [True, False], ids=["model_type", "code"])
 @pytest.mark.parametrize("value", TOKEN_ID_VALUES, ids=repr)
 @pytest.mark.parametrize("key", ["pad_token_id", "eos_token_id", "mask_token_id"])
-def test_a_special_token_id_is_treated_as_the_conversion_treats_it(
+def test_a_special_token_id_is_passed_through_or_checked(
     key: str, value: Any, serialised: bool
 ) -> None:
-    fields = {**_tiny_llada_published(), key: value}
+    fields = {**tiny_llada_published(), key: value}
     if not serialised:
         del fields["model_type"]
-    expected = _token_outcome(llada_config_from_published, fields, key)
+    expected: tuple[Any, ...] = ("accepted", type(value), value)
+    if key == "mask_token_id":
+        if type(value) is not int:
+            expected = ("refused", TypeError)
+        elif not 0 <= value < 64:
+            expected = ("refused", ValueError)
     assert _token_outcome(LLaDAConfig.from_dict, fields, key) == expected
     assert _token_outcome(lambda f: LLaDAConfig(**f), fields, key) == expected
 
@@ -997,7 +1032,7 @@ def test_a_special_token_id_is_treated_as_the_conversion_treats_it(
 def test_a_passed_through_token_id_is_saved_and_read_back(
     tmp_path: Path, key: str, value: Any
 ) -> None:
-    config = LLaDAConfig.from_dict({**_tiny_llada_published(), key: value})
+    config = LLaDAConfig.from_dict({**tiny_llada_published(), key: value})
     config.save_pretrained(tmp_path)
     assert getattr(LLaDAConfig.from_pretrained(tmp_path), key) == value
     LLaDAModelLM(config)

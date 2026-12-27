@@ -345,14 +345,21 @@ def bound(
     ignore it."""
     made = FAMILIES[name].build(seed)
     if dropout:
-        config: Any = copy.deepcopy(made.network.config)
-        holder: Any = getattr(config, "network", config)
-        if hasattr(holder, "dropout"):
-            holder.dropout = dropout
-            network = type(made.network)(config)
-            network.load_state_dict(made.network.state_dict())
-            made = made.method.bind(network)
+        made = with_dropout(made, dropout)
     return made.to(dtype)
+
+
+def with_dropout(made: BoundMethod, dropout: float) -> BoundMethod:
+    """The same method over a network with ``dropout`` and the same weights;
+    ``made`` itself where its network has no such setting."""
+    config: Any = copy.deepcopy(made.network.config)
+    holder: Any = getattr(config, "network", config)
+    if not hasattr(holder, "dropout"):
+        return made
+    holder.dropout = dropout
+    network = type(made.network)(config)
+    network.load_state_dict(made.network.state_dict())
+    return made.method.bind(network)
 
 
 # --- a test's inputs ----------------------------------------------------------------

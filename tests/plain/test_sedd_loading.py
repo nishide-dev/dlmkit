@@ -2,11 +2,11 @@
 ``sedd-small``'s, and ``sedd-noeos-owt``'s read as it is.
 
 The files are small, with seeded random weights; no published weights are
-read. The predictions are compared, bit for bit on the CPU, with those of the
-composed models' network (``DDiTModel``) with the same weights in the same
-process. The outputs that the earlier implementation recorded for its small
-SEDD cases were made with the other float32 expression of the rotary
-frequencies, which only the test classes of ``ddit_layouts/sedd.py`` select.
+read. The predictions are compared, bit for bit on the CPU, with those of
+``DDiTModel`` with the same weights in the same process. The outputs that the
+earlier implementation recorded for its small SEDD cases were made with the
+other float32 expression of the rotary frequencies, which only the test classes
+of ``ddit_layouts/sedd.py`` select.
 """
 
 import json
@@ -22,7 +22,6 @@ from transformers import AutoModel, PreTrainedModel
 
 from dlmkit.models import DDiTModel, convert_checkpoint
 from dlmkit.models._saving import OwnNamesOnSave
-from dlmkit.models.conversion import _convert_composed_checkpoint
 from dlmkit.models.ddit._plain_configuration import BD3LMConfig, SEDDConfig
 from dlmkit.models.ddit._plain_conversion import convert_sedd_checkpoint
 from dlmkit.models.ddit._plain_modeling import BD3LM, SEDD
@@ -31,7 +30,7 @@ from tests.models.test_udlm_duo import _published_layout
 from tests.plain.ddit_layouts import checks, files, sedd
 from tests.support.bits import assert_same_bits
 from tests.support.copies import on_copies
-from tests.support.golden_models import golden_model
+from tests.support.golden_methods import golden_method
 from tests.support.stored_frequencies import check_stored_frequencies
 from tests.support.stored_time_range import NAMES
 
@@ -162,39 +161,6 @@ def test_settings_the_network_does_not_implement_are_not_converted(
         convert_sedd_checkpoint(tmp_path)
 
 
-def test_the_existing_conversion_has_the_published_size_whatever_the_settings_say(
-    tmp_path: Path,
-) -> None:
-    """``_convert_composed_checkpoint("sedd-small", ...)`` with a ``config.json`` that
-    states the small sizes: a checkpoint of the published size is converted,
-    and one of the stated size is refused."""
-    sedd.write_small(tmp_path)
-    with pytest.raises(
-        ValueError, match=r"does not fit sedd-small: missing .*blocks\.11\."
-    ):
-        _convert_composed_checkpoint("sedd-small", tmp_path)
-    # Each tensor repeats one stored number, so the file is small.
-    layout = {
-        name.removeprefix("backbone."): size
-        for name, size in _published_layout(50258).items()
-    }
-    tensors = {
-        name: torch.tensor(float(index)).expand(size)
-        for index, (name, size) in enumerate(layout.items())
-    }
-    tensors[sedd.FREQUENCIES] = files.stored_frequencies()
-    torch.save(tensors, tmp_path / "pytorch_model.bin")
-    network = _convert_composed_checkpoint("sedd-small", tmp_path).network
-    found = {
-        files.published_name(name, ""): value
-        for name, value in network.state_dict().items()
-    }
-    assert found.keys() == tensors.keys() - {sedd.FREQUENCIES}
-    for name, value in found.items():
-        assert value.shape == layout[name], name
-        assert bool((value == tensors[name]).all()), name
-
-
 # --- the stored rotary frequencies ---------------------------------------------------
 
 
@@ -314,8 +280,8 @@ NEGATIVE_POWER: dict[str, type[PreTrainedModel]] = {
 @pytest.mark.parametrize("layout", list(NEGATIVE_POWER))
 def test_the_two_rotary_expressions_are_told_apart(tmp_path: Path, layout: str) -> None:
     """The classes compute the publisher's expression; the test classes, the
-    one of the composed preset's default. Each gives the logits of the
-    composed network with the same expression and not of the other."""
+    one that ``DDiTModel`` computes by default. Each gives the logits of
+    ``DDiTModel`` with the same expression and not of the other."""
     directory, _ = _saved_model(tmp_path, layout)
     plain = (SEDD if layout == "small" else BD3LM).from_pretrained(directory)
     other = NEGATIVE_POWER[layout].from_pretrained(directory)
@@ -349,7 +315,7 @@ def test_the_golden_network_outputs_by_the_goldens_rule(
     under the recorded torch release with one intra-op thread; otherwise it
     allows a tolerance."""
     case = golden_case(name)
-    today = golden_model(case).network
+    today = golden_method(case).network
     assert isinstance(today, DDiTModel)
     config = today.config
     assert config.rotary_frequencies == "negative_power"

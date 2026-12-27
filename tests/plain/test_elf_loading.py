@@ -3,8 +3,9 @@ and the load, the frozen encoder held by reference, and the predictions.
 
 The files are small, with seeded random weights and a small random T5 encoder
 saved locally; no published weights are read. The predictions are compared,
-bit for bit on the CPU, with those of the composed ELF (``ELFModel`` and
-``ELFRepresentation``) with the same weights in the same process.
+bit for bit on the CPU, with those of a model into which the tests put the
+checkpoint's tensors themselves (``tests/support/elf_checkpoint.py``), without
+the conversion and without a save.
 """
 
 import re
@@ -25,14 +26,10 @@ from transformers.models.t5.modeling_t5 import T5EncoderModel
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import DiffusionMethod
 from dlmkit.models import convert_checkpoint
-from dlmkit.models.conversion import _convert_elf
-from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model import (
-    check_assembly,
-)
 from dlmkit.models.elf._plain_configuration import ELFConfig
 from dlmkit.models.elf._plain_conversion import convert_elf_checkpoint
 from dlmkit.models.elf._plain_modeling import ELF
-from dlmkit.objectives import ELFObjective, GaussianX0Objective
+from dlmkit.objectives import ELFObjective, ELFState, GaussianX0Objective
 from dlmkit.parameterizations import X0Parameterization
 from dlmkit.processes import GaussianDiffusion
 from dlmkit.protocols import (
@@ -43,8 +40,8 @@ from dlmkit.protocols import (
     satisfies,
 )
 from dlmkit.schedules import LinearGaussianSchedule
-from tests.plain import elf_layout as layout
 from tests.plain.ddit_layouts import checks
+from tests.support import elf_checkpoint as layout
 from tests.support.bits import assert_same_bits
 from tests.support.copies import on_copies
 
@@ -52,7 +49,7 @@ from tests.support.copies import on_copies
 @pytest.fixture
 def published(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     """The small checkpoint in ``published``, its encoder in ``t5``, and the
-    composed model with the same weights."""
+    model with the same weights, not converted."""
     encoder = layout.save_encoder(tmp_path / "t5")
     layout.know_the_small_names(monkeypatch, tmp_path / "t5")
     tensors = layout.random_tensors(0)
@@ -62,7 +59,7 @@ def published(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
         source=tmp_path / "t5",
         encoder=encoder,
         tensors=tensors,
-        composed=layout.composed(tensors, tmp_path / "t5"),
+        reference=layout.model(tensors, tmp_path / "t5"),
     )
 
 
@@ -133,21 +130,8 @@ def test_the_converted_checkpoint_is_saved_and_read_back(
         )
         checks.assert_same_tensors(again.state_dict(), model.state_dict())
         layout.assert_same_encoder(again, published.encoder)
-        layout.assert_same_predictions(again, published.composed)
-    layout.assert_same_predictions(model, published.composed)
-
-
-def test_the_conversion_agrees_with_the_existing_one(published: Any) -> None:
-    """The tensors of ``_convert_composed_checkpoint("elf-b", ...)``, under
-    its names."""
-    existing = _convert_elf(
-        layout.checkpoint(published.tensors), published.composed.config
-    )
-    converted = _without_encoder(convert_elf_checkpoint(published.directory))
-    assert len(existing) == len(converted) == len(published.tensors)
-    for name, value in converted.items():
-        today = layout.todays_name(layout.KERNELS.get(name, name))
-        assert_same_bits(value, existing[today], name)
+        layout.assert_same_predictions(again, published.reference)
+    layout.assert_same_predictions(model, published.reference)
 
 
 def test_the_encoder_is_read_from_a_copy_when_given(
@@ -375,23 +359,23 @@ def test_the_hub_options_reach_the_referenced_encoder(
 @pytest.mark.parametrize("dtype", [torch.float64, torch.bfloat16, torch.float16])
 def test_the_predictions_in_other_dtypes(published: Any, dtype: torch.dtype) -> None:
     model = convert_elf_checkpoint(published.directory).to(dtype)
-    layout.assert_same_predictions(model, published.composed.to(dtype), dtype)
+    layout.assert_same_predictions(model, published.reference.to(dtype), dtype)
 
 
 def test_the_predictions_under_autocast(published: Any) -> None:
     model = convert_elf_checkpoint(published.directory)
     with torch.autocast("cpu", dtype=torch.bfloat16):
-        layout.assert_same_predictions(model, published.composed)
+        layout.assert_same_predictions(model, published.reference)
 
 
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
-def test_a_model_read_in_a_low_precision_predicts_as_the_composed_one_cast(
+def test_a_model_read_in_a_low_precision_predicts_as_the_checkpoint_cast(
     published: Any, tmp_path: Path, dtype: torch.dtype
 ) -> None:
     convert_elf_checkpoint(published.directory).save_pretrained(tmp_path / "saved")
     model = ELF.from_pretrained(tmp_path / "saved", dtype=dtype)
     assert {p.dtype for p in model.parameters()} == {dtype}
-    layout.assert_same_predictions(model, published.composed.to(dtype), dtype)
+    layout.assert_same_predictions(model, published.reference.to(dtype), dtype)
 
 
 @pytest.mark.parametrize(
@@ -446,8 +430,8 @@ def test_a_text_longer_than_the_rotation_table_is_refused() -> None:
 
 
 def _method() -> DiffusionMethod:
-    """The components of the composed preset, built here from their written
-    out settings: no instance is shared with the composed model."""
+    """The components of ``elf_method``, built here from their written out
+    settings."""
     return DiffusionMethod(
         GaussianDiffusion(LinearGaussianSchedule(noise_scale=2.0)),
         X0Parameterization(),
@@ -467,44 +451,21 @@ def _method() -> DiffusionMethod:
     )
 
 
-def test_the_declarations_of_the_network(published: Any) -> None:
+def test_the_declarations_of_the_network() -> None:
     model = ELF(_config(None))
-    network = published.composed.network
     representation: Any = model.token_representation
-    for ours, theirs, names in (
-        (
-            model,
-            network,
-            (
-                "capabilities",
-                "reads_tokens",
-                "reads_time",
-                "state_type",
-                "state_inputs",
-                "embedding_dim",
-                "vocab_size",
-            ),
-        ),
-        (
-            representation,
-            published.composed.representation,
-            ("embedding_dim", "vocab_size"),
-        ),
-    ):
-        for name in names:
-            # An absent declaration is one too: neither side has it.
-            assert getattr(ours, name, "none") == getattr(theirs, name, "none"), name
+    assert model.capabilities == ("self_condition",)
+    assert model.reads_tokens is False and model.reads_time is True
+    assert model.state_type is ELFState
+    assert dict(model.state_inputs) == {
+        "guidance_scale": "guidance_scale",
+        "decode": "decode",
+    }
+    assert model.embedding_dim == representation.embedding_dim == layout.WIDTH
     assert not hasattr(model, "vocab_size")
     assert representation.vocab_size == layout.VOCAB
-    for protocol in (
-        HasEncodingWithMask,
-        HasUnembedding,
-        HasTokenEncoding,
-        HasTokenDecoding,
-    ):
-        assert satisfies(representation, protocol) == satisfies(
-            published.composed.representation, protocol
-        ), protocol
+    assert not satisfies(representation, HasTokenEncoding)
+    assert not satisfies(representation, HasTokenDecoding)
     assert satisfies(representation, HasEncodingWithMask)
     assert satisfies(representation, HasUnembedding)
     # The declaration adds no child and no second name.
@@ -526,20 +487,11 @@ class _WithTokens(GaussianDiffusion):
     mask_token_id = layout.VOCAB + 4
 
 
-def test_a_process_with_a_vocabulary_binds_as_it_composes(published: Any) -> None:
-    """Neither network declares a vocabulary, so neither refuses the
+def test_a_process_with_a_vocabulary_binds() -> None:
+    """The network declares no vocabulary, so it does not refuse the
     process."""
     method = _method().swap(
         process=_WithTokens(LinearGaussianSchedule(noise_scale=2.0))
-    )
-    composed = published.composed
-    check_assembly(
-        network=composed.network,
-        representation=composed.representation,
-        process=method.process,
-        parameterization=method.parameterization,
-        objective=method.objective,
-        time_input=composed.config.time_input,
     )
     assert method.bind(ELF(_config(None))).process is method.process
 
@@ -558,46 +510,44 @@ def test_enabling_gradient_checkpointing_is_refused(published: Any) -> None:
     ):
         model.gradient_checkpointing_enable()
     assert not model.is_activation_checkpointing
-    layout.assert_same_predictions(model, published.composed)
+    layout.assert_same_predictions(model, published.reference)
 
 
 def _loss(model: Any, seed: int, batch: dict[str, Tensor]) -> Any:
     return model(**batch, generator=torch.Generator().manual_seed(seed))
 
 
-def test_elfs_objective_binds_and_gives_the_composed_loss(published: Any) -> None:
+def test_the_converted_models_loss_is_the_checkpoints(published: Any) -> None:
     """The declared representation is what ``ELFObjective`` requires: the loss
-    and the gradients of the bound model are the composed model's."""
-    composed = published.composed.train()
+    and the gradients of the converted model are those of the model with the
+    checkpoint's tensors."""
+    reference = published.reference.train()
     model = convert_elf_checkpoint(published.directory).train()
-    method = _method()
-    for name in ("process", "parameterization", "objective"):
-        assert getattr(method, name) is not getattr(composed, name), name
-    bound: Any = method.bind(model)
+    bound: Any = _method().bind(model)
+    other = _method().bind(reference)
     assert bound.representation.model is model
     ids, mask = layout.tokens()
     for seed in range(4):
-        composed.zero_grad()
+        reference.zero_grad()
         model.zero_grad()
         expected, actual = on_copies(
             {"input_ids": ids, "attention_mask": mask},
-            partial(_loss, composed, seed),
+            partial(_loss, other, seed),
             partial(_loss, bound, seed),
         )
         assert expected.loss is not None and actual.loss is not None
         assert_same_bits(actual.loss, expected.loss, "loss")
         expected.loss.backward()
         actual.loss.backward()
-        gradients = {name: p.grad for name, p in composed.named_parameters()}
+        gradients = {name: p.grad for name, p in reference.named_parameters()}
         for name, parameter in model.named_parameters():
             if name.startswith("encoder."):
                 assert parameter.grad is None, name
                 continue
             assert parameter.grad is not None, name
-            theirs = layout.KERNELS.get(name, name)
-            reference = gradients[layout.todays_name(theirs)]
-            assert reference is not None, name
-            assert_same_bits(parameter.grad, reference, name)
+            wanted = gradients[name]
+            assert wanted is not None, name
+            assert_same_bits(parameter.grad, wanted, name)
 
 
 def test_an_objective_that_embeds_tokens_otherwise_is_refused() -> None:
@@ -612,7 +562,7 @@ def test_an_objective_that_embeds_tokens_otherwise_is_refused() -> None:
 # --- new weights, adapters, offloading ----------------------------------------
 
 
-def test_new_weights_follow_the_composed_models_rules() -> None:
+def test_new_weights_follow_the_rules() -> None:
     fields = layout.FIELDS | {"hidden_size": 256, "vocab_size": 500}
     torch.manual_seed(0)
     model = ELF(ELFConfig(**fields, encoder=T5Config(**layout.ENCODER)))
@@ -659,63 +609,58 @@ def test_missing_weights_are_initialised_and_the_others_kept(
     [["decode_proj"], ["unembedding"], ["decode_proj", "unembedding"]],
     ids=["decode_proj", "unembedding", "both"],
 )
-def test_adapters_on_the_two_kernels_give_the_composed_models_output(
-    published: Any, targets: list[str]
-) -> None:
-    """Each adapter changes the output of its own layer, and only that one,
-    and the two models agree."""
+def test_adapters_on_the_two_kernels(published: Any, targets: list[str]) -> None:
+    """Each adapter changes the output of its own layer, and only that one: the
+    output is that of a model whose kernel has the adapter's product added,
+    computed here."""
     peft = pytest.importorskip("peft")
     model = convert_elf_checkpoint(published.directory)
-    composed = published.composed
-    config = {"r": 2, "init_lora_weights": False}
-    ours = peft.get_peft_model(model, peft.LoraConfig(target_modules=targets, **config))
-    peft.get_peft_model(composed, peft.LoraConfig(target_modules=targets, **config))
-    layers: Any = {
-        "decode_proj": (model.decode_proj, composed.network.decode_proj),
-        "unembedding": (model.unembedding, composed.representation.unembedding),
-    }
-    pairs = [layers[name] for name in targets]
+    # lora_alpha is 8 by default and the rank 2: the product counts 4 times.
+    config = {"r": 2, "lora_alpha": 8, "init_lora_weights": False}
+    base = published.reference
     call = list(layout.calls())[1]
     with torch.no_grad():
-        base = convert_elf_checkpoint(published.directory)
         (output_before,) = on_copies(call, lambda own: base(**own).logits)
         (logits_before,) = on_copies(output_before, base.unembed_logits)
-        for mine, theirs in pairs:
-            for factor in ("lora_A", "lora_B"):
-                source = getattr(theirs, factor)["default"].weight
-                assert source.count_nonzero() == source.numel()
-                getattr(mine, factor)["default"].weight.copy_(source)
+        ours = peft.get_peft_model(
+            model, peft.LoraConfig(target_modules=targets, **config)
+        )
+        for name in targets:
+            layer: Any = getattr(model, name)
+            a, b = (
+                getattr(layer, factor)["default"].weight
+                for factor in ("lora_A", "lora_B")
+            )
+            assert a.count_nonzero() == a.numel() and b.count_nonzero() == b.numel()
+            getattr(base, name).weight += 4 * (b @ a)
         for merged in (False, True):
             if merged:
-                for mine, theirs in pairs:
-                    mine.merge()
-                    theirs.merge()
+                for name in targets:
+                    getattr(model, name).merge()
             output, expected = on_copies(
-                call,
-                lambda own: ours(**own).logits,
-                lambda own: composed.network(**own).logits,
+                call, lambda own: ours(**own).logits, lambda own: base(**own).logits
             )
-            assert_same_bits(output, expected, "output")
+            torch.testing.assert_close(output, expected, rtol=1e-5, atol=1e-5)
             if "decode_proj" in targets:
                 assert not torch.equal(output, output_before)
             else:
                 assert_same_bits(output, output_before, "output without an adapter")
             # Of the same states, so that only the unembedding can differ.
-            unembed = (model.unembed_logits, composed.representation.unembed_logits)
-            logits, reference = on_copies(output_before, *unembed)
+            logits, wanted = on_copies(
+                output_before, model.unembed_logits, base.unembed_logits
+            )
             if "unembedding" in targets:
                 assert not torch.equal(logits, logits_before)
             else:
                 assert_same_bits(logits, logits_before, "logits without an adapter")
-            assert_same_bits(logits, reference, "logits of the base output")
-            assert_same_bits(*on_copies(expected, *unembed), "logits")
+            torch.testing.assert_close(logits, wanted, rtol=1e-5, atol=1e-5)
 
 
 def test_the_network_offloaded_to_the_disk_predicts_the_same(
     published: Any, tmp_path: Path
 ) -> None:
-    """The encoder stays in memory: like the composed model, the model does not
-    read a referenced encoder into an offloaded one."""
+    """The encoder stays in memory: the model does not read a referenced
+    encoder into an offloaded one."""
     pytest.importorskip("accelerate")
     from accelerate import disk_offload
 
@@ -727,5 +672,5 @@ def test_the_network_offloaded_to_the_disk_predicts_the_same(
         offload_buffers=False,
     )
     assert model.unembed_bias.is_meta and model.decode_proj.weight.is_meta
-    layout.assert_same_predictions(model, published.composed)
+    layout.assert_same_predictions(model, published.reference)
     assert model.unembed_bias.is_meta

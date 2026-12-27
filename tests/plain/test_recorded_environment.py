@@ -44,6 +44,12 @@ OTHER_RECORDED = [
     "tests/plain/test_baseline.py::test_the_current_classes_match_the_baseline",
     "tests/plain/test_weighted_baseline.py"
     "::test_the_outputs_match_the_weighted_baseline",
+    "tests/plain/test_weighted_baseline.py"
+    "::test_the_step_form_matches_the_weighted_baseline",
+    "tests/plain/test_weighted_baseline.py"
+    "::test_the_checkpointed_losses_match_the_weighted_baseline",
+    "tests/plain/test_weighted_baseline.py"
+    "::test_sedd_in_bd3lms_layout_matches_the_weighted_baseline",
     "tests/extras/accelerate/test_plain_trainer.py"
     "::test_the_batches_reach_the_method_as_recorded",
     "tests/plain/test_flung_network.py"
@@ -53,7 +59,8 @@ OTHER_RECORDED = [
     "tests/plain/test_sigma_method.py::test_the_generation_gives_the_publishers_bits",
 ]
 """The marked comparisons that the manifest's ``comparisons`` does not list, by
-test function: one with each record set of the baseline, the batches that the
+test function: one with each record set of the baseline, the cases of the second
+one computed by other paths, the batches that the
 trainer passes on with the second one, and those of the
 publisher-named FLUNG 8B and Nemotron-Labs-Sigma networks, of their samplers on
 the bound models, and of the tool of their published comparisons on tiny

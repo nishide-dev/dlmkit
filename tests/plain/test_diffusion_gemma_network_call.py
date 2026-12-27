@@ -12,9 +12,8 @@ What is observably different, and intended: the mixin appears in the method
 resolution order right after the public class, and the moved functions name
 the mixin and its module.
 
-The computation itself is covered by the recorded baseline in
-``tests/plain/test_baseline.py`` (strict mode) and by the port's tests under
-``tests/models/ports``, which run unchanged.
+The computation itself is covered by the recorded baseline (strict mode) and
+by the port's tests under ``tests/models/ports``.
 
 Added since the move: after a write, the call also checks how many keys and
 values each layer holds, not only the length it reports; and it refuses a
@@ -46,9 +45,12 @@ from dlmkit.models._saving import OwnNamesOnSave
 from dlmkit.models.diffusion_gemma import _network_call as call
 from dlmkit.models.diffusion_gemma import modeling_diffusion_gemma as modeling
 from dlmkit.models.diffusion_gemma._network_call import DiffusionGemmaNetworkCall
+from dlmkit.models.diffusion_gemma._plain_modeling import DiffusionGemmaWrapper
 from dlmkit.protocols import _effective_capabilities
 from tests.models.ports import test_diffusion_gemma as port
+from tests.models.ports.composed_ports import gemma_network, gemma_publisher
 from tests.plain.test_backbone_ends import _public_names
+from tests.support import small_diffusion_gemma as small
 
 MODULE = "dlmkit.models.diffusion_gemma._network_call"
 STATED_ON_THE_CLASS = ("cache_layer_types", "capabilities", "new_cache", "forward")
@@ -242,13 +244,13 @@ def test_the_state_dict_keys_are_those_before() -> None:
     """The names are the port's own (``encoder.``, ``decoder.``,
     ``lm_head.``); transformers' model has the same ones under its own
     prefixes, apart from its vision part."""
-    network = port._network()
+    network = gemma_network()
     keys = set(network.state_dict())
     expected = {
         name.replace("model.encoder.language_model.", "encoder.").replace(
             "model.decoder.", "decoder."
         )
-        for name in port._publisher(network).state_dict()
+        for name in gemma_publisher(network).state_dict()
         if ".vision_tower." not in name and ".embed_vision." not in name
     }
     assert keys == expected
@@ -271,15 +273,15 @@ def test_the_mixin_is_a_module_and_not_a_pretrained_model() -> None:
     assert not issubclass(DiffusionGemmaNetworkCall, PreTrainedModel)
 
 
-def test_a_subclass_that_overrides_forward_is_told_the_public_class() -> None:
-    class Overriding(DiffusionGemmaModel):
+def test_a_subclass_that_overrides_forward_is_told_the_declaring_class() -> None:
+    class Overriding(DiffusionGemmaWrapper):
         def forward(self, *args: Any, **kwargs: Any) -> Any:
             return super().forward(*args, **kwargs)
 
-    declaration, why = _effective_capabilities(Overriding(port._config()), "forward")
+    declaration, why = _effective_capabilities(Overriding(small.upstream()), "forward")
     assert declaration == ()
     assert why == (
-        "Overriding overrides forward after DiffusionGemmaModel declared "
+        "Overriding overrides forward after DiffusionGemmaWrapper declared "
         "capabilities, so they do not hold for Overriding; declare capabilities "
         "on the overriding class to opt in."
     )
@@ -385,7 +387,7 @@ def damaged_writes(
 def check_a_wrong_number_of_kept_keys_is_refused(
     model: Any, clean: int, name: str
 ) -> None:
-    """``model.predict`` (a composed model's or a bound wrapper's) raises
+    """``model.predict`` (a bound wrapper's) raises
     after the encoder's write and before the decoder runs, names the layer,
     and notes that the cache must be discarded: below the window too, where
     the layers can be cut back by the lengths they report, which would not
@@ -416,14 +418,14 @@ def check_a_wrong_number_of_kept_keys_is_refused(
 @pytest.mark.parametrize("clean", [5, 13], ids=["below-window", "past-window"])
 @pytest.mark.parametrize("name", list(DAMAGES))
 def test_a_wrong_number_of_kept_keys_is_refused(clean: int, name: str) -> None:
-    check_a_wrong_number_of_kept_keys_is_refused(port._model(), clean, name)
+    check_a_wrong_number_of_kept_keys_is_refused(small.bound(), clean, name)
 
 
 @pytest.mark.parametrize("clean", [1, 6, 7, 8, 9, 20])
 def test_the_kept_keys_of_a_right_write_are_accepted(clean: int) -> None:
     """Around the window of 8: a sliding layer keeps ``min(P, 7)`` positions
     and a full layer ``P``."""
-    network = port._network()
+    network = port._wrapper()
     cache = network.new_cache()
     port._call(network, port._tokens(2, clean + port.C, seed=51), clean, cache=cache)
     kept = [keys.shape[2] for keys, _ in port._written(cache)]
@@ -433,7 +435,7 @@ def test_the_kept_keys_of_a_right_write_are_accepted(clean: int) -> None:
 def test_a_window_of_one_position_is_counted_as_transformers_keeps_it() -> None:
     """transformers' sliding layer keeps every position under a window of 1
     (its slice ``[-0:]``), and such a network computes as before."""
-    network = port._network(sliding_window=1)
+    network = port._wrapper(sliding_window=1)
     cache = network.new_cache()
     port._call(network, port._tokens(2, 5 + port.C, seed=51), 5, cache=cache)
     assert [keys.shape[2] for keys, _ in port._written(cache)] == [5] * 4
