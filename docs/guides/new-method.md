@@ -167,6 +167,8 @@ objective should also refuse a batch with no scored token (the division
 would give `nan`) and a valid position that holds the mask token, as
 `MDLMObjective` does.
 
+<a id="put-it-into-a-model"></a>
+
 ### Put it into a method
 
 Pass it to the preset. The method checks its components when it is built (a
@@ -227,8 +229,10 @@ for step in range(100):
 assert sum(losses[-10:]) < 0.75 * sum(losses[:10])  # a loose smoke test
 ```
 
-The same model and method train with transformers' `Trainer` or with Lightning
-without changes; see [Train with Trainer or Lightning](#train-with-trainer-or-lightning).
+The same model and method train without changes with `DiffusionTrainer`,
+DLMKit's subclass of transformers' `Trainer`, or with Lightning
+(`DiffusionModule`). transformers' own `Trainer` does not train them: the
+model's `forward` does not compute the diffusion loss, the method does. See [Train with Trainer or Lightning](#train-with-trainer-or-lightning).
 
 ### Swap a component
 
@@ -1119,8 +1123,14 @@ These are the limits you will meet, with what to do today.
   diversity, not of quality ([Evaluation](../concepts/evaluation/index.md)).
 - **Training glue.** There is no ready training script with validation and
   records. Today: write the loop (section 2) or use `DiffusionTrainer` or Lightning.
-  For a run that resumes exactly, `Trainer` needs nothing more; with
-  Lightning, pass `dlmkit.data.ShuffledBatches` as the training loader
+  To continue an interrupted run, `DiffusionTrainer` resumes from
+  `Trainer`'s checkpoints, which hold the model, the optimizer, the random
+  states and the step (the batches read before it are skipped), but nothing
+  of the method: build it with the same method again, and restore any state of the method yourself
+  (its buffers, if they changed; another method is not detected). With
+  Lightning, pass `dlmkit.data.ShuffledBatches` as the training loader. The
+  resumed run equals the uninterrupted one only if reading the data, collating
+  and the computation are deterministic too
   ([Resumable training](../concepts/data-and-training.md#resumable-training)).
 - **User networks.** Writing one works as shown in section 4, but the
   library has no helper for the transformers registration, and the layers

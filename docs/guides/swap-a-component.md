@@ -177,6 +177,8 @@ both = method.swap(
 assert isinstance(both.objective, D3PMObjective)
 ```
 
+<a id="3-what-swap-checks"></a>
+
 ## 3. What is checked, and when
 
 At the swap, before a method is returned:
@@ -218,6 +220,8 @@ else:
 [Swapping](../concepts/methods.md#swapping),
 [Binding](../concepts/methods.md#binding) and
 [Components](../concepts/index.md#components) describe the checks in full.
+
+<a id="4-save-and-reload"></a>
 
 ## 4. Save, reload and record
 
