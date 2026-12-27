@@ -670,7 +670,15 @@ def _trainer(
         EvaluationTrainerCallback,
         StepSeedCallback,
     )
-    from dlmkit.training._diffusion_trainer import DiffusionTrainer
+
+    # The module had another name at the pinned commit, as those of the models.
+    try:
+        from dlmkit.training._diffusion_trainer import DiffusionTrainer
+    except ModuleNotFoundError as error:
+        if error.name != "dlmkit.training._diffusion_trainer":
+            raise
+        module = import_module("dlmkit.training._plain_trainer")
+        DiffusionTrainer = module.DiffusionTrainer
 
     ema = EMATrainerCallback(decay=0.5)
     evaluation = EvaluationTrainerCallback(
