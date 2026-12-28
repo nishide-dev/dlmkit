@@ -32,6 +32,7 @@ from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import NemotronLabsSig
 from dlmkit.registry import to_config
 from dlmkit.samplers import NemotronSigmaSampler, SamplerOutput, nemotron_sigma
 from tests.baseline import inputs, procedures, weighted
+from tests.methods.test_flung_method import REFUSAL
 from tests.models.ports import sigma_cases
 from tests.models.ports import test_nemotron_sigma_generation as generation
 from tests.models.ports.test_nemotron_sigma_published import write_published
@@ -208,7 +209,7 @@ def test_the_loss_is_refused_before_any_computation() -> None:
             lambda: bound.method.loss(bound.model, batch, generator),
         )
     }
-    assert len(messages) == 1 and "for inference only" in messages.pop()
+    assert messages == {REFUSAL}
     assert ran == []
     assert torch.equal(generator.get_state(), before)
     assert torch.equal(torch.random.get_rng_state(), default)

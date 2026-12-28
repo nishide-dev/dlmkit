@@ -33,11 +33,12 @@ class InferenceOnlyObjective(Objective):
         """Refused.
 
         Raises:
-            ValueError: Always: the model is for inference only.
+            ValueError: Always: the method is for inference only.
         """
         del model, input_ids, attention_mask, generator, target_mask
         raise ValueError(
-            "this model is for inference only: its objective "
-            "(InferenceOnlyObjective) computes no loss; build the model with "
-            "another objective to train it"
+            "this method is for inference only: its objective "
+            "(InferenceOnlyObjective) computes no loss; training needs a method "
+            "built with a training objective (see the model's page in the "
+            "documentation)"
         )

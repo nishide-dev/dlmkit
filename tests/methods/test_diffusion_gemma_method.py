@@ -50,6 +50,7 @@ from dlmkit.processes import UniformDiffusion
 from dlmkit.registry import to_config
 from dlmkit.samplers import DiffusionGemmaSampler, SamplerOutput
 from dlmkit.types import DiffusionState
+from tests.methods.test_flung_method import REFUSAL
 from tests.models import test_diffusion_gemma_upstream as probe
 from tests.models.ports import test_diffusion_gemma as port
 from tests.models.test_diffusion_gemma_network_call import (
@@ -325,8 +326,9 @@ def test_the_loss_is_refused_by_the_objective(
         lambda: bound(**batch),
         lambda: bound.method.loss(bound.model, batch),
     ):
-        with pytest.raises(ValueError, match=r"for inference only: its objective"):
+        with pytest.raises(ValueError) as refused:
             loss()
+        assert str(refused.value) == REFUSAL
     assert calls == []
 
 

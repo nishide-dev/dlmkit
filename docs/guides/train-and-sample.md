@@ -1,6 +1,6 @@
 # Train and sample a model
 
-This guide goes through DLMKit's main steps with one model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, and the diffusion method held outside it. You build and save a small network, bind it to LLaDA's method, predict, compute the loss, sample, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. The later sections do the same, where they differ, with Dream, Nemotron-Labs-Diffusion, transformers' DiffusionGemma, MDLM, BD3-LM, FLUNG 8B and Nemotron-Labs-Sigma. SEDD, UDLM, Duo, ELF and the diffusion over an embedding table have no section here: their pages ([SEDD](../models/mdlm-and-sedd.md#sedd), [UDLM and Duo](../models/udlm-and-duo.md#the-model), [ELF](../models/elf.md#the-model), [Diffusion over an embedding table](../models/embedding-diffusion.md)) have an example each. The test-suite runs the code blocks of this page on the CPU and without downloads: the blocks of sections 1 to 6 and 9 to 15 in order, like the cells of a notebook, and each training block (sections 7 and 8, which need an extra) in a separate run after the blocks of sections 1 to 6.
+This guide goes through DLMKit's main steps with one model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, and the diffusion method held outside it. You build and save a small network, bind it to LLaDA's method, predict, compute the loss, sample, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. The later sections do the same, where they differ, with Dream, Nemotron-Labs-Diffusion, transformers' DiffusionGemma, MDLM, BD3-LM, FLUNG and Nemotron-Labs-Sigma. SEDD, UDLM, Duo, ELF and the diffusion over an embedding table have no section here: their pages ([SEDD](../models/mdlm-and-sedd.md#sedd), [UDLM and Duo](../models/udlm-and-duo.md#the-model), [ELF](../models/elf.md#the-model), [Diffusion over an embedding table](../models/embedding-diffusion.md)) have an example each. The test-suite runs the code blocks of this page on the CPU and without downloads: the blocks of sections 1 to 6 and 9 to 15 in order, like the cells of a notebook, and each training block (sections 7 and 8, which need an extra) in a separate run after the blocks of sections 1 to 6.
 
 Status: implemented (since 0.4.0). The method and its presets are imported from `dlmkit.methods`, the models and the wrapper of DiffusionGemma from `dlmkit.models`, and the two training entry points from `dlmkit.training`. [Models and methods](../concepts/methods.md) describes the design, and [What the tests compare](../validation/models-and-methods.md) what was checked.
 
@@ -522,12 +522,12 @@ assert torch.equal(out.tokens[:, :4], prompt)
 
 A cast to a lower precision and back to float32 can round the range, and `time_range()` does not detect it. The steps of sections 7 and 8 are the same for this model, with batches whose length is a whole number of blocks; as for `MDLM`, the class was trained in tests on the CPU in float32 only. The length bound and the missing gradient checkpointing are those of `MDLM`.
 
-## 14. FLUNG 8B
+## 14. FLUNG
 
-The model is for inference only: its method refuses the loss. The network reads a continuous state and also holds the embedding table whose rows give the clean states; the bound object finds it through the model's own declaration, so there is nothing to pass. The preset sampler `flung_8b_sampler()` has the published tokenizer's ids; the small vocabulary here needs its own.
+The published model is for inference only: `flung_method()`, without an objective, refuses the loss. The network reads a continuous state and also holds the embedding table whose rows give the clean states; the bound object finds it through the model's own declaration, so there is nothing to pass. The preset sampler `flung_sampler()` has the published tokenizer's ids; the small vocabulary here needs its own.
 
 ```python
-from dlmkit.methods import flung_8b_method, flung_8b_sampler
+from dlmkit.methods import flung_method, flung_sampler
 from dlmkit.models import FlungConfig, FlungModel
 from dlmkit.samplers import FLUNGBlockSampler
 
@@ -537,11 +537,11 @@ with tempfile.TemporaryDirectory() as directory:
     flung = AutoModel.from_pretrained(directory)
 assert type(flung) is FlungModel and not hasattr(flung, "generate")
 
-method = flung_8b_method()
+method = flung_method()
 bound = method.bind(flung)
 assert bound.representation.embedding is flung.embed_table
 
-assert flung_8b_sampler().eos_token_id == 151645
+assert flung_sampler().eos_token_id == 151645
 out = FLUNGBlockSampler(4, max_new_tokens=8, eos_token_id=0, pad_token_id=0).sample(
     flung,
     method=method,
@@ -552,14 +552,16 @@ out = FLUNGBlockSampler(4, max_new_tokens=8, eos_token_id=0, pad_token_id=0).sam
 assert torch.equal(out.tokens[:, :4], prompt)
 
 try:
-    flung_8b_method().loss(flung, {"input_ids": clean})
+    flung_method().loss(flung, {"input_ids": clean})
 except ValueError as error:
     print(error)  # the method is for inference only
 else:
     raise AssertionError("the loss should have been refused")
 ```
 
-The weights are licensed for non-commercial use only ([Licence](../models/flung-8b.md#licence)).
+To train the method, build a network of your own and give the method an objective, `flung_method(objective=flung_objective(...))`: [FLUNG's flow over a learned embedding](../models/embedding-diffusion.md#flungs-flow-over-a-learned-embedding).
+
+The weights are licensed for non-commercial use only ([Licence](../models/flung.md#licence)).
 
 ## 15. Nemotron-Labs-Sigma
 

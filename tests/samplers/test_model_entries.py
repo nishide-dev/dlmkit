@@ -549,9 +549,7 @@ RAW = r"call .*sample\(model, method=method\).*scheduler\(model, method=method\)
 
 
 @pytest.mark.parametrize(
-    ("family", "name"),
-    [(f, next(iter(SAMPLERS[f]()))) for f in SAMPLERS],
-    ids=list(SAMPLERS),
+    ("family", "name"), CASES, ids=[f"{family}-{name}" for family, name in CASES]
 )
 def test_a_raw_model_is_sent_from_the_bound_entries_to_the_others(
     family: str, name: str

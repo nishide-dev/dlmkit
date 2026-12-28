@@ -15,7 +15,7 @@ once)::
 the local Hub cache, and the configuration and tokenizer files it reads, and
 refuses any that is not the pinned file; then it loads the port
 (``FlungModel``, read with ``AutoModel.from_pretrained`` from that snapshot,
-bound to ``flung_8b_method()``) in bfloat16 on the one visible GPU
+bound to ``flung_method()``) in bfloat16 on the one visible GPU
 (``device_map``), the tokenizer the way DLMKit documents it
 (``Qwen2Tokenizer`` and ``apply_chat_template``), and makes the registered
 cases with the port's sampler (``FLUNGBlockSampler``; the network cases
@@ -68,7 +68,7 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dlmkit.methods import flung_8b_method, flung_8b_sampler  # noqa: E402
+from dlmkit.methods import flung_method, flung_sampler  # noqa: E402
 from dlmkit.methods.method import BoundMethod  # noqa: E402
 from dlmkit.models import FlungModel  # noqa: E402
 from dlmkit.models.flung.modeling_flung import FLUNG_IGNORED_KEYS  # noqa: E402
@@ -156,7 +156,7 @@ def load_port(
         files = v.check_files({name: cached(name) for name in v.PORT_FILES})
         options["device_map"] = {"": str(device)}
     network = read_network([path], FlungModel, **options)
-    model = flung_8b_method().bind(network).to(device).eval()
+    model = flung_method().bind(network).to(device).eval()
     v.check_placed(v.placement(model, device))
     return model, path, weights, files
 
@@ -363,7 +363,7 @@ def network_case(
 def sampler_for(overrides: Mapping[str, int], end_id: int) -> FLUNGBlockSampler:
     """The preset sampler with the run's settings (and the run's end token,
     which the tiny run gives)."""
-    default = flung_8b_sampler()
+    default = flung_sampler()
     return FLUNGBlockSampler(
         overrides.get("steps", default.steps),
         stable_stop=overrides.get("stable_stop", default.stable_stop),
@@ -377,7 +377,7 @@ def sampler_for(overrides: Mapping[str, int], end_id: int) -> FLUNGBlockSampler:
 
 def sampler_defaults() -> dict[str, Any]:
     """The settings of the preset sampler."""
-    default = flung_8b_sampler()
+    default = flung_sampler()
     fields = (
         "steps",
         "stable_stop",

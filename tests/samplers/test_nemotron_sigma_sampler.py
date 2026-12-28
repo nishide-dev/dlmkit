@@ -285,6 +285,7 @@ def test_a_network_other_than_sigmas_is_refused() -> None:
         representation=None,
         parameterization=model.parameterization,
         objective=model.objective,
+        predict=model.predict,
     )
     with pytest.raises(IncompatibleComponentsError) as refusal:
         NemotronSigmaSampler().check(stand_in)  # ty: ignore[invalid-argument-type] - a stand-in model

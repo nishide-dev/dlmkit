@@ -190,7 +190,7 @@ A parameterization guarantees `"positionwise"` when the prediction at each posit
 
 ## The target time
 
-Status: implemented (the field and the capability). `FlungModel`, the network of the published FLUNG 8B weights, declares the capability ([Calling a network](model.md#calling-a-network)).
+Status: implemented (the field and the capability). `FlungModel`, the network of the published FLUNG weights, declares the capability ([Calling a network](model.md#calling-a-network)).
 
 A flow map takes two times: the time `t` of the state it is given and the time it jumps to. `DiffusionState.target_time` carries the second, in `[0, 1]`. It is a tensor read by the rule of ["The shape of a time"](#the-shape-of-a-time) below (a single time, one per row or one per position), checked when the state is built and by `predict` like `t` (`TypeError` for anything that is not a tensor, `ValueError` for another shape; its dtype is not checked). Its form is independent of that of `t`: a state with a time per position may carry a target time per row. `None` means that there is none.
 

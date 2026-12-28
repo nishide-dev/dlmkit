@@ -22,7 +22,7 @@ from torch.nn import DataParallel
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import DiffusionMethod
-from dlmkit.methods.presets import flung_8b_method, gaussian_embedding_method
+from dlmkit.methods.presets import flung_method, gaussian_embedding_method
 from dlmkit.models import (
     DDiTModel,
     EmbeddingRepresentation,
@@ -289,9 +289,9 @@ def test_a_declaration_of_none_is_no_representation() -> None:
 
 
 def test_bind_refuses_a_declared_representation_that_lacks_what_is_required() -> None:
-    # FLUNG 8B's declaration reads the table (encode) and does not round
+    # FlungModel's declaration reads the table (encode) and does not round
     # (no decode_logits), which this objective needs.
-    method = flung_8b_method().swap(objective=GaussianCrossEntropyObjective())
+    method = flung_method().swap(objective=GaussianCrossEntropyObjective())
     model = small_flung()
     message = refused(method, model)
     assert message.startswith(

@@ -4,7 +4,7 @@ environment (the lowest declared dependencies, ``scripts/check_wheel.sh --lowest
 --tests``) deselects them instead of skipping them: the comparisons of the
 publisher-named models, of the batches that the trainer passes on and of the
 evaluation records with the baseline, and the comparisons of the publisher-named
-FLUNG 8B and Nemotron-Labs-Sigma networks, and of their samplers on the bound
+FLUNG and Nemotron-Labs-Sigma networks, and of their samplers on the bound
 models, with the outputs recorded from their publishers' code. They skip unless
 every item of the record's environment is the same here.
 
@@ -59,7 +59,7 @@ RECORDED = [
 """The marked comparisons, by test function: those with the baseline (its cases,
 the cases computed by other paths, the batches that the trainer passes on, the
 evaluation records), and those of the
-publisher-named FLUNG 8B and Nemotron-Labs-Sigma networks, of their samplers on
+publisher-named FLUNG and Nemotron-Labs-Sigma networks, of their samplers on
 the bound models, and of the tool of their published comparisons on tiny
 checkpoints, with the outputs recorded from their publishers' code."""
 

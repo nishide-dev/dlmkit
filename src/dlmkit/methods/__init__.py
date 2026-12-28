@@ -7,7 +7,8 @@ methods and samplers of the supported models.
   samplers' entries for extensions take. ``sampler.sample(model,
   method=method, ...)`` binds by itself.
 - ``*_method`` functions return the :class:`DiffusionMethod` of a model family,
-  ``*_sampler`` functions its sampler (``mdlm_method``, ``mdlm_sampler``).
+  ``*_sampler`` functions its sampler (``mdlm_method``, ``mdlm_sampler``);
+  ``flung_objective`` returns the objective that trains ``flung_method``.
   Neither is saved with a model nor chosen from its checkpoint: the caller
   builds both. A model's class may declare a default method
   (``default_method()``) for the samplers' entries; no class of DLMKit does.
@@ -29,9 +30,8 @@ from dlmkit.methods.presets import (
     duo_sampler,
     elf_method,
     elf_sampler,
-    flung_8b_method,
-    flung_8b_sampler,
     flung_method,
+    flung_objective,
     flung_sampler,
     gaussian_ancestral_sampler,
     gaussian_embedding_method,
@@ -67,9 +67,8 @@ __all__ = [
     "duo_sampler",
     "elf_method",
     "elf_sampler",
-    "flung_8b_method",
-    "flung_8b_sampler",
     "flung_method",
+    "flung_objective",
     "flung_sampler",
     "gaussian_ancestral_sampler",
     "gaussian_embedding_method",

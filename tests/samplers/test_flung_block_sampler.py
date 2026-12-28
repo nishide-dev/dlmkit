@@ -16,9 +16,9 @@ import torch.nn.functional as F
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods import (
     BoundMethod,
-    flung_8b_method,
-    flung_8b_sampler,
     flung_method,
+    flung_objective,
+    flung_sampler,
 )
 from dlmkit.models import (
     DDiTConfig,
@@ -50,7 +50,7 @@ def _model(dtype: torch.dtype = torch.float32) -> BoundMethod:
     )
     assert config.intermediate_size == setting.intermediate
     torch.manual_seed(0)
-    return flung_8b_method().bind(FlungModel(config)).to(dtype).eval()
+    return flung_method().bind(FlungModel(config)).to(dtype).eval()
 
 
 def _sampler(**options: Any) -> FLUNGBlockSampler:
@@ -393,7 +393,8 @@ def test_a_model_without_the_target_time_or_the_cache_is_refused() -> None:
         num_heads=2,
     )
     table = EmbeddingRepresentationConfig(VOCAB, 16, row_norm=1.2)
-    method = flung_method(vocab_size=VOCAB, embedding_dim=16, row_norm=1.2)
+    objective = flung_objective(vocab_size=VOCAB, embedding_dim=16, row_norm=1.2)
+    method = flung_method(objective=objective)
     model = method.bind(
         EmbeddingDiffusionModel(EmbeddingDiffusionConfig(network, table))
     )
@@ -402,7 +403,7 @@ def test_a_model_without_the_target_time_or_the_cache_is_refused() -> None:
 
 
 def test_the_preset_names_this_sampler_with_the_published_tokens() -> None:
-    assert to_config(flung_8b_sampler()) == to_config(
+    assert to_config(flung_sampler()) == to_config(
         FLUNGBlockSampler(eos_token_id=151645, pad_token_id=151643)
     )
 
