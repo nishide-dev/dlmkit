@@ -1013,7 +1013,12 @@ def _compare_records_with_baseline(case: str, values: dict[str, Any]) -> None:
 
 
 @pytest.mark.recorded_environment
-def test_the_bound_evaluation_matches_the_baseline() -> None:
+def test_the_bound_evaluation_matches_the_baseline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The kept record was written by this release and is pinned by its hash, so
+    # it keeps that version; the field names the library, not its behaviour.
+    monkeypatch.setattr("dlmkit.__version__", "0.3.0")
     # The procedure of procedures.evaluation, with the bound object.
     with procedures.one_thread():
         bound = mdlm()
@@ -1042,6 +1047,9 @@ def test_the_bound_llada_evaluation_matches_the_baseline(
     monkeypatch.setattr(
         inputs.CharacterTokenizer, "__module__", "tests.plain.baseline.cases"
     )
+    # The kept record was written by this release and is pinned by its hash, so
+    # it keeps that version; the field names the library, not its behaviour.
+    monkeypatch.setattr("dlmkit.__version__", "0.3.0")
     # The procedure of procedures.llada_evaluation, with the bound object.
     with procedures.one_thread():
         bound = bound_family("llada", 8)
