@@ -109,7 +109,10 @@ class HarnessLM(LM):
             declares (``default_sampler()``), built and checked at the first
             such request: the adapter answers likelihood requests without a
             sampler, and a class that declares none is refused only when a
-            ``generate_until`` request comes, before the model is called.
+            ``generate_until`` request comes, before the model is called for
+            it. In a run that mixes both kinds of request, that can be after
+            the likelihood requests have been computed: pass ``sampler`` here,
+            where it is checked at once, for a run with generation tasks.
         seed: The seed of each call's generator.
         max_gen_toks: The positions to generate when a request does not say.
         batch_size: Requests per sampler call or bound estimate.
