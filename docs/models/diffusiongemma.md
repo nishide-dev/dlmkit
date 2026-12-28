@@ -20,15 +20,18 @@ The configuration, the names of the tensors, `generate` and `save_pretrained` ar
 
 `forward` holds two calls. Without `timestep` it is transformers' own, with transformers' arguments and output. With `timestep` it is DLMKit's [network call](../concepts/model.md#calling-a-network), for text and for inference: one form of state (a clean prefix read causally, then a canvas), and only the cache that its `new_cache()` builds ([below](#the-state-and-the-cache)). A call that mixes the two is refused: an argument that only transformers' call takes beside a `timestep` (`TypeError`), and `latents` or `self_condition` without one (`ValueError`). A direct call without either is transformers': leaving the `timestep` out of DLMKit's call is not noticed, and `predict` never does.
 
-- **Two classes with one name.** What tells them apart is where they are imported from. DLMKit's is not registered with the Auto classes, and importing DLMKit does not change what they give:
+**Two classes with one name.** What tells them apart is where they are imported from. DLMKit's is not registered with the Auto classes, and importing DLMKit does not change what they give:
 
-  | Read with | Class | DLMKit's samplers |
-  |---|---|---|
-  | `dlmkit.models.DiffusionGemmaForBlockDiffusion.from_pretrained` | DLMKit's | take it |
-  | `AutoModelForImageTextToText` or `AutoModelForMultimodalLM` | transformers' `DiffusionGemmaForBlockDiffusion` | refuse it |
-  | `AutoModel` | transformers' `DiffusionGemmaModel`, without the output layer | refuse it |
+| Read with | Class | DLMKit's samplers |
+|---|---|---|
+| `dlmkit.models.DiffusionGemmaForBlockDiffusion.from_pretrained` | DLMKit's | take it |
+| `AutoModelForImageTextToText` or `AutoModelForMultimodalLM` | transformers' `DiffusionGemmaForBlockDiffusion` | refuse it |
+| `AutoModel` | transformers' `DiffusionGemmaModel`, without the output layer | refuse it |
 
-  This holds for a checkpoint that DLMKit's class saved too: `config.json` names the class by its name alone.
+This holds for a checkpoint that DLMKit's class saved too: `config.json` names the class by its name alone.
+
+What else to know:
+
 - **The method.** The class declares `diffusion_gemma_method(vocab_size=...)`, with its own vocabulary, as its [default method](../concepts/samplers.md#the-default-method-of-a-class), so the samplers take the model without `method=`. The sampler is not chosen for you.
 - **Saving.** `save_pretrained` writes the files transformers' class writes, and each class reads the other's. A whole model pickled with `torch.save(model)` records DLMKit's class and its module; use `save_pretrained` for a file to keep.
 - **An encoder that is not causal** (`use_bidirectional_attention="all"` or `is_causal=False` in the text configuration) is refused when the model is built (`ValueError`). transformers' class builds it.

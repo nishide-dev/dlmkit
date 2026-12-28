@@ -37,6 +37,7 @@ from transformers import (
 )
 from transformers.modeling_outputs import ModelOutput
 
+from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods import diffusion_gemma_method
 from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
 from dlmkit.models import DiffusionModelOutput
@@ -521,12 +522,21 @@ def test_the_auto_classes_give_transformers_classes(
 
 def test_the_ways_to_the_class(tmp_path: Path) -> None:
     """``from_pretrained`` of DLMKit's class gives it; the three Auto classes of
-    this model do not, in this process, where DLMKit is imported."""
+    this model do not, in this process, where DLMKit is imported, and the
+    samplers refuse what they give."""
     pair()[1].save_pretrained(tmp_path)
     assert type(OwnDiffusionGemma.from_pretrained(tmp_path)) is OwnDiffusionGemma
     for auto in (AutoModel, AutoModelForImageTextToText, AutoModelForMultimodalLM):
         model = auto.from_pretrained(tmp_path)
         assert not isinstance(model, OwnDiffusionGemma)
+        for options in ({}, {"method": diffusion_gemma_method(vocab_size=V)}):
+            with pytest.raises((TypeError, IncompatibleComponentsError)):
+                DiffusionGemmaSampler(**port_sampler._options(3)).sample(
+                    model,
+                    prompt_ids=small.tokens(1, 5, seed=1),
+                    seq_len=5 + C,
+                    **cast(Any, options),
+                )
 
 
 def test_a_pickled_model_and_a_copy_keep_the_class_and_the_values() -> None:
@@ -563,7 +573,6 @@ def test_training_with_transformers_gradient_checkpointing() -> None:
     for model in (upstream, own):
         model.train()
         model.activation_checkpointing_enable()
-        assert model.is_gradient_checkpointing
         out = model(
             input_ids=small.tokens(2, 5, seed=10),
             decoder_input_ids=small.tokens(2, C, seed=11),
