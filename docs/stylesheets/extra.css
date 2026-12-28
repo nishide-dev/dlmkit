@@ -267,13 +267,13 @@ body {
   border-radius: var(--dlm-radius);
 }
 
-/* Header and footer: the page background. The rule under the header is the
-   theme's own (a box shadow in the divider colour, which is --dlm-rule here);
-   a border on top of it would double its thickness. It stays when the page is
-   scrolled and the band below has left the screen. The bottom band takes the
-   place of a rule above the footer. */
+/* Header and footer: the page background, without the theme's lines. The one
+   under the header is a box shadow in the divider colour (.md-header--shadow),
+   the one above the footer a border. The header's background is opaque, so
+   text that is scrolled under it is cut off at its edge. */
 .md-header {
   background-color: var(--dlm-bg);
+  box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }

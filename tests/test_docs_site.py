@@ -341,17 +341,29 @@ def test_the_repository_link_shows_the_github_mark() -> None:
     assert _config()["theme"]["icon"]["repo"] == "fontawesome/brands/github"
 
 
-def test_the_header_has_no_rule_of_its_own() -> None:
-    # The theme already draws a hairline under the header (a box shadow in
-    # the divider colour); a border of the site's own on the header stacked
-    # with it into a line twice as thick. The dithered band of the inner pages
-    # is an element below the header (overrides/main.html), not a rule of the
-    # header: it scrolls away, and the hairline stays.
+def test_the_header_and_the_footer_have_no_line() -> None:
+    # The theme draws a hairline under the header (a box shadow in the divider
+    # colour) and a border above the footer; the stylesheet turns both off and
+    # adds none of its own. The dithered band of the inner pages is an element
+    # below the header (overrides/main.html), not a rule of the header: it
+    # scrolls away. The header's background is then all that parts it from the
+    # text scrolled under it, so it must be the opaque page background.
     css = (DOCS / "stylesheets" / "extra.css").read_text(encoding="utf-8")
     css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+    lines: dict[str, list[tuple[str, str]]] = {".md-header": [], ".md-footer": []}
+    grounds: dict[str, list[str]] = {".md-header": [], ".md-footer": []}
     for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
-        if ".md-header" in [s.strip() for s in selectors.split(",")]:
-            assert "border" not in body, body
+        for selector in {s.strip() for s in selectors.split(",")} & lines.keys():
+            lines[selector] += re.findall(r"(border[\w-]*|box-shadow): (.*);", body)
+            grounds[selector] += re.findall(r"background-color: (.*);", body)
+    assert lines == {
+        ".md-header": [("box-shadow", "none")],
+        ".md-footer": [("border-top", "0")],
+    }
+    assert grounds == {
+        ".md-header": ["var(--dlm-bg)"],
+        ".md-footer": ["var(--dlm-bg)"],
+    }
 
 
 def test_the_footer_holds_the_page_links_only() -> None:
