@@ -16,6 +16,7 @@ import json
 import pickle
 import subprocess
 import sys
+import warnings
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, cast
@@ -156,22 +157,39 @@ def test_the_initial_values_are_those_of_transformers_class() -> None:
 
 
 CAN_SET = """
-import sys
-from transformers import DiffusionGemmaForBlockDiffusion as Theirs
-from dlmkit.models import DiffusionGemmaForBlockDiffusion as Own
-for model_class in (Own, Theirs) if sys.argv[1] == "own" else (Theirs, Own):
-    assert model_class._can_set_attn_implementation()
-    assert model_class._can_set_experts_implementation()
+import json, sys
+import dlmkit.models, transformers
+answers = {}
+for module in sys.argv[1:]:
+    model_class = sys.modules[module].DiffusionGemmaForBlockDiffusion
+    answers[module] = [
+        model_class._can_set_attn_implementation(),
+        model_class._can_set_experts_implementation(),
+    ]
+print(json.dumps(answers))
 """
 
 
-@pytest.mark.parametrize("first", ["own", "transformers"])
-def test_the_implementations_can_be_set_whichever_class_is_asked_first(
-    first: str,
-) -> None:
+def _can_set(*modules: str) -> dict[str, list[bool]]:
+    """The answers of the classes of ``modules``, asked in this order in a new
+    interpreter: transformers keeps the answer on the class."""
+    done = subprocess.run(
+        [sys.executable, "-c", CAN_SET, *modules],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return json.loads(done.stdout)
+
+
+def test_the_implementations_can_be_set_whichever_class_is_asked_first() -> None:
     """transformers answers from the source of the module that defines the
-    class, and keeps the answer on the class: a new interpreter has none."""
-    subprocess.run([sys.executable, "-c", CAN_SET, first], check=True)
+    class. The reference is its own class, asked when nothing else was."""
+    theirs, own = "transformers", "dlmkit.models"
+    expected = _can_set(theirs)[theirs]
+    assert _can_set(own) == {own: expected}
+    assert _can_set(own, theirs) == {own: expected, theirs: expected}
+    assert _can_set(theirs, own) == {theirs: expected, own: expected}
 
 
 # --- transformers' call ----------------------------------------------------------
@@ -230,21 +248,61 @@ def test_without_a_timestep_the_call_is_transformers(
     assert_same_output(mine, theirs)
 
 
-def test_the_earlier_name_of_the_cache_is_taken_as_transformers_takes_it() -> None:
-    """transformers renames ``past_key_values`` when ``cache`` is not given."""
-    upstream, own = pair()
-    written = []
-    for model in (upstream, own):
-        cache = DynamicCache(config=model.config.get_text_config(decoder=True))
-        with torch.no_grad(), pytest.warns(FutureWarning, match="past_key_values"):
-            model(
-                input_ids=small.tokens(2, 5, seed=10),
-                decoder_input_ids=small.tokens(2, C, seed=11),
-                past_key_values=cache,
-            )
-        assert cache.get_seq_length() == 5
-        written.append(cache)
-    assert_same_output(written[1], written[0])
+def _filled_cache(model: DiffusionGemmaForBlockDiffusion, seed: int) -> DynamicCache:
+    """A cache that transformers' encoder has written three positions into."""
+    cache = DynamicCache(config=model.config.get_text_config(decoder=True))
+    with torch.no_grad():
+        model.model.encoder(input_ids=small.tokens(2, 3, seed=seed), cache=cache)
+    assert cache.get_seq_length() == 3
+    return cache
+
+
+@pytest.mark.parametrize("earlier", [False, True], ids=["alone", "with-earlier-name"])
+@pytest.mark.parametrize(
+    "given", ["omitted", "none", "cache", "positional-none", "positional-cache"]
+)
+def test_what_the_caller_gave_of_the_cache_reaches_transformers(
+    given: str, earlier: bool
+) -> None:
+    """transformers takes ``past_key_values`` for ``cache`` only when the call
+    has no ``cache``, and an explicit ``None`` is one. The output or the error,
+    the warnings and both caches afterwards are those of transformers' class."""
+    found = []
+    for model in pair():
+        cache = None if given.endswith("none") else _filled_cache(model, seed=30)
+        old = _filled_cache(model, seed=31)
+        inputs = small.tokens(2, 5, seed=10)
+        arguments: list[Any] = [inputs]
+        options: dict[str, Any] = {"decoder_input_ids": small.tokens(2, C, seed=11)}
+        if given.startswith("positional"):
+            arguments += [None, cache]
+        elif given != "omitted":
+            options["cache"] = cache
+        if earlier:
+            options["past_key_values"] = old
+        error, out = None, None
+        with torch.no_grad(), warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            try:
+                out = model(*arguments, **options)
+            except TypeError as raised:
+                error = str(raised)
+        messages = [(warning.category, str(warning.message)) for warning in caught]
+        found.append((out, error, messages, cache, old))
+    theirs, mine = found
+    # What transformers does, so that the comparison is of different cases.
+    twice = given.startswith("positional") and earlier
+    assert (theirs[1] is not None) is twice
+    assert [category for category, _ in theirs[2]] == [FutureWarning] * earlier
+    used = theirs[4].get_seq_length() == 8
+    assert used is (given == "omitted" and earlier)
+    for name, one, other in zip(
+        ("output", "error", "warnings", "cache", "past_key_values"),
+        mine,
+        theirs,
+        strict=True,
+    ):
+        assert_same_output(one, other, name)
 
 
 @pytest.mark.parametrize(
@@ -258,8 +316,13 @@ def test_the_earlier_name_of_the_cache_is_taken_as_transformers_takes_it() -> No
     ids=["default", "three-canvases", "no-sampling", "eos"],
 )
 @pytest.mark.parametrize("prompt", [5, 13], ids=["inside", "beyond"])
-def test_generate_is_transformers(prompt: int, options: dict[str, Any]) -> None:
-    upstream, own = pair()
+@pytest.mark.parametrize(
+    "dtype", [torch.float64, torch.float32, torch.bfloat16], ids=str
+)
+def test_generate_is_transformers(
+    dtype: torch.dtype, prompt: int, options: dict[str, Any]
+) -> None:
+    upstream, own = pair(dtype)
     settings = {
         "max_new_tokens": 2 * C,
         "max_denoising_steps": 4,
@@ -362,6 +425,44 @@ def test_the_soft_cap_in_steps_has_the_value_and_gradient_of_one_expression(
     assert bool((found[0][1] != 0).any()) and bool((found[0][2] != 0).any())
     for name, mine, before in zip(("value", "input", "weight"), *found, strict=True):
         assert_same_bits(mine.detach(), before.detach(), name)
+
+
+@pytest.mark.parametrize(
+    "dtype", [torch.float64, torch.float32, torch.bfloat16], ids=str
+)
+def test_the_soft_cap_at_its_boundary_is_that_of_one_expression(
+    dtype: torch.dtype,
+) -> None:
+    """Logits before the cap that are exactly ``-cap`` and ``cap``, the nearest
+    values of the dtype on both sides of each, and values far beyond."""
+    _, own = pair(dtype)
+    cap = torch.tensor(own.final_logit_softcapping, dtype=dtype)
+    up, down = torch.tensor(torch.inf, dtype=dtype), torch.tensor(0.0, dtype=dtype)
+    inside, beyond = torch.nextafter(cap, down), torch.nextafter(cap, up)
+    assert inside < cap < beyond
+    half = torch.stack([inside, cap, beyond, 4 * cap, 1000 * cap])
+    before_cap = torch.cat([-half, half])
+    # The output layer gives the logit ``hidden[0]`` for every token.
+    with torch.no_grad():
+        own.lm_head.weight.zero_()
+        own.lm_head.weight[:, 0] = 1
+    hidden = torch.zeros(1, len(before_cap), small.TEXT["hidden_size"], dtype=dtype)
+    hidden[0, :, 0] = before_cap
+    assert torch.equal(own.lm_head(hidden)[0, :, 0], before_cap)
+    found = []
+    for path in (own._logits, lambda value: _logits_in_one_expression(own, value)):
+        given = hidden.clone().requires_grad_()
+        logits = path(given)
+        weight = own.lm_head.weight
+        found.append((logits, *torch.autograd.grad(logits.sum(), (given, weight))))
+    for name, mine, before in zip(("value", "input", "weight"), *found, strict=True):
+        assert_same_bits(mine.detach(), before.detach(), name)
+    # tanh(1) of the cap at the boundary, the cap far beyond it.
+    values = found[0][0].detach()[0, :, 0]
+    limit = torch.tensor(float(cap))
+    assert_same_bits(values[6], torch.tanh(torch.tensor(1.0)) * limit, "cap")
+    assert_same_bits(values[1], -values[6], "-cap")
+    assert values[9] == limit and values[4] == -limit
 
 
 # --- the declarations ------------------------------------------------------------

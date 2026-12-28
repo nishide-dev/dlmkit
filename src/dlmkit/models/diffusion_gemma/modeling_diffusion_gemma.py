@@ -133,9 +133,10 @@ the call does not change; the configuration sets one rotary embedding per
 layer type, which this network checks itself.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from functools import wraps
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, ParamSpec, TypeVar, cast
 
 import torch
 from torch import Tensor, nn
@@ -166,6 +167,9 @@ from dlmkit.types import DiffusionState
 
 if TYPE_CHECKING:
     from dlmkit.methods import DiffusionMethod
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 _CACHE_ROPE_TYPES = ("default", "proportional")
 """The rotary embeddings under which this network takes the cache, one of
@@ -227,6 +231,39 @@ def _check_cache_rope(config: object, network: str) -> None:
         )
 
 
+def _transformers_call_without_a_timestep(
+    forward: Callable[_P, _R],
+) -> Callable[_P, _R]:
+    """``forward`` for a call with ``timestep``; transformers' ``forward`` for
+    one without, given the positional and the keyword arguments of the call as
+    they are.
+
+    A wrapper, because the body of ``forward`` cannot tell an argument left out
+    from an explicit ``None``, and transformers does: it takes the earlier name
+    of ``cache`` only when the call has no ``cache``. ``inspect.signature``
+    gives the signature of ``forward``.
+    """
+
+    @wraps(forward)
+    def call(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        if kwargs.get("timestep") is not None:
+            return forward(*args, **kwargs)
+        model = cast(DiffusionGemmaForBlockDiffusion, args[0])
+        given = dict(kwargs)
+        given.pop("timestep", None)
+        for extra in ("latents", "self_condition"):
+            if given.pop(extra, None) is not None:
+                raise ValueError(
+                    f"{extra} belongs to the DLMKit call of {type(model).__name__}, "
+                    "which needs a timestep, one time per position; without it the "
+                    "call is transformers' own"
+                )
+        upstream: Any = super(DiffusionGemmaForBlockDiffusion, model).forward
+        return upstream(*args[1:], **given)
+
+    return call
+
+
 class DiffusionGemmaForBlockDiffusion(TransformersDiffusionGemma):
     """transformers' ``DiffusionGemmaForBlockDiffusion`` that DLMKit's methods
     and samplers take, for text and for inference::
@@ -243,8 +280,9 @@ class DiffusionGemmaForBlockDiffusion(TransformersDiffusionGemma):
     checkpoint this class saved, and ``AutoModel`` the model without the output
     layer. DLMKit's samplers refuse both.
 
-    ``forward`` holds two calls. Without ``timestep`` it passes its arguments to
-    transformers' ``forward``. With ``timestep`` it is DLMKit's call: the time 0
+    ``forward`` holds two calls. Without ``timestep`` it passes its arguments, as
+    they were given, to transformers' ``forward``. With ``timestep`` it is
+    DLMKit's call: the time 0
     marks the clean positions, which go through the encoder, and a positive
     time the canvas, which goes through the decoder. The module docstring of
     ``dlmkit.models.diffusion_gemma.modeling_diffusion_gemma`` gives the one
@@ -330,6 +368,7 @@ class DiffusionGemmaForBlockDiffusion(TransformersDiffusionGemma):
             return (*names, "prefix_cache")
         return names
 
+    @_transformers_call_without_a_timestep
     def forward(
         self,
         input_ids: Tensor | None = None,
@@ -348,8 +387,9 @@ class DiffusionGemmaForBlockDiffusion(TransformersDiffusionGemma):
         self_condition: Tensor | None = None,
         **kwargs: Any,
     ) -> DiffusionModelOutput | DiffusionGemmaBlockDiffusionOutputWithPast | tuple:
-        """Without ``timestep``, transformers' ``forward`` of the arguments, and
-        its output. With ``timestep``, DLMKit's call: logits ``[B, L, V]`` for a
+        """Without ``timestep``, transformers' ``forward`` of the arguments as
+        given, and its output; a ``timestep`` left out by mistake is not
+        noticed. With ``timestep``, DLMKit's call: logits ``[B, L, V]`` for a
         state of the accepted form (the module docstring), the clean prefix
         through the encoder, the canvas through the decoder.
 
@@ -416,25 +456,6 @@ class DiffusionGemmaForBlockDiffusion(TransformersDiffusionGemma):
             "mm_encoder_outputs": mm_encoder_outputs,
         }
         name = type(self).__name__
-        if timestep is None:
-            if latents is not None or self_condition is not None:
-                extra = "latents" if latents is not None else "self_condition"
-                raise ValueError(
-                    f"{extra} belongs to the DLMKit call of {name}, which needs a "
-                    "timestep, one time per position; without it the call is "
-                    "transformers' own"
-                )
-            given = {
-                "input_ids": input_ids,
-                "attention_mask": attention_mask,
-                "cache": cache,
-                "position_ids": position_ids,
-                **others,
-            }
-            # Without those not given: transformers takes the earlier name of an
-            # argument in ``kwargs`` only when the new one is absent.
-            given = {key: value for key, value in given.items() if value is not None}
-            return super().forward(**given, **kwargs)
         unread = [key for key, value in others.items() if value is not None]
         unread += list(kwargs)
         if unread:
@@ -445,7 +466,7 @@ class DiffusionGemmaForBlockDiffusion(TransformersDiffusionGemma):
             )
         return self._diffusion_call(
             input_ids,
-            timestep,
+            cast(Tensor, timestep),
             cast(Tensor | None, attention_mask),
             latents=latents,
             position_ids=position_ids,
