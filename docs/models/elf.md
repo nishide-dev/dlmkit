@@ -2,7 +2,7 @@
 
 This page covers ELF (`embedded-language-flows/ELF-B-owt-torch`): the class, the conversion of the published checkpoint, the frozen T5 encoder, the method and the sampler. The mathematics is in [The mathematics of continuous diffusion](../continuous-diffusion.md).
 
-Status: implemented; not yet in a released version.
+Status: implemented (since 0.4.0).
 
 ## The model
 

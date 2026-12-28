@@ -2,9 +2,9 @@
 
 This page describes how DLMKit is put together: a model is a transformers model (a `PreTrainedModel` with its own configuration and weights), under the publisher's names where a publisher released it, and the diffusion method (the process, the parameterization and the objective) is an object outside it, given to the model when it is used. It covers the method and its presets, binding, swapping, saving, the model families, training with Lightning and with transformers' `Trainer`, evaluation, and known limitations. [Train and sample a model](../guides/train-and-sample.md) is the step-by-step version, [The networks](model.md) how a network is called, and [What the tests compare](../validation/models-and-methods.md) what was checked and what was not.
 
-Status: implemented; not yet in a released version. The names are public in three places: `dlmkit.methods` has `DiffusionMethod`, `BoundMethod` and the functions that return a method or a sampler, `dlmkit.models` the models and `DiffusionGemmaWrapper`, and `dlmkit.training` `DiffusionModule` and `DiffusionTrainer`.
+Status: implemented (since 0.4.0). The names are public in three places: `dlmkit.methods` has `DiffusionMethod`, `BoundMethod` and the functions that return a method or a sampler, `dlmkit.models` the models and `DiffusionGemmaWrapper`, and `dlmkit.training` `DiffusionModule` and `DiffusionTrainer`.
 
-Up to 0.3.0, one `DiffusionLanguageModel` held the network and the components together. That class is removed; the release notes (`docs/releases/unreleased.md` in the repository) say what replaces each of its names.
+Up to 0.3.0, one `DiffusionLanguageModel` held the network and the components together. That class is removed; the release notes (`docs/releases/v0.4.0.md` in the repository) say what replaces each of its names.
 
 ## What a model holds, and what a method holds
 

@@ -2,7 +2,7 @@
 
 This page covers DLMKit's own models of continuous diffusion over a learned embedding table: Gaussian embedding diffusion, and the flow of FLUNG's paper. DLMKit reads no published weights for them.
 
-Status: implemented; not yet in a released version.
+Status: implemented (since 0.4.0).
 
 ## A table and a network
 
