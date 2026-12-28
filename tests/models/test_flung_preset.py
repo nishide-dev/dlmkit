@@ -43,6 +43,7 @@ from dlmkit.schedules import (
     UniformTimeSampler,
 )
 from dlmkit.types import DiffusionState
+from tests.methods.test_flung_method import REFUSAL
 
 # 2 ln(17) = 5.67 < 8, so the boundary, and the default time mean, exist.
 VOCAB, DIM = 17, 8
@@ -241,8 +242,9 @@ def test_without_an_objective_the_loss_is_refused_for_a_network_that_can_train()
     the training objective can."""
     network = _network()
     batch = {"input_ids": torch.zeros(1, 3, dtype=torch.long)}
-    with pytest.raises(ValueError, match="for inference only"):
+    with pytest.raises(ValueError) as refused:
         flung_method().loss(network, batch)
+    assert str(refused.value) == REFUSAL
     generator = torch.Generator().manual_seed(0)
     loss = _method(**SIZES).loss(network, batch, generator=generator).loss
     assert loss is not None and bool(loss.isfinite())
