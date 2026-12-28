@@ -68,7 +68,7 @@ It takes `time_mean` alone or all three of the other values, and raises `ValueEr
 | `dream_sampler()` | `DreamSampler()` |
 | `diffucoder_sampler()` | `DreamSampler(eps=1e-12)` |
 | `nemotron_diffusion_sampler(*, block_length=32, threshold=0.9, eos_token_id=11, pad_token_id=11, use_cache=True)` | `NemotronDiffusionSampler` with these values |
-| `diffusion_gemma_sampler()` | `DiffusionGemmaSampler()` |
+| `diffusion_gemma_sampler(canvas_length=256)` | `DiffusionGemmaSampler(canvas_length=canvas_length)` |
 | `flung_sampler()` | `FLUNGBlockSampler(eos_token_id=151645, pad_token_id=151643)` |
 | `elf_sampler()` | `ELFSampler(32, gamma=1.5, guidance_scale=3.0)` |
 | `nemotron_sigma_sampler()` | `NemotronSigmaSampler()` |
