@@ -1,5 +1,5 @@
-"""What the models with a ``generate`` share (private): the output, and the call
-that builds the class's default method and sampler and runs the sampler.
+"""What the models with a ``generate`` share: the output, which
+``dlmkit.models`` exports, and the call (private) that builds the class's default method and sampler and runs the sampler.
 
 The name of transformers' generation class must not appear in the name of a
 base of the models: ``PreTrainedModel.can_generate`` looks for it there."""

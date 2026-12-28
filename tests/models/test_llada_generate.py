@@ -40,7 +40,7 @@ from dlmkit.evaluation import (
 )
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods import DiffusionMethod, llada_method, llada_sampler
-from dlmkit.models import LLaDAConfig, LLaDAModelLM
+from dlmkit.models import DiffusionGenerateOutput, LLaDAConfig, LLaDAModelLM
 from dlmkit.registry import to_config
 from dlmkit.samplers import LLaDASampler, StepSampler
 from tests.baseline import inputs, weighted
@@ -185,7 +185,7 @@ def test_the_ids_alone_are_returned_unless_asked() -> None:
     assert ids.shape == (3, PROMPT.shape[1] + NEW)
     assert torch.equal(ids[:, : PROMPT.shape[1]], PROMPT)
     output = model.generate(PROMPT, VALID, return_dict_in_generate=True, **options)
-    assert isinstance(output, ModelOutput)
+    assert type(output) is DiffusionGenerateOutput and isinstance(output, ModelOutput)
     assert_same_bits(output["sequences"], ids, "sequences")
 
 
@@ -658,7 +658,7 @@ def test_a_declaration_of_something_else_is_refused(
 
 OVER = "longer than|max_position_embeddings"
 REFUSED: dict[str, tuple[dict[str, Any], type[Exception], str]] = {
-    "no length": ({"max_new_tokens": None}, TypeError, "max_new_tokens"),
+    "a length of None": ({"max_new_tokens": None}, TypeError, "max_new_tokens"),
     "zero": ({"max_new_tokens": 0}, ValueError, "max_new_tokens"),
     "not an integer": ({"max_new_tokens": 2.0}, TypeError, "max_new_tokens"),
     "too long": ({"max_new_tokens": 100_000}, ValueError, OVER),
@@ -723,10 +723,48 @@ def test_an_argument_that_is_not_taken_is_a_type_error(name: str) -> None:
     assert counted.calls == 0
 
 
-def test_the_length_is_required_and_the_settings_are_keywords() -> None:
+@pytest.mark.parametrize(
+    "settings",
+    [{}, {"block_length": 32}, {"block_length": 32, "steps": 8, "temperature": 0.5}],
+    ids=["defaults", "blocks", "blocks and steps"],
+)
+def test_the_length_left_out_is_128(settings: dict[str, Any]) -> None:
+    """The publisher's default length: a whole number of the default block and
+    of shorter ones, with the default steps too."""
+    model = _model()
+    lengths: list[dict[str, Any]] = [{}, {"max_new_tokens": 128}]
+    outputs = [
+        model.generate(
+            PROMPT,
+            VALID,
+            generator=_generator(),
+            return_dict_in_generate=True,
+            **length,
+            **settings,
+        )
+        for length in lengths
+    ]
+    omitted, given = outputs
+    assert isinstance(omitted, DiffusionGenerateOutput)
+    assert isinstance(given, DiffusionGenerateOutput)
+    assert omitted.sequences is not None and given.sequences is not None
+    assert omitted.num_masked is not None and given.num_masked is not None
+    assert omitted.sequences.shape == (3, PROMPT.shape[1] + 128)
+    assert_same_bits(omitted.sequences, given.sequences, "sequences")
+    assert_same_bits(omitted.num_masked, given.num_masked, "num_masked")
+    assert omitted.nfe == given.nfe == settings.get("steps", 128)
+
+
+def test_a_block_that_does_not_divide_the_length_left_out_is_refused() -> None:
+    model = _model()
+    counted = Counter(model)
+    with pytest.raises(ValueError, match=r"128 positions .* block_length 3"):
+        model.generate(PROMPT, block_length=3)
+    assert counted.calls == 0
+
+
+def test_the_length_and_the_settings_are_keywords() -> None:
     model = cast(Any, _model())
-    with pytest.raises(TypeError, match="max_new_tokens"):
-        model.generate(PROMPT)
     with pytest.raises(TypeError, match="positional"):
         model.generate(PROMPT, VALID, 4)
 

@@ -437,7 +437,7 @@ class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionPreTrainedModel):
         input_ids: Tensor,
         attention_mask: Tensor | None = None,
         *,
-        max_new_tokens: int,
+        max_new_tokens: int = 128,
         generator: torch.Generator | None = None,
         return_dict_in_generate: bool = False,
         steps: int | None = None,
@@ -463,7 +463,9 @@ class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionPreTrainedModel):
             input_ids: The prompts, ``[B, P]``.
             attention_mask: ``[B, P]``, False (or 0) at padding. Prompts of
                 different lengths are padded on the left.
-            max_new_tokens: How many positions to generate in every row.
+            max_new_tokens: How many positions to generate in every row. The
+                default, 128, is that of LLaDA's own routine (its
+                ``gen_length``).
             generator: The generator every random number is drawn from, on the
                 model's device; ``None`` draws from torch's default one.
             return_dict_in_generate: Return the counts beside the tokens.

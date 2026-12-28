@@ -300,6 +300,7 @@ PUBLIC = {
     "dlmkit.models": {
         "DDiTConfig",
         "DDiTModel",
+        "DiffusionGenerateOutput",
         "DiffusionModelOutput",
         "DiffusionPreTrainedModel",
         "EmbeddingRepresentation",
