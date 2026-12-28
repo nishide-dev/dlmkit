@@ -87,9 +87,9 @@ def _uniform_marginals(length: int, vocab: int = 3) -> Marginals:
 def _run(sampler: Any, model: Any, form: str, **options: Any) -> Any:
     generator = torch.Generator().manual_seed(options.pop("seed", 0))
     if form == "loop":
-        out = sampler.sample(model, generator=generator, **options)
+        out = sampler.sample_bound(model, generator=generator, **options)
     else:
-        out = StepSampler(sampler.scheduler(model)).sample(
+        out = StepSampler(sampler.scheduler_bound(model)).sample_bound(
             model, generator=generator, **options
         )
     return out, generator
@@ -179,12 +179,12 @@ def test_every_call_sees_the_state_the_previous_step_made() -> None:
     sampler = ReMDMSampler(
         LinearTimeGrid(30), eta=1.0, sigma_schedule="rescaled", **LOOP
     )
-    out = sampler.sample(
+    out = sampler.sample_bound(
         model, batch_size=4, seq_len=6, generator=torch.Generator().manual_seed(1)
     )
     recorded = model.states
     model.states = []
-    scheduler = sampler.scheduler(model)
+    scheduler = sampler.scheduler_bound(model)
     scheduler.set_timesteps()
     generator = torch.Generator().manual_seed(1)
     x = model.process.sample_prior(
@@ -244,7 +244,7 @@ def test_argmax_fills_what_the_last_grid_step_left_masked(loop: bool) -> None:
         **(LOOP if loop else {}),
     )
     with recording_predict(model) as states:
-        out = sampler.sample(
+        out = sampler.sample_bound(
             model, batch_size=8, seq_len=16, generator=torch.Generator().manual_seed(7)
         )
     assert out.nfe == 13 == len(states)
@@ -400,9 +400,9 @@ def test_a_loop_level_below_the_schedules_end_is_refused_before_any_call() -> No
     model = Marginals(torch.full((4, 3), 1 / 3), eps=0.95)
     sampler = ReMDMSampler(LinearTimeGrid(20), eta=0.1, **LOOP)
     with pytest.raises(ValueError, match="alpha_on"):
-        sampler.sample(model, batch_size=1, seq_len=4)
+        sampler.sample_bound(model, batch_size=1, seq_len=4)
     with pytest.raises(ValueError, match="alpha_on"):
-        sampler.scheduler(model)
+        sampler.scheduler_bound(model)
     assert not model.states
 
 
@@ -419,9 +419,11 @@ def test_a_schedule_whose_alpha_falls_along_the_grid_is_refused_before_any_call(
     model = _uniform_marginals(4)
     model.process = MaskedDiffusion(_Wavy(), model.mask)
     with pytest.raises(ValueError, match="must not decrease"):
-        ReMDMSampler(LinearTimeGrid(10), eta=0.1).sample(model, batch_size=1, seq_len=4)
+        ReMDMSampler(LinearTimeGrid(10), eta=0.1).sample_bound(
+            model, batch_size=1, seq_len=4
+        )
     with pytest.raises(ValueError, match="non-increasing"):
-        ReMDMSampler(LinearTimeGrid(20), eta=0.1, **LOOP).sample(
+        ReMDMSampler(LinearTimeGrid(20), eta=0.1, **LOOP).sample_bound(
             model, batch_size=1, seq_len=4
         )
     assert not model.states
@@ -430,7 +432,9 @@ def test_a_schedule_whose_alpha_falls_along_the_grid_is_refused_before_any_call(
 def test_an_incompatible_model_is_refused_before_any_call(golden_case) -> None:
     model = golden_method(golden_case("uniform_transformer"))
     with recording_predict(model) as states, pytest.raises(IncompatibleComponentsError):
-        ReMDMSampler(LinearTimeGrid(4), eta=0.1).sample(model, batch_size=1, seq_len=4)
+        ReMDMSampler(LinearTimeGrid(4), eta=0.1).sample_bound(
+            model, batch_size=1, seq_len=4
+        )
     assert not states
 
 
@@ -456,13 +460,13 @@ def test_the_configuration_round_trips(loop: bool) -> None:
     assert isinstance(rebuilt, ReMDMSampler)
     model = _tiny_model()
     outputs = [
-        s.sample(
+        s.sample_bound(
             model, batch_size=2, seq_len=8, generator=torch.Generator().manual_seed(9)
         ).tokens
         for s in (sampler, rebuilt)
     ]
     assert torch.equal(outputs[0], outputs[1])
-    assert isinstance(rebuilt.scheduler(model), ReMDMScheduler)
+    assert isinstance(rebuilt.scheduler_bound(model), ReMDMScheduler)
 
 
 # --- Statistics ---------------------------------------------------------------------
@@ -478,7 +482,7 @@ def test_the_masked_fraction_after_each_step_is_one_minus_alpha_s(
     model = Marginals(torch.tensor([[0.5, 0.3, 0.2]] * length))
     grid = LinearTimeGrid(8, t_end=0.0)
     sampler = ReMDMSampler(grid, eta=eta, sigma_schedule=sigma_schedule)  # ty: ignore[invalid-argument-type] - one of the two
-    sampler.sample(
+    sampler.sample_bound(
         model,
         batch_size=rows,
         seq_len=length,
@@ -508,7 +512,7 @@ def test_the_loop_holds_the_masked_fraction() -> None:
     sampler = ReMDMSampler(
         grid, eta=0.5, sigma_schedule="rescaled", t_on=0.55, t_off=0.05, alpha_on=0.7
     )
-    sampler.sample(
+    sampler.sample_bound(
         model,
         batch_size=rows,
         seq_len=length,
@@ -538,7 +542,7 @@ def test_the_output_follows_a_factorising_target_exactly(loop: bool) -> None:
         LinearTimeGrid(20), eta=0.5, sigma_schedule="rescaled", **(LOOP if loop else {})
     )
     n = 20_000
-    out = sampler.sample(
+    out = sampler.sample_bound(
         model, batch_size=n, seq_len=3, generator=torch.Generator().manual_seed(12)
     )
     for outcome in itertools.product(range(3), repeat=3):
@@ -557,7 +561,7 @@ def test_remasked_tokens_are_drawn_again() -> None:
     sampler = ReMDMSampler(
         LinearTimeGrid(40), eta=1.0, sigma_schedule="rescaled", **LOOP
     )
-    out = sampler.sample(
+    out = sampler.sample_bound(
         model, batch_size=32, seq_len=16, generator=torch.Generator().manual_seed(13)
     )
     # A position decoded with one token that ends with another one was
@@ -580,7 +584,7 @@ def test_a_loop_level_that_rounds_to_one_is_refused_before_any_call() -> None:
         LinearTimeGrid(20), eta=0.5, t_on=0.55, t_off=0.05, alpha_on=0.99999999
     )
     with pytest.raises(ValueError, match="below 1"):
-        sampler.sample(model, batch_size=1, seq_len=4)
+        sampler.sample_bound(model, batch_size=1, seq_len=4)
     assert not model.states
     # In float64 the level stays below 1 and every planned probability is
     # finite.
@@ -594,7 +598,7 @@ def test_a_loop_level_that_rounds_to_one_is_refused_before_any_call() -> None:
     )
     plan = _plan(wide, wide.time_grid, model.process.schedule, torch.device("cpu"))
     assert bool(torch.isfinite(plan.unmask).all() and torch.isfinite(plan.remask).all())
-    out = wide.sample(model, batch_size=2, seq_len=4, generator=torch.Generator())
+    out = wide.sample_bound(model, batch_size=2, seq_len=4, generator=torch.Generator())
     assert not bool((out.tokens == model.mask).any())
 
 
@@ -610,7 +614,7 @@ def test_only_reveal_follows_a_factorising_target(final_step: str) -> None:
         final_step=final_step,  # ty: ignore[invalid-argument-type] - one of the two
     )
     n = 20_000
-    out = sampler.sample(
+    out = sampler.sample_bound(
         model, batch_size=n, seq_len=1, generator=torch.Generator().manual_seed(14)
     )
     frequency = float((out.tokens == 0).double().mean())
@@ -637,7 +641,7 @@ class _MaskPredicting(Marginals):
 
 def test_reveal_leaves_masks_where_the_prediction_draws_the_mask() -> None:
     model = _MaskPredicting(torch.full((4, 3), 1 / 3))
-    out = ReMDMSampler(LinearTimeGrid(4), eta=0.5).sample(
+    out = ReMDMSampler(LinearTimeGrid(4), eta=0.5).sample_bound(
         model, batch_size=2, seq_len=4, generator=torch.Generator()
     )
     assert bool((out.tokens == model.mask).all())

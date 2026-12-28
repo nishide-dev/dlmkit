@@ -373,7 +373,7 @@ def test_the_upstream_model_without_the_wrapper_is_refused_before_it_runs(
         IncompatibleComponentsError,
         match=r"DiffusionGemmaForBlockDiffusion declares none in its capabilities",
     ):
-        diffusion_gemma_sampler().sample(
+        diffusion_gemma_sampler().sample_bound(
             bound,
             prompt_ids=port._tokens(2, 5, seed=62),
             seq_len=5 + 256,
@@ -666,7 +666,7 @@ def _sample(
     model: Any, prompt: Tensor, canvases: int, seed: int, options: dict[str, Any]
 ) -> tuple[SamplerOutput, Tensor]:
     generator = torch.Generator().manual_seed(seed)
-    output = DiffusionGemmaSampler(**options).sample(
+    output = DiffusionGemmaSampler(**options).sample_bound(
         model,
         prompt_ids=prompt,
         seq_len=prompt.shape[1] + canvases * C,

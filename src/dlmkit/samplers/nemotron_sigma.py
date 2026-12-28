@@ -577,7 +577,7 @@ class NemotronSigmaSampler(Sampler):
     ) -> SamplerOutput:
         return _Run(self, model, canvas, generator).generate()
 
-    def scheduler(self, model: SamplingModel) -> StepScheduler:
+    def scheduler_bound(self, bound: SamplingModel) -> StepScheduler:
         """There is no step form.
 
         Raises:

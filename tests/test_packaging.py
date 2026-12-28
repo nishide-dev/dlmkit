@@ -253,6 +253,7 @@ NOT_CHOSEN_FOR_THE_LOWER_BOUNDS = {
     "tests/samplers/test_llada_eos_confidence.py",
     "tests/samplers/test_llada_recorded.py",
     "tests/samplers/test_masked_ancestral_top_p.py",
+    "tests/samplers/test_model_entries.py",
     "tests/samplers/test_nemotron_diffusion_cache.py",
     "tests/samplers/test_nemotron_diffusion_routine.py",
     "tests/samplers/test_nemotron_diffusion_sampler.py",

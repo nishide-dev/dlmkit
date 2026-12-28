@@ -64,7 +64,7 @@ def _sample(
 ):
     prompt = options.pop("prompt_ids", _prompt())
     options.setdefault("seq_len", prompt.shape[1] + sampler.max_new_tokens)
-    return sampler.sample(
+    return sampler.sample_bound(
         model,
         prompt_ids=prompt,
         generator=torch.Generator().manual_seed(seed),
@@ -139,7 +139,7 @@ def test_arguments_out_of_range_are_refused(
 
 def test_there_is_no_step_form() -> None:
     with pytest.raises(ValueError, match="no step form"):
-        NemotronSigmaSampler().scheduler(_model())
+        NemotronSigmaSampler().scheduler_bound(_model())
 
 
 def test_a_run_has_the_documented_calls_and_output() -> None:
@@ -179,14 +179,14 @@ def test_one_row_with_a_prompt_and_the_matching_length_is_required() -> None:
     with pytest.raises(ValueError, match="one row"):
         _sample(sampler, model, prompt_ids=_prompt().expand(2, 5))
     with pytest.raises(ValueError, match="needs a prompt"):
-        sampler.sample(model, batch_size=1, seq_len=6)
+        sampler.sample_bound(model, batch_size=1, seq_len=6)
     with pytest.raises(ValueError, match="give seq_len 11"):
         _sample(sampler, model, seq_len=12)
     with pytest.raises(ValueError, match="outside the vocabulary"):
         _sample(sampler, model, prompt_ids=torch.tensor([[1, VOCAB]]))
     with pytest.raises(ValueError, match="prefix"):
         mask = torch.tensor([[False, True] + [False] * 9])
-        sampler.sample(
+        sampler.sample_bound(
             model,
             prompt_ids=torch.ones(1, 11, dtype=torch.long),
             prompt_mask=mask,
@@ -201,7 +201,7 @@ def test_an_empty_prompt_is_refused_before_any_call() -> None:
         with pytest.raises(ValueError, match="at least one token"):
             _sample(sampler, model, prompt_ids=torch.zeros(1, 0, dtype=torch.long))
         with pytest.raises(ValueError, match="at least one token"):
-            sampler.sample(
+            sampler.sample_bound(
                 model,
                 prompt_ids=torch.ones(1, 6, dtype=torch.long),
                 prompt_mask=torch.zeros(1, 6, dtype=torch.bool),
@@ -418,7 +418,7 @@ def _refused(model: BoundMethod, sampler: NemotronSigmaSampler, match: str) -> N
         mock.patch.object(model, "predict", side_effect=AssertionError("called")),
         pytest.raises(IncompatibleComponentsError, match=match),
     ):
-        sampler.sample(
+        sampler.sample_bound(
             model,
             prompt_ids=_prompt(),
             seq_len=5 + sampler.max_new_tokens,
@@ -443,7 +443,7 @@ def test_a_distilled_network_refuses_another_number_of_steps(tmp_path: Path) -> 
             sampler = NemotronSigmaSampler(
                 2, method=method, block_length=4, max_new_tokens=4
             )
-            output = sampler.sample(
+            output = sampler.sample_bound(
                 each,
                 prompt_ids=_prompt(),
                 seq_len=9,

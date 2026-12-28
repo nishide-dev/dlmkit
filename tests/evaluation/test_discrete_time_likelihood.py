@@ -1226,7 +1226,7 @@ def _record_sampler(
         return out
 
     monkeypatch.setattr(interpolating_sampler, "reverse_log_probs", spy)
-    sampler.sample(
+    sampler.sample_bound(
         model,
         batch_size=rows,
         seq_len=length,

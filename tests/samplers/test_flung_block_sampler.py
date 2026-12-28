@@ -313,7 +313,7 @@ def test_the_end_and_padding_tokens_are_required() -> None:
 
 def test_there_is_no_step_form() -> None:
     with pytest.raises(ValueError, match="no step form"):
-        _sampler().scheduler(_model())
+        _sampler().scheduler_bound(_model())
 
 
 # -- the refusals at the start of sampling --------------------------------------
@@ -336,46 +336,48 @@ def test_more_than_one_row_is_refused_before_any_call() -> None:
     calls = _calls(model)
     prompt = torch.zeros(2, 3, dtype=torch.long)
     with pytest.raises(ValueError, match="one row"):
-        _sampler(max_new_tokens=4).sample(model, prompt_ids=prompt, seq_len=7)
+        _sampler(max_new_tokens=4).sample_bound(model, prompt_ids=prompt, seq_len=7)
     with pytest.raises(ValueError, match="one row"):
-        _sampler(max_new_tokens=4).sample(model, batch_size=2, seq_len=4)
+        _sampler(max_new_tokens=4).sample_bound(model, batch_size=2, seq_len=4)
     assert calls == []
 
 
 def test_a_device_other_than_the_cpu_and_cuda_is_refused() -> None:
     model = _model()
     with pytest.raises(ValueError, match="CPU and CUDA"):
-        _sampler(max_new_tokens=4).sample(model, batch_size=1, seq_len=4, device="meta")
+        _sampler(max_new_tokens=4).sample_bound(
+            model, batch_size=1, seq_len=4, device="meta"
+        )
 
 
 def test_the_length_must_be_the_prompt_and_the_budget() -> None:
     model = _model()
     prompt = torch.zeros(1, 3, dtype=torch.long)
     with pytest.raises(ValueError, match="seq_len 8"):
-        _sampler(max_new_tokens=5).sample(model, prompt_ids=prompt, seq_len=7)
+        _sampler(max_new_tokens=5).sample_bound(model, prompt_ids=prompt, seq_len=7)
     with pytest.raises(ValueError, match="seq_len 5"):
-        _sampler(max_new_tokens=5).sample(model, batch_size=1, seq_len=6)
+        _sampler(max_new_tokens=5).sample_bound(model, batch_size=1, seq_len=6)
 
 
 def test_a_prompt_that_fills_the_context_is_refused() -> None:
     model = _model()
     prompt = torch.zeros(1, 16384, dtype=torch.long)
     with pytest.raises(ValueError, match="16384"):
-        _sampler().sample(model, prompt_ids=prompt, seq_len=16385)
+        _sampler().sample_bound(model, prompt_ids=prompt, seq_len=16385)
 
 
 def test_padding_and_tokens_outside_the_vocabulary_are_refused() -> None:
     model = _model()
     prompt = torch.zeros(1, 3, dtype=torch.long)
     with pytest.raises(IncompatibleComponentsError, match="padding"):
-        _sampler(max_new_tokens=2).sample(
+        _sampler(max_new_tokens=2).sample_bound(
             model,
             prompt_ids=prompt,
             attention_mask=torch.tensor([[0, 1, 1]]),
             seq_len=5,
         )
     with pytest.raises(ValueError, match="vocabulary"):
-        _sampler(max_new_tokens=2).sample(
+        _sampler(max_new_tokens=2).sample_bound(
             model, prompt_ids=torch.full((1, 3), VOCAB), seq_len=5
         )
 
@@ -396,7 +398,7 @@ def test_a_model_without_the_target_time_or_the_cache_is_refused() -> None:
         EmbeddingDiffusionModel(EmbeddingDiffusionConfig(network, table))
     )
     with pytest.raises(IncompatibleComponentsError):
-        _sampler(max_new_tokens=2).sample(model, batch_size=1, seq_len=2)
+        _sampler(max_new_tokens=2).sample_bound(model, batch_size=1, seq_len=2)
 
 
 def test_the_preset_names_this_sampler_with_the_published_tokens() -> None:
@@ -429,7 +431,7 @@ def _generated(model: BoundMethod, seed: int) -> torch.Tensor:
     vocabulary, so the budget ends it)."""
     prompt = torch.arange(1, 6)[None]
     sampler = _sampler(steps=4, stable_stop=0, max_new_tokens=20, eos_token_id=VOCAB)
-    return sampler.sample(
+    return sampler.sample_bound(
         model,
         prompt_ids=prompt,
         seq_len=25,

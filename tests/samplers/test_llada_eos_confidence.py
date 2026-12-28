@@ -139,7 +139,7 @@ def test_the_option_does_not_change_the_draws_or_random_remasking() -> None:
 
 
 def _sample(runner: Any, model: Any) -> Any:
-    return runner.sample(
+    return runner.sample_bound(
         model,
         generator=torch.Generator().manual_seed(5),
         prompt_ids=PROMPT,
@@ -156,7 +156,7 @@ def test_the_sampler_passes_the_option_to_its_step_in_both_forms() -> None:
     common = int(generated.flatten().mode().values)
     sampler = LLaDASampler(8, confidence_eos_token_id=common)
     loop = _sample(sampler, model)
-    steps = _sample(StepSampler(sampler.scheduler(model)), model)
+    steps = _sample(StepSampler(sampler.scheduler_bound(model)), model)
     assert torch.equal(loop.tokens, steps.tokens)
     assert not torch.equal(loop.tokens, plain.tokens)
 

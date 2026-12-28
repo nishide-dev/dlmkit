@@ -113,7 +113,9 @@ def _loop(scheduler: Any) -> StepSampler:
 
 def _sample(loop: Any, model: Any, **options: Any) -> tuple[SamplerOutput, int]:
     with recording_predict(model) as states:
-        out = loop.sample(model, generator=torch.Generator().manual_seed(0), **options)
+        out = loop.sample_bound(
+            model, generator=torch.Generator().manual_seed(0), **options
+        )
     return out, len(states)
 
 
@@ -161,11 +163,11 @@ def test_samplers_are_fixed_length_by_default() -> None:
 )
 def test_without_the_rule_lengths_is_none_in_both_forms(sampler: Sampler) -> None:
     model = _model()
-    out = sampler.sample(
+    out = sampler.sample_bound(
         model, batch_size=2, seq_len=6, generator=torch.Generator().manual_seed(1)
     )
-    loop = StepSampler(sampler.scheduler(model))
-    again = loop.sample(
+    loop = StepSampler(sampler.scheduler_bound(model))
+    again = loop.sample_bound(
         model, batch_size=2, seq_len=6, generator=torch.Generator().manual_seed(1)
     )
     assert loop.variable_length is False
@@ -232,7 +234,7 @@ def test_the_running_state_is_not_padded() -> None:
     order = [[2, 3], [4, 5], [6, 7]]
     scheduler = EndingScheduler(_table(), order, eos_token_id=EOS, pad_token_id=PAD)
     with recording_predict(model) as states:
-        out = _loop(scheduler).sample(model, prompt_ids=PROMPT, seq_len=8)
+        out = _loop(scheduler).sample_bound(model, prompt_ids=PROMPT, seq_len=8)
     # The model's second call sees row 0 as the first step left it: revealed
     # tokens and masks, no padding, although row 0 had already ended.
     assert states[1].x[0].tolist() == [1, 2, 1, EOS, MASK, MASK, MASK, MASK]
@@ -419,7 +421,7 @@ def test_a_scheduler_with_an_incomplete_rule_is_refused_before_any_call(
     model = _model()
     loop = _loop(scheduler)
     with recording_predict(model) as states, pytest.raises(ValueError, match=match):
-        loop.sample(model, prompt_ids=PROMPT, seq_len=8)
+        loop.sample_bound(model, prompt_ids=PROMPT, seq_len=8)
     assert not states
     with pytest.raises(ValueError, match=match):
         loop.check(model)
@@ -432,11 +434,11 @@ def test_a_rule_refuses_fixed_positions_after_the_generated_ones() -> None:
     ids = torch.tensor([[1, 0, 2], [1, 2, 0]])
     mask = torch.tensor([[True, False, True], [True, True, False]])
     with recording_predict(model) as states, pytest.raises(ValueError, match="after"):
-        _loop(scheduler).sample(model, prompt_ids=ids, prompt_mask=mask)
+        _loop(scheduler).sample_bound(model, prompt_ids=ids, prompt_mask=mask)
     assert not states
     # Without the rule the same canvas is taken.
     plain = ScriptedScheduler(torch.zeros(2, 3, dtype=torch.long), [[1], [2]])
-    _loop(plain).sample(model, prompt_ids=ids, prompt_mask=mask)
+    _loop(plain).sample_bound(model, prompt_ids=ids, prompt_mask=mask)
 
 
 def test_row_ends_must_return_one_value_per_row() -> None:
@@ -448,7 +450,7 @@ def test_row_ends_must_return_one_value_per_row() -> None:
     model = _model()
     scheduler = Wrong(_table(), [[2, 3]], eos_token_id=EOS, pad_token_id=PAD)
     with pytest.raises(ValueError, match="row_ends"):
-        _loop(scheduler).sample(model, prompt_ids=PROMPT, seq_len=8)
+        _loop(scheduler).sample_bound(model, prompt_ids=PROMPT, seq_len=8)
 
 
 @pytest.mark.parametrize(
@@ -474,7 +476,7 @@ def test_row_ends_is_read_once_per_step_or_once_without_steps(
     model = _model()
     scheduler = EndingScheduler(table, order, eos_token_id=EOS, pad_token_id=PAD)
     with recording_predict(model) as states:
-        out = _loop(scheduler).sample(model, prompt_ids=PROMPT, seq_len=8)
+        out = _loop(scheduler).sample_bound(model, prompt_ids=PROMPT, seq_len=8)
     assert len(scheduler.seen) == calls
     assert len(states) == len(scheduler.seen) or not order
     # The lengths are those of the last reading.
@@ -526,5 +528,5 @@ def test_an_eos_token_id_alone_declares_the_rule_and_is_refused() -> None:
         recording_predict(model) as states,
         pytest.raises(ValueError, match="eos_token_id"),
     ):
-        loop.sample(model, prompt_ids=PROMPT, seq_len=8)
+        loop.sample_bound(model, prompt_ids=PROMPT, seq_len=8)
     assert not states

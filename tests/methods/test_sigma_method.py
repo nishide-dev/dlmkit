@@ -129,7 +129,7 @@ def test_what_the_sampler_reads_of_a_published_file(
 
 
 def _sample(model: BoundMethod, sampler: NemotronSigmaSampler) -> SamplerOutput:
-    return sampler.sample(
+    return sampler.sample_bound(
         model,
         prompt_ids=inputs.tokens(1, 3, seed=260),
         seq_len=3 + sampler.max_new_tokens,

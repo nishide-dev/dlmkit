@@ -83,9 +83,9 @@ def test_samples_match(golden_case, name: str, label: str) -> None:
     options = CALL_OPTIONS.get(label, {})
     if "incompatible" in case.meta["samples"][label]:
         with pytest.raises(IncompatibleComponentsError):
-            run(sampler.sample, model, **options)
+            run(sampler.sample_bound, model, **options)
         return
-    _check(case, label, run(sampler.sample, model, **options))
+    _check(case, label, run(sampler.sample_bound, model, **options))
 
 
 @pytest.mark.parametrize(("name", "label"), RECORDED)
@@ -95,10 +95,10 @@ def test_step_forms_match(golden_case, name: str, label: str) -> None:
     sampler = SAMPLERS[label]()
     if "incompatible" in case.meta["samples"][label]:
         with pytest.raises(IncompatibleComponentsError):
-            sampler.scheduler(model)
+            sampler.scheduler_bound(model)
         return
-    loop = StepSampler(sampler.scheduler(model))
-    _check(case, label, run(loop.sample, model, **CALL_OPTIONS.get(label, {})))
+    loop = StepSampler(sampler.scheduler_bound(model))
+    _check(case, label, run(loop.sample_bound, model, **CALL_OPTIONS.get(label, {})))
 
 
 def test_sampling_leaves_the_global_generator_alone(golden_case) -> None:
@@ -106,7 +106,7 @@ def test_sampling_leaves_the_global_generator_alone(golden_case) -> None:
     model = golden_method(case)
     torch.manual_seed(123)
     before = torch.random.get_rng_state()
-    SAMPLERS["masked_reveal"]().sample(
+    SAMPLERS["masked_reveal"]().sample_bound(
         model, batch_size=2, seq_len=16, generator=torch.Generator().manual_seed(5)
     )
     assert torch.equal(torch.random.get_rng_state(), before)

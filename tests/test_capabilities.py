@@ -335,9 +335,9 @@ def test_a_sampler_requirement_is_checked_when_sampling_starts() -> None:
     sampler = _NeedsStructureSampler(LinearTimeGrid(2))
 
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
-        sampler.sample(model, batch_size=1, seq_len=4)
+        sampler.sample_bound(model, batch_size=1, seq_len=4)
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
-        StepSampler(_Scheduler()).sample(model, batch_size=1, seq_len=4)
+        StepSampler(_Scheduler()).sample_bound(model, batch_size=1, seq_len=4)
 
 
 # --- which networks declare what ------------------------------------------------

@@ -92,7 +92,7 @@ def _run(
     )
     handle = install(network_of(bound), bias)
     try:
-        out = sampler.sample(
+        out = sampler.sample_bound(
             bound,
             prompt_ids=prompt,
             seq_len=prompt.shape[1] + new,
@@ -158,7 +158,7 @@ def test_the_calls_are_the_routines_without_the_last_causal_call(
     )
     kinds, handle = record_calls(network_of(bound))
     try:
-        out = NemotronDiffusionSampler(block_length, threshold=threshold).sample(
+        out = NemotronDiffusionSampler(block_length, threshold=threshold).sample_bound(
             bound, prompt_ids=prompt, seq_len=4 + new
         )
     finally:
@@ -209,7 +209,7 @@ def test_every_call_state_is_the_description(
         return predict(state, **options)
 
     monkeypatch.setattr(bound, "predict", recording)
-    NemotronDiffusionSampler(block_length, threshold=threshold).sample(
+    NemotronDiffusionSampler(block_length, threshold=threshold).sample_bound(
         bound, prompt_ids=prompt, seq_len=length
     )
     calls, inputs = expected.calls[:-1], expected.inputs[:-1]
@@ -614,9 +614,9 @@ def test_every_cached_call_is_the_description(
         return prediction
 
     monkeypatch.setattr(bound, "predict", recording)
-    NemotronDiffusionSampler(block_length, threshold=threshold, use_cache=True).sample(
-        bound, prompt_ids=prompt, seq_len=length
-    )
+    NemotronDiffusionSampler(
+        block_length, threshold=threshold, use_cache=True
+    ).sample_bound(bound, prompt_ids=prompt, seq_len=length)
     calls, inputs = expected.calls[:-1], expected.inputs[:-1]
     assert len(records) == len(calls)
     cache = records[0]["options"]["cache"]

@@ -92,7 +92,7 @@ def test_samplers_refuse_a_block_model(index: int) -> None:
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
         sampler.check(model)
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
-        sampler.sample(
+        sampler.sample_bound(
             model, batch_size=1, seq_len=4, generator=torch.Generator().manual_seed(0)
         )
 
@@ -101,8 +101,10 @@ def test_the_generic_loop_refuses_a_block_model() -> None:
     model = _block_model()
     # Building the step form checks the model already.
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
-        loop = StepSampler(MaskedAncestralSampler(LinearTimeGrid(4)).scheduler(model))
-        loop.sample(
+        loop = StepSampler(
+            MaskedAncestralSampler(LinearTimeGrid(4)).scheduler_bound(model)
+        )
+        loop.sample_bound(
             model, batch_size=1, seq_len=4, generator=torch.Generator().manual_seed(0)
         )
 
@@ -186,7 +188,7 @@ def test_the_loop_refuses_a_declared_structure_without_a_state_builder() -> None
 def test_the_loop_refuses_a_plain_state_from_a_declared_structure() -> None:
     loop = StepSampler(_StructuredScheduler(False))  # ty: ignore[invalid-argument-type] - a minimal scheduler
     with pytest.raises(IncompatibleComponentsError, match="_StructuredScheduler"):
-        loop.sample(
+        loop.sample_bound(
             _block_model(),
             batch_size=1,
             seq_len=4,
@@ -196,7 +198,7 @@ def test_the_loop_refuses_a_plain_state_from_a_declared_structure() -> None:
 
 def test_the_loop_predicts_on_the_states_a_declared_structure_builds() -> None:
     loop = StepSampler(_StructuredScheduler(True))  # ty: ignore[invalid-argument-type] - a minimal scheduler
-    out = loop.sample(
+    out = loop.sample_bound(
         _block_model(), batch_size=1, seq_len=4, generator=torch.Generator()
     )
     assert out.nfe == 2

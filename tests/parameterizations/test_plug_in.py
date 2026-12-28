@@ -496,7 +496,7 @@ def test_a_subclass_is_refused_with_an_absorbing_process() -> None:
     nn.Module.__setattr__(model, "parameterization", _Subclass())
     nn.Module.__setattr__(model, "process", _masked())
     with pytest.raises(IncompatibleComponentsError, match="PlugInParameterization"):
-        SAMPLERS["masked_ancestral"]().sample(model, batch_size=2, seq_len=4)
+        SAMPLERS["masked_ancestral"]().sample_bound(model, batch_size=2, seq_len=4)
 
 
 def test_assigning_an_absorbing_process_is_refused_and_changes_nothing() -> None:
@@ -531,13 +531,13 @@ def test_samplers_with_a_uniform_process(name: str) -> None:
     model = _model(_uniform(), ScoreEntropyObjective(score_from="log_score"))
     sampler = SAMPLERS[name]()
     if name in ACCEPTED_SAMPLERS:
-        out = sampler.sample(
+        out = sampler.sample_bound(
             model, batch_size=2, seq_len=4, generator=torch.Generator().manual_seed(0)
         )
         assert out.tokens.shape == (2, 4)
     else:
         with pytest.raises(IncompatibleComponentsError):
-            sampler.sample(model, batch_size=2, seq_len=4)
+            sampler.sample_bound(model, batch_size=2, seq_len=4)
 
 
 @pytest.mark.parametrize("name", sorted(SAMPLERS))
@@ -547,7 +547,7 @@ def test_samplers_refuse_an_absorbing_process_when_sampling_starts(name: str) ->
     model = _model(_uniform(), ScoreEntropyObjective(score_from="log_score"))
     nn.Module.__setattr__(model, "process", _masked())
     with pytest.raises(IncompatibleComponentsError, match="PlugInParameterization"):
-        SAMPLERS[name]().sample(model, batch_size=2, seq_len=4)
+        SAMPLERS[name]().sample_bound(model, batch_size=2, seq_len=4)
     assert isinstance(model.denoiser, _Zeros)
     assert model.denoiser.calls == 0
 
@@ -620,7 +620,7 @@ def test_one_step_of_the_ancestral_sampler_is_udlm_eq15(
     monkeypatch.setattr(interpolating_samplers, "sample_categorical", capture)
     seen, handle = _record(model)
     grid = LinearTimeGrid(4, t_end=0.0)
-    InterpolatingAncestralSampler(grid).sample(model, batch_size=3, seq_len=6)
+    InterpolatingAncestralSampler(grid).sample_bound(model, batch_size=3, seq_len=6)
     handle.remove()
 
     times = [1.0, 0.75, 0.5, 0.25, 0.0]

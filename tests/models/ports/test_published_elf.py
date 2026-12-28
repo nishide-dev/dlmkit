@@ -271,7 +271,7 @@ def test_the_outputs_are_finite_and_the_samples_make_their_calls(
         (PUBLISHED_SAMPLERS["elf-b"](), 5),
     ]
     for sampler, calls in samplers:
-        result = run(sampler.sample, bound, batch_size=2, seq_len=32)
+        result = run(sampler.sample_bound, bound, batch_size=2, seq_len=32)
         assert result.output.nfe == len(result.calls) == calls
         final = result.output.final_state
         assert final is not None and bool(final.isfinite().all())
@@ -380,9 +380,9 @@ def test_the_recorded_samples(published_golden, form: str) -> None:
     recorded = published_golden("elf-b")
     bound = elf_method().bind(_convert())
     sampler = PUBLISHED_SAMPLERS["elf-b"]()
-    sample = sampler.sample
+    sample = sampler.sample_bound
     if form == "step":
-        sample = StepSampler(sampler.scheduler(bound)).sample
+        sample = StepSampler(sampler.scheduler_bound(bound)).sample_bound
     entry, tensors = recorded.entry["sample"], recorded.tensors
     result = run(
         sample, bound, batch_size=entry["batch_size"], seq_len=entry["seq_len"]

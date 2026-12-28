@@ -389,7 +389,7 @@ def generation_run(
     prompt = torch.tensor([ids], dtype=torch.long, device=device)
     generator = torch.Generator(device=device).manual_seed(v.SEED)
     with recorder.observing():
-        output = sampler.sample(
+        output = sampler.sample_bound(
             model,
             prompt_ids=prompt,
             seq_len=len(ids) + new_tokens,

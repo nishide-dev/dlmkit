@@ -259,7 +259,7 @@ def test_the_elf_sampler_refuses_such_a_network_before_any_draw() -> None:
     model = _elf_model(declares=False)
     sampler = ELFSampler(2, gamma=1.0, guidance_scale=1.0)
     _refused_before_any_draw(
-        lambda generator: sampler.sample(
+        lambda generator: sampler.sample_bound(
             model, batch_size=2, seq_len=6, generator=generator
         )
     )
@@ -269,14 +269,14 @@ def test_the_elf_step_form_refuses_such_a_network_before_any_draw() -> None:
     sampler = ELFSampler(2, gamma=1.0, guidance_scale=1.0)
     # Building the step form checks the model.
     with pytest.raises(IncompatibleComponentsError, match="self_condition"):
-        sampler.scheduler(_elf_model(declares=False))
+        sampler.scheduler_bound(_elf_model(declares=False))
     # A step form built before the network changed checks it again when a run
     # starts, through the generic loop or its own set_timesteps.
     model = _elf_model()
-    scheduler = sampler.scheduler(model)
+    scheduler = sampler.scheduler_bound(model)
     model.network.__class__ = _ELFWithOwnForward
     _refused_before_any_draw(
-        lambda generator: StepSampler(scheduler).sample(
+        lambda generator: StepSampler(scheduler).sample_bound(
             model, batch_size=2, seq_len=6, generator=generator
         )
     )
@@ -288,7 +288,7 @@ def test_the_elf_step_form_refuses_such_a_network_before_any_draw() -> None:
 def test_the_elf_sampler_still_runs_with_the_declaring_network() -> None:
     model = _elf_model()
     with torch.no_grad():
-        out = ELFSampler(2, gamma=1.0, guidance_scale=1.0).sample(
+        out = ELFSampler(2, gamma=1.0, guidance_scale=1.0).sample_bound(
             model, batch_size=2, seq_len=6, generator=torch.Generator().manual_seed(0)
         )
     assert out.tokens.shape == (2, 6)

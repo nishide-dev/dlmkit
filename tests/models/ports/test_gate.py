@@ -260,7 +260,7 @@ def _generation_reference(snapshot: Path, chat: dict[str, Any]) -> dict[str, Any
         seed = None if name == "defaults" else 7
         sampler, gen_length = published_gate.sampler_of(options)
         prompt = torch.tensor(rows)
-        out = sampler.sample(
+        out = sampler.sample_bound(
             model,
             prompt_ids=prompt,
             attention_mask=torch.tensor(masks),
@@ -970,17 +970,17 @@ def test_a_difference_of_the_model_fails(
 def test_a_generation_of_one_form_that_differs_fails(
     checkpoint: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    original = StepSampler.sample
+    original = StepSampler.sample_bound
     calls = {"publisher_named": 0}
 
-    def sample(self: StepSampler, model: Any, **kwargs: Any) -> Any:
+    def sample_bound(self: StepSampler, model: Any, **kwargs: Any) -> Any:
         out = original(self, model, **kwargs)
         assert isinstance(model, BoundMethod)
         calls["publisher_named"] += 1
         out.tokens[0, -1] = (out.tokens[0, -1] + 1) % VOCAB
         return out
 
-    monkeypatch.setattr(StepSampler, "sample", sample)
+    monkeypatch.setattr(StepSampler, "sample_bound", sample_bound)
     result = _gate(checkpoint, "gpu")
     assert calls["publisher_named"] == len(LLADA_RUNS)
     assert set(

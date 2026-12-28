@@ -366,7 +366,7 @@ def test_a_network_without_self_conditioning_is_refused() -> None:
     with pytest.raises(
         IncompatibleComponentsError, match=r"^FLUNGSampler requires .*self_condition"
     ):
-        flung_sampler().sample(bound, batch_size=1, seq_len=2)
+        flung_sampler().sample_bound(bound, batch_size=1, seq_len=2)
 
 
 def test_a_model_without_the_table_is_refused() -> None:
@@ -521,9 +521,9 @@ def test_the_short_samplers_are_the_baselines() -> None:
 
 
 def _sample(sampler: Sampler, model: Any, form: str) -> tuple[Any, Tensor, list[Call]]:
-    sample = sampler.sample
+    sample = sampler.sample_bound
     if form == "step":
-        sample = StepSampler(sampler.scheduler(model)).sample
+        sample = StepSampler(sampler.scheduler_bound(model)).sample_bound
     generator = seeded(71)
     output, calls = recorded(
         model, lambda: sample(model, batch_size=2, seq_len=10, generator=generator)

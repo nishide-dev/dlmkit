@@ -415,8 +415,8 @@ class NemotronLabsDiffusionModel(
             if given:
                 raise NotImplementedError(
                     f"generate does not reproduce {name} of the publishers' "
-                    "routine; for another sampling, use sampler.sample(...) on a "
-                    "method bound to the model"
+                    "routine; for another sampling, use sampler.sample(model, "
+                    "method=method, ...)"
                 )
         if (
             isinstance(prompt_ids, Tensor)
@@ -425,8 +425,9 @@ class NemotronLabsDiffusionModel(
         ):
             raise NotImplementedError(
                 "generate reproduces the publishers' routine for one row, got "
-                f"{prompt_ids.shape[0]}; for a batch, use sampler.sample(...) with "
-                "NemotronDiffusionSampler on a method bound to the model"
+                f"{prompt_ids.shape[0]}; for a batch, use "
+                "NemotronDiffusionSampler and sampler.sample(model, "
+                "method=method, ...)"
             )
         block_length = positive_int("block_length", block_length)
         max_new_tokens = positive_int("max_new_tokens", max_new_tokens)
@@ -469,7 +470,7 @@ class NemotronLabsDiffusionModel(
 
         vars(bound)["predict"] = recorded
         try:
-            ids = sampler.sample(
+            ids = sampler.sample_bound(
                 bound, prompt_ids=prompt_ids, seq_len=prompt + max_new_tokens
             ).tokens
         finally:

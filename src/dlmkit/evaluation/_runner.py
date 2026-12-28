@@ -33,9 +33,10 @@ if TYPE_CHECKING:
 
 class _Sampler(Protocol):
     # ``attention_mask`` is passed only for a batch with padding.
-    def sample(
+    def sample_bound(
         self,
-        model: "SamplingModel",
+        bound: "SamplingModel",
+        /,
         *,
         batch_size: int | None = None,
         seq_len: int | None = None,
@@ -309,7 +310,7 @@ def _batches(
 
 @dataclass(frozen=True)
 class _Call:
-    """The arguments of one ``sampler.sample`` call, and the left padding the
+    """The arguments of one ``sampler.sample_bound`` call, and the left padding the
     runner added to each of its rows."""
 
     indices: list[int]
@@ -405,7 +406,7 @@ def _preflight(
     generator: torch.Generator,
     device: torch.device | str | None,
 ) -> None:
-    # The checks that the samplers make at the start of `sample`, made for
+    # The checks that the samplers make at the start of `sample_bound`, made for
     # every call before the first one, so that an incompatible request fails
     # before anything is generated.
     from dlmkit.samplers.base import (
@@ -508,7 +509,7 @@ def evaluate(
             device, initial seed and the hash of its state at the start are
             recorded.
         sampler: For a generation task: anything with the samplers'
-            ``sample(...)`` call.
+            ``sample_bound(...)`` call (:meth:`dlmkit.samplers.Sampler.sample_bound`).
         batch_size: The most examples at once.
         device: The device the evaluation runs on, for both kinds of task:
             by default the model's (``model.device``, else its first
@@ -649,7 +650,7 @@ def evaluate(
         _preflight(model, sampler, calls, generator, device)
         nfe_per_batch: list[int | None] = []
         for call in calls:
-            output = sampler.sample(
+            output = sampler.sample_bound(
                 model, **call.arguments(), generator=generator, device=device
             )
             generated = output.tokens.detach().to("cpu")

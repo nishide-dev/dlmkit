@@ -3,6 +3,9 @@
 against pub_udlm.py's output.
 
 Usage: dlmkit_udlm.py trace PUB_TRACE.pt | dlmkit_udlm.py dist PUB_DIST.pt
+
+Written for the API of DLMKit 0.4.0 (``sampler.sample`` takes the bound model
+there); it does not run with later versions.
 """
 
 import json

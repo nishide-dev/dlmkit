@@ -509,8 +509,8 @@ class BlockDiffusionSampler(Sampler):
             tokens=_pad_after(x, lengths, pad), nfe=nfe, lengths=lengths
         )
 
-    def scheduler(self, model: SamplingModel) -> "BlockDiffusionScheduler":
-        """The step form for ``model`` (see :class:`BlockDiffusionScheduler`).
+    def scheduler_bound(self, bound: SamplingModel) -> "BlockDiffusionScheduler":
+        """The step form for ``bound`` (see :class:`BlockDiffusionScheduler`).
 
         Raises:
             ValueError: With ``use_cache=True``: the step form does not take
@@ -522,8 +522,8 @@ class BlockDiffusionSampler(Sampler):
                 "use the sampler's own loop (sample) with use_cache=True, or "
                 "use_cache=False for the step form"
             )
-        self.check(model)
-        return BlockDiffusionScheduler(self, model)
+        self.check(bound)
+        return BlockDiffusionScheduler(self, bound)
 
 
 class _LinearSchedule:

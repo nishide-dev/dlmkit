@@ -103,9 +103,11 @@ def _next_draws(generator: torch.Generator) -> list[int]:
 def test_llada_samples_are_the_recorded_ones(label: str, form: str) -> None:
     family, build = SAMPLERS[label]
     model, sampler = MODELS[family](), build()
-    runner: Any = sampler if form == "loop" else StepSampler(sampler.scheduler(model))
+    runner: Any = (
+        sampler if form == "loop" else StepSampler(sampler.scheduler_bound(model))
+    )
     generator = torch.Generator().manual_seed(5)
-    out = runner.sample(
+    out = runner.sample_bound(
         model,
         generator=generator,
         prompt_ids=PROMPT,

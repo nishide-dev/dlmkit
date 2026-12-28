@@ -100,7 +100,7 @@ def _sample(runner: Any, model: Any, seed: int, **options: Any) -> Any:
         "seq_len": SEQ_LEN,
         **options,
     }
-    return runner.sample(
+    return runner.sample_bound(
         model, generator=torch.Generator().manual_seed(seed), **arguments
     )
 
@@ -110,7 +110,7 @@ def test_both_forms_give_the_same_tokens(label: str) -> None:
     family, build = SAMPLERS[label]
     model, sampler = MODELS[family](), build()
     loop = _sample(sampler, model, 1)
-    steps = _sample(StepSampler(sampler.scheduler(model)), model, 1)
+    steps = _sample(StepSampler(sampler.scheduler_bound(model)), model, 1)
     assert torch.equal(loop.tokens, steps.tokens)
     assert loop.nfe == steps.nfe == sampler.num_steps
     # The prompt and its padding are kept.
@@ -124,7 +124,9 @@ def test_every_draw_comes_from_the_generator(label: str, form: str) -> None:
     model, sampler = MODELS[family](), build()
 
     def run(seed: int) -> torch.Tensor:
-        runner = sampler if form == "loop" else StepSampler(sampler.scheduler(model))
+        runner = (
+            sampler if form == "loop" else StepSampler(sampler.scheduler_bound(model))
+        )
         return _sample(runner, model, seed).tokens
 
     state = torch.get_rng_state()
@@ -253,7 +255,7 @@ def test_the_samplers_need_the_logits() -> None:
     model = mdlm(VOCAB, hidden_size=32, num_layers=1, num_heads=2)
     for sampler in (LLaDASampler(4), DreamSampler(4)):
         with pytest.raises(IncompatibleComponentsError, match="logits"):
-            sampler.sample(model, batch_size=1, seq_len=4)
+            sampler.sample_bound(model, batch_size=1, seq_len=4)
 
 
 def test_llada_blocks_and_steps_must_divide() -> None:
@@ -328,8 +330,8 @@ def test_dream_with_uneven_rows_keeps_fixed_positions_in_both_forms(build: Any) 
         [[True] + [False] * 6, [True] * 4 + [False] * 3, [True] * 6 + [False]]
     )
     outputs = []
-    for runner in (sampler, StepSampler(sampler.scheduler(model))):
-        out = runner.sample(
+    for runner in (sampler, StepSampler(sampler.scheduler_bound(model))):
+        out = runner.sample_bound(
             model,
             prompt_ids=ids,
             prompt_mask=prompt_mask,
@@ -349,7 +351,7 @@ def test_padding_may_hold_the_mask_token(family: str) -> None:
     sampler = LLaDASampler(8, block_length=4) if family == "llada" else DreamSampler(8)
     padded = PROMPT.masked_fill(VALID == 0, MASK)
     reference = _sample(sampler, model, 6)
-    for runner in (sampler, StepSampler(sampler.scheduler(model))):
+    for runner in (sampler, StepSampler(sampler.scheduler_bound(model))):
         out = _sample(runner, model, 6, prompt_ids=padded)
         # The padding keeps its tokens and is neither generated nor counted;
         # since it is not attended to, the generated tokens are the same.
@@ -369,7 +371,7 @@ def test_the_output_counts_the_masks_left(family: str) -> None:
         if family == "llada"
         else DreamSampler(4, algorithm="maskgit_plus", temperature=0.0)
     )
-    for runner in (sampler, StepSampler(sampler.scheduler(model))):
+    for runner in (sampler, StepSampler(sampler.scheduler_bound(model))):
         out = _sample(runner, model, 0)
         assert out.num_masked is not None
         assert out.num_masked.tolist() == [SEQ_LEN - 5] * 3

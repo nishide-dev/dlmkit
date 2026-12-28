@@ -198,7 +198,7 @@ def test_a_short_training_run_lowers_the_loss_without_warnings() -> None:
 
 def test_a_tiny_model_generates_with_the_presets_sampler() -> None:
     model = _model().eval()
-    out = flung_sampler().sample(
+    out = flung_sampler().sample_bound(
         model, batch_size=2, seq_len=4, generator=torch.Generator().manual_seed(3)
     )
     assert out.tokens.shape == (2, 4)
@@ -210,7 +210,7 @@ def test_generation_repeats_with_the_same_generator() -> None:
     model = _model().eval()
     short = FLUNGSampler(LinearTimeGrid(4, t_end=0.01))
     first, second = (
-        short.sample(
+        short.sample_bound(
             model,
             batch_size=2,
             seq_len=4,

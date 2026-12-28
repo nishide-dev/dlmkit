@@ -709,7 +709,7 @@ def test_the_block_sampler_with_the_cache_on_a_nemotron_model(
 ) -> None:
     model = _block_sampler_model(dtype)
     calls = _Calls(model)
-    out = BlockDiffusionSampler(4, use_cache=True).sample(
+    out = BlockDiffusionSampler(4, use_cache=True).sample_bound(
         model, generator=torch.Generator().manual_seed(3), **PROMPTS[prompt]
     )
     assert out.nfe == len(calls.calls)
@@ -723,7 +723,7 @@ def test_the_block_sampler_with_the_cache_on_a_nemotron_model(
         # SUBS normalises in float32 whatever the network's dtype.
         torch.testing.assert_close(call["log_probs"], expected[:, p:])
         p = lo
-    uncached = BlockDiffusionSampler(4).sample(
+    uncached = BlockDiffusionSampler(4).sample_bound(
         _block_sampler_model(dtype),
         generator=torch.Generator().manual_seed(3),
         **PROMPTS[prompt],

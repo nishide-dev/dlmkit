@@ -83,7 +83,10 @@ def test_check_refuses_a_network_without_the_required_capabilities() -> None:
     expected = _raised(lambda: sampler.check(bound))
     assert expected[0] is IncompatibleComponentsError
     assert "positionwise_time" in expected[1]
-    assert _raised(lambda: sampler.sample(bound, batch_size=1, seq_len=4)) == expected
+    assert (
+        _raised(lambda: sampler.sample_bound(bound, batch_size=1, seq_len=4))
+        == expected
+    )
 
 
 def _blocks(seed: int = 7) -> BoundMethod:
@@ -114,7 +117,7 @@ def test_check_refuses_a_sampler_without_the_structure_the_objective_needs() -> 
     expected = _raised(lambda: sampler.check(bound))
     assert expected[0] is IncompatibleComponentsError
     assert "attention_structure" in expected[1]
-    assert _raised(lambda: sampler.scheduler(bound)) == expected
+    assert _raised(lambda: sampler.scheduler_bound(bound)) == expected
 
 
 CANVASES: dict[str, tuple[Any, dict[str, Any], str]] = {
@@ -158,7 +161,10 @@ CANVASES: dict[str, tuple[Any, dict[str, Any], str]] = {
 @pytest.mark.parametrize("name", list(CANVASES))
 def test_check_canvas_refuses(name: str) -> None:
     make, options, message = CANVASES[name]
-    assert _raised(lambda: make().sample(mdlm(), **options)) == (ValueError, message)
+    assert _raised(lambda: make().sample_bound(mdlm(), **options)) == (
+        ValueError,
+        message,
+    )
 
 
 SAMPLERS: dict[str, Any] = {
@@ -195,8 +201,8 @@ def test_the_output_fields(label: str, form: str, call: str) -> None:
     bound = llada_on_a_transformer() if label == "llada" else mdlm()
     sampler: Sampler = SAMPLERS[label]()
     samples = {
-        "loop": sampler.sample,
-        "step": StepSampler(sampler.scheduler(bound)).sample,
+        "loop": sampler.sample_bound,
+        "step": StepSampler(sampler.scheduler_bound(bound)).sample_bound,
     }
     actual, state = _output(samples.pop(form), bound, call)
     ((_, other),) = samples.items()
@@ -224,9 +230,9 @@ def test_one_step_with_names_and_without() -> None:
     bound = mdlm()
     results = []
     for return_dict in (True, False):
-        scheduler: StepScheduler = MaskedAncestralSampler(LinearTimeGrid(4)).scheduler(
-            bound
-        )
+        scheduler: StepScheduler = MaskedAncestralSampler(
+            LinearTimeGrid(4)
+        ).scheduler_bound(bound)
         scheduler.set_timesteps(None, device="cpu")
         assert scheduler.timesteps.shape == (4,)
         sample = torch.full((2, 6), inputs.MASK)
@@ -258,12 +264,12 @@ def test_one_step_with_names_and_without() -> None:
 
 def test_a_step_form_is_bound_to_its_model() -> None:
     bound, separate = mdlm(), mdlm()
-    loop = StepSampler(MaskedAncestralSampler(LinearTimeGrid(4)).scheduler(bound))
+    loop = StepSampler(MaskedAncestralSampler(LinearTimeGrid(4)).scheduler_bound(bound))
     with pytest.raises(ValueError, match="built for another model"):
-        loop.sample(separate, batch_size=1, seq_len=4)
+        loop.sample_bound(separate, batch_size=1, seq_len=4)
     other = bound.method.bind(bound.model)
     with pytest.raises(ValueError, match="built for another model"):
-        loop.sample(other, batch_size=1, seq_len=4)
+        loop.sample_bound(other, batch_size=1, seq_len=4)
 
 
 PROMPT = torch.tensor([[1, 2, 3, 4, 5]] * 2)
@@ -282,7 +288,7 @@ def test_the_block_sampler_with_and_without_the_cache(prompted: bool) -> None:
     for use_cache in (True, False):
         generator = torch.Generator().manual_seed(3)
         sampler = BlockDiffusionSampler(4, use_cache=use_cache)
-        out = sampler.sample(bound, generator=generator, **options)
+        out = sampler.sample_bound(bound, generator=generator, **options)
         outputs.append((out, generator.get_state()))
     (cached, cached_state), (uncached, state) = outputs
     assert torch.equal(cached.tokens, uncached.tokens)
@@ -300,7 +306,10 @@ def test_the_block_sampler_step_form() -> None:
         sample(
             bound, batch_size=2, seq_len=8, generator=torch.Generator().manual_seed(4)
         )
-        for sample in (sampler.sample, StepSampler(sampler.scheduler(bound)).sample)
+        for sample in (
+            sampler.sample_bound,
+            StepSampler(sampler.scheduler_bound(bound)).sample_bound,
+        )
     ]
     assert torch.equal(outputs[1].tokens, outputs[0].tokens)
     assert outputs[1].nfe == outputs[0].nfe

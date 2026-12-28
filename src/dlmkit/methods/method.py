@@ -124,6 +124,13 @@ def unwrapped(model: nn.Module) -> nn.Module:
         return model
 
 
+def holds_bound_method(model: nn.Module) -> bool:
+    """Whether ``model`` is a :class:`BoundMethod`, also inside the wrappers
+    that :func:`unwrapped` removes and a ``torch.compile`` wrapper."""
+    network = unwrapped(model)
+    return isinstance(getattr(network, "_orig_mod", network), BoundMethod)
+
+
 class DiffusionMethod(nn.Module):
     """The process, the parameterization and the objective of a diffusion
     method, with the network's time input, outside any model.
@@ -160,8 +167,8 @@ class DiffusionMethod(nn.Module):
     cannot tell which method a checkpoint was trained with, so weights
     trained with another method bind without error when the declarations
     fit. Nothing selects a method for a checkpoint, and nothing here
-    generates: sample with a sampler (``sampler.sample(method.bind(model),
-    ...)``).
+    generates: sample with a sampler (``sampler.sample(model, method=method,
+    ...)``, which binds).
 
     Binding moves nothing: the method's tensors (a schedule's buffers, for
     example) stay where they are, and ``model.to(...)`` does not reach the
@@ -266,13 +273,19 @@ class DiffusionMethod(nn.Module):
         method the weights were trained with.
 
         Raises:
-            TypeError: If ``model`` is not an ``nn.Module``.
+            TypeError: If ``model`` is not an ``nn.Module``, or is already
+                bound to a method.
             IncompatibleComponentsError: If the model and the method do not
                 fit.
         """
         if not isinstance(model, nn.Module):
             raise TypeError(
                 f"bind takes the model as an nn.Module, got {type(model).__name__}"
+            )
+        if holds_bound_method(model):
+            raise TypeError(
+                "the model is already bound to a method; bind the model itself "
+                "(bound.model)"
             )
         network = unwrapped(model)
         representation = declared_representation(network)

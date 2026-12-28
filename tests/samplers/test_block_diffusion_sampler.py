@@ -96,8 +96,8 @@ def _conditional(first: int | None) -> dict[tuple[int, ...], float]:
 
 def _sample(sampler: BlockDiffusionSampler, model: Any, form: str, **kwargs: Any):
     if form == "loop":
-        return sampler.sample(model, **kwargs)
-    return StepSampler(sampler.scheduler(model)).sample(model, **kwargs)
+        return sampler.sample_bound(model, **kwargs)
+    return StepSampler(sampler.scheduler_bound(model)).sample_bound(model, **kwargs)
 
 
 # --- E8: the output distribution ------------------------------------------------------
@@ -139,7 +139,7 @@ def test_the_output_follows_the_target_distribution(
 
 def test_each_call_sees_the_clean_prefix_and_the_block() -> None:
     model = BlockOracle()
-    out = BlockDiffusionSampler(BLOCK).sample(
+    out = BlockDiffusionSampler(BLOCK).sample_bound(
         model, batch_size=3, seq_len=LENGTH, generator=torch.Generator().manual_seed(1)
     )
     assert out.nfe == LENGTH == len(model.states)
@@ -160,7 +160,7 @@ def test_each_call_sees_the_clean_prefix_and_the_block() -> None:
 
 def test_revealed_tokens_never_change() -> None:
     model = BlockOracle()
-    out = BlockDiffusionSampler(BLOCK).sample(
+    out = BlockDiffusionSampler(BLOCK).sample_bound(
         model, batch_size=5, seq_len=LENGTH, generator=torch.Generator().manual_seed(2)
     )
     for state in model.states:
@@ -176,7 +176,7 @@ def test_fixed_positions_are_kept_and_a_fixed_block_costs_no_call() -> None:
     model = BlockOracle()
     prompt_ids = torch.tensor([[1, 0, 0, 1], [0, 1, 1, 0]])
     prompt_mask = torch.tensor([[True, True, False, True], [True, True, True, False]])
-    out = BlockDiffusionSampler(BLOCK).sample(
+    out = BlockDiffusionSampler(BLOCK).sample_bound(
         model,
         prompt_ids=prompt_ids,
         prompt_mask=prompt_mask,
@@ -195,7 +195,7 @@ def test_the_calls_per_block_are_the_most_free_positions_of_a_row() -> None:
     prompt_mask = torch.tensor(
         [[True, False, False, False], [False, False, False, False]]
     )
-    out = BlockDiffusionSampler(BLOCK).sample(
+    out = BlockDiffusionSampler(BLOCK).sample_bound(
         model,
         prompt_ids=prompt_ids,
         prompt_mask=prompt_mask,
@@ -245,8 +245,10 @@ def test_the_loop_and_the_step_form_agree_bit_for_bit(label: str) -> None:
         "prompt_ids": torch.tensor([[3, 4, 5], [6, 7, 8]]),
         "seq_len": 12,
     }
-    loop = sampler.sample(model, generator=torch.Generator().manual_seed(5), **options)
-    steps = StepSampler(sampler.scheduler(model)).sample(
+    loop = sampler.sample_bound(
+        model, generator=torch.Generator().manual_seed(5), **options
+    )
+    steps = StepSampler(sampler.scheduler_bound(model)).sample_bound(
         model, generator=torch.Generator().manual_seed(5), **options
     )
     assert torch.equal(loop.tokens, steps.tokens)
@@ -260,11 +262,11 @@ def test_the_number_of_calls() -> None:
     model = _tiny_block_model()
     generator = torch.Generator().manual_seed(0)
     # First hitting: one call per masked position of the block (row maximum).
-    out = BlockDiffusionSampler(4).sample(
+    out = BlockDiffusionSampler(4).sample_bound(
         model, batch_size=2, seq_len=12, generator=generator
     )
     assert out.nfe == 12
-    out = BlockDiffusionSampler(4).sample(
+    out = BlockDiffusionSampler(4).sample_bound(
         model, prompt_ids=torch.ones(2, 6, dtype=torch.long), seq_len=12,
         generator=generator,
     )  # fmt: skip
@@ -273,7 +275,7 @@ def test_the_number_of_calls() -> None:
     ancestral = BlockDiffusionSampler(
         4, reveal="ancestral", time_grid=LinearTimeGrid(3)
     )
-    out = ancestral.sample(
+    out = ancestral.sample_bound(
         model,
         prompt_ids=torch.ones(2, 4, dtype=torch.long),
         seq_len=12,
@@ -287,14 +289,14 @@ def test_every_draw_comes_from_the_generator() -> None:
     sampler = BlockDiffusionSampler(4, top_p=0.9)
     torch.manual_seed(123)
     state = torch.get_rng_state()
-    first = sampler.sample(
+    first = sampler.sample_bound(
         model, batch_size=3, seq_len=8, generator=torch.Generator().manual_seed(9)
     )
     assert torch.equal(torch.get_rng_state(), state)
-    again = sampler.sample(
+    again = sampler.sample_bound(
         model, batch_size=3, seq_len=8, generator=torch.Generator().manual_seed(9)
     )
-    other = sampler.sample(
+    other = sampler.sample_bound(
         model, batch_size=3, seq_len=8, generator=torch.Generator().manual_seed(10)
     )
     assert torch.equal(first.tokens, again.tokens)
@@ -303,7 +305,7 @@ def test_every_draw_comes_from_the_generator() -> None:
 
 def test_a_generator_on_another_device_is_refused() -> None:
     with pytest.raises(ValueError, match="generator"):
-        BlockDiffusionSampler(4).sample(
+        BlockDiffusionSampler(4).sample_bound(
             _tiny_block_model(),
             batch_size=1,
             seq_len=8,
@@ -318,11 +320,11 @@ def test_the_nucleus_keeps_only_the_most_probable_tokens() -> None:
             probs = torch.tensor([0.6, 0.4, 0.0]).log()
             return Prediction(log_probs=probs.expand(*state.x.shape, 3).clone())
 
-    out = BlockDiffusionSampler(BLOCK, top_p=0.5).sample(
+    out = BlockDiffusionSampler(BLOCK, top_p=0.5).sample_bound(
         Constant(), batch_size=50, seq_len=LENGTH, generator=torch.Generator()
     )
     assert bool((out.tokens == 0).all())
-    full = BlockDiffusionSampler(BLOCK, top_p=1.0).sample(
+    full = BlockDiffusionSampler(BLOCK, top_p=1.0).sample_bound(
         Constant(), batch_size=50, seq_len=LENGTH, generator=torch.Generator()
     )
     assert bool((full.tokens == 1).any())
@@ -349,10 +351,10 @@ def test_one_block_ancestral_is_the_masked_ancestral_sampler_bit_for_bit(
     )
     block = BlockDiffusionSampler(
         8, reveal="ancestral", time_grid=grid, top_p=top_p
-    ).sample(model, generator=torch.Generator().manual_seed(11), **options)
-    whole = MaskedAncestralSampler(grid, top_p=top_p, sampling_dtype="float64").sample(
-        model, generator=torch.Generator().manual_seed(11), **options
-    )
+    ).sample_bound(model, generator=torch.Generator().manual_seed(11), **options)
+    whole = MaskedAncestralSampler(
+        grid, top_p=top_p, sampling_dtype="float64"
+    ).sample_bound(model, generator=torch.Generator().manual_seed(11), **options)
     assert torch.equal(block.tokens, whole.tokens)
     assert block.nfe == whole.nfe
 
@@ -364,7 +366,7 @@ def test_a_canvas_that_is_not_a_whole_number_of_blocks_is_refused() -> None:
     g = torch.Generator().manual_seed(0)
     state = g.get_state()
     with pytest.raises(ValueError, match="whole number of blocks"):
-        BlockDiffusionSampler(4).sample(
+        BlockDiffusionSampler(4).sample_bound(
             _tiny_block_model(), batch_size=1, seq_len=10, generator=g
         )
     assert torch.equal(g.get_state(), state)
@@ -372,7 +374,7 @@ def test_a_canvas_that_is_not_a_whole_number_of_blocks_is_refused() -> None:
 
 def test_padding_is_refused() -> None:
     with pytest.raises(IncompatibleComponentsError, match="padding"):
-        BlockDiffusionSampler(4).sample(
+        BlockDiffusionSampler(4).sample_bound(
             _tiny_block_model(),
             prompt_ids=torch.ones(1, 8, dtype=torch.long),
             prompt_mask=torch.tensor([[True] * 2 + [False] * 6]),
@@ -398,10 +400,10 @@ def test_a_model_not_trained_under_blocks_needs_one_block() -> None:
         16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8, dropout=0.0
     ).eval()
     with pytest.raises(IncompatibleComponentsError, match="block-causal"):
-        BlockDiffusionSampler(4).sample(
+        BlockDiffusionSampler(4).sample_bound(
             model, batch_size=1, seq_len=8, generator=torch.Generator()
         )
-    out = BlockDiffusionSampler(8).sample(
+    out = BlockDiffusionSampler(8).sample_bound(
         model, batch_size=1, seq_len=8, generator=torch.Generator()
     )
     assert out.nfe == 8
@@ -412,7 +414,7 @@ def test_another_block_size_than_the_objectives_is_accepted() -> None:
     # the sampler allows (not validated as equivalent).
     model = _tiny_block_model(block_size=4)
     for size in (2, 8):
-        out = BlockDiffusionSampler(size).sample(
+        out = BlockDiffusionSampler(size).sample_bound(
             model, batch_size=1, seq_len=8, generator=torch.Generator()
         )
         assert out.nfe == 8
@@ -423,13 +425,13 @@ def test_a_model_without_a_structured_objective_can_be_opted_in() -> None:
         16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8, dropout=0.0
     ).eval()
     with pytest.raises(IncompatibleComponentsError, match="swap"):
-        BlockDiffusionSampler(4).sample(
+        BlockDiffusionSampler(4).sample_bound(
             model, batch_size=1, seq_len=8, generator=torch.Generator()
         )
     # A user who knows the network was trained under blocks declares it by
     # swapping in an objective that requires the structure.
     model = swapped(model, objective=BlockDiffusionObjective(4))
-    out = BlockDiffusionSampler(4).sample(
+    out = BlockDiffusionSampler(4).sample_bound(
         model, batch_size=1, seq_len=8, generator=torch.Generator()
     )
     assert out.nfe == 8
@@ -559,7 +561,7 @@ def test_two_free_positions_follow_the_hitting_times(form: str) -> None:
 
 def test_the_times_restart_at_each_block_and_do_not_increase_within_one() -> None:
     model = TimeReader()
-    BlockDiffusionSampler(BLOCK).sample(
+    BlockDiffusionSampler(BLOCK).sample_bound(
         model, batch_size=50, seq_len=LENGTH, generator=torch.Generator().manual_seed(2)
     )
     times = [state.t[:, -BLOCK] for state in model.states]
@@ -576,7 +578,7 @@ def test_a_fixed_position_after_a_free_block_is_refused() -> None:
     g = torch.Generator().manual_seed(0)
     state = g.get_state()
     with pytest.raises(ValueError, match="later block"):
-        BlockDiffusionSampler(BLOCK).sample(
+        BlockDiffusionSampler(BLOCK).sample_bound(
             BlockOracle(),
             prompt_ids=torch.ones(1, LENGTH, dtype=torch.long),
             prompt_mask=torch.tensor([[False, False, False, True]]),
@@ -672,7 +674,7 @@ def test_first_hitting_refuses_a_schedule_that_masks_at_the_data_end() -> None:
 
 def test_the_step_form_refuses_a_second_model_state_for_one_call() -> None:
     model = BlockOracle()
-    scheduler = BlockDiffusionSampler(BLOCK).scheduler(model)
+    scheduler = BlockDiffusionSampler(BLOCK).scheduler_bound(model)
     scheduler.set_timesteps(fixed_positions=torch.zeros(1, LENGTH, dtype=torch.bool))
     x = torch.full((1, LENGTH), MASK)
     scheduler.model_state(x, scheduler.timesteps[0], generator=torch.Generator())
@@ -697,7 +699,7 @@ def test_a_tiny_mask_probability_at_the_noise_end_gives_uniform_times(
     # free position.
     n = 4000
     model = _NearlyUnmaskedAtNoise(LogLinearInterpolatingSchedule(eps=1 - 1e-9))
-    BlockDiffusionSampler(BLOCK, sampling_dtype=dtype).sample(
+    BlockDiffusionSampler(BLOCK, sampling_dtype=dtype).sample_bound(
         model,
         prompt_ids=torch.zeros(n, 1, dtype=torch.long),
         seq_len=BLOCK,
@@ -748,7 +750,7 @@ def test_the_nominal_times_are_those_of_the_expected_mask_probabilities(
     # m_0 (n - k) / (n + 1); the entry is the time of that mask probability.
     model = BlockOracle(block_size=4)
     model.process = MaskedDiffusion(LogLinearInterpolatingSchedule(eps=eps), MASK)
-    scheduler = BlockDiffusionSampler(4).scheduler(model)
+    scheduler = BlockDiffusionSampler(4).scheduler_bound(model)
     scheduler.set_timesteps(fixed_positions=torch.zeros(1, 4, dtype=torch.bool))
     torch.testing.assert_close(
         scheduler.timesteps, torch.tensor(expected), rtol=0, atol=1e-6
