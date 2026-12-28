@@ -12,7 +12,7 @@ from pathlib import Path
 import torch
 from safetensors import safe_open
 
-from dlmkit.models.ddit._network_call import _check_rotary
+from dlmkit.models.ddit.modeling_ddit import _check_rotary
 
 
 def check_stored_frequencies(file: Path, name: str, head_dim: int) -> None:
