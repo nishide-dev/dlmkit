@@ -21,7 +21,7 @@ from dlmkit.methods import (
     nemotron_sigma_sampler,
 )
 from dlmkit.models import NemotronLabsSigmaConfig, NemotronLabsSigmaModel
-from dlmkit.models.nemotron_sigma._network_configuration import (
+from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
     NemotronSigmaNetworkConfig,
 )
 from dlmkit.processes import GaussianDiffusion
@@ -286,8 +286,26 @@ def test_a_network_other_than_sigmas_is_refused() -> None:
         parameterization=model.parameterization,
         objective=model.objective,
     )
-    with pytest.raises(IncompatibleComponentsError, match="_OtherNetwork"):
+    with pytest.raises(IncompatibleComponentsError) as refusal:
         NemotronSigmaSampler().check(stand_in)  # ty: ignore[invalid-argument-type] - a stand-in model
+    assert str(refusal.value) == (
+        "NemotronSigmaSampler is the generation of the Nemotron-Labs-Sigma network "
+        "and reads its embedding table and noise-level ends; the model's network "
+        "is _OtherNetwork"
+    )
+
+
+def test_a_subclass_of_sigmas_network_is_taken() -> None:
+    class Derived(NemotronLabsSigmaModel):
+        pass
+
+    base = _model()
+    network = Derived(cast(NemotronLabsSigmaConfig, _sigma(base).config))
+    network.load_state_dict(base.network.state_dict())
+    derived = nemotron_sigma_method().bind(network).eval()
+    assert type(derived.network) is Derived
+    ours, theirs = _sample(_small(), derived), _sample(_small(), base)
+    assert torch.equal(ours.tokens, theirs.tokens) and ours.nfe == theirs.nfe
 
 
 def test_the_noise_levels_are_linear_from_the_noisy_end_in_float64() -> None:

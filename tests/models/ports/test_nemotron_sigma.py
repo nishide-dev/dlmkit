@@ -55,19 +55,17 @@ from transformers import DynamicCache
 from transformers.cache_utils import DynamicLayer
 
 from dlmkit.methods import BoundMethod, nemotron_sigma_method
-from dlmkit.models.nemotron_sigma._network_call import (
-    ATTENTION_IMPLEMENTATION,
-    _kernels_for_masked_cuda_call,
-)
-from dlmkit.models.nemotron_sigma._network_configuration import (
-    NemotronSigmaNetworkConfig,
-    published_rope,
-)
 from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
     NemotronLabsSigmaConfig,
+    NemotronSigmaNetworkConfig,
     network_fields,
+    published_rope,
 )
-from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import NemotronLabsSigmaModel
+from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import (
+    ATTENTION_IMPLEMENTATION,
+    NemotronLabsSigmaModel,
+    _kernels_for_masked_cuda_call,
+)
 from dlmkit.objectives import InferenceOnlyObjective
 from dlmkit.types import DiffusionState
 from tests.models.ports import sigma_cases as cases
