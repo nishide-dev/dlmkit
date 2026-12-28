@@ -43,6 +43,7 @@ from dlmkit.methods import (
     llada_method,
     llada_sampler,
     mdlm_method,
+    nemotron_diffusion_method,
     sedd_method,
 )
 from dlmkit.models import (
@@ -54,6 +55,8 @@ from dlmkit.models import (
     DreamModel,
     LLaDAModelLM,
     MDLMConfig,
+    NemotronLabsDiffusionConfig,
+    NemotronLabsDiffusionModel,
 )
 from dlmkit.models.ddit.configuration_published_ddit import SEDDConfig
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
@@ -440,6 +443,39 @@ def test_lladas_own_defaults_give_what_given_ones_give() -> None:
     info = declared.get_model_info()
     assert same_values(info, given.get_model_info())
     assert info["dlmkit"]["sampler"]["config"]["type"] == "llada"
+
+
+def test_nemotron_diffusions_own_defaults_give_what_given_ones_give() -> None:
+    """The default sampler has blocks of 32: a request for another number of
+    tokens than a multiple of it is refused before the model is called."""
+    config = NemotronLabsDiffusionConfig(
+        vocab_size=FEW, hidden_size=16, intermediate_size=16, num_hidden_layers=1,
+        num_attention_heads=2, num_key_value_heads=1, head_dim=8,
+        max_position_embeddings=64, mask_token_id=FEW_MASK, eos_token_id=1,
+    )  # fmt: skip
+    torch.manual_seed(1)
+    model = NemotronLabsDiffusionModel(config).eval()
+    options: dict[str, Any] = {"seed": 3, "likelihood_time_samples": 2}
+    given = HarnessLM(
+        model,
+        _few_words(),
+        method=nemotron_diffusion_method(mask_token_id=FEW_MASK),
+        sampler=NemotronDiffusionSampler(
+            32, threshold=0.9, eos_token_id=1, pad_token_id=1, use_cache=True
+        ),
+        **options,
+    )
+    declared = HarnessLM(model, _few_words(), **options)
+    assert declared.loglikelihood(SCORE) == given.loglikelihood(SCORE)
+    requests = [_request("generate_until", "1 + 2 =", {"max_gen_toks": 32})]
+    texts = declared.generate_until(requests)
+    assert texts == given.generate_until(requests)
+    assert any(texts)
+    assert same_values(declared.get_model_info(), given.get_model_info())
+    counted = Counter(model)
+    with pytest.raises(ValueError, match="whole number of blocks"):
+        declared.generate_until(GENERATE)
+    assert counted.calls == 0
 
 
 def test_dreams_sampler_is_asked_for_and_its_method_is_not() -> None:

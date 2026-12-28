@@ -71,7 +71,8 @@ The comparisons, with the criteria the existing tests register
   the second CPU generation set, the sampler in both forms, the calls made
   again on the routine's states, and a hash-based equivalent of the set's
   strict criterion (below); and the model's own ``generate`` against the
-  routine's returned ids and count.
+  routine's ids, cut one past the first EOS, and its count, corrected as for
+  the sampler.
 
 The references hold no loss and no prediction of the method, so neither is
 compared. There is no control by a second implementation and no call is
@@ -334,9 +335,10 @@ CRITERIA = {
     ),
     "strict": f"{STRICT_CHECK}. The registered rule: {cases.CPU_STRICT_CRITERION}",
     "generate": (
-        "generate(prompt, max_new_tokens, block_length, threshold, temperature, "
-        "eos_token_id), after torch.manual_seed with the run's seed, returns the "
-        "routine's recorded output_ids and nfe exactly"
+        "generate with the run's length and settings, after torch.manual_seed "
+        "with its seed, returns the routine's recorded output_ids cut one past "
+        "their first EOS, and an nfe that is the routine's corrected for the "
+        "known differences of the two counts"
     ),
 }
 
@@ -961,21 +963,26 @@ def _generated(network: Any, run: Any, recorded: dict[str, Any]) -> dict[str, An
     device = next(network.parameters()).device
     with torch.random.fork_rng(devices=[device] if device.type == "cuda" else []):
         torch.manual_seed(setting.seed or 0)
-        ids, nfe = network.generate(
+        output = network.generate(
             torch.tensor([recorded["input_ids"]], device=device),
-            run.max_new_tokens,
-            setting.block_length,
-            threshold=setting.threshold,
+            max_new_tokens=run.max_new_tokens,
+            return_dict_in_generate=True,
+            block_length=setting.block_length,
+            # generate takes None for its default, and False for no threshold.
+            threshold=False if setting.threshold is None else setting.threshold,
             temperature=setting.temperature,
             eos_token_id=cases.EOS_TOKEN_ID,
         )
-    same = ids.tolist() == [recorded["output_ids"]]
+    cut, end = _routine_end(recorded, setting, network.config.mask_token_id)
+    expected = compare.expected_nfe(recorded["nfe"], end, setting.block_length)
+    same = output.sequences.tolist() == [cut]
     return _judged(
         ("publisher_named", "generate", run.name, None),
-        same and nfe == recorded["nfe"],
+        same and output.nfe == expected,
         ids_equal=same,
-        length=ids.shape[1],
-        nfe=nfe,
+        length=output.sequences.shape[1],
+        nfe=output.nfe,
+        expected_nfe=expected,
         routine_nfe=recorded["nfe"],
         mask_before_eos=compare.mask_before_eos(
             recorded["output_ids"],

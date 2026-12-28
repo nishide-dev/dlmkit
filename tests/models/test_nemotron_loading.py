@@ -27,8 +27,6 @@ from safetensors.torch import load_file
 from torch import Tensor, nn
 from transformers import (
     AutoModel,
-    GenerationConfig,
-    GenerationMixin,
     Ministral3Config,
     PreTrainedConfig,
 )
@@ -347,11 +345,7 @@ def test_the_names_are_those_the_published_file_points_to() -> None:
 
 def test_the_declarations_of_the_network() -> None:
     cls = NemotronLabsDiffusionModel
-    assert cls.__bases__ == (
-        DiffusionPreTrainedModel,
-        Ministral3PreTrainedModel,
-        GenerationMixin,
-    )
+    assert cls.__bases__ == (DiffusionPreTrainedModel, Ministral3PreTrainedModel)
     assert cls.config_class is NemotronLabsDiffusionConfig
     assert cls.base_model_prefix == "encoder"
     assert cls._tied_weights_keys == {
@@ -382,13 +376,12 @@ def test_the_capabilities_are_the_class_s_own() -> None:
     )
 
 
-def test_the_network_generates_for_transformers() -> None:
-    # What generate computes and what the configuration holds are checked in
-    # test_nemotron_generate.py.
+def test_the_network_has_its_own_generate_and_not_transformers() -> None:
+    # What generate computes is checked in test_nemotron_generate.py.
     model = _model()
-    assert model.can_generate() is True
+    assert not model.can_generate()
     assert "generate" in vars(NemotronLabsDiffusionModel)
-    assert type(model.generation_config) is GenerationConfig
+    assert not hasattr(model, "generation_config")
 
 
 # --- the class's own call ------------------------------------------------------

@@ -20,7 +20,7 @@ The comparisons that need the published weights do not run in CI, which has neit
 
 A comparison with recorded outputs of DLMKit's earlier implementation, or with the composed model, is not a comparison with the publisher and gives no row the status `validated`.
 
-**What generates.** The generation results are of the samplers called on a model with its method. They were not repeated through `LLaDAModelLM.generate` or `DreamModel.generate`, which call the same samplers; that the two ways give the same tokens is tested on small random models only.
+**What generates.** The generation results are of the samplers called on a model with its method. They were not repeated through the `generate` of `LLaDAModelLM`, `DreamModel` or `NemotronLabsDiffusionModel`, which call the same samplers; that the two ways give the same tokens is tested on small random models only. Where the results of Nemotron-Labs-Diffusion 8B Instruct name `generate`, it is the one that the class had up to 0.4.0, with the publisher's arguments, return value and count ([`generate`](../models/nemotron-labs-diffusion.md#generate)).
 
 **The latest run on the CPU.** On 28 December 2026, at commit `dba5e63`, which no longer has the composed model (Python 3.11.17, torch 2.15.0, transformers 5.26.0; float32, one thread, GPUs hidden), the CPU tests named below were run, except the replays of Nemotron-Labs-Diffusion's generation, and passed. The GPU comparisons were not repeated at that commit: each GPU result is of the commit given with it.
 
