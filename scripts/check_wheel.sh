@@ -78,6 +78,7 @@ TESTS=(
     tests/models/test_diffusion_gemma_network_call.py
     tests/models/test_diffusion_gemma_upstream.py
     tests/models/test_dream_config.py
+    tests/models/test_dream_generate.py
     tests/models/test_dream_loading.py
     tests/models/test_elf_config.py
     tests/models/test_elf_loading.py

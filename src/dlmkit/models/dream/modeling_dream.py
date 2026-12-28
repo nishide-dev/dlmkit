@@ -81,13 +81,14 @@ The published checkpoint has transformers' Qwen2 names (``model.layers.N...``,
 publishers is copied (``docs/licensing.md``).
 """
 
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import torch
 from torch import Tensor, nn
 from transformers import Cache
 from transformers.models.qwen2.modeling_qwen2 import Qwen2Model, Qwen2PreTrainedModel
 
+from dlmkit.models._generate import DiffusionGenerateOutput, generate_with_defaults
 from dlmkit.models._layers import (
     checked_position_ids,
     network_mask,
@@ -106,6 +107,10 @@ from dlmkit.models._prefix_cache import (
     takes_cache_rope,
 )
 from dlmkit.models.dream.configuration_dream import DreamConfig
+
+if TYPE_CHECKING:
+    from dlmkit.methods import DiffusionMethod
+    from dlmkit.samplers import DreamSampler
 
 
 class DreamBackbone(Qwen2Model):
@@ -135,9 +140,16 @@ class DreamModel(DiffusionPreTrainedModel, Qwen2PreTrainedModel):
     another call meanwhile.
 
     The network refuses, when it is built, a configuration that
-    :meth:`DreamConfig.check` refuses (one changed after it was built). The
-    model does not generate (it has no ``generate``): sampling is a
-    sampler's.
+    :meth:`DreamConfig.check` refuses (one changed after it was built).
+
+    The class declares its default method (:meth:`default_method`), which the
+    samplers, the evaluation and :meth:`generate` use. It reads the Dream and
+    the DiffuCoder checkpoints, whose published routines end the time grid at
+    different values, and the configuration does not tell them apart: so its
+    sampler (:meth:`default_sampler`) and ``generate`` need ``eps``, and an
+    entry that generates needs ``sampler=``. ``generate`` is not
+    transformers': ``can_generate()`` is false, and no generation
+    configuration is read or saved.
     """
 
     config_class = DreamConfig
@@ -177,6 +189,154 @@ class DreamModel(DiffusionPreTrainedModel, Qwen2PreTrainedModel):
         if takes_cache_rope(self.config):
             return (*names, "prefix_cache")
         return names
+
+    def default_method(self) -> "DiffusionMethod":
+        """:func:`~dlmkit.methods.dream_method` with the mask token of this
+        model's configuration, for Dream and DiffuCoder alike: what
+        :meth:`generate`, DLMKit's samplers and evaluation use without
+        ``method=``. The class gives it; the checkpoint is not asked how it
+        was trained."""
+        from dlmkit.methods import dream_method
+
+        return dream_method(mask_token_id=self.config.mask_token_id)
+
+    def default_sampler(
+        self,
+        *,
+        eps: float | None = None,
+        steps: int | None = None,
+        algorithm: Literal["origin", "maskgit_plus", "topk_margin", "entropy"]
+        | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
+        top_k: int | None = None,
+        algorithm_temperature: float | None = None,
+    ) -> "DreamSampler":
+        """:func:`~dlmkit.methods.dream_sampler`, with ``eps`` and the settings
+        of :meth:`generate` that are given in the place of its own; with
+        DiffuCoder's ``eps``, :func:`~dlmkit.methods.diffucoder_sampler`.
+
+        Raises:
+            TypeError: Without ``eps``. Evaluation calls this without
+                arguments when ``sampler=`` is left out, and so refuses.
+        """
+        from dlmkit.methods import diffucoder_sampler, dream_sampler
+        from dlmkit.samplers import DreamSampler
+
+        preset = dream_sampler()
+        if eps is None:
+            raise TypeError(
+                "DreamModel needs eps, the last time of the sampler's grid: its "
+                "class reads the Dream and the DiffuCoder checkpoints, whose "
+                "published routines end at different times, and the configuration "
+                f"does not tell which. For generate, pass eps={preset.eps:g} for "
+                f"Dream or eps={diffucoder_sampler().eps:g} for DiffuCoder; where "
+                "a sampler is taken, pass sampler=dream_sampler() or "
+                "sampler=diffucoder_sampler() (dlmkit.methods)"
+            )
+        given = {
+            "num_steps": steps,
+            "algorithm": algorithm,
+            "temperature": temperature,
+            "top_p": top_p,
+            "top_k": top_k,
+            "algorithm_temperature": algorithm_temperature,
+        }
+        settings: dict[str, Any] = {
+            name: getattr(preset, name) if value is None else value
+            for name, value in given.items()
+        }
+        if type(top_k) is int and top_k == 0:
+            settings["top_k"] = None  # the sampler's value for no filter
+        return DreamSampler(eps=eps, **settings)
+
+    def generate(
+        self,
+        input_ids: Tensor,
+        attention_mask: Tensor | None = None,
+        *,
+        max_new_tokens: int,
+        generator: torch.Generator | None = None,
+        return_dict_in_generate: bool = False,
+        eps: float | None = None,
+        steps: int | None = None,
+        algorithm: Literal["origin", "maskgit_plus", "topk_margin", "entropy"]
+        | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
+        top_k: int | None = None,
+        algorithm_temperature: float | None = None,
+    ) -> Tensor | DiffusionGenerateOutput:
+        """Generate ``max_new_tokens`` tokens after each prompt, with
+        :meth:`default_method` and :meth:`default_sampler`: the result is that
+        of ``sampler.sample(model, ...)`` with these two. For another method or
+        sampler, call the sampler.
+
+        ``eps`` has to be given: ``1e-3`` for the Dream checkpoints, ``1e-12``
+        for the DiffuCoder ones. Another setting left at ``None`` has the value
+        of :func:`~dlmkit.methods.dream_sampler`, which is that of
+        :func:`~dlmkit.methods.diffucoder_sampler` too. Every row has the full
+        length: the generation does not stop at an end-of-sequence token, and
+        the tokens after one are returned. This is not transformers'
+        ``generate``: its other arguments (``generation_config``,
+        ``eos_token_id``, ``logits_processor``, ``streamer``, ...) are a
+        ``TypeError``.
+
+        Args:
+            input_ids: The prompts, ``[B, P]``.
+            attention_mask: ``[B, P]``, False (or 0) at padding. Prompts of
+                different lengths are padded on the left.
+            max_new_tokens: How many positions to generate in every row.
+            generator: The generator every random number is drawn from, on the
+                model's device; ``None`` draws from torch's default one.
+            return_dict_in_generate: Return the counts beside the tokens.
+            eps: The last time of the grid, in ``(0, 1)``. Required, although
+                the signature shows ``None``, which is refused.
+            steps: The number of steps (``num_steps`` of
+                :class:`~dlmkit.samplers.DreamSampler`).
+            algorithm: ``"origin"``, ``"maskgit_plus"``, ``"topk_margin"`` or
+                ``"entropy"``.
+            temperature: The sampling temperature; 0 takes the most probable
+                token.
+            top_p: Nucleus filtering; 1 is without, as by default.
+            top_k: Keep the ``top_k`` largest logits; 0 keeps all. ``None`` is
+                the default, 50, not the ``None`` of
+                :class:`~dlmkit.samplers.DreamSampler`, which keeps all.
+            algorithm_temperature: As in
+                :class:`~dlmkit.samplers.DreamSampler`; 0 is without, as by
+                default.
+
+        Returns:
+            The prompts and the generated tokens, ``[B, P + max_new_tokens]``;
+            with ``return_dict_in_generate``, a ``ModelOutput`` with them as
+            ``sequences``, the number of model calls ``nfe``, ``num_masked``
+            per row, and ``lengths``, which is ``None``.
+
+        Raises:
+            TypeError: Without ``eps``; if the class of the model overrides
+                ``forward`` without declaring the defaults again, or declares
+                none.
+            TypeError, ValueError: For invalid arguments, as
+                :class:`~dlmkit.samplers.DreamSampler` and its ``sample``; all
+                before any random draw or model call.
+        """
+        return generate_with_defaults(
+            self,
+            input_ids,
+            attention_mask,
+            max_new_tokens=max_new_tokens,
+            generator=generator,
+            return_dict_in_generate=return_dict_in_generate,
+            settings={
+                "eps": eps,
+                "steps": steps,
+                "algorithm": algorithm,
+                "temperature": temperature,
+                "top_p": top_p,
+                "top_k": top_k,
+                "algorithm_temperature": algorithm_temperature,
+            },
+        )
 
     def forward(
         self,

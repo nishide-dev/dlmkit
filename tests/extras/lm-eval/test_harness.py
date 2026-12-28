@@ -37,12 +37,23 @@ from dlmkit.methods import (
     BoundMethod,
     DiffusionMethod,
     bd3lm_method,
+    dream_method,
+    dream_sampler,
     llada_method,
     llada_sampler,
     mdlm_method,
     sedd_method,
 )
-from dlmkit.models import BD3LM, MDLM, SEDD, BD3LMConfig, LLaDAModelLM, MDLMConfig
+from dlmkit.models import (
+    BD3LM,
+    MDLM,
+    SEDD,
+    BD3LMConfig,
+    DreamConfig,
+    DreamModel,
+    LLaDAModelLM,
+    MDLMConfig,
+)
 from dlmkit.models.ddit.configuration_published_ddit import SEDDConfig
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.registry import to_config
@@ -427,6 +438,39 @@ def test_lladas_own_defaults_give_what_given_ones_give() -> None:
     info = declared.get_model_info()
     assert same_values(info, given.get_model_info())
     assert info["dlmkit"]["sampler"]["config"]["type"] == "llada"
+
+
+def test_dreams_sampler_is_asked_for_and_its_method_is_not() -> None:
+    """Dream and DiffuCoder share the class and not the sampler: a generation
+    request without one is refused in the words of ``generate`` without
+    ``eps``, before the model is called; likelihood requests need none."""
+    config = DreamConfig(
+        vocab_size=FEW, hidden_size=16, intermediate_size=16, num_hidden_layers=1,
+        num_attention_heads=2, num_key_value_heads=1, max_position_embeddings=32,
+        mask_token_id=FEW_MASK, pad_token_id=0, bos_token_id=1, eos_token_id=1,
+    )  # fmt: skip
+    torch.manual_seed(0)
+    model = DreamModel(config).eval()
+    options: dict[str, Any] = {"seed": 3, "likelihood_time_samples": 2}
+    alone = HarnessLM(model, _few_words(), **options)
+    counted = Counter(model)
+    with pytest.raises(TypeError, match="for DiffuCoder") as raised:
+        alone.generate_until(GENERATE)
+    with pytest.raises(TypeError) as wanted:
+        model.generate(torch.tensor([[3, 4]]), max_new_tokens=2)
+    assert str(raised.value) == str(wanted.value)
+    assert counted.calls == 0
+
+    options["sampler"] = dream_sampler()
+    declared = HarnessLM(model, _few_words(), **options)
+    method = dream_method(mask_token_id=FEW_MASK)
+    given = HarnessLM(model, _few_words(), method=method, **options)
+    scores = given.loglikelihood(SCORE)
+    assert alone.loglikelihood(SCORE) == declared.loglikelihood(SCORE) == scores
+    texts = declared.generate_until(GENERATE)
+    assert texts == given.generate_until(GENERATE)
+    assert any(texts)
+    assert same_values(declared.get_model_info(), given.get_model_info())
 
 
 def test_the_adapter_binds_the_model_once(monkeypatch: pytest.MonkeyPatch) -> None:

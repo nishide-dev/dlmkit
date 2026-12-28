@@ -8,6 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pytest
 import torch
 from peft import LoraConfig, PeftModel, get_peft_model
 from torch import Tensor, nn
@@ -23,12 +24,14 @@ from dlmkit.evaluation import (
 from dlmkit.methods import (
     BoundMethod,
     DiffusionMethod,
+    diffucoder_sampler,
+    dream_method,
     llada_method,
     llada_sampler,
     mdlm_method,
 )
 from dlmkit.methods.method import unwrapped
-from dlmkit.models import ELF, MDLM, DDiTConfig, DDiTModel, MDLMConfig
+from dlmkit.models import ELF, MDLM, DDiTConfig, DDiTModel, DreamModel, MDLMConfig
 from dlmkit.objectives import ELFState
 from dlmkit.protocols import check_capabilities
 from dlmkit.samplers import ELFSampler, MaskedAncestralSampler, StepSampler
@@ -299,11 +302,11 @@ def test_an_elf_model_with_adapters_takes_its_self_conditioning_input() -> None:
 # --- a class with defaults and a generate ---------------------------------------------
 
 
-def _adapted_llada() -> tuple[PeftModel, nn.Module]:
-    """A small LLaDA with trained-looking LoRA adapters, and the same model
-    without them."""
+def _adapted(family: Callable[[], BoundMethod]) -> tuple[PeftModel, nn.Module]:
+    """A small model of ``family`` with trained-looking LoRA adapters, and the
+    same model without them."""
     torch.manual_seed(0)
-    base = weighted.llada().network
+    base = family().network
     adapted = get_peft_model(base, LoraConfig(r=2, target_modules=["q_proj", "v_proj"]))
     generator = torch.Generator().manual_seed(1)
     with torch.no_grad():
@@ -311,14 +314,14 @@ def _adapted_llada() -> tuple[PeftModel, nn.Module]:
             if "lora_B" in name:
                 parameter.normal_(generator=generator)
     assert isinstance(adapted, PeftModel)
-    return adapted.eval(), weighted.llada().network.eval()
+    return adapted.eval(), family().network.eval()
 
 
 def test_an_adapted_llada_samples_and_generates_with_its_class_defaults() -> None:
     """The defaults are read from the model inside; the sampler calls the
     ``PeftModel``. ``PeftModel`` hands ``generate`` to the model inside, whose
     layers are the adapted ones, so the tokens are the same."""
-    adapted, plain = _adapted_llada()
+    adapted, plain = _adapted(weighted.llada)
     prompt = torch.tensor([[5, 6, 7], [0, 8, 9]])
     mask = torch.tensor([[1, 1, 1], [0, 1, 1]])
     options: dict[str, Any] = {
@@ -348,7 +351,7 @@ def test_an_adapted_llada_samples_and_generates_with_its_class_defaults() -> Non
 
 
 def test_the_record_of_an_adapted_llada_is_that_of_the_defaults_written() -> None:
-    adapted, _ = _adapted_llada()
+    adapted, _ = _adapted(weighted.llada)
 
     def record(**given: Any) -> str:
         return evaluate(
@@ -360,3 +363,61 @@ def test_the_record_of_an_adapted_llada_is_that_of_the_defaults_written() -> Non
 
     method = llada_method(mask_token_id=MASK)
     assert record() == record(method=method, sampler=llada_sampler())
+
+
+def test_an_adapted_dream_generates_with_the_end_it_is_given() -> None:
+    """As for LLaDA, but for the sampler, which is never chosen: the tokens of
+    ``generate`` with DiffuCoder's ``eps`` are those of its sampler on the
+    ``PeftModel``, and the record is that of the method written."""
+    adapted, plain = _adapted(weighted.dream)
+    prompt = torch.tensor([[5, 6, 7], [0, 8, 9]])
+    mask = torch.tensor([[1, 1, 1], [0, 1, 1]])
+    counted = Counter(adapted)
+
+    def sample(model: nn.Module, **given: Any) -> Tensor:
+        return (
+            diffucoder_sampler()
+            .sample(
+                model,
+                prompt_ids=prompt,
+                attention_mask=mask,
+                seq_len=11,
+                generator=torch.Generator().manual_seed(2),
+                **given,
+            )
+            .tokens
+        )
+
+    declared = sample(adapted)
+    assert counted.calls == 512
+    method = dream_method(mask_token_id=MASK)
+    assert_same_bits(declared, sample(adapted, method=method), "tokens")
+    options: dict[str, Any] = {"max_new_tokens": 8}
+    generated = adapted.generate(
+        prompt,
+        mask,
+        eps=1e-12,
+        generator=torch.Generator().manual_seed(2),
+        **options,
+    )
+    assert_same_bits(generated, declared, "tokens")
+    # At temperature 0 the adapters show in the tokens.
+    options |= {"eps": 1e-3, "steps": 4, "temperature": 0.0}
+    assert isinstance(plain, DreamModel)
+    unadapted = plain.generate(prompt, mask, **options)
+    assert isinstance(unadapted, Tensor)
+    assert not torch.equal(unadapted, adapted.generate(prompt, mask, **options))
+    del options["eps"]
+    with pytest.raises(TypeError, match="for DiffuCoder"):
+        adapted.generate(prompt, mask, **options)
+
+    def record(**given: Any) -> str:
+        return evaluate(
+            adapted,
+            UnconditionalGeneration(num_samples=2, seq_len=6),
+            sampler=diffucoder_sampler(),
+            generator=torch.Generator().manual_seed(2),
+            **given,
+        ).to_json()
+
+    assert record() == record(method=method)
