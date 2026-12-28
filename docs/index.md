@@ -73,7 +73,7 @@ print(dlmkit.__version__)
   port's two attention modes (8B Instruct; compared in float32 on the CPU
   only, the bfloat16 comparison on a GPU has not been run); the DiffusionGemma
   port against transformers' `DiffusionGemmaForBlockDiffusion` (26B A4B, text
-  only, in bfloat16 on two GPUs); the FLUNG 8B port and its generation
+  only, in bfloat16 on two GPUs); the FLUNG port and its generation
   routine against the publisher's code on the published weights (in
   bfloat16 on one GPU, bit for bit; [Validation](validation/published-ports.md#flung-8b-against-the-publishers-code-on-the-published-weights));
   the Nemotron-Labs-Sigma port and its generation against the publisher's
@@ -145,7 +145,7 @@ More examples, each on the page that describes it:
 - [Loading weights](models/loading.md): published models from their
   repository, the known checkpoints at pinned revisions, local copies, and the converted SEDD and ELF checkpoints;
   [LLaDA and Dream](models/llada-and-dream.md): chat generation with the
-  publishers' routines, and LoRA on 4-bit weights; [FLUNG 8B](models/flung-8b.md):
+  publishers' routines, and LoRA on 4-bit weights; [FLUNG](models/flung.md):
   chat generation with the publisher's routine.
 - [Samplers](concepts/samplers.md#prompts): prompts, the step form under
   the generic loop; [Block diffusion](concepts/block-diffusion.md):

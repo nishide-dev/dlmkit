@@ -418,10 +418,21 @@ class _NarrowFlungConfig(FlungConfig):
         return 24
 
 
+def _flung_method(**table: Any) -> DiffusionMethod:
+    """FLUNG's method, with its training objective for the ``table``'s values
+    if they are given. The pinned commit has no ``flung_objective``: there the
+    method without an objective and the one for a table are two functions."""
+    if hasattr(presets, "flung_objective"):
+        objective = presets.flung_objective(**table) if table else None
+        return presets.flung_method(objective=objective)
+    pinned: Any = presets
+    return pinned.flung_method(**table) if table else pinned.flung_8b_method()
+
+
 def flung(seed: int) -> BoundMethod:
     config = _NarrowFlungConfig(vocab_size=inputs.VOCAB, d_model=16, depth=2, n_heads=2)
     model = initialised("flung", FlungModel(config), seed)
-    return presets.flung_8b_method().bind(model)
+    return _flung_method().bind(model)
 
 
 def sigma(seed: int, distilled: bool = False) -> BoundMethod:
@@ -521,7 +532,7 @@ def embedding_flow(
         EmbeddingDiffusionConfig(network=network, representation=table)
     )
     assert table.row_norm is not None
-    method = presets.flung_method(
+    method = _flung_method(
         vocab_size=inputs.VOCAB,
         embedding_dim=inputs.FLOW_WIDTH,
         row_norm=table.row_norm,

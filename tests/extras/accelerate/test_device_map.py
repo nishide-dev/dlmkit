@@ -1,6 +1,6 @@
 """A model read with ``device_map`` and bound to its method predicts as the
 same checkpoint read without one: DLMKit's Transformer, the publisher-named
-LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, FLUNG 8B and
+LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, FLUNG and
 Nemotron-Labs-Sigma, SEDD (in both layouts), UDLM, Duo,
 ``EmbeddingDiffusionModel`` (Gaussian and FLUNG's flow) and ELF (its
 encoder in memory), each with its method, from

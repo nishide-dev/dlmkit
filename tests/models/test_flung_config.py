@@ -1,4 +1,4 @@
-"""The configuration of FLUNG 8B under the publisher's names.
+"""The configuration of FLUNG under the publisher's names.
 
 Its arguments fall in three groups: the publisher's fields (read, checked and
 refused unless at the implemented value, or ignored); the arguments

@@ -12,7 +12,7 @@ early steps and settles in the late ones), a prompt drawn there, the
 routine's settings and seed, with float32 weights (no autocast) and with
 bf16 weights (under the CPU autocast the routine enters for them), with one
 intra-op thread. The tests run the sampler on the bound model of
-``flung_8b_method`` with the same weights, prompt, settings and a CPU
+``flung_method`` with the same weights, prompt, settings and a CPU
 generator of the same seed, and require, bit for bit:
 
 - the output: the routine's ``reply_ids`` followed by its end token in

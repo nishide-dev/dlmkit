@@ -58,11 +58,9 @@
 
 ::: dlmkit.methods.diffucoder_sampler
 
-::: dlmkit.methods.flung_8b_method
-
-::: dlmkit.methods.flung_8b_sampler
-
 ::: dlmkit.methods.flung_method
+
+::: dlmkit.methods.flung_objective
 
 ::: dlmkit.methods.flung_sampler
 

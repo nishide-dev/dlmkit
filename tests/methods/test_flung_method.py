@@ -1,4 +1,4 @@
-"""FLUNG 8B through ``flung_8b_method`` bound to the publisher-named
+"""FLUNG through ``flung_method`` bound to the publisher-named
 ``FlungModel``, which holds the embedding table and declares how it is read,
 at small sizes with random weights on the CPU, against the references recorded
 from the publisher's generation routine
@@ -25,7 +25,7 @@ from torch import Tensor, nn
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod, DiffusionMethod
-from dlmkit.methods.presets import flung_8b_method, flung_8b_sampler
+from dlmkit.methods.presets import flung_method, flung_sampler
 from dlmkit.models.flung.configuration_flung import FlungConfig
 from dlmkit.models.flung.modeling_flung import FlungModel
 from dlmkit.objectives import GaussianCrossEntropyObjective, InferenceOnlyObjective
@@ -60,7 +60,7 @@ def network_of(bound: BoundMethod) -> FlungModel:
 
 
 def test_the_components_and_the_samplers_defaults() -> None:
-    method = flung_8b_method()
+    method = flung_method()
     process = method.process
     assert isinstance(process, GaussianDiffusion)
     assert to_config(process) == to_config(
@@ -69,7 +69,7 @@ def test_the_components_and_the_samplers_defaults() -> None:
     assert isinstance(method.parameterization, SoftmaxParameterization)
     assert isinstance(method.objective, InferenceOnlyObjective)
     assert method.time_input == "t"
-    assert to_config(flung_8b_sampler()) == {
+    assert to_config(flung_sampler()) == {
         "type": "flung_block",
         "max_new_tokens": 2048,
         "steps": 64,
@@ -85,7 +85,7 @@ def test_a_gaussian_cross_entropy_objective_is_refused_at_bind() -> None:
     """It needs a representation that rounds (``decode_logits``), which the
     model's declaration does not have: the method is built, and bind
     refuses."""
-    method = flung_8b_method()
+    method = flung_method()
     swapped = method.swap(objective=GaussianCrossEntropyObjective())
     built = DiffusionMethod(
         method.process, method.parameterization, GaussianCrossEntropyObjective()
@@ -168,10 +168,10 @@ class _WithoutTable(FlungModel):
 
 def test_a_model_without_the_declaration_is_refused_by_the_sampler() -> None:
     model = _WithoutTable(FlungConfig(vocab_size=16, d_model=16, depth=1, n_heads=2))
-    bound = flung_8b_method().bind(model)
+    bound = flung_method().bind(model)
     assert bound.representation is None
     with pytest.raises(IncompatibleComponentsError, match="the model has NoneType"):
-        flung_8b_sampler().check(bound)
+        flung_sampler().check(bound)
 
 
 # --- predictions ------------------------------------------------------------------
@@ -253,7 +253,7 @@ def _published(
     write_published(directory, dtype, setting)
     model = FlungModel.from_pretrained(directory).eval()
     assert model.dtype == dtype
-    return flung_8b_method().bind(model)
+    return flung_method().bind(model)
 
 
 @pytest.mark.recorded_environment
@@ -312,8 +312,9 @@ def _refusal(model: nn.Module, **options: Any) -> str:
 
 
 REFUSAL = (
-    "this model is for inference only: its objective (InferenceOnlyObjective) "
-    "computes no loss; build the model with another objective to train it"
+    "this method is for inference only: its objective (InferenceOnlyObjective) "
+    "computes no loss; training needs a method built with a training objective "
+    "(see the model's page in the documentation)"
 )
 
 

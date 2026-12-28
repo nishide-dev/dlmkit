@@ -13,8 +13,8 @@ and [models](../models/index.md) pages describe every public name and how the pa
 - [Samplers](samplers.md): the sampler base class and its call, the output,
   two masked samplers, the sampler of uniform diffusion, ReMDM's, the
   samplers that follow the generation routines of Nemotron-Labs-Diffusion,
-  DiffusionGemma, FLUNG 8B and Nemotron-Labs-Sigma, FLUNG's, and the step
-  form with its generic loop.
+  DiffusionGemma, FLUNG and Nemotron-Labs-Sigma, FLUNG's for a whole sequence
+  at once, and the step form with its generic loop.
 - [Objectives](objectives.md): the objective base class, the helpers an
   objective uses for its target mask, and the objectives of MDLM, D3PM, score
   entropy, block diffusion and FLUNG.

@@ -23,7 +23,7 @@ from dlmkit.evaluation import (
     UnconditionalGeneration,
 )
 from dlmkit.methods import (
-    flung_8b_method,
+    flung_method,
     gaussian_ancestral_sampler,
     gaussian_ode_sampler,
     sedd_method,
@@ -154,7 +154,7 @@ def _flung(seed: int) -> BoundMethod:
         vocab_size=inputs.VOCAB, d_model=states.FLUNG_WIDTH, depth=2, n_heads=2
     )
     model = weighted.initialised("flung", FlungModel(config), seed)
-    return flung_8b_method().bind(model)
+    return flung_method().bind(model)
 
 
 # --- the families -----------------------------------------------------------------
