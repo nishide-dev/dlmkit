@@ -267,25 +267,35 @@ body {
   border-radius: var(--dlm-radius);
 }
 
-/* Header and footer: the page background. The rule under the header is the
-   theme's own (a box shadow in the divider colour, which is --dlm-rule here);
-   a border on top of it would double its thickness. It stays when the page is
-   scrolled and the band below has left the screen. The bottom band takes the
-   place of a rule above the footer. */
+/* Header and footer: the page background, without the theme's lines. The one
+   under the header is a box shadow in the divider colour (.md-header--shadow),
+   the one above the footer a border. The header's background is opaque, so
+   text that is scrolled under it is cut off at its edge. */
 .md-header {
   background-color: var(--dlm-bg);
+  box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 
-.md-footer,
-.md-footer-meta {
+.md-footer {
   background-color: var(--dlm-bg);
   border-top: 0;
 }
 
-.md-footer__inner + .md-footer-meta {
-  border-top: 1px solid var(--dlm-rule);
+/* The theme's bar for the copyright and the generator's name, which are both
+   off (zensical.toml). It has nothing to show. */
+.md-footer-meta {
+  display: none;
+}
+
+/* Where the page's contents are a button in the lower right corner, the links
+   end above it: at the end of the page it would cover the arrow of the next
+   page's link. */
+@media (max-width: 59.984375em) {
+  .md-footer {
+    padding-bottom: 3.4rem;
+  }
 }
 
 /* The patterns. Each is drawn at one pixel a square and enlarged by a whole
@@ -315,12 +325,21 @@ body {
 }
 
 /* The top of the home page (overrides/main.html): logo, one sentence, two
-   links, and the wave below them. The wave is 160 squares wide, 12 pixels
+   links, and the wave below them. It fills the first screen below the header,
+   up to a height that suits a very tall window, and is higher than a low
+   window rather than cut off. The content keeps its place from the top, so
+   that a font that loads late does not move the logo, and the wave stays at
+   the lower edge. The wave is 160 squares wide, 12 pixels
    each, and repeats on a wider screen. Its height is left free at the bottom
    where the text is, on the left, where the wave is low; on a narrow screen
    the picture is moved so that its low part is there too. */
 .dlm-hero {
+  /* The header is 2.4rem high. The second value is for browsers that know the
+     small viewport, the one that a phone's browser bars leave free. */
+  min-height: min(100vh - 2.4rem, 60rem);
+  min-height: min(100svh - 2.4rem, 60rem);
   padding: 3.8rem 0 210px;
+  padding-top: clamp(3.8rem, 26svh - 5rem, 14rem);
   background-image: var(--dlm-wave);
   background-position: 50% 100%;
   background-size: 1920px 408px;
@@ -385,6 +404,7 @@ body {
 @media (max-width: 44em) {
   .dlm-hero {
     padding: 2.4rem 0 190px;
+    padding-top: clamp(2.4rem, 26svh - 5rem, 14rem);
     background-position: -420px 100%;
     background-size: 1280px 272px;
   }

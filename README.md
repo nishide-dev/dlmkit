@@ -1,10 +1,23 @@
-<img src="docs/assets/logo/wordmark.svg" alt="DLMKit" width="396" height="80">
+<div align="center">
 
-# DLMKit
-
-[日本語](docs/README-ja.md) · [Documentation](https://nishide-dev.github.io/dlmkit/)
+<h1 align="center"><img src="docs/assets/logo/wordmark.svg" alt="DLMKit" width="495"></h1>
 
 **A PyTorch library for diffusion language models, built on the Hugging Face ecosystem.**
+
+[Documentation](https://nishide-dev.github.io/dlmkit/)
+· [Get started](docs/index.md)
+· [Models](docs/models/index.md)
+· [Validation](docs/validation/overview.md)
+· [日本語](docs/README-ja.md)
+
+[<img src="docs/assets/readme/python.svg" alt="Python: 3.11+" width="134" height="22">](#supported-versions)
+[<img src="docs/assets/readme/built-on.svg" alt="Built on: PyTorch + transformers" width="324" height="22">](#supported-versions)
+[<img src="docs/assets/readme/license.svg" alt="License: Apache-2.0" width="188" height="22">](LICENSE)
+[<img src="docs/assets/readme/status.svg" alt="Status: alpha" width="144" height="22">](docs/releases/README.md)
+
+<p><img src="docs/assets/readme/band.svg" alt="" width="100%"></p>
+
+</div>
 
 DLMKit covers discrete (masked, uniform) and continuous (Gaussian,
 embedding-space) diffusion language models. The network is a transformers
