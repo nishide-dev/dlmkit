@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo/wordmark-dark.svg">
+  <img src="docs/assets/logo/wordmark-light.svg" alt="DLMKit" width="396" height="80">
+</picture>
+
 # DLMKit
 
 [日本語](docs/README-ja.md) · [Documentation](https://nishide-dev.github.io/dlmkit/)
