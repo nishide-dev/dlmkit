@@ -23,8 +23,11 @@ htmlcov/
 lightning_logs/
 
 # Local editor, OS and tool files
-.claude/settings.local.json
 .superpowers/
 .vscode/
 .idea/
 .DS_Store
+
+# Coding agents' local settings and state; only the shared skills are tracked
+/.claude/*
+!/.claude/skills/

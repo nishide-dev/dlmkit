@@ -27,3 +27,11 @@ DLMKit is licensed under the Apache License, Version 2.0 (`LICENSE`). The distri
   - `experiments/sedd_zero_shot/detokenize.py` (an experiment script, not part of the distribution): the WikiText detokenization rules and their order (`_RULES`), adapted from `wt_detokenizer` in `data.py` and written as data.
   - `experiments/zero_shot/detokenize.py` (an experiment script, not part of the distribution): the PTB and LM1B detokenization rules and their order (`_PTB_RULES`, `_LM1B_RULES`), adapted from `ptb_detokenizer` and `lm1b_detokenizer` in `data.py` and written as data, and the LAMBADA rule (`_LAMBADA_QUOTES` and the framing in `lambada_detokenize`), adapted from `lambada_detokenizer`.
 - **Why adapted:** the rules reproduce the pinned publisher preprocessing of the WikiText-103 rows, which the paper does not state; their use in the paper's reported zero-shot evaluation is not verified. The zero-shot suite's rows follow the BD3-LMs loader (`kuleshov-group/bd3lms`, commit `1c3e8f43d88dfbcee5ff2aa6932a9e74b31ae1d7`, `dataloader.py`), whose detokenizers are these rules unchanged.
+
+## Sumi
+
+- **Source:** Sumi, https://github.com/nishide-dev/sumi-diagram, tag `v0.20.1`, commit `fa88e6bd034592271b3558de15911a6896b0c5fe`.
+- **Licence:** MIT License. Its text is in `.claude/skills/sumi/LICENSE`, beside the files.
+- **Notice:** Copyright (c) 2026 nishide-dev.
+- **Material and where it is:** `.claude/skills/sumi/` (a skill for coding agents, not part of the distribution): the files of `skills/sumi/`, copied unchanged.
+- **Why copied:** the figures of DLMKit's documents are drawn with Sumi, and the skill describes the version they are drawn with.
