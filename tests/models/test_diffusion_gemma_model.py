@@ -305,6 +305,24 @@ def test_what_the_caller_gave_of_the_cache_reaches_transformers(
         assert_same_output(one, other, name)
 
 
+def test_the_function_of_the_class_takes_the_model_by_keyword() -> None:
+    """``forward`` of the class, not of an object, with ``self=``: transformers'
+    call, and DLMKit's, whose output is that of the model."""
+    upstream, own = pair()
+    arguments = {
+        "input_ids": small.tokens(2, 5, seed=10),
+        "decoder_input_ids": small.tokens(2, C, seed=11),
+    }
+    theirs_forward = cast(Any, DiffusionGemmaForBlockDiffusion.forward)
+    own_forward = cast(Any, OwnDiffusionGemma.forward)
+    with torch.no_grad():
+        theirs = theirs_forward(self=upstream, **arguments)
+        assert_same_output(own_forward(self=own, **arguments), theirs)
+        assert_same_output(
+            own_forward(self=own, **_dlmkit_call()), own(**_dlmkit_call())
+        )
+
+
 @pytest.mark.parametrize(
     "options",
     [

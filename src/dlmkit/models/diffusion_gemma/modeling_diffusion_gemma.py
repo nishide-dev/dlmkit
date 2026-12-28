@@ -136,7 +136,7 @@ layer type, which this network checks itself.
 from collections.abc import Callable, Mapping
 from functools import wraps
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, ClassVar, ParamSpec, TypeVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Concatenate, ParamSpec, TypeVar, cast
 
 import torch
 from torch import Tensor, nn
@@ -232,8 +232,8 @@ def _check_cache_rope(config: object, network: str) -> None:
 
 
 def _transformers_call_without_a_timestep(
-    forward: Callable[_P, _R],
-) -> Callable[_P, _R]:
+    forward: Callable[Concatenate[Any, _P], _R],
+) -> Callable[Concatenate[Any, _P], _R]:
     """``forward`` for a call with ``timestep``; transformers' ``forward`` for
     one without, given the positional and the keyword arguments of the call as
     they are.
@@ -245,21 +245,20 @@ def _transformers_call_without_a_timestep(
     """
 
     @wraps(forward)
-    def call(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+    def call(self: Any, *args: _P.args, **kwargs: _P.kwargs) -> _R:
         if kwargs.get("timestep") is not None:
-            return forward(*args, **kwargs)
-        model = cast(DiffusionGemmaForBlockDiffusion, args[0])
+            return forward(self, *args, **kwargs)
         given = dict(kwargs)
         given.pop("timestep", None)
         for extra in ("latents", "self_condition"):
             if given.pop(extra, None) is not None:
                 raise ValueError(
-                    f"{extra} belongs to the DLMKit call of {type(model).__name__}, "
+                    f"{extra} belongs to the DLMKit call of {type(self).__name__}, "
                     "which needs a timestep, one time per position; without it the "
                     "call is transformers' own"
                 )
-        upstream: Any = super(DiffusionGemmaForBlockDiffusion, model).forward
-        return upstream(*args[1:], **given)
+        upstream: Any = super(DiffusionGemmaForBlockDiffusion, self).forward
+        return upstream(*args, **given)
 
     return call
 
