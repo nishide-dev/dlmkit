@@ -1,4 +1,4 @@
-"""What the networks share (private): the output, the base class and the
+"""What the models share (private): the output, the base class and the
 checks of their inputs."""
 
 from collections.abc import Mapping
@@ -17,8 +17,8 @@ from dlmkit.types import DiffusionState
 
 
 @dataclass
-class NetworkOutput(ModelOutput):
-    """The raw output of a network.
+class DiffusionModelOutput(ModelOutput):
+    """The raw output of a model.
 
     Attributes:
         logits: The raw output, ``[B, L, V]`` logits over the vocabulary for a
@@ -32,14 +32,14 @@ class NetworkOutput(ModelOutput):
     logits: Tensor | None = None
 
 
-class DiffusionNetwork(PreTrainedModel):
-    """The base of the networks: a ``PreTrainedModel`` that maps a noisy state
+class DiffusionPreTrainedModel(PreTrainedModel):
+    """The base of the models: a ``PreTrainedModel`` that maps a noisy state
     and its time to a raw output.
 
     Every network takes the same call::
 
         network(input_ids=None, timestep=None, attention_mask=None, *,
-                latents=None, ...) -> NetworkOutput
+                latents=None, ...) -> DiffusionModelOutput
 
     - ``input_ids``: tokens ``[B, L]`` (long), for a network that reads
       tokens; ``latents``: a continuous state ``[B, L, D]``, for one that

@@ -34,7 +34,7 @@ from dlmkit.models._layers import (
 )
 from dlmkit.models._network import (
     RESIZING_GUIDANCE,
-    DiffusionNetwork,
+    DiffusionPreTrainedModel,
     SDPAAttention,
 )
 
@@ -62,10 +62,10 @@ NETWORKS = (TransformerModel, DDiTModel)
 
 
 def test_the_ends_are_a_plain_mixin() -> None:
-    # The model machinery comes from DiffusionNetwork, which is transformers'
+    # The model machinery comes from DiffusionPreTrainedModel, which is transformers'
     # model class and nothing between.
     assert BackboneEnds.__bases__ == (object,)
-    assert DiffusionNetwork.__bases__ == (PreTrainedModel,)
+    assert DiffusionPreTrainedModel.__bases__ == (PreTrainedModel,)
     assert BackboneEnds.__module__ == "dlmkit.models._backbone_ends"
     for name in ENDS_METHODS:
         assert name in vars(BackboneEnds), name
@@ -78,13 +78,13 @@ def test_the_ends_are_a_plain_mixin() -> None:
 def test_the_networks_take_their_ends_from_the_mixin(
     network: type[nn.Module],
 ) -> None:
-    # Before DiffusionNetwork, so that the mixin's embedding accessors and
+    # Before DiffusionPreTrainedModel, so that the mixin's embedding accessors and
     # refusals are the ones used and not transformers'.
     assert network.__mro__ == (
         network,
         SDPAAttention,
         BackboneEnds,
-        *DiffusionNetwork.__mro__,
+        *DiffusionPreTrainedModel.__mro__,
     )
     for name in ENDS_METHODS:
         assert inspect.getattr_static(network, name) is vars(BackboneEnds)[name]

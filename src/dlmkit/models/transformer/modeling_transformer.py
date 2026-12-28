@@ -37,8 +37,8 @@ from dlmkit.models._layers import (
     rotary_angles,
 )
 from dlmkit.models._network import (
-    DiffusionNetwork,
-    NetworkOutput,
+    DiffusionModelOutput,
+    DiffusionPreTrainedModel,
     SDPAAttention,
     check_inputs,
 )
@@ -194,14 +194,14 @@ class TransformerBackbone(nn.Module):
         return _modulate(self.out_norm(h), shift, scale)
 
 
-class TransformerModel(SDPAAttention, BackboneEnds, DiffusionNetwork):
+class TransformerModel(SDPAAttention, BackboneEnds, DiffusionPreTrainedModel):
     """The Transformer network as a standalone ``PreTrainedModel``.
 
     The same layers around the backbone as :class:`~dlmkit.models.DDiTModel`
     (``embedding`` and ``head``, ``in_proj`` and ``out_proj``, or ``in_proj``
     and ``head``); the call
     is the networks' common one (see
-    :class:`~dlmkit.models.DiffusionNetwork`).
+    :class:`~dlmkit.models.DiffusionPreTrainedModel`).
     """
 
     config_class = TransformerConfig
@@ -239,7 +239,7 @@ class TransformerModel(SDPAAttention, BackboneEnds, DiffusionNetwork):
         latents: Tensor | None = None,
         position_ids: Tensor | None = None,
         self_condition: Tensor | None = None,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         """Run the network.
 
         Args:
@@ -281,4 +281,4 @@ class TransformerModel(SDPAAttention, BackboneEnds, DiffusionNetwork):
             logits = self.run_ends(state, timestep, mask)
         else:
             logits = self.run_ends(state, timestep, mask, positions)
-        return NetworkOutput(logits=logits)
+        return DiffusionModelOutput(logits=logits)

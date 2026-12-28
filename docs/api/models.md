@@ -68,8 +68,8 @@
 
 ::: dlmkit.models.TransformerConfig
 
-::: dlmkit.models.DiffusionNetwork
+::: dlmkit.models.DiffusionPreTrainedModel
 
-::: dlmkit.models.NetworkOutput
+::: dlmkit.models.DiffusionModelOutput
 
 ::: dlmkit.models.convert_checkpoint

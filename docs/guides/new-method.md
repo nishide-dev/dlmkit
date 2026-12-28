@@ -33,7 +33,7 @@ samplers check before anything runs.
 | How sequences are generated | `Sampler` (`dlmkit.samplers`) | `generate`, returning a `SamplerOutput` | `requires`, `requires_prediction`, `supports_prompt`, `supports_padding`; optionally `requires_network`, `requires_process` |
 | What the network's output means | `Parameterization` (`dlmkit.parameterizations`) | `forward`, returning a `Prediction` | `provides`, `requires`, `guarantees` |
 | How data is corrupted | `GenerativeProcess` (`dlmkit.processes`) | `corrupt`, `sample_prior` | `capabilities`, and what the protocols your objective and sampler require ask for (such as `HasMaskingSchedule` in `dlmkit.protocols`) |
-| The network | `DiffusionNetwork` (`dlmkit.models`) | a transformers model and its configuration | `reads_tokens`, `reads_time`, `vocab_size`, `capabilities`; optionally `state_type`, `state_inputs`, `cache_layer_types` |
+| The network | `DiffusionPreTrainedModel` (`dlmkit.models`) | a transformers model and its configuration | `reads_tokens`, `reads_time`, `vocab_size`, `capabilities`; optionally `state_type`, `state_inputs`, `cache_layer_types` |
 
 The base classes' docstrings give the methods' signatures; the examples
 below show the objective's, the sampler's and the network's in full.
@@ -642,9 +642,9 @@ sampler with it, and the evaluation (section 6).
 ### A new network
 
 A network is a transformers `PreTrainedModel` with its configuration class.
-Subclass `dlmkit.models.DiffusionNetwork`, take the common call
+Subclass `dlmkit.models.DiffusionPreTrainedModel`, take the common call
 `(input_ids=None, timestep=None, attention_mask=None, *, latents=None, ...)`
-and return a `dlmkit.models.NetworkOutput` whose `logits` are `[B, L, V]`.
+and return a `dlmkit.models.DiffusionModelOutput` whose `logits` are `[B, L, V]`.
 Bind any method that fits to it. Registering the pair with transformers'
 `AutoConfig` and `AutoModel` lets `AutoModel.from_pretrained` read it:
 
@@ -652,7 +652,7 @@ Bind any method that fits to it. Registering the pair with transformers'
 from torch import nn
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
-from dlmkit.models import DiffusionNetwork, NetworkOutput
+from dlmkit.models import DiffusionPreTrainedModel, DiffusionModelOutput
 
 
 class PooledMLPConfig(PreTrainedConfig):
@@ -664,7 +664,7 @@ class PooledMLPConfig(PreTrainedConfig):
         super().__init__(**kwargs)
 
 
-class PooledMLP(DiffusionNetwork):
+class PooledMLP(DiffusionPreTrainedModel):
     """Each position sees its own token and the mean over the valid
     positions. An illustration; it ignores the time."""
 
@@ -685,7 +685,7 @@ class PooledMLP(DiffusionNetwork):
         valid = torch.ones_like(input_ids) if attention_mask is None else attention_mask
         weights = valid.to(h.dtype).unsqueeze(-1)
         pooled = (h * weights).sum(1, keepdim=True) / weights.sum(1, keepdim=True)
-        return NetworkOutput(logits=self.head(torch.relu(h + self.mix(pooled))))
+        return DiffusionModelOutput(logits=self.head(torch.relu(h + self.mix(pooled))))
 
 
 # exist_ok lets the cell run again.
@@ -829,7 +829,7 @@ names goes through four extension points that work today:
   network's `vocab_size` attribute with the process, not the width of the
   logits. The limits:
   - `predict` passes the parameterization the network output's `logits`
-    only; other fields of a subclass of `NetworkOutput` do not reach it.
+    only; other fields of a subclass of `DiffusionModelOutput` do not reach it.
     That is why the further output is packed into `logits`, whose meaning
     then goes beyond vocabulary logits.
   - The field's name cannot be declared: in `provides` or
@@ -910,7 +910,7 @@ from torch import nn
 from transformers import PreTrainedConfig
 
 from dlmkit.methods import mdlm_method
-from dlmkit.models import DiffusionNetwork, NetworkOutput
+from dlmkit.models import DiffusionPreTrainedModel, DiffusionModelOutput
 from dlmkit.objectives import MDLMObjective
 from dlmkit.registry import register
 
@@ -924,7 +924,7 @@ class MixerConfig(PreTrainedConfig):
         super().__init__(**kwargs)
 
 
-class Mixer(DiffusionNetwork):
+class Mixer(DiffusionPreTrainedModel):
     config_class = MixerConfig
     reads_time = False
     capabilities = ()
@@ -940,7 +940,7 @@ class Mixer(DiffusionNetwork):
     def forward(self, input_ids=None, timestep=None, attention_mask=None, **kwargs):
         h = self.embed(input_ids)
         pooled = h.mean(1, keepdim=True)
-        return NetworkOutput(logits=self.head(torch.relu(h + self.mix(pooled))))
+        return DiffusionModelOutput(logits=self.head(torch.relu(h + self.mix(pooled))))
 
 
 @register("shared_scaled_mdlm")

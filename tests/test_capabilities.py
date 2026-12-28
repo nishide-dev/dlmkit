@@ -448,14 +448,14 @@ class _ProcessWithOtherMeaning(_ProcessWithBuffer):
 
 
 def test_the_bases_add_no_attribute_names() -> None:
-    from dlmkit.models._network import DiffusionNetwork
+    from dlmkit.models._network import DiffusionPreTrainedModel
     from dlmkit.objectives.base import Objective
     from dlmkit.processes.base import GenerativeProcess
     from dlmkit.samplers.base import Sampler
 
     for base, names in (
         (GenerativeProcess, ("capabilities",)),
-        (DiffusionNetwork, ("capabilities",)),
+        (DiffusionPreTrainedModel, ("capabilities",)),
         (Objective, ("requires_network", "requires_process")),
         (Sampler, ("requires_network", "requires_process")),
     ):
@@ -485,10 +485,10 @@ def test_another_meaning_of_capabilities_matters_only_when_something_is_required
 
 
 def test_a_network_with_a_buffer_named_capabilities_works_as_before() -> None:
-    from dlmkit.models._network import DiffusionNetwork
+    from dlmkit.models._network import DiffusionPreTrainedModel
     from dlmkit.models.ddit.configuration_ddit import DDiTConfig
 
-    class OldNetwork(DiffusionNetwork):
+    class OldNetwork(DiffusionPreTrainedModel):
         config_class = DDiTConfig
 
         def __init__(self, config: DDiTConfig) -> None:

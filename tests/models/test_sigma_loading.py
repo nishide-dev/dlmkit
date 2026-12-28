@@ -35,7 +35,7 @@ from transformers.models.ministral3.modeling_ministral3 import (
 )
 
 from dlmkit.methods import nemotron_sigma_method
-from dlmkit.models import DiffusionNetwork
+from dlmkit.models import DiffusionPreTrainedModel
 from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
     NemotronLabsSigmaConfig,
 )
@@ -448,7 +448,7 @@ def test_the_names_are_those_the_published_file_points_to() -> None:
 def test_the_declarations_of_the_network() -> None:
     network = NemotronLabsSigmaModel
     assert network.__bases__ == (
-        DiffusionNetwork,
+        DiffusionPreTrainedModel,
         Ministral3PreTrainedModel,
     )
     # The class declares the capabilities for its own forward.

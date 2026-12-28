@@ -149,7 +149,7 @@ from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
 from dlmkit._optional import import_optional
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models._layers import checked_attention_mask, checked_position_ids
-from dlmkit.models._network import NetworkOutput, check_inputs
+from dlmkit.models._network import DiffusionModelOutput, check_inputs
 from dlmkit.models._prefix_cache import (
     layer_lengths,
     network_prefix_length,
@@ -281,7 +281,7 @@ class DiffusionGemmaNetworkCall(nn.Module):
         position_ids: Tensor | None = None,
         cache: Cache | None = None,
         self_condition: Tensor | None = None,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         """Logits ``[B, L, V]`` for a state of the accepted form (the module
         docstring): the clean prefix through the encoder, the canvas through
         the decoder.
@@ -414,7 +414,7 @@ class DiffusionGemmaNetworkCall(nn.Module):
             return_dict=True,
         ).last_hidden_state
         outputs.append(self._logits(hidden))
-        return NetworkOutput(logits=torch.cat(outputs, dim=1))
+        return DiffusionModelOutput(logits=torch.cat(outputs, dim=1))
 
     def _check_cache_form(self, cache: DynamicCache) -> None:
         """Refuse a cache that is not of the form :meth:`new_cache` builds:

@@ -12,7 +12,12 @@ from torch import Tensor, nn
 from transformers import PreTrainedConfig
 
 from dlmkit.methods import mdlm_method
-from dlmkit.models import MDLM, DiffusionNetwork, MDLMConfig, NetworkOutput
+from dlmkit.models import (
+    MDLM,
+    DiffusionModelOutput,
+    DiffusionPreTrainedModel,
+    MDLMConfig,
+)
 from dlmkit.training import DiffusionModule, EMACallback
 from dlmkit.training._lightning import EMA_CHECKPOINT_KEY
 
@@ -26,7 +31,7 @@ class _ToyConfig(PreTrainedConfig):
     model_type = "test_ema_toy"
 
 
-class _Toy(DiffusionNetwork):
+class _Toy(DiffusionPreTrainedModel):
     """A network with a trainable layer and a buffer it overwrites (each
     training call increments ``running``, so an average of buffers would not
     reproduce it)."""
@@ -48,7 +53,7 @@ class _Toy(DiffusionNetwork):
 
     def forward(
         self, input_ids: Tensor | None = None, **kwargs: object
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         assert input_ids is not None
         if self.training:
             self.running += 1
@@ -56,7 +61,7 @@ class _Toy(DiffusionNetwork):
             self.seen_in_validation.append(_clone(self))
             if self.fail_validation:
                 raise RuntimeError("validation failed")
-        return NetworkOutput(logits=self.head(self.embed(input_ids)))
+        return DiffusionModelOutput(logits=self.head(self.embed(input_ids)))
 
 
 def _module(model: nn.Module, **options: Any) -> DiffusionModule:

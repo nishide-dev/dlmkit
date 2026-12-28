@@ -5,7 +5,7 @@ import torch
 from stub_net import stub_logits
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
-from dlmkit.models import DiffusionNetwork, NetworkOutput
+from dlmkit.models import DiffusionModelOutput, DiffusionPreTrainedModel
 
 
 class StubConfig(PreTrainedConfig):
@@ -16,7 +16,7 @@ class StubConfig(PreTrainedConfig):
         super().__init__(**kwargs)
 
 
-class StubNet(DiffusionNetwork):
+class StubNet(DiffusionPreTrainedModel):
     config_class = StubConfig
     reads_time = True
     capabilities = ()
@@ -34,7 +34,7 @@ class StubNet(DiffusionNetwork):
         assert input_ids is not None and timestep is not None
         self.calls.append((input_ids.clone(), timestep.clone()))
         logits = stub_logits(input_ids, timestep, self.config.vocab_size)
-        return NetworkOutput(logits=logits + 0.0 * self.anchor)
+        return DiffusionModelOutput(logits=logits + 0.0 * self.anchor)
 
 
 AutoConfig.register("agreement_stub", StubConfig, exist_ok=True)

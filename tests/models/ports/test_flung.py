@@ -57,7 +57,7 @@ from transformers import DynamicCache
 from transformers.cache_utils import DynamicLayer
 
 from dlmkit.methods import BoundMethod, flung_8b_method
-from dlmkit.models import DiffusionNetwork
+from dlmkit.models import DiffusionPreTrainedModel
 from dlmkit.models._backbone_ends import BackboneEnds
 from dlmkit.models.flung.configuration_flung import FlungConfig
 from dlmkit.models.flung.modeling_flung import FlungModel
@@ -456,7 +456,7 @@ def test_the_network_declares_its_capabilities() -> None:
 
 def test_the_network_is_a_diffusion_network_without_the_backbone_ends() -> None:
     network = _network()
-    assert isinstance(network, DiffusionNetwork)
+    assert isinstance(network, DiffusionPreTrainedModel)
     assert not isinstance(network, BackboneEnds)
     assert network.get_input_embeddings() is network.embed_table
     assert network.get_output_embeddings() is network.output_head.proj

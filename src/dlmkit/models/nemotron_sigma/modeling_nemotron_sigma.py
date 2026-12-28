@@ -137,8 +137,8 @@ from dlmkit.models._layers import (
     input_dtype,
 )
 from dlmkit.models._network import (
-    DiffusionNetwork,
-    NetworkOutput,
+    DiffusionModelOutput,
+    DiffusionPreTrainedModel,
     check_inputs,
     refuse_output_replacement,
     refuse_resizing,
@@ -314,7 +314,7 @@ def _per_position(name: str, value: Tensor, batch: int, length: int) -> Tensor:
     return normalised.reshape(batch, 1).expand(batch, length)
 
 
-class NemotronLabsSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
+class NemotronLabsSigmaModel(DiffusionPreTrainedModel, Ministral3PreTrainedModel):
     """The Nemotron-Labs-Sigma network with the publisher's parameter names
     and configuration (:class:`NemotronLabsSigmaConfig`, ``model_type``
     ``"nemotron_labs_sigma"``).
@@ -530,7 +530,7 @@ class NemotronLabsSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
         self_condition: Tensor | None = None,
         clean_tokens: Tensor | None = None,
         log_snr: Tensor | None = None,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         """Logits ``[B, L, V]`` (float32) for the state (the module docstring
         gives the computation).
 
@@ -673,7 +673,7 @@ class NemotronLabsSigmaModel(DiffusionNetwork, Ministral3PreTrainedModel):
                 if not any_clean
                 else torch.where(noisy[..., None], with_prior, logits)
             )
-        return NetworkOutput(logits=logits)
+        return DiffusionModelOutput(logits=logits)
 
     def _clean_ids(
         self,

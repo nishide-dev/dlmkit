@@ -118,8 +118,8 @@ from dlmkit.models._layers import (
     network_mask,
 )
 from dlmkit.models._network import (
-    DiffusionNetwork,
-    NetworkOutput,
+    DiffusionModelOutput,
+    DiffusionPreTrainedModel,
     SDPAAttention,
     check_inputs,
     refuse_output_replacement,
@@ -473,7 +473,7 @@ class FlungTokenRepresentation(nn.Module):
         return self._row_scale() * F.normalize(self.embedding(input_ids), dim=-1)
 
 
-class FlungModel(SDPAAttention, DiffusionNetwork):
+class FlungModel(SDPAAttention, DiffusionPreTrainedModel):
     """The FLUNG 8B network with the publisher's parameter names and
     configuration (:class:`FlungConfig`, ``model_type`` ``"flung"``).
 
@@ -595,7 +595,7 @@ class FlungModel(SDPAAttention, DiffusionNetwork):
         cache: Cache | None = None,
         self_condition: Tensor | None = None,
         target_time: Tensor | None = None,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         """Run the network.
 
         Args:
@@ -629,7 +629,7 @@ class FlungModel(SDPAAttention, DiffusionNetwork):
                 when none is, it is not read and any form is taken.
 
         Returns:
-            ``NetworkOutput`` whose ``logits`` are ``[B, L, V]``, in the
+            ``DiffusionModelOutput`` whose ``logits`` are ``[B, L, V]``, in the
             dtype of the head's output (bf16 under a bf16 autocast).
 
         Raises:
@@ -695,7 +695,7 @@ class FlungModel(SDPAAttention, DiffusionNetwork):
         )
         for index, block in enumerate(ends.blocks):
             h = block(h, condition, rotary, mask, cache, index)
-        return NetworkOutput(logits=ends.head(_norm(_norm(h))))
+        return DiffusionModelOutput(logits=ends.head(_norm(_norm(h))))
 
     def _condition(
         self,

@@ -16,11 +16,11 @@ from transformers import AutoConfig, PreTrainedConfig
 from dlmkit.models import (
     DDiTConfig,
     DDiTModel,
-    DiffusionNetwork,
+    DiffusionPreTrainedModel,
     TransformerConfig,
     TransformerModel,
 )
-from dlmkit.models._network import NetworkOutput
+from dlmkit.models._network import DiffusionModelOutput
 from dlmkit.models.ddit.modeling_ddit import DDiTBackbone
 from dlmkit.models.elf.configuration_elf import ELFConfig
 from dlmkit.models.elf.modeling_elf import ELF
@@ -54,7 +54,7 @@ def _build(config: PreTrainedConfig) -> Any:
     return small_models.class_of(config)(config)
 
 
-def _blocks(network: DiffusionNetwork) -> list[nn.Module]:
+def _blocks(network: DiffusionPreTrainedModel) -> list[nn.Module]:
     """The blocks of a network's backbone."""
     backbone = network.get_submodule("backbone")
     blocks = backbone.get_submodule("blocks")
@@ -68,7 +68,9 @@ def _linear(module: nn.Module, name: str) -> nn.Linear:
     return layer
 
 
-def _inputs(network: DiffusionNetwork, dtype: torch.dtype = torch.float32) -> dict:
+def _inputs(
+    network: DiffusionPreTrainedModel, dtype: torch.dtype = torch.float32
+) -> dict:
     generator = torch.Generator().manual_seed(0)
     batch, length = 3, 10
     inputs: dict[str, Tensor] = {
@@ -86,7 +88,7 @@ def _inputs(network: DiffusionNetwork, dtype: torch.dtype = torch.float32) -> di
     return inputs
 
 
-def _randomized(network: DiffusionNetwork) -> DiffusionNetwork:
+def _randomized(network: DiffusionPreTrainedModel) -> DiffusionPreTrainedModel:
     generator = torch.Generator().manual_seed(1)
     with torch.no_grad():
         for parameter in network.parameters():
@@ -97,11 +99,11 @@ def _randomized(network: DiffusionNetwork) -> DiffusionNetwork:
 @pytest.mark.parametrize("name", sorted(NETWORKS))
 def test_network_call_and_output(name: str) -> None:
     network = _randomized(_build(NETWORKS[name]()))
-    assert isinstance(network, DiffusionNetwork)
+    assert isinstance(network, DiffusionPreTrainedModel)
     inputs = _inputs(network)
     with torch.no_grad():
         out = network(**inputs)
-    assert isinstance(out, NetworkOutput)
+    assert isinstance(out, DiffusionModelOutput)
     width = 64 if network.reads_tokens else 8
     assert out.logits.shape == (3, 10, width)
     assert out.logits.dtype == torch.float32

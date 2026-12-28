@@ -24,7 +24,7 @@ from dlmkit.functional import sample_categorical
 from dlmkit.functional.masked import masked_nll, mdlm_weight
 from dlmkit.methods import mdlm_method
 from dlmkit.methods.method import BoundMethod
-from dlmkit.models import DiffusionNetwork, NetworkOutput
+from dlmkit.models import DiffusionModelOutput, DiffusionPreTrainedModel
 from dlmkit.objectives import (
     DenoisingModel,
     Objective,
@@ -78,7 +78,7 @@ class LabelNetConfig(PreTrainedConfig):
         super().__init__(**kwargs)
 
 
-class LabelNet(DiffusionNetwork):
+class LabelNet(DiffusionPreTrainedModel):
     """Token, position and label embeddings, then two convolutions along the
     sequence. It ignores the time."""
 
@@ -108,7 +108,7 @@ class LabelNet(DiffusionNetwork):
         attention_mask: Tensor | None = None,
         class_labels: Tensor | None = None,
         **kwargs: object,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         assert input_ids is not None
         batch, length = input_ids.shape
         if class_labels is None:
@@ -122,7 +122,7 @@ class LabelNet(DiffusionNetwork):
         )
         h = h + torch.relu(self.mix1(h.transpose(1, 2))).transpose(1, 2)
         h = h + torch.relu(self.mix2(h.transpose(1, 2))).transpose(1, 2)
-        return NetworkOutput(logits=self.head(h))
+        return DiffusionModelOutput(logits=self.head(h))
 
 
 AutoConfig.register("test_label_net", LabelNetConfig, exist_ok=True)

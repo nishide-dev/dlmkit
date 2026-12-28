@@ -76,7 +76,11 @@ from dlmkit.models._layers import (
     checked_position_ids,
     structured_backbone_arguments,
 )
-from dlmkit.models._network import DiffusionNetwork, NetworkOutput, check_inputs
+from dlmkit.models._network import (
+    DiffusionModelOutput,
+    DiffusionPreTrainedModel,
+    check_inputs,
+)
 from dlmkit.models._prefix_cache import (
     call_backbone,
     check_cache_rope,
@@ -137,7 +141,7 @@ def _routine_nfe(
 
 
 class NemotronLabsDiffusionModel(
-    DiffusionNetwork,
+    DiffusionPreTrainedModel,
     Ministral3PreTrainedModel,
     GenerationMixin,
 ):
@@ -180,7 +184,7 @@ class NemotronLabsDiffusionModel(
     }
 
     # The initialisation of the published network's family, not
-    # DiffusionNetwork's rule of the layers' reset_parameters.
+    # DiffusionPreTrainedModel's rule of the layers' reset_parameters.
     _init_weights = Ministral3PreTrainedModel._init_weights
 
     reads_time = False
@@ -233,7 +237,7 @@ class NemotronLabsDiffusionModel(
         latents: Tensor | None = None,
         position_ids: Tensor | None = None,
         cache: Cache | None = None,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         """Logits ``[B, L, V]`` for the tokens ``input_ids`` ``[B, L]``; the
         output at position ``i`` is the prediction for position ``i``.
 
@@ -313,7 +317,7 @@ class NemotronLabsDiffusionModel(
             return_dict=True,
             **arguments,
         ).last_hidden_state
-        return NetworkOutput(logits=self.diffusion_head(hidden))
+        return DiffusionModelOutput(logits=self.diffusion_head(hidden))
 
     def generate(
         self,
