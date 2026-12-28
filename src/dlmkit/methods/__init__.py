@@ -10,9 +10,10 @@ methods and samplers of the supported models.
   ``*_sampler`` functions its sampler (``mdlm_method``, ``mdlm_sampler``);
   ``flung_objective`` returns the objective that trains ``flung_method``.
   Neither is saved with a model nor chosen from its checkpoint: the caller
-  builds both. A model's class may declare a default method
-  (``default_method()``) for the entries of the samplers and the evaluation; of
-  DLMKit's classes, :class:`~dlmkit.models.DiffusionGemmaForBlockDiffusion` does.
+  builds both, or leaves out what the model's class declares a default for
+  (``default_method()``, ``default_sampler()``). Of DLMKit's classes,
+  :class:`~dlmkit.models.LLaDAModelLM` declares both and
+  :class:`~dlmkit.models.DiffusionGemmaForBlockDiffusion` a method.
 
 The public names are imported from this package; its modules are internal.
 """
