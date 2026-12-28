@@ -22,14 +22,8 @@ DLMKit は、離散拡散(マスク型、一様型)と連続拡散(ガウス型�
 Python 3.11 以上が必要である。DLMKit はパッケージインデックスには公開していないので、Git リポジトリからリリースタグを指定してインストールする。
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.3.0"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.3.0"
-```
-
-このページとドキュメントの例は、まだリリースしていない開発版のものである。`v0.3.0` には `dlmkit.methods` がないので、これらの例は動かない。例を動かすには、開発版(リポジトリの既定のブランチ)をインストールする。
-
-```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.4.0"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.4.0"
 ```
 
 オプションの機能は extra で追加する。extra には `accelerate`、`lightning`、`peft`、`datasets`、`lm-eval`、`mauve` があり、それぞれで使えるようになる機能は [Installation](index.md#installation) に書いてある。extra `mauve` が入れる `mauve-text` のライセンスは GPL-3.0 である([Licensing](licensing.md#optional-dependencies))。
@@ -117,7 +111,7 @@ bound = llada_method().bind(model)  # what a sampler and the evaluation take
 
 ## 現状とロードマップ
 
-DLMKit はアルファ版である。現在のリリースは 0.3.0 で([リリースノート](releases/v0.3.0.md)、英語)、API は今後の 0.x のリリースでまだ変わる可能性がある。何を何と比較したか、何が未検証かは [Validation](validation/overview.md) に書いてある。
+DLMKit はアルファ版である。現在のリリースは 0.4.0 で([リリースノート](releases/v0.4.0.md)、英語)、API は今後の 0.x のリリースでまだ変わる可能性がある。何を何と比較したか、何が未検証かは [Validation](validation/overview.md) に書いてある。
 
 今後は次の方向で進める予定である。
 

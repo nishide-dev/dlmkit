@@ -50,17 +50,8 @@ DLMKit needs Python 3.11 or later. It is not on a package index: install it
 from the Git repository at a release tag.
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.3.0"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.3.0"
-```
-
-The examples on this page and in the documentation describe the development
-version, which is not released yet. They do not run with `v0.3.0`, which has no
-`dlmkit.methods`. To run them, install the development version, the
-repository's default branch:
-
-```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.4.0"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.4.0"
 ```
 
 Optional features are extras: `accelerate`, `lightning`, `peft`, `datasets`,
@@ -155,8 +146,8 @@ and the same pages are under [docs/](docs/index.md).
 
 ## Status and roadmap
 
-DLMKit is alpha software: the current release is 0.3.0
-([release notes](docs/releases/v0.3.0.md)), and the API may still change in
+DLMKit is alpha software: the current release is 0.4.0
+([release notes](docs/releases/v0.4.0.md)), and the API may still change in
 later 0.x releases. [Validation](docs/validation/overview.md) states what was compared
 with what and what is not verified.
 

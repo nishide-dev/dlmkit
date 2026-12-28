@@ -2,7 +2,7 @@
 
 This page covers DiffusionGemma (`google/diffusiongemma-26B-A4B-it`): transformers' own model in DLMKit's wrapper, the form of state it computes, saving and adapters, and what is not refused. Text only, and for inference only.
 
-Status: implemented; not yet in a released version.
+Status: implemented (since 0.4.0).
 
 ## The wrapper
 
