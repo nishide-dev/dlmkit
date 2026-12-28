@@ -167,6 +167,7 @@ from dlmkit.types import DiffusionState
 
 if TYPE_CHECKING:
     from dlmkit.methods import DiffusionMethod
+    from dlmkit.samplers import DiffusionGemmaSampler
 
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
@@ -339,6 +340,16 @@ class DiffusionGemmaForBlockDiffusion(TransformersDiffusionGemma):
         from dlmkit.methods import diffusion_gemma_method
 
         return diffusion_gemma_method(vocab_size=self.vocab_size)
+
+    def default_sampler(self) -> "DiffusionGemmaSampler":
+        """:func:`~dlmkit.methods.diffusion_gemma_sampler`: what evaluation
+        uses without ``sampler=``. Its settings are the published model's,
+        whatever this model's configurations say: neither ``canvas_length`` nor
+        ``generation_config`` is read. ``generate`` is transformers' and does
+        not use it."""
+        from dlmkit.methods import diffusion_gemma_sampler
+
+        return diffusion_gemma_sampler()
 
     def new_cache(self) -> DynamicCache:
         """An empty cache of the clean prefix for this network: transformers'

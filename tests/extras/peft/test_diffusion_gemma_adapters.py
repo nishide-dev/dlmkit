@@ -29,10 +29,12 @@ from peft.tuners.lora import Linear as LoraLinear
 from torch import Tensor
 from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
 
+from dlmkit.evaluation import CountdownPrompted, evaluate
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.methods.presets import diffusion_gemma_method
+from dlmkit.methods.presets import diffusion_gemma_method, diffusion_gemma_sampler
 from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
 from dlmkit.samplers import DiffusionGemmaSampler
+from tests.baseline import inputs
 from tests.models.ports import test_diffusion_gemma as port
 from tests.samplers import test_diffusion_gemma_sampler as port_sampler
 from tests.support import small_diffusion_gemma as small
@@ -213,6 +215,35 @@ def test_the_sampler_runs_the_adapted_model(use_cache: bool) -> None:
     assert torch.equal(alone.tokens, expected) and alone.nfe == calls
     without, _, _ = port_sampler._routine(upstream(), prompt, 2, 76, options)
     assert not torch.equal(expected, without)
+
+
+def test_the_adapted_model_is_evaluated_with_the_defaults_of_the_class_inside() -> None:
+    """The whole record, with the tokens, and the generator's state are those of
+    the preset method and sampler given; the tokens are not those without the
+    adapters."""
+    _, peft_model = adapted(own())
+    task = CountdownPrompted(
+        [([3, 5, 7], 8)],
+        tokenizer=inputs.CharacterTokenizer(),
+        gen_length=256,  # one canvas of the published length
+        system_prompt="Solve.",
+    )
+
+    def run(given: Any, **options: Any) -> tuple[Any, Tensor]:
+        generator = torch.Generator().manual_seed(77)
+        result = evaluate(given, task, generator=generator, keep_tokens=True, **options)
+        return result.to_dict(), generator.get_state()
+
+    record, state = run(
+        peft_model,
+        method=diffusion_gemma_method(vocab_size=V),
+        sampler=diffusion_gemma_sampler(),
+    )
+    declared, after = run(peft_model)
+    assert declared == record and torch.equal(after, state)
+    with peft_model.disable_adapter():
+        without, _ = run(peft_model)
+    assert without["tokens"] != record["tokens"]
 
 
 def test_merged_adapters_predict_as_transformers_merged_ones() -> None:

@@ -38,8 +38,9 @@ from transformers import (
 )
 from transformers.modeling_outputs import ModelOutput
 
+from dlmkit.evaluation import UnconditionalGeneration, evaluate
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.methods import diffusion_gemma_method
+from dlmkit.methods import diffusion_gemma_method, diffusion_gemma_sampler
 from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
 from dlmkit.models import DiffusionModelOutput
 from dlmkit.protocols import _effective_capabilities, _effective_declaration
@@ -48,6 +49,7 @@ from dlmkit.samplers import DiffusionGemmaSampler
 from tests.samplers import test_diffusion_gemma_sampler as port_sampler
 from tests.support import small_diffusion_gemma as small
 from tests.support.bits import assert_same_bits
+from tests.support.published_checkpoints import CHECKPOINTS, made
 from tests.support.small_diffusion_gemma import C, V
 
 # Every warning fails these tests.
@@ -494,6 +496,52 @@ def test_the_default_method_is_the_preset_for_the_vocabulary() -> None:
     assert declared.time_input == preset.time_input
 
 
+def test_the_default_sampler_is_the_preset_and_that_of_the_checkpoints_row() -> None:
+    """For any configuration: the canvas is the published one also for this
+    small model, whose configuration has another."""
+    _, own = pair()
+    assert list(inspect.signature(own.default_sampler).parameters) == []
+    declared = to_config(own.default_sampler())
+    assert declared == to_config(diffusion_gemma_sampler())
+    (row,) = [row for row in CHECKPOINTS if row["model"] == NAME]
+    assert declared == to_config(made(row["sampler"], own))
+    assert own.config.canvas_length == C != 256
+    assert own.default_sampler().canvas_length == 256
+
+
+def test_the_default_sampler_agrees_with_the_recorded_published_settings() -> None:
+    """Against the values recorded in the table, which were read once, by hand,
+    from local copies of the pinned files; neither the files nor their digests
+    are checked here. Every setting recorded of the generation configuration is
+    the sampler's, but for the number of new tokens, which a sampler is given at
+    each call and which is one canvas."""
+    (row,) = [row for row in CHECKPOINTS if row["model"] == NAME]
+    files = row["files"]
+    assert all(len(files[name]["sha256"]) == 64 for name in files)
+    _, own = pair()
+    sampler = own.default_sampler()
+    config = files["config.json"]["values"]
+    assert config["canvas_length"] == sampler.canvas_length
+    process: Any = diffusion_gemma_method().process
+    assert config["text_config.vocab_size"] == process.vocab_size
+    generation = dict(files["generation_config.json"]["values"])
+    assert generation.pop("max_new_tokens") == sampler.canvas_length
+    del generation["transformers_version"]
+    assert generation == {
+        "max_denoising_steps": sampler.num_steps,
+        "t_min": sampler.t_min,
+        "t_max": sampler.t_max,
+        "sampler_config": {
+            "_cls_name": "EntropyBoundSamplerConfig",
+            "entropy_bound": sampler.entropy_bound,
+        },
+        "stability_threshold": sampler.stability_threshold,
+        "confidence_threshold": sampler.confidence_threshold,
+        "eos_token_id": sampler.eos_token_id,
+        "pad_token_id": sampler.pad_token_id,
+    }
+
+
 def _itself(model: nn.Module) -> nn.Module:
     return model
 
@@ -549,7 +597,60 @@ def test_a_subclass_that_overrides_forward_is_told_the_declaring_class() -> None
         "do not hold for Overriding; declare capabilities on the overriding class to "
         "opt in."
     )
-    assert _effective_declaration(network, "forward", "default_method")[0] == ()
+    for name in ("default_method", "default_sampler"):
+        assert _effective_declaration(network, "forward", name)[0] == ()
+
+
+def test_a_subclass_that_overrides_forward_is_not_evaluated_with_the_defaults() -> None:
+    """Until it declares them again: each is refused by name, before the model
+    is called."""
+
+    class Overriding(OwnDiffusionGemma):
+        def forward(self, *args: Any, **kwargs: Any) -> Any:
+            return super().forward(*args, **kwargs)
+
+    class DeclaringTheMethod(Overriding):
+        capabilities = OwnDiffusionGemma.capabilities
+
+        def forward(self, *args: Any, **kwargs: Any) -> Any:
+            return super().forward(*args, **kwargs)
+
+        def default_method(self) -> Any:
+            return super().default_method()
+
+    class DeclaringBoth(DeclaringTheMethod):
+        capabilities = OwnDiffusionGemma.capabilities
+
+        def forward(self, *args: Any, **kwargs: Any) -> Any:
+            return super().forward(*args, **kwargs)
+
+        def default_method(self) -> Any:
+            return super().default_method()
+
+        def default_sampler(self) -> Any:
+            return super().default_sampler()
+
+    class Reached(Exception):
+        pass
+
+    def stop(*_: Any) -> None:
+        raise Reached
+
+    # A generation without a prompt: the sampler refuses it, once there is one.
+    task = UnconditionalGeneration(num_samples=1, seq_len=256)
+    for cls, error, reason in (
+        (Overriding, TypeError, r"^evaluate needs method=.*Overriding overrides"),
+        (
+            DeclaringTheMethod,
+            TypeError,
+            r"^evaluate needs sampler=.*DeclaringTheMethod overrides forward",
+        ),
+        (DeclaringBoth, ValueError, r"^DiffusionGemmaSampler needs a prompt"),
+    ):
+        network = cls(small.upstream().config)
+        network.register_forward_pre_hook(stop)
+        with pytest.raises(error, match=reason):
+            evaluate(network, task, generator=torch.Generator().manual_seed(0))
 
 
 def test_transformers_class_is_told_to_load_dlmkits() -> None:

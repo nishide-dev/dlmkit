@@ -46,7 +46,13 @@ from dlmkit.evaluation import (
 )
 from dlmkit.evaluation.metrics import discrete_time, likelihood, score_entropy
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.methods import BoundMethod, DiffusionMethod, mdlm_method
+from dlmkit.methods import (
+    BoundMethod,
+    DiffusionMethod,
+    diffusion_gemma_method,
+    diffusion_gemma_sampler,
+    mdlm_method,
+)
 from dlmkit.models import TransformerModel
 from dlmkit.objectives import MDLMObjective
 from dlmkit.samplers import (
@@ -56,6 +62,7 @@ from dlmkit.samplers import (
 )
 from dlmkit.schedules import LinearTimeGrid
 from tests.baseline import inputs
+from tests.support import small_diffusion_gemma as small
 from tests.support.bits import same_values
 from tests.support.bound_families import FAMILIES
 from tests.support.bound_methods import Counter
@@ -225,17 +232,29 @@ def test_the_record_is_that_of_evaluate_bound(
     assert network.training
 
 
-def test_diffusion_gemma_is_evaluated_with_the_method_of_its_class() -> None:
-    """Its class declares a method and no sampler."""
-    model: Any = FAMILIES["diffusion_gemma"].build(3).model
-    task = _countdown()
-    options = _options(task, "diffusion_gemma")
-    given = _run(evaluate, model, task, method=model.default_method(), **options)
-    assert _run(evaluate, model, task, **options) == given
+@pytest.mark.parametrize("wrap", [lambda model: model, DataParallel])
+def test_diffusion_gemma_is_evaluated_with_the_defaults_of_its_class(
+    wrap: Callable[[nn.Module], nn.Module],
+) -> None:
+    """The whole record, with the tokens, and the generator's state are those of
+    the preset method and sampler given, whichever is left out."""
+    model = small.own(small.upstream(torch.float32, vocab_size=inputs.VOCAB))
+    task = CountdownPrompted(
+        [([3, 5, 7], 8)],
+        tokenizer=inputs.CharacterTokenizer(),
+        gen_length=256,  # one canvas of the published length
+        system_prompt="Solve.",
+    )
+    method = {"method": diffusion_gemma_method(vocab_size=inputs.VOCAB)}
+    sampler = {"sampler": diffusion_gemma_sampler()}
     counted = Counter(model)
-    with pytest.raises(TypeError, match=r"^evaluate needs sampler=\.\.\. "):
-        _run(evaluate, model, task, **{**options, "sampler": None})
-    assert counted.calls == 0
+    given = _run(evaluate, model, task, keep_tokens=True, **method, **sampler)
+    calls = counted.calls
+    assert calls > 0
+    for named in ({}, method, sampler):
+        actual = _run(evaluate, wrap(model), task, keep_tokens=True, **named)
+        assert actual == given
+    assert counted.calls == 4 * calls
 
 
 def test_the_padding_token_and_the_device_are_passed_on() -> None:

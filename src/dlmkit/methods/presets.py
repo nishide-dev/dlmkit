@@ -447,7 +447,8 @@ def diffusion_gemma_method(
 def diffusion_gemma_sampler() -> DiffusionGemmaSampler:
     """DiffusionGemma's generation routine with the publisher's settings:
     ``DiffusionGemmaSampler()`` (at most 48 steps for each canvas of 256
-    positions, with the cache)."""
+    positions, with the cache). It is the default sampler of
+    :class:`dlmkit.models.DiffusionGemmaForBlockDiffusion`."""
     return DiffusionGemmaSampler()
 
 
