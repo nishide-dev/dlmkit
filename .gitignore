@@ -23,13 +23,8 @@ htmlcov/
 lightning_logs/
 
 # Local editor, OS and tool files
+.claude/settings.local.json
 .superpowers/
 .vscode/
 .idea/
 .DS_Store
-
-# Coding agents' local settings, state and skills; only the Sumi skill is tracked
-/.claude/*
-!/.claude/skills/
-/.claude/skills/*
-!/.claude/skills/sumi/
