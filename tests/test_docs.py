@@ -471,14 +471,22 @@ PINNED_URL = re.compile(
 )
 
 
+# Sumi's skill for coding agents, copied unchanged from its release. Its links
+# also lead to anchors written in HTML (``<a id="...">``), which DLMKit's
+# documents do not use and :func:`_anchors` does not read.
+COPIED_SKILL = ".claude/skills/sumi/"
+
+
 def _documents() -> list[Path]:
     """Every tracked Markdown document except the released notes, whose links
     are absolute URLs pinned to their tags (docs/releases/README.md) and stay as
-    they were released."""
+    they were released, and those of the copied skill."""
     return [
         ROOT / path
         for path in TRACKED
-        if path.endswith(".md") and not RELEASED_NOTE.fullmatch(path)
+        if path.endswith(".md")
+        and not RELEASED_NOTE.fullmatch(path)
+        and not path.startswith(COPIED_SKILL)
     ]
 
 

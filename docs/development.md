@@ -1,6 +1,6 @@
 # Development
 
-This page is for contributors: how to set up the repository, run the checks and tests, check the wheel, and build the documentation site.
+This page is for contributors: how to set up the repository, run the checks and tests, check the wheel, build the documentation site, and draw figures.
 
 ## Setup and checks
 
@@ -247,6 +247,53 @@ nothing. If the head's run fails or is cancelled (or cannot read the head of
 with `gh`: a failed run by re-running its failed jobs
 (`gh run rerun <run id> --failed`), a cancelled run by re-running the whole
 run (`gh run rerun <run id>`).
+
+## Figures
+
+The figures of the documents are drawn with
+[Sumi](https://github.com/nishide-dev/sumi-diagram), which renders a YAML
+description of a diagram to SVG. No figure drawn with it is in the repository
+yet.
+
+**The skill.** `.claude/skills/sumi/` holds Sumi's instructions for coding agents
+(how to write, check and inspect a figure), its examples and its base layouts.
+The files are those of `skills/sumi/` in Sumi 0.20.1 (tag `v0.20.1`, commit
+`fa88e6bd034592271b3558de15911a6896b0c5fe`), unchanged, with Sumi's MIT licence
+added beside them as `LICENSE`. Do not edit or reformat them here. They are not
+part of the package or of this site.
+
+**The command line.** The skill does not contain the `sumi` command. Install
+version 0.20.1, the skill's version, as Sumi's
+[README](https://github.com/nishide-dev/sumi-diagram/blob/v0.20.1/README.md#get-started)
+describes; its installer takes the version from `SUMI_VERSION=0.20.1`. This
+command says whether the two versions match:
+
+```bash
+sumi doctor --skill-version 0.20.1
+```
+
+**Updating.** Update both in one change: replace the whole of `.claude/skills/sumi/`
+with `skills/sumi/` of the new tag (files the new version no longer has go too),
+copy the tag's `LICENSE` beside it, install the same version of the command, and
+change the version and the commit in this section and in `THIRD_PARTY_NOTICES.md`.
+
+**Where figures will live.** This layout is a proposal, to be settled with the first
+figure. The source of a figure is `docs/assets/figures/<name>.sumi.yaml`, and the
+SVGs rendered from it for the two colour schemes of the site, `<name>.light.svg`
+and `<name>.dark.svg`, are beside it, as in Sumi's own `docs/assets/`. The source
+is what is edited, never an SVG.
+
+**Drawing a figure.** Format, check, render, and repeat until the checks are clean:
+
+```bash
+sumi fmt docs/assets/figures/<name>.sumi.yaml
+sumi lint docs/assets/figures/<name>.sumi.yaml
+sumi render docs/assets/figures/<name>.sumi.yaml -o docs/assets/figures/<name>.light.svg
+```
+
+The option `--theme` of `sumi render` renders the same source in another theme, for
+the dark SVG. Then look at the pictures: clean checks do not show that they say the
+right thing.
 
 ## Releases
 
