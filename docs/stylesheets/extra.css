@@ -1,7 +1,14 @@
 /*
- * The site's colours, fonts and shapes, on top of the theme's CSS variables.
- * Two schemes: light ("default") and dark ("slate"). Navy, cream, sand and
- * slate are the base colours; surfaces are separated by rules, not shadows.
+ * The site's colours, fonts, shapes and patterns, on top of the theme's CSS
+ * variables. Two schemes: light ("default") and dark ("slate"). Everything is
+ * made of five colours: cream, orange, red, blue and near-black; the other
+ * values are shades of these. Corners are square and surfaces are flat, with
+ * no shadows. Where two colours meet in a pattern, square pixels are
+ * dithered; the patterns are files written by scripts/make_site_art.py.
+ *
+ * scripts/check_site_contrast.py reads the colours from this file and
+ * computes the contrast of each pair that is used; it names every --dlm-
+ * colour of the two schemes, so add a new one there too.
  */
 
 /* Greek letters in code. Geist Mono has none, so a Greek letter is drawn by
@@ -14,14 +21,13 @@
 @import url("https://fonts.googleapis.com/css2?family=Noto+Sans+Mono:wght@400;700&text=%CE%91%CE%92%CE%93%CE%94%CE%95%CE%96%CE%97%CE%98%CE%99%CE%9A%CE%9B%CE%9C%CE%9D%CE%9E%CE%9F%CE%A0%CE%A1%CE%A3%CE%A4%CE%A5%CE%A6%CE%A7%CE%A8%CE%A9%CE%B1%CE%B2%CE%B3%CE%B4%CE%B5%CE%B6%CE%B7%CE%B8%CE%B9%CE%BA%CE%BB%CE%BC%CE%BD%CE%BE%CE%BF%CF%80%CF%81%CF%82%CF%83%CF%84%CF%85%CF%86%CF%87%CF%88%CF%89%CF%91%CF%95%CF%96%CF%B5%CC%80%CC%81%CC%82%CC%83%CC%84%CC%85%CC%86%CC%87%CC%88&display=swap");
 
 :root {
-  --dlm-navy: #30364f;
-  --dlm-cream: #f0f0db;
-  --dlm-sand: #e1d9bc;
-  --dlm-slate: #acbac4;
+  --dlm-cream: #fff0dc;
+  --dlm-orange: #ff8f2b;
+  --dlm-red: #e8382c;
+  --dlm-blue: #1f4bff;
+  --dlm-ink: #07080f;
 
-  /* The theme sets the root font size to 125% (and more on wide screens), so
-     the radius is given in pixels: 0.3125rem of a 16px root. */
-  --dlm-radius: 5px;
+  --dlm-radius: 0;
 
   /* Geist and Geist Mono are loaded by the theme (font.text and font.code in
      zensical.toml). Noto Sans JP is named for Japanese text where it is
@@ -31,58 +37,80 @@
   --md-code-font: "Geist Mono", "Noto Sans Mono";
 }
 
+/* Orange is not a text colour on the light ground (2.03:1) and blue is not
+   one on the dark ground (3.33:1), so links are blue in the light scheme and
+   orange in the dark one. In the light scheme orange is only a fill under
+   near-black text, or part of a pattern. */
 [data-md-color-scheme="default"] {
-  --dlm-bg: #f8f8ee;
-  --dlm-surface: #fbfbf3;
-  --dlm-muted: #efeddd;
-  --dlm-muted-fg: #4e566b;
-  --dlm-rule: #d6cba8;
-  --dlm-border: #989a9b;
-  --dlm-fg: var(--dlm-navy);
-  --dlm-accent: var(--dlm-navy);
+  --dlm-bg: var(--dlm-cream);
+  --dlm-surface: #fff8ee;
+  --dlm-muted: #fae4c8;
+  --dlm-muted-fg: #5a5249;
+  /* A rule only separates, and is below 3:1; a border outlines a control and
+     is above it. */
+  --dlm-rule: #e3cba8;
+  --dlm-border: #887b69;
+  --dlm-fg: var(--dlm-ink);
+  --dlm-link: var(--dlm-blue);
+  --dlm-link-hover: #1233b8;
+  --dlm-accent: var(--dlm-blue);
   --dlm-on-accent: var(--dlm-cream);
 
-  /* Syntax highlighting: muted inks on the code background. Names are in the
-     text colour; each other kind of token has its own hue, at least 4.5:1
-     against the code background and against a highlighted line. Comments
-     are also italic, so that they differ from code by shape as well. */
-  --dlm-code-line: #e6e1c9;
-  --dlm-code-keyword: #6b3477;
-  --dlm-code-string: #1f5a40;
-  --dlm-code-number: #8f4a0c;
-  --dlm-code-function: #2a5a92;
-  --dlm-code-special: #5c4314;
-  --dlm-code-operator: #565d73;
-  --dlm-code-comment: #655e46;
-  /* Inserted and deleted lines of a diff: a blue-green and a sand tint,
-     which stay apart for common colour-vision deficiencies too;
-     the lines also keep their + and - signs. */
-  --dlm-code-ins: #d3e2e0;
-  --dlm-code-del: #f1d9bf;
+  /* Syntax highlighting: names are in the text colour; each other kind of
+     token has a dark shade of blue, orange or red, at least 4.5:1 against
+     the code background, a highlighted line and the lines of a diff. The
+     palette has no green, so strings are a dark orange. Comments are also
+     italic, so that they differ from code by shape as well. */
+  --dlm-code-line: #f3d6ae;
+  --dlm-code-keyword: #1b3fdb;
+  --dlm-code-string: #8f4100;
+  --dlm-code-number: #b32319;
+  --dlm-code-function: #46508c;
+  --dlm-code-special: #6a4d22;
+  --dlm-code-operator: #55586a;
+  --dlm-code-comment: #665c4f;
+  /* Inserted and deleted lines of a diff: a blue and a red tint; the lines
+     also keep their + and - signs. */
+  --dlm-code-ins: #cbd6fa;
+  --dlm-code-del: #fcd2c3;
+
+  --dlm-wave: url("../assets/patterns/wave-light.svg");
+  --dlm-band-top: url("../assets/patterns/band-top-light.svg");
+  --dlm-band-bottom: url("../assets/patterns/band-bottom-light.svg");
+  --dlm-rule-pattern: url("../assets/patterns/rule-light.svg");
+  --dlm-edge-fg: url("../assets/patterns/edge-ink.svg");
 }
 
 [data-md-color-scheme="slate"] {
-  --dlm-bg: var(--dlm-navy);
-  --dlm-surface: #383f58;
-  --dlm-muted: #3a4159;
-  --dlm-muted-fg: var(--dlm-slate);
-  --dlm-rule: #4a5270;
-  --dlm-border: #707482;
+  --dlm-bg: var(--dlm-ink);
+  --dlm-surface: #10121d;
+  --dlm-muted: #151826;
+  --dlm-muted-fg: #bdb3a8;
+  --dlm-rule: #2b3045;
+  --dlm-border: #6a708a;
   --dlm-fg: var(--dlm-cream);
-  --dlm-accent: var(--dlm-sand);
-  --dlm-on-accent: var(--dlm-navy);
+  --dlm-link: var(--dlm-orange);
+  --dlm-link-hover: #ffb470;
+  --dlm-accent: var(--dlm-orange);
+  --dlm-on-accent: var(--dlm-ink);
 
-  /* Syntax highlighting: soft tints on the navy code background. */
-  --dlm-code-line: #424a64;
-  --dlm-code-keyword: #f2bfd9;
-  --dlm-code-string: #a3d6c0;
-  --dlm-code-number: #e9ae84;
-  --dlm-code-function: #a3c1ea;
-  --dlm-code-special: #e8d49c;
-  --dlm-code-operator: #b3c0c9;
-  --dlm-code-comment: #c6bea3;
-  --dlm-code-ins: #304c5a;
-  --dlm-code-del: #56453b;
+  /* Syntax highlighting: light tints of the same hues. */
+  --dlm-code-line: #262b40;
+  --dlm-code-keyword: #8ca5ff;
+  --dlm-code-string: #ffa859;
+  --dlm-code-number: #ff8577;
+  --dlm-code-function: #c6d3ff;
+  --dlm-code-special: #ffddb5;
+  --dlm-code-operator: #a6b0d0;
+  --dlm-code-comment: #ae9a80;
+  --dlm-code-ins: #172a6b;
+  --dlm-code-del: #541a1c;
+
+  --dlm-wave: url("../assets/patterns/wave-dark.svg");
+  --dlm-band-top: url("../assets/patterns/band-top-dark.svg");
+  --dlm-band-bottom: url("../assets/patterns/band-bottom-dark.svg");
+  --dlm-rule-pattern: url("../assets/patterns/rule-dark.svg");
+  --dlm-edge-fg: url("../assets/patterns/edge-cream.svg");
 }
 
 [data-md-color-scheme="default"],
@@ -107,7 +135,7 @@
   --md-accent-bg-color--light: var(--dlm-on-accent);
 
   --md-typeset-color: var(--dlm-fg);
-  --md-typeset-a-color: var(--dlm-accent);
+  --md-typeset-a-color: var(--dlm-link);
   --md-typeset-table-color: var(--dlm-rule);
   --md-typeset-table-color--light: var(--dlm-muted);
   --md-typeset-kbd-color: var(--dlm-surface);
@@ -164,27 +192,48 @@ body {
   background-color: var(--dlm-bg);
 }
 
-/* No logo: the theme always draws one (an icon when no image is set), in the
-   header and at the top of the navigation drawer. The site name stands
-   alone in both places and links to the home page. In the header, the name
-   is a link of its own (overrides/partials/header.html) and the logo's link
-   is hidden. In the drawer, the logo's link stays in the title, is
-   stretched over the whole title (which is made its containing block) and
-   shows no icon, so that the name leads home. */
+/* The logo. The theme takes one image for its logo, and one image cannot
+   serve both schemes, so the theme's own logo is not used: in the header, its
+   link is hidden, and the site name is a link of its own that holds two
+   images (overrides/partials/header.html). The home page's large logo is a
+   pair of images too (overrides/main.html). The scheme that is on decides
+   which of the two is shown; the other leaves the accessibility tree as well.
+
+   The navigation drawer shows the site name as text. The theme's logo link
+   stays in its title, is stretched over the whole title (which is made its
+   containing block) and shows no icon, so that the name leads home. */
+[data-md-color-scheme="default"] .dlm-logo--dark,
+[data-md-color-scheme="slate"] .dlm-logo--light {
+  display: none;
+}
+
+/* The width follows the height given below, not the image's attribute. */
+.dlm-logo {
+  width: auto;
+}
+
+/* Twice the height of the drawing, so that a square is two pixels. */
+.md-header__topic .dlm-logo {
+  height: 24px;
+}
+
 .md-header__button.md-logo {
   display: none;
 }
 
-/* The padding gives the focus outline room around the name; the negative
-   margin keeps the name where the theme puts its title. */
+/* The padding gives the focus outline room around the logo; the negative
+   margin keeps the logo where the theme puts its title. */
 .md-header__topic a.dlm-home {
+  display: flex;
+  align-items: center;
+  height: 2.4rem;
   padding: 0 0.25em;
   margin: 0 -0.25em;
   color: inherit;
   text-decoration: none;
 }
 
-/* Once the page is scrolled, the theme fades the site name out (opacity and
+/* Once the page is scrolled, the theme fades the logo out (opacity and
    pointer-events) and shows the page title in its place. The link is then
    hidden as well, so that it leaves the tab order and the accessibility
    tree. The delay matches the theme's fade, which stays visible; scrolling
@@ -218,9 +267,11 @@ body {
   border-radius: var(--dlm-radius);
 }
 
-/* Header and footer: the page background, set off by a rule. The rule under
-   the header is the theme's own (a box shadow in the divider colour, which
-   is --dlm-rule here); a border on top of it would double its thickness. */
+/* Header and footer: the page background. The rule under the header is the
+   theme's own (a box shadow in the divider colour, which is --dlm-rule here);
+   a border on top of it would double its thickness. It stays when the page is
+   scrolled and the band below has left the screen. The bottom band takes the
+   place of a rule above the footer. */
 .md-header {
   background-color: var(--dlm-bg);
   -webkit-backdrop-filter: none;
@@ -230,21 +281,161 @@ body {
 .md-footer,
 .md-footer-meta {
   background-color: var(--dlm-bg);
+  border-top: 0;
+}
+
+.md-footer__inner + .md-footer-meta {
   border-top: 1px solid var(--dlm-rule);
 }
 
-/* Links: the accent is also the text colour in the light scheme, so links
-   are underlined to stay distinguishable from the text around them. */
+/* The patterns. Each is drawn at one pixel a square and enlarged by a whole
+   number, so that the squares stay sharp. They are backgrounds of elements
+   without content, which assistive technology does not see. No text is put on
+   a pattern. */
+.dlm-band,
+.dlm-hero,
+.md-typeset h2::before {
+  background-repeat: repeat-x;
+  image-rendering: pixelated;
+}
+
+/* Under the header: 12 rows of 4 pixels. It scrolls away with the page. */
+.dlm-band--top {
+  height: 48px;
+  background-image: var(--dlm-band-top);
+  background-size: 16px 48px;
+}
+
+/* Above the footer: 24 rows of 4 pixels. */
+.dlm-band--bottom {
+  height: 96px;
+  margin-top: 3rem;
+  background-image: var(--dlm-band-bottom);
+  background-size: 16px 96px;
+}
+
+/* The top of the home page (overrides/main.html): logo, one sentence, two
+   links, and the wave below them. The wave is 160 squares wide, 12 pixels
+   each, and repeats on a wider screen. Its height is left free at the bottom
+   where the text is, on the left, where the wave is low; on a narrow screen
+   the picture is moved so that its low part is there too. */
+.dlm-hero {
+  padding: 3.8rem 0 210px;
+  background-image: var(--dlm-wave);
+  background-position: 50% 100%;
+  background-size: 1920px 408px;
+}
+
+.dlm-hero__inner {
+  margin: 0 1.2rem;
+}
+
+.dlm-hero .dlm-logo {
+  height: 160px;
+}
+
+.dlm-hero__text {
+  max-width: 17em;
+  margin: 1.9rem 0 1.5rem;
+  font-size: 1.6rem;
+  font-weight: 600;
+  line-height: 1.14;
+  letter-spacing: -0.035em;
+}
+
+.dlm-hero__link {
+  display: inline-block;
+  padding: 0.55rem 1rem;
+  margin: 0 0.5rem 0.5rem 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--dlm-on-accent);
+  background-color: var(--dlm-accent);
+}
+
+.dlm-hero__link + .dlm-hero__link {
+  color: var(--dlm-fg);
+  background-color: var(--dlm-bg);
+  box-shadow: inset 0 0 0 2px var(--dlm-fg);
+}
+
+.dlm-hero__link:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+
+.dlm-hero__link:focus-visible {
+  outline: 2px solid var(--dlm-fg);
+  outline-offset: 3px;
+}
+
+.dlm-hero__note {
+  margin: 1.3rem 0 0;
+  font-family: var(--md-code-font-family);
+  font-size: 0.62rem;
+  color: var(--dlm-muted-fg);
+}
+
+@media (max-width: 60em) {
+  .dlm-hero .dlm-logo {
+    height: 100px;
+  }
+}
+
+@media (max-width: 44em) {
+  .dlm-hero {
+    padding: 2.4rem 0 190px;
+    background-position: -420px 100%;
+    background-size: 1280px 272px;
+  }
+
+  .dlm-hero__inner {
+    margin: 0 0.8rem;
+  }
+
+  .dlm-hero .dlm-logo {
+    height: 60px;
+  }
+
+  .dlm-hero__text {
+    font-size: 1.25rem;
+  }
+}
+
+/* The home page's title is the hero's logo. The heading stays in the page
+   for assistive technology and is not shown a second time. */
+@media screen {
+  .dlm-hero ~ .md-main .md-typeset h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@media print {
+  .dlm-band,
+  .dlm-hero,
+  .md-typeset h2::before {
+    display: none;
+  }
+}
+
+/* Links have a colour of their own and are underlined as well, so that they
+   are not told from the text around them by colour alone. */
 .md-typeset a {
   text-decoration: underline;
-  text-decoration-color: var(--dlm-border);
+  text-decoration-color: color-mix(in srgb, var(--dlm-link) 45%, transparent);
   text-decoration-thickness: 1px;
   text-underline-offset: 0.18em;
 }
 
 .md-typeset a:hover,
 .md-typeset a:focus {
-  color: var(--dlm-accent);
+  color: var(--dlm-link-hover);
   text-decoration-color: currentColor;
 }
 
@@ -259,17 +450,52 @@ body {
   text-decoration: none;
 }
 
-/* Sections are set apart by space and by the heading itself, not by a
-   rule. Right after the page title, the title's own margin is enough. */
+/* Headings are large and tight. */
+.md-typeset h1 {
+  margin-bottom: 0.7em;
+  font-size: 3.4rem;
+  line-height: 0.95;
+  letter-spacing: -0.06em;
+}
+
 .md-typeset h2 {
-  margin-top: 2.2em;
+  margin-top: 2.1em;
+  font-size: 1.8rem;
+  letter-spacing: -0.045em;
+}
+
+.md-typeset h3 {
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+@media (max-width: 44em) {
+  .md-typeset h1 {
+    font-size: 2.3rem;
+  }
+}
+
+/* Sections are set apart by space and a dithered strip of 3 rows of 4
+   pixels. Right after the page title, the title's own margin is enough. The
+   objects of the API reference have a rule instead. */
+.md-typeset h2::before {
+  display: block;
+  height: 12px;
+  margin-bottom: 0.7em;
+  content: "";
+  background-image: var(--dlm-rule-pattern);
+  background-size: 16px 12px;
+}
+
+.md-typeset h2.doc-heading::before {
+  display: none;
 }
 
 .md-typeset h1 + h2 {
   margin-top: 0;
 }
 
-/* One radius everywhere. */
+/* Square corners everywhere. */
 .md-typeset code,
 .md-typeset pre > code,
 .md-typeset kbd,
@@ -286,8 +512,11 @@ body {
 .md-select__inner,
 .md-clipboard,
 .md-code__nav,
+.md-typeset .doc-label code,
 .md-tooltip,
-.md-tooltip2__inner {
+.md-tooltip2__inner,
+.md-top,
+.md-sidebar--primary {
   border-radius: var(--dlm-radius);
 }
 
@@ -346,15 +575,19 @@ body {
   font-weight: bold;
 }
 
-/* Tables: no box. A stronger rule under the header row, a lighter one between
-   rows, none after the last row and no vertical rules. Code blocks have
-   no rule at all: their tinted surface sets them apart. */
+/* Tables: no box. A thick line in the text colour under the header row, a
+   rule between rows, none after the last row and no vertical rules. Code
+   blocks have no rule at all: their tinted surface sets them apart. */
 .md-typeset table:not([class]) {
   border: 0;
 }
 
 .md-typeset table:not([class]) th {
-  border-bottom: 1px solid var(--dlm-border);
+  font-family: var(--md-code-font-family);
+  font-size: 0.62rem;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+  border-bottom: 2px solid var(--dlm-fg);
 }
 
 .md-typeset table:not([class]) td {
@@ -365,12 +598,94 @@ body {
   border-top: 0;
 }
 
-/* Admonitions: the surface colour and a rule, with no coloured tint. */
-.md-typeset .admonition,
-.md-typeset details {
+/* The current page in the navigation: a filled entry. */
+.md-nav--primary .md-nav__item .md-nav__link--active,
+.md-nav--primary .md-nav__item .md-nav__link--active:hover {
+  font-weight: 600;
+  color: var(--dlm-on-accent);
+  background-color: var(--dlm-accent);
+}
+
+/* The buttons of a code block. The theme draws them in the divider colour
+   until the pointer is over the block, which is below 3:1 here. */
+.md-clipboard,
+.md-code__button {
+  color: var(--dlm-border);
+}
+
+/* Admonitions, and collapsible ones (details): a filled title whose lower
+   edge is dithered into the surface below, 4 rows of 4 pixels. The theme has
+   a colour for each of its twelve kinds; here they share four fills, and a
+   kind that is not named is blue. The text and the icon of the title are in
+   the colour that is readable on the fill: cream on blue, near-black on
+   orange and red. The source code of the API reference is a details element
+   too (.mkdocstrings-source) and keeps a quiet title.
+
+   The selectors repeat the kinds' conditions to be stronger than the theme's,
+   which colour each kind. */
+.md-typeset :where(.admonition, details) {
+  --dlm-kind: var(--dlm-blue);
+  --dlm-on-kind: var(--dlm-cream);
+  --dlm-edge: url("../assets/patterns/edge-blue.svg");
+}
+
+.md-typeset :is(.tip, .success, .quote) {
+  --dlm-kind: var(--dlm-fg);
+  --dlm-on-kind: var(--dlm-bg);
+  --dlm-edge: var(--dlm-edge-fg);
+}
+
+.md-typeset .warning {
+  --dlm-kind: var(--dlm-orange);
+  --dlm-on-kind: var(--dlm-ink);
+  --dlm-edge: url("../assets/patterns/edge-orange.svg");
+}
+
+.md-typeset :is(.failure, .danger, .bug) {
+  --dlm-kind: var(--dlm-red);
+  --dlm-on-kind: var(--dlm-ink);
+  --dlm-edge: url("../assets/patterns/edge-red.svg");
+}
+
+.md-typeset :is(.admonition.admonition, details) {
   background-color: var(--dlm-surface);
-  border: 1px solid var(--dlm-rule);
+  border: 0;
   box-shadow: none;
+}
+
+.md-typeset
+  :is(.admonition, details:not(.mkdocstrings-source))
+  > :is(.admonition-title, summary) {
+  padding: 0.5rem 2.3rem calc(0.5rem + 16px);
+  margin: 0 -0.8rem 0.6rem;
+  color: var(--dlm-on-kind);
+  background:
+    var(--dlm-edge) 0 100% / 16px 16px repeat-x,
+    linear-gradient(var(--dlm-kind) 0 0) 0 0 / 100% calc(100% - 16px) no-repeat;
+  border-radius: 0;
+  image-rendering: pixelated;
+}
+
+.md-typeset details:not(.mkdocstrings-source):not([open]) > summary {
+  margin-bottom: 0;
+}
+
+.md-typeset
+  :is(.admonition, details[class]:not(.mkdocstrings-source))
+  > :is(.admonition-title, summary)::before {
+  top: 0.55rem;
+  left: 0.8rem;
+  background-color: var(--dlm-on-kind);
+}
+
+.md-typeset details[class]:not(.mkdocstrings-source) > summary::after {
+  top: 0.55rem;
+  right: 0.8rem;
+  background-color: var(--dlm-on-kind);
+}
+
+.md-typeset :is(.admonition-title, summary) a {
+  color: inherit;
 }
 
 /* The search dialog and the pop-ups of the header. */
@@ -406,8 +721,21 @@ body {
   background-color: transparent;
 }
 
+/* The labels beside a name ("property"). The theme fades small text, which
+   leaves the secondary text colour below 4.5:1 in the light scheme. */
+.md-typeset small.doc-label {
+  opacity: 1;
+}
+
 /* The search button of the header: the muted surface with a rule. */
 .md-search__button {
   background-color: var(--dlm-muted);
   border: 1px solid var(--dlm-rule);
+}
+
+/* The theme fills it with the border colour under the pointer, on which the
+   text is below 4.5:1 in the dark scheme. */
+.md-search__button:hover,
+.md-search__button:focus {
+  background-color: var(--dlm-rule);
 }

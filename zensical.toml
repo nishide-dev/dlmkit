@@ -114,14 +114,17 @@ features = [
 ]
 font.text = "Geist"
 font.code = "Geist Mono"
-# The avatar of the repository's owner, as a 64x64 PNG. The header shows the
-# site name without a logo (stylesheets/extra.css).
+# The logo's D, as a 64x64 PNG for browsers that do not read an SVG icon;
+# overrides/main.html adds the SVG. The logo of the header is not set here,
+# since the theme takes one image for both schemes (overrides/partials/
+# header.html). scripts/make_site_art.py draws all of them.
 favicon = "assets/favicon.png"
 # The repository link shows the GitHub mark (one of the theme's bundled
 # icons) instead of the theme's generic git icon.
 icon.repo = "fontawesome/brands/github"
-# Templates that replace the theme's: the header, whose site name links to
-# the home page (overrides/partials/header.html says what was changed).
+# Templates that replace the theme's: the header with the logo, and the page
+# with the top of the home page and the dithered bands. The first lines of
+# each say what was changed.
 custom_dir = "overrides"
 
 # Light and dark schemes, following the system preference first; the colours
