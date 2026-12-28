@@ -289,6 +289,15 @@ body {
   display: none;
 }
 
+/* Where the page's contents are a button in the lower right corner, the links
+   end above it: at the end of the page it would cover the arrow of the next
+   page's link. */
+@media (max-width: 59.984375em) {
+  .md-footer {
+    padding-bottom: 3.4rem;
+  }
+}
+
 /* The patterns. Each is drawn at one pixel a square and enlarged by a whole
    number, so that the squares stay sharp. They are backgrounds of elements
    without content, which assistive technology does not see. No text is put on
