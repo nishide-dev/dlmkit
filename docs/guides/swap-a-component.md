@@ -196,7 +196,7 @@ every loss: the settings the network and the process share (`vocab_size`, the
 mask token), and the capabilities the objective requires of the network and
 the process.
 
-A sampler checks the bound model when sampling starts, not at the swap. A
+A sampler checks the model and the method when sampling starts, not at the swap. A
 model trains with the softmax parameterization,
 but `ConfidenceUnmaskingSampler` refuses it, because the prediction may put
 probability on the mask token:
@@ -206,7 +206,8 @@ from dlmkit.samplers import ConfidenceUnmaskingSampler
 
 try:
     ConfidenceUnmaskingSampler(num_steps=8).sample(
-        softmax.bind(model),
+        model,
+        method=softmax,
         batch_size=2,
         seq_len=LENGTH,
         generator=torch.Generator().manual_seed(2),
@@ -256,7 +257,7 @@ that points to `swap`.
 ## 5. What `swap` does not cover
 
 - **The sampler.** It is no part of the method: build another one and pass it
-  the bound model.
+  the model and the method.
 - **What the network is conditioned on** (`time_input`). Build a new
   `DiffusionMethod(process, parameterization, objective, time_input=...)`.
 - **The network, and the embedding table or the encoder it holds.** They are

@@ -54,7 +54,8 @@ assert all(p.grad is None for p in model.encoder.parameters())  # frozen
 assert elf_sampler().num_steps == 32
 short = ELFSampler(4, gamma=1.5, guidance_scale=3.0)  # the preset's, at 4 steps
 sample = short.sample(
-    method.bind(model),
+    model,
+    method=method,
     batch_size=2,
     seq_len=8,
     generator=torch.Generator().manual_seed(1),

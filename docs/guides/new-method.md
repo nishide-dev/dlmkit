@@ -281,7 +281,8 @@ its method to someone else, see
 
 ### Generate
 
-`sampler.sample(...)` takes the bound model. The sampler of MDLM's preset,
+`sampler.sample(model, method=method, ...)` takes the model and the method, and
+binds them. The sampler of MDLM's preset,
 `mdlm_sampler()`, takes 1,001 model calls, so use a faster one here. A prompt
 keeps its tokens fixed.
 
@@ -290,7 +291,8 @@ from dlmkit.samplers import ConfidenceUnmaskingSampler
 
 sampler = ConfidenceUnmaskingSampler(num_steps=7)  # 14 free positions, 2 per step
 out = sampler.sample(
-    reloaded,
+    network,
+    method=method,
     prompt_ids=torch.tensor([[3, 4]] * 8),
     seq_len=LENGTH,
     generator=torch.Generator().manual_seed(2),
@@ -479,8 +481,8 @@ method = method.swap(objective=CappedMDLMObjective(max_weight=5.0))
 ### A new sampler
 
 Subclass `dlmkit.samplers.Sampler` and write `generate(model, canvas, *,
-generator)`. `sampler.sample(method.bind(model), ...)` checks the
-arguments, the generator, your declarations and the canvas, switches the model
+generator)`, whose `model` is the bound model. `sampler.sample(model,
+method=method, ...)` binds the two, checks the arguments, the generator, your declarations and the canvas, switches the model
 and the method to evaluation mode without gradients, and then calls `generate` with a
 `Canvas`: `batch_size`, `seq_len`, `device`, and the prompt as
 `prompt_ids` and `prompt_mask` (`[B, L]`, `None` without a prompt).
@@ -573,7 +575,8 @@ class RandomOrderSampler(Sampler):
 # Two prompts of different lengths, left-padded with token 0.
 prompts = torch.tensor([[0, 3, 4], [5, 6, 7]])
 out = RandomOrderSampler(num_steps=8).sample(
-    reloaded,
+    network,
+    method=method,
     prompt_ids=prompts,
     attention_mask=torch.tensor([[0, 1, 1], [1, 1, 1]]),
     seq_len=LENGTH,
@@ -1012,7 +1015,8 @@ from dlmkit.samplers import ConfidenceUnmaskingSampler
 
 method = sys.modules[type(model).__module__].shared_method()
 out = ConfidenceUnmaskingSampler(num_steps=4).sample(
-    method.bind(model),
+    model,
+    method=method,
     batch_size=2,
     seq_len=8,
     generator=torch.Generator().manual_seed(0),

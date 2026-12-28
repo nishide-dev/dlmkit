@@ -66,11 +66,12 @@ optimizer.step()
 
 # Sample with an explicit generator; the prompt stays fixed.
 model.eval()
-bound = method.bind(model)
 sampler = ConfidenceUnmaskingSampler(num_steps=8)
 prompt = batch["input_ids"][:2, :4]
 generator = torch.Generator().manual_seed(0)
-out = sampler.sample(bound, prompt_ids=prompt, seq_len=16, generator=generator)
+out = sampler.sample(
+    model, method=method, prompt_ids=prompt, seq_len=16, generator=generator
+)
 print(out.tokens.shape, out.nfe)  # torch.Size([2, 16]) 8
 ```
 
@@ -91,7 +92,7 @@ model = AutoModel.from_pretrained(
     dtype=torch.bfloat16,
 )
 method = llada_method()
-bound = method.bind(model)  # what a sampler and the evaluation take
+bound = method.bind(model)  # what the evaluation takes; a sampler takes both
 ```
 
 この続きとして生成まで行う例は [Loading weights](models/loading.md#loading) にある。

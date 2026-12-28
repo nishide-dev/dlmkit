@@ -44,7 +44,8 @@ loss.backward()
 assert model.representation.embedding.weight.grad is not None  # the table learns
 
 output = gaussian_ancestral_sampler(8).sample(
-    method.bind(model),
+    model,
+    method=method,
     batch_size=2,
     seq_len=8,
     generator=torch.Generator().manual_seed(1),
@@ -110,7 +111,8 @@ print(output.metrics["self_conditioned_rows"])  # the share of rows chosen
 assert flung_sampler().time_grid.num_steps == 128
 short = FLUNGSampler(LinearTimeGrid(8, t_end=0.01))  # the preset's, at 8 steps
 sample = short.sample(
-    method.bind(model),
+    model,
+    method=method,
     batch_size=2,
     seq_len=8,
     generator=torch.Generator().manual_seed(1),

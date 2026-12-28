@@ -320,7 +320,8 @@ class ClassConditionalSampler(Sampler):
 
 
 out = ClassConditionalSampler(labels=[0, 1, 0, 1], num_steps=LENGTH).sample(
-    bound,
+    model,
+    method=method,
     batch_size=4,
     seq_len=LENGTH,
     generator=torch.Generator().manual_seed(3),

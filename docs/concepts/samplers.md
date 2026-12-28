@@ -4,16 +4,19 @@ This page describes how samplers are called, the built-in samplers, prompts and 
 
 Status: implemented (first released in 0.1.0; later additions are noted where they are described)
 
-Samplers live outside the model (`dlmkit.samplers`). A sampler takes the bound model, `method.bind(model)` ([Models and methods](methods.md)), as its argument (`model` on this page), obtains predictions only from `model.predict(state)` (it never calls the network directly), and draws every random number from the `torch.Generator` passed to it. The main form is a class that owns the whole loop (a subclass of `Sampler`), whose state exists only within one call. Beside it there are a step-form protocol (`StepScheduler`) and a generic loop that drives it (`StepSampler`). A researcher can choose to write the whole loop or just one step.
+Samplers live outside the model (`dlmkit.samplers`). A sampler takes a model and, as `method=`, the method it is sampled with ([Models and methods](methods.md)), and binds the two itself. Its loop obtains predictions only from `model.predict(state)` (it never calls the network directly), and draws every random number from the `torch.Generator` passed to it. The main form is a class that owns the whole loop (a subclass of `Sampler`), whose state exists only within one call. Beside it there are a step-form protocol (`StepScheduler`) and a generic loop that drives it (`StepSampler`). A researcher can choose to write the whole loop or just one step.
 
 ## Calling convention
 
 Every sampler is called the same way.
 
 ```text
-sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_mask=None,
-               attention_mask=None, generator=None, device=None) -> SamplerOutput
+sampler.sample(model, *, method=None, batch_size=None, seq_len=None, prompt_ids=None,
+               prompt_mask=None, attention_mask=None, generator=None, device=None) -> SamplerOutput
 ```
+
+- `model` is the model (an `nn.Module`; a PEFT model, `DataParallel` or `DistributedDataParallel` around it, or a `torch.compile`d one, too), and `method` the `DiffusionMethod` it was trained with, by keyword only. The call binds the two once, not at each step, with the checks and the errors of `method.bind(model)` ([Binding](methods.md#binding)).
+- `method` may be left out only when the model's class declares a [default method](#the-default-method-of-a-class). No class of DLMKit declares one yet, so pass it. Without it, `TypeError` names the class before the model is called; no method is guessed from the configuration or the checkpoint.
 
 - The sequences are given either by `batch_size` and `seq_len` or by a prompt. A prompt is either a prefix `prompt_ids` (`[B, P]`, with `seq_len` the total length, longer than `P`) or `prompt_ids` with `prompt_mask` (both `[B, L]`; the positions where the mask is True are fixed). Every sequence must keep at least one position to generate.
 - `attention_mask` (only with a prompt): a mask that is False (or 0) at padding positions, of the same shape as `prompt_ids` (the `attention_mask` a tokenizer returns for a left-padded batch can be passed as it is). See ["Padding"](#padding) below.
@@ -21,10 +24,43 @@ sampler.sample(model, *, batch_size=None, seq_len=None, prompt_ids=None, prompt_
 - `device`: the sampling device. If omitted, the model's `device` (if there is none, the device of the first parameter; if there is none either, the CPU). If Accelerate offloads the first parameter, so that this device is `meta`, it is the execution device of the first Accelerate hook that names one, which is [not the right device for every placement](methods.md#known-limitations); without such a hook, `IncompatibleComponentsError`. The generator must belong to this device. Devices are compared by type and index (CUDA without an index is treated as the current CUDA device, and other types without an index as index 0; a generator on `cuda:0` cannot sample on `cuda:1`). Every random number is drawn on this device, so a generator on another device raises `ValueError` before the model is called (torch would fail where the first random number is drawn, which can be after the model has been called).
 - Length: if the model's network has a maximum length in its configuration (`max_position_embeddings`, ELF), a longer canvas raises `ValueError` before any random number is drawn and before the model is called. For a model without a maximum, no maximum is imposed. Continuous states are held in the dtype the process's prior draws in (float32 by default), and the network reads them cast to its parameters' dtype (["Dtypes"](rules.md#dtypes)).
 - The return value is a `SamplerOutput` (a transformers `ModelOutput`): `tokens` (`[B, L]`; the prompt's tokens at prompt positions), `nfe` (the number of model calls), for continuous methods `final_state` (the state passed to the representation's `decode` or `unembed`, `[B, L, D]`; `None` for discrete methods), `num_masked` (the masks left at generated positions, for the samplers that can leave some; `None` otherwise) and `lengths` (where each row ends, for a sampler with an end-of-sequence rule; `None` otherwise, every row having the full width; ["Variable-length output"](#variable-length-output) below). A `None` field is left out of `to_tuple()` and of integer indexing, as for every `ModelOutput`; `lengths` is the last field, so the indices of the others do not depend on it. These fields are a documented contract that the built-in samplers are written to keep; it is not checked at run time.
-- A call checks, in order, the arguments, the generator, the combination of components (`check(model)`) and the canvas (`check_canvas(model, canvas)`), and then runs the loop inside `sampling_mode` (evaluation mode, no gradients; at the end each module's mode is restored). If the combination does not fit, `IncompatibleComponentsError` is raised before the model is called. A sampler declares what it requires in the same form as an objective (`requires`, `requires_representation`, `requires_prediction`, and the capabilities `requires_network` and `requires_process` of [Attention structure, position ids and a time per position](attention-structure.md)). Checks that the declarations cannot express are added by overriding `check` for checks about the model, or `check_canvas` for checks about the canvas (both call the base's version first).
-- `check_canvas(model, canvas)` is the public entry point of the pre-sampling check: it verifies, without drawing random numbers or calling the model, that the sampler can fill the canvas. The base checks the network's maximum length, and the prompt and padding (that the sampler declares `supports_prompt`, that fixed tokens are not the mask and are within the vocabulary, and that only `fixed_by_position` samplers accept padding that holds the mask token). Confidence unmasking adds that the number of free positions per row is equal, and `LLaDASampler` adds to that that the blocks and steps divide evenly. `NemotronDiffusionSampler` adds that there is a prompt, that it is a prefix of the same length in every row, and that the positions after it are a whole number of blocks. `DiffusionGemmaSampler` checks the length and refuses padding as the base does, and replaces the base's prompt check by its own: it takes a prompt under uniform diffusion (it keeps the prompt as the clean prefix the network reads at the time 0, not through the mask token), requires one, non-empty, a prefix of the same length in every row, with tokens of the process's vocabulary and of the network's (when the network declares `vocab_size`, as the base check reads it), and positions after it that are a whole number of canvases. `sample()` calls it, and the evaluation runner calls it for every batch before the first sample ([Running and records](evaluation/index.md#running-and-records)). So a mismatch in a later batch also fails before anything is generated.
+- A call checks, in order, the arguments, the generator, the combination of components (`check(bound)`) and the canvas (`check_canvas(bound, canvas)`), and then runs the loop inside `sampling_mode` (evaluation mode, no gradients; at the end each module's mode is restored). If the combination does not fit, `IncompatibleComponentsError` is raised before the model is called. A sampler declares what it requires in the same form as an objective (`requires`, `requires_representation`, `requires_prediction`, and the capabilities `requires_network` and `requires_process` of [Attention structure, position ids and a time per position](attention-structure.md)). Checks that the declarations cannot express are added by overriding `check` for checks about the model, or `check_canvas` for checks about the canvas (both call the base's version first).
+- `check_canvas(bound, canvas)`, on the bound model `method.bind(model)`, is the public entry point of the pre-sampling check: it verifies, without drawing random numbers or calling the model, that the sampler can fill the canvas. The base checks the network's maximum length, and the prompt and padding (that the sampler declares `supports_prompt`, that fixed tokens are not the mask and are within the vocabulary, and that only `fixed_by_position` samplers accept padding that holds the mask token). Confidence unmasking adds that the number of free positions per row is equal, and `LLaDASampler` adds to that that the blocks and steps divide evenly. `NemotronDiffusionSampler` adds that there is a prompt, that it is a prefix of the same length in every row, and that the positions after it are a whole number of blocks. `DiffusionGemmaSampler` checks the length and refuses padding as the base does, and replaces the base's prompt check by its own: it takes a prompt under uniform diffusion (it keeps the prompt as the clean prefix the network reads at the time 0, not through the mask token), requires one, non-empty, a prefix of the same length in every row, with tokens of the process's vocabulary and of the network's (when the network declares `vocab_size`, as the base check reads it), and positions after it that are a whole number of canvases. `sample()` calls it, and the evaluation runner calls it for every batch before the first sample ([Running and records](evaluation/index.md#running-and-records)). So a mismatch in a later batch also fails before anything is generated.
 - A model object that is being trained, or that another call is sampling, must not be sampled from another thread. The modes that `sampling_mode` switches are attributes of the model's modules, shared between threads: during sampling the model is in evaluation mode as seen from other threads too, and at the end it returns to the modes it had at the start (training would proceed without dropout, and the restore could overwrite modes that another call changed in the meantime). DLMKit takes no lock.
-- The model's type does not matter: anything with `process`, `representation`, `parameterization` and `predict` (`SamplingModel`, a structural Protocol) will do. If present, `device`, `network.vocab_size` (the range of prompt tokens), `network.state_type` (ELF) and `get_input_embeddings()` (the dtype of the estimates `DiffusionGemmaSampler` feeds back) are also read.
+- `sampler.sample_bound(bound, ...)` is the entry for extensions, with the same options but `method`. It takes an object that already predicts: `method.bind(model)`, or anything of your own with `process`, `representation`, `parameterization` and `predict` (`SamplingModel`, a structural Protocol). `sample` binds and calls it, so a subclass that changes the call overrides `sample_bound`, which the evaluation calls too. `sample` refuses such an object, and names `sample_bound` (`TypeError`). If present, `device`, `network.vocab_size` (the range of prompt tokens), `network.state_type` (ELF) and `get_input_embeddings()` (the dtype of the estimates `DiffusionGemmaSampler` feeds back) are also read.
+
+### The default method of a class
+
+A class of models can declare the method its models are sampled with when `method=` is left out: a method `default_method()` that takes nothing and returns a `DiffusionMethod`.
+
+```python
+import torch
+from dlmkit.methods import mdlm_method
+from dlmkit.models import MDLM, MDLMConfig
+from dlmkit.samplers import MaskedAncestralSampler
+from dlmkit.schedules import LinearTimeGrid
+
+
+class MyModel(MDLM):
+    def default_method(self):
+        return mdlm_method(mask_token_id=self.config.vocab_size - 1)
+
+
+config = MDLMConfig(vocab_size=16, hidden_dim=32, n_blocks=1, n_heads=2, cond_dim=16)
+sampler = MaskedAncestralSampler(LinearTimeGrid(4))
+out = sampler.sample(MyModel(config), batch_size=2, seq_len=8)
+
+try:
+    sampler.sample(MDLM(config), batch_size=2, seq_len=8)
+except TypeError as error:
+    assert "sample needs method=...: MDLM has no default method" in str(error)
+else:
+    raise AssertionError("a class without a declaration was accepted")
+```
+
+- It is read on the class, by the rule of the capabilities ([Attention structure, position ids and a time per position](attention-structure.md)): a subclass inherits it unless it overrides `forward`, and then declares it again. A subclass that changes the method its models need without overriding `forward` is not noticed: it declares its own, or `default_method = None` for none. An attribute of the instance does not count.
+- It is read through PEFT, `DataParallel` and `DistributedDataParallel`, and not through `torch.compile`: pass `method=` with a compiled model.
+- It is called at each call that leaves `method` out. The method is not stored on the model, not saved with it, and not written to its configuration. The loss takes no default: `method.loss(model, batch)` always names the method.
 
 The return value is named `tokens` rather than `sequences` (after transformers' `generate`) because its meaning is the same for discrete and continuous methods; the final state of continuous methods is a separate field.
 
@@ -162,13 +198,17 @@ from dlmkit.models import MDLM, MDLMConfig
 from dlmkit.samplers import MaskedAncestralSampler
 from dlmkit.schedules import LinearTimeGrid
 
-network = MDLM(
+model = MDLM(
     MDLMConfig(vocab_size=16, hidden_dim=32, n_blocks=1, n_heads=2, cond_dim=16)
 )
-model = mdlm_method(mask_token_id=15).bind(network)
+method = mdlm_method(mask_token_id=15)
 prompt = torch.tensor([[3, 4], [5, 6]])
 out = MaskedAncestralSampler(LinearTimeGrid(8)).sample(
-    model, prompt_ids=prompt, seq_len=10, generator=torch.Generator().manual_seed(0)
+    model,
+    method=method,
+    prompt_ids=prompt,
+    seq_len=10,
+    generator=torch.Generator().manual_seed(0),
 )
 assert out.lengths is None  # this sampler has no end-of-sequence rule
 
@@ -177,7 +217,7 @@ assert out.lengths is None  # this sampler has no end-of-sequence rule
 # left there is not committed, so the mask token's positions are excluded.
 free = torch.ones_like(out.tokens, dtype=torch.bool)
 free[:, :2] = False
-committed = free & (out.tokens != model.process.mask_token_id)
+committed = free & (out.tokens != method.process.mask_token_id)
 ended, lengths = eos_end(out.tokens, committed, free, eos_token_id=2)
 texts = [row[:end].tolist() for row, end in zip(out.tokens, lengths)]
 ```
@@ -212,17 +252,17 @@ from dlmkit.methods import bd3lm_method
 from dlmkit.models import BD3LM, BD3LMConfig
 from dlmkit.samplers import BlockDiffusionSampler
 
-network = BD3LM(
+model = BD3LM(
     BD3LMConfig(
         block_size=4, vocab_size=16, hidden_dim=32, n_blocks=1, n_heads=2, cond_dim=16
     )
 )
 method = bd3lm_method(mask_token_id=15, block_size=4, time_range=None)
-model = method.bind(network)
 sampler = BlockDiffusionSampler(4, eos_token_id=[2, 3], pad_token_id=0)
 assert sampler.variable_length
 out = sampler.sample(
     model,
+    method=method,
     prompt_ids=torch.tensor([[5, 6], [7, 8]]),
     seq_len=16,
     generator=torch.Generator().manual_seed(0),
@@ -244,7 +284,7 @@ A saved model names no sampler, and none is chosen for it: the caller builds one
 
 `flung_sampler()` reproduces no published model: it is `FLUNGSampler(LinearTimeGrid(128, t_end=0.01))`: the linear grid of 128 steps and `gamma = 5` come from the paper's 1B and 8B settings (temperature 0.3, top-p 0.9, applied there per block), and temperature 1, top-p 1 and `t_end = 0.01` are DLMKit's choices; the paper's small-scale experiments use a 64-step Euler ODE on times drawn as quantiles of the training distribution at temperature 1.0 and top-p 0.9, which is not implemented ([FLUNG's preset](../continuous-diffusion.md#66-flungs-method-flung_method)).
 
-There is no `model.generate` that takes a DLMKit sampler: call `sampler.sample(method.bind(model), ...)`. The two models with a `generate` of their own are named in [Models and methods](methods.md#what-a-model-holds-and-what-a-method-holds).
+There is no `model.generate` that takes a DLMKit sampler: call `sampler.sample(model, method=method, ...)`. The two models with a `generate` of their own are named in [Models and methods](methods.md#what-a-model-holds-and-what-a-method-holds).
 
 A sampler with a prompt, the same sampler in its step form under the generic loop ([below](#the-step-form-protocol)), and a sampler of `dlmkit.methods`, on a small MDLM model with random weights:
 
@@ -254,10 +294,10 @@ from dlmkit.methods import mdlm_method, mdlm_sampler
 from dlmkit.models import MDLM, MDLMConfig
 from dlmkit.samplers import ConfidenceUnmaskingSampler, StepSampler
 
-network = MDLM(
+model = MDLM(
     MDLMConfig(vocab_size=64, hidden_dim=32, n_blocks=2, n_heads=2, cond_dim=16)
 )
-model = mdlm_method(mask_token_id=63).bind(network)
+method = mdlm_method(mask_token_id=63)
 batch = torch.randint(0, 63, (4, 16))
 
 # Sample outside the model, every random number from the generator given; the
@@ -265,15 +305,23 @@ batch = torch.randint(0, 63, (4, 16))
 sampler = ConfidenceUnmaskingSampler(num_steps=8)
 prompt = batch[:2, :4]
 out = sampler.sample(
-    model, prompt_ids=prompt, seq_len=16, generator=torch.Generator().manual_seed(0)
+    model,
+    method=method,
+    prompt_ids=prompt,
+    seq_len=16,
+    generator=torch.Generator().manual_seed(0),
 )
 assert torch.equal(out.tokens[:, :4], prompt) and out.nfe == 8
 
 # The same sampler as one step in the shape of a Diffusers scheduler, driven
 # by the generic loop: the same tokens, bit for bit.
-loop = StepSampler(sampler.scheduler(model))
+loop = StepSampler(sampler.scheduler(model, method=method))
 again = loop.sample(
-    model, prompt_ids=prompt, seq_len=16, generator=torch.Generator().manual_seed(0)
+    model,
+    method=method,
+    prompt_ids=prompt,
+    seq_len=16,
+    generator=torch.Generator().manual_seed(0),
 )
 assert torch.equal(again.tokens, out.tokens)
 
@@ -304,9 +352,10 @@ The generic loop reads the following optional extensions if they are present. Th
 | `check(model)` | Rejects before the model is called. A scheduler bound to a model checks here that the model passed is that model and that the current components fit | All built-in ones (they reject a model other than the one they were made from with `ValueError`, and redo the sampler's checks) |
 | `check_canvas(model, canvas)` | Rejects a canvas that cannot be filled, before random numbers are drawn and before the model is called. If it takes the keyword `num_inference_steps`, the generic loop's number of steps is passed | All built-in ones (the sampler's `check_canvas`; `LLaDAScheduler` checks the blocks against the generic loop's number of steps) |
 | `supports_prompt = True` | Accepts prompts (rejected unless declared) | The four for absorbing diffusion, LLaDA, Dream, block diffusion |
+| `diffusion_method` | The method the scheduler was built with. `StepSampler.sample` uses it when `method` is left out; `sampler.scheduler(model, method=method)` sets it | All built-in ones made by `scheduler` |
 | `requires_network`, `requires_process` | Capabilities the scheduler needs of the network and the process ([Attention structure, position ids and a time per position](attention-structure.md)); the generic loop checks them before the model is called | `BlockDiffusionScheduler` (`attention_structure`, `position_ids`, `positionwise_time`) |
 
-`StepSampler(scheduler, num_inference_steps=None).sample(...)` is called the same way as a sampler. In order:
+`StepSampler(scheduler, num_inference_steps=None).sample(model, *, method=None, ...)` is called the same way as a sampler, and `sample_bound(bound, ...)` is its entry for extensions. Without `method`, `sample` uses the one the scheduler was built with (`diffusion_method`), and only without that the default of the model's class. In order:
 
 1. `set_timesteps`;
 2. drawing the prior (`[B, L]`, or `[B, L, D]` if there is a representation) with the generator and placing the prompt;
@@ -319,10 +368,10 @@ Before the model is called, it calls the scheduler's `check(model)`, and rejects
 
 A scheduler holds the state of one run, so one instance can be used for only one sampling at a time (two `StepSampler`s must not drive one scheduler at the same time). `set_timesteps` rebuilds the whole state (also after a run in which an exception occurred; there is a test). When calling `step` directly, call it after `set_timesteps`, once per time, in the order of `timesteps`.
 
-Every built-in sampler has its step form, with six exceptions. `BlockDiffusionSampler(use_cache=True)` refuses it (the step form does not take the cache). `InterpolatingAncestralSampler(final_step="greedy")` (since 0.3.0) refuses it with `ValueError`, before the model is called: its last call reads the prediction's `logits` and the others its `log_probs`, but a step form steps on one prediction field. `NemotronDiffusionSampler` (since 0.3.0) has none, with or without the cache: its `scheduler(model)` raises `ValueError` with the reason, before the model is called. Its number of calls depends on the data (a block ends once no row's block holds a mask, so a block takes from zero to `block_length` calls), and the generic loop has no way to skip planned entries; such a way will be designed when a use of the step form needs it. `DiffusionGemmaSampler` has none either, for the same reason (a canvas's steps end once every row has stopped, and the canvases once every row has ended), nor has `FLUNGBlockSampler` (a block's steps end at its early stop, and the blocks at the end token), nor `NemotronSigmaSampler` (its calls alternate between a cached prefix that grows by block and, with guidance, uncached calls of the block alone, which the generic loop does not make). For the others, `sampler.scheduler(model)` returns the paired step object (`MaskedAncestralScheduler` and so on), bound to that model by a weak reference (`weakref`); `check` rejects driving it with another model with `ValueError`.
+Every built-in sampler has its step form, with six exceptions. `BlockDiffusionSampler(use_cache=True)` refuses it (the step form does not take the cache). `InterpolatingAncestralSampler(final_step="greedy")` (since 0.3.0) refuses it with `ValueError`, before the model is called: its last call reads the prediction's `logits` and the others its `log_probs`, but a step form steps on one prediction field. `NemotronDiffusionSampler` (since 0.3.0) has none, with or without the cache: its `scheduler(model, method=method)` raises `ValueError` with the reason, before the model is called. Its number of calls depends on the data (a block ends once no row's block holds a mask, so a block takes from zero to `block_length` calls), and the generic loop has no way to skip planned entries; such a way will be designed when a use of the step form needs it. `DiffusionGemmaSampler` has none either, for the same reason (a canvas's steps end once every row has stopped, and the canvases once every row has ended), nor has `FLUNGBlockSampler` (a block's steps end at its early stop, and the blocks at the end token), nor `NemotronSigmaSampler` (its calls alternate between a cached prefix that grows by block and, with guidance, uncached calls of the block alone, which the generic loop does not make). For the others, `sampler.scheduler(model, method=method)` returns the paired step object (`MaskedAncestralScheduler` and so on), bound to that pair; `check` rejects driving it with another model or another method with `ValueError`. `method` may be left out as in `sample`. A sampler of your own implements `scheduler_bound(bound)`, which receives the bound model; `scheduler` binds and calls it.
 
-- When it is built, it holds only the sampler's settings and the weak reference, not the model's components. A successful `set_timesteps` redoes the sampler's checks against the model's current components before it stores the components that run needs (depending on the step form: the schedule or values read from it, the mask id, the process, the representation); the next call of `set_timesteps` reads them anew from the model. A method's components do not change: `method.swap(...)` returns another method, which is bound anew and gets its own step form.
-- Because the reference is weak, a step form does not keep the bound model alive: keep `method.bind(model)` in a variable, since `sampler.scheduler(method.bind(model))` leaves a step form whose model is already gone; `check` and `set_timesteps` raise `RuntimeError` when they reach the bound model after it is gone. The components stored for a run are held by ordinary references, so those with weights (such as a representation with a learned embedding table, which the Gaussian step forms store) stay alive until the next `set_timesteps` replaces them or the step form is dropped, even after the model is gone. `copy.copy` and `copy.deepcopy` stay bound to the same model and do not copy the model. It cannot be pickled (`TypeError`); save the sampler (a registered component) and rebuild the step form.
+- When it is built, it holds only the sampler's settings, a weak reference to the model and an ordinary one to the method. A successful `set_timesteps` redoes the sampler's checks against the pair's current components, bound anew, before it stores the components that run needs (depending on the step form: the schedule or values read from it, the mask id, the process, the representation); the next call of `set_timesteps` reads them anew from the model. A method's components do not change: `method.swap(...)` returns another method, which is bound anew and gets its own step form.
+- A step form does not keep the model alive, so keep the model in a variable; `check` and `set_timesteps` raise `RuntimeError` once it is gone. The method it does keep: `sampler.scheduler(model, method=mdlm_method(...))` needs no variable for the method. The pair is compared by identity, so another method object with the same settings is another method. A step form made by `scheduler_bound(bound)` refers to that one bound object, weakly, and runs only with `sample_bound(bound, ...)`: keep `bound` in a variable. The components stored for a run are held by ordinary references, so those with weights (such as a representation with a learned embedding table, which the Gaussian step forms store) stay alive until the next `set_timesteps` replaces them or the step form is dropped, even after the model is gone. `copy.copy` and `copy.deepcopy` stay bound to the same model and method and copy neither. It cannot be pickled (`TypeError`); save the sampler (a registered component) and rebuild the step form.
 
 The step form is a paired class rather than the sampler's own class in order to keep the property of the classes that own their loop that "the state exists only within a call". The step form, like a Diffusers scheduler, holds the state of the run in the instance (the step index, Heun's first velocity, ELF's self-conditioning and renoised state, FLUNG's previous estimate and embedding table, `log pi`). The step index is kept by counting the calls of `step`, not looked up from the value of `timestep` (the grid `1 − i/n` of Diffusers' proposed convention (PR #14741) and the grid of DLMKit's `LinearTimeGrid` can differ by 1 ulp at times that should be equal, so looking up the index by exact equality of times can fail). Heun, like Diffusers' second-order schedulers, is called twice per interval, and `timesteps` lists the two times of each interval. `set_timesteps(n)` changes the number of steps of `LinearTimeGrid` to `n` (`ValueError` with other grids).
 

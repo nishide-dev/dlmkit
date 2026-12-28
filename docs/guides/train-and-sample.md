@@ -86,7 +86,7 @@ model.zero_grad()
 
 ## 4. Sample
 
-Samplers take the bound object. `llada_sampler()` returns the publisher's generation routine with its defaults (`LLaDASampler()`, 128 steps); a shorter one is enough here. LLaDA's network has no `generate`.
+Samplers take the model and, as `method=`, the method, and bind the two themselves. `llada_sampler()` returns the publisher's generation routine with its defaults (`LLaDASampler()`, 128 steps); a shorter one is enough here. LLaDA's network has no `generate`.
 
 ```python
 from dlmkit.methods import llada_sampler
@@ -96,7 +96,9 @@ assert llada_sampler().num_steps == 128
 sampler = LLaDASampler(num_steps=8)
 prompt = clean[:1, :4]
 generator = torch.Generator().manual_seed(0)
-out = sampler.sample(bound, prompt_ids=prompt, seq_len=12, generator=generator)
+out = sampler.sample(
+    model, method=method, prompt_ids=prompt, seq_len=12, generator=generator
+)
 assert out.tokens.shape == (1, 12)
 assert torch.equal(out.tokens[:, :4], prompt)
 assert not hasattr(model, "generate")
@@ -274,7 +276,8 @@ assert torch.isfinite(loss)
 
 assert dream_sampler().num_steps == 512
 out = DreamSampler(8).sample(
-    method.bind(dream),
+    dream,
+    method=method,
     prompt_ids=prompt,
     seq_len=12,
     generator=torch.Generator().manual_seed(0),
@@ -313,7 +316,8 @@ nemotron = NemotronLabsDiffusionModel(
 eos = nemotron.config.eos_token_id
 sampler = nemotron_diffusion_sampler(block_length=4, eos_token_id=eos, pad_token_id=eos)
 out = sampler.sample(
-    nemotron_diffusion_method(mask_token_id=MASK).bind(nemotron),
+    nemotron,
+    method=nemotron_diffusion_method(mask_token_id=MASK),
     prompt_ids=prompt,
     seq_len=prompt.shape[1] + 8,  # a whole number of blocks after the prompt
 )
@@ -337,7 +341,7 @@ No other model has a `generate` from DLMKit. [`generate`](../models/nemotron-lab
 
 ## 11. DiffusionGemma
 
-transformers has its own DiffusionGemma, so there is nothing to register: load transformers' class, wrap it, and bind the wrapper. The model is for inference only. This block builds a small one with random weights in the place of the published checkpoint.
+transformers has its own DiffusionGemma, so there is nothing to register: load transformers' class, wrap it, and use the wrapper as the model. The model is for inference only. This block builds a small one with random weights in the place of the published checkpoint.
 
 ```python
 from transformers import DiffusionGemmaConfig, DiffusionGemmaForBlockDiffusion
@@ -383,9 +387,10 @@ with tempfile.TemporaryDirectory() as directory:
 assert not info["missing_keys"]
 
 wrapper = DiffusionGemmaWrapper(upstream)
-bound = diffusion_gemma_method(vocab_size=64).bind(wrapper)
+method = diffusion_gemma_method(vocab_size=64)
 out = DiffusionGemmaSampler(4, canvas_length=6, eos_token_id=None).sample(
-    bound,
+    wrapper,
+    method=method,
     prompt_ids=prompt,
     seq_len=prompt.shape[1] + 12,  # two canvases
     generator=torch.Generator().manual_seed(0),
@@ -393,7 +398,7 @@ out = DiffusionGemmaSampler(4, canvas_length=6, eos_token_id=None).sample(
 assert out.tokens.shape == (1, 16)
 
 try:
-    bound(input_ids=clean)
+    method.loss(wrapper, {"input_ids": clean})
 except ValueError as error:
     print(error)  # the method is for inference only
 else:
@@ -406,7 +411,7 @@ assert wrapper.upstream is upstream and not hasattr(wrapper, "save_pretrained")
 For the published model, `diffusion_gemma_method()` and `diffusion_gemma_sampler()` have its vocabulary and generation settings. Two things to know:
 
 - The vision tower is loaded with the text network, although DLMKit does not use it.
-- Bind the wrapper, not transformers' model: `bind` does not refuse the bare model ([why](../models/diffusiongemma.md#a-bare-transformers-model-is-not-refused-everywhere)).
+- Pass the wrapper, not transformers' model: `bind` does not refuse the bare model ([why](../models/diffusiongemma.md#a-bare-transformers-model-is-not-refused-everywhere)).
 
 With `device_map`, put the token embeddings and `lm_head` on the device the model runs on, not on `"disk"`, nor on `"cpu"` when other modules are on a GPU: predictions with a self-conditioning estimate, which the sampler makes, are otherwise refused with an `IncompatibleComponentsError` ([Known limitations](../concepts/methods.md#known-limitations)). The other models can have their token embeddings offloaded: a sampler without `device=` then takes the device from Accelerate's hooks (checked on small models on the CPU, not on a GPU or on several devices; [the rule and its limits](../concepts/methods.md#known-limitations)).
 
@@ -443,7 +448,8 @@ assert torch.isfinite(loss)
 assert mdlm_sampler().time_grid.num_steps == 1000
 short = MaskedAncestralSampler(LinearTimeGrid(8, t_end=1e-5), final_step="argmax")
 out = short.sample(
-    method.bind(mdlm),
+    mdlm,
+    method=method,
     batch_size=2,
     seq_len=16,
     generator=torch.Generator().manual_seed(0),
@@ -458,7 +464,7 @@ Two things to know:
 
 ```python
 try:
-    short.sample(method.bind(mdlm), batch_size=1, seq_len=17)
+    short.sample(mdlm, method=method, batch_size=1, seq_len=17)
 except ValueError as error:
     print(error)  # above the 16 positions of model_length
 else:
@@ -505,7 +511,8 @@ loss = method.loss(
 assert torch.isfinite(loss)
 
 out = bd3lm_sampler(block_size=block_size).sample(
-    method.bind(bd3lm),
+    bd3lm,
+    method=method,
     prompt_ids=prompt,
     seq_len=12,
     generator=torch.Generator().manual_seed(0),
@@ -530,12 +537,14 @@ with tempfile.TemporaryDirectory() as directory:
     flung = AutoModel.from_pretrained(directory)
 assert type(flung) is FlungModel and not hasattr(flung, "generate")
 
-bound = flung_8b_method().bind(flung)
+method = flung_8b_method()
+bound = method.bind(flung)
 assert bound.representation.embedding is flung.embed_table
 
 assert flung_8b_sampler().eos_token_id == 151645
 out = FLUNGBlockSampler(4, max_new_tokens=8, eos_token_id=0, pad_token_id=0).sample(
-    bound,
+    flung,
+    method=method,
     prompt_ids=prompt,
     seq_len=prompt.shape[1] + 8,  # the prompt and max_new_tokens
     generator=torch.Generator().manual_seed(0),
@@ -579,14 +588,15 @@ with tempfile.TemporaryDirectory() as directory:
     sigma = AutoModel.from_pretrained(directory)
 assert type(sigma) is NemotronLabsSigmaModel and not hasattr(sigma, "generate")
 
-bound = nemotron_sigma_method().bind(sigma)
+method = nemotron_sigma_method()
 preset = nemotron_sigma_distilled_sampler(sigma.config.native_nfe)
 assert (preset.steps, preset.method, preset.block_length) == (4, "fresh_x0", 32)
 
 # The preset with fewer new tokens and shorter blocks.
 settings = {"block_length": 4, "score_temp": 1.0, "max_new_tokens": 8}
 out = NemotronSigmaSampler(4, method="fresh_x0", **settings).sample(
-    bound,
+    sigma,
+    method=method,
     prompt_ids=prompt,
     seq_len=prompt.shape[1] + 8,  # the prompt and max_new_tokens
     generator=torch.Generator().manual_seed(0),
@@ -594,7 +604,7 @@ out = NemotronSigmaSampler(4, method="fresh_x0", **settings).sample(
 assert torch.equal(out.tokens[:, :4], prompt)
 
 try:
-    NemotronSigmaSampler(8, method="fresh_x0", **settings).check(bound)
+    NemotronSigmaSampler(8, method="fresh_x0", **settings).check(method.bind(sigma))
 except IncompatibleComponentsError as error:
     print(error)  # this checkpoint takes exactly 4 steps
 else:

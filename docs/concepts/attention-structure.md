@@ -186,7 +186,7 @@ A parameterization guarantees `"positionwise"` when the prediction at each posit
 
 `"positionwise"` is read with the rule of the capabilities above: the declaration counts only from the class (a class attribute or a property named `guarantees`), and a class earlier in the MRO than the declaring one that defines `forward` (a subclass that overrides it, a mixin placed first, one side of a diamond) voids it; such a class declares it again on itself to have it, and an instance attribute declares nothing. A subclass that overrides `forward` could compute across positions (a mean over the positions, say) and must not inherit the guarantee. `dlmkit.protocols.declared_guarantees` applies this to `"positionwise"` only; `"zero_mask_probability"` is still read as before, as a plain attribute, inherited by subclasses and readable from an instance.
 
-**Not yet.** The step form has no cache: `BlockDiffusionSampler(use_cache=True).scheduler(model)` raises `ValueError` (`NemotronDiffusionSampler` has no step form at all). Nothing has been measured on a GPU, in bfloat16 or with published weights ([Validation](../validation/mechanisms.md#the-cache-of-a-clean-prefix)).
+**Not yet.** The step form has no cache: `BlockDiffusionSampler(use_cache=True).scheduler(model, method=method)` raises `ValueError` (`NemotronDiffusionSampler` has no step form at all). Nothing has been measured on a GPU, in bfloat16 or with published weights ([Validation](../validation/mechanisms.md#the-cache-of-a-clean-prefix)).
 
 ## The target time
 
