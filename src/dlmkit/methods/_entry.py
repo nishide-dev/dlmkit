@@ -9,7 +9,7 @@ configuration's name, not the checkpoint. A class that declares none is refused.
 """
 
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from torch import nn
@@ -59,7 +59,9 @@ a :class:`~dlmkit.samplers.SamplingModel` made by hand instead (``None``:
 nothing does)."""
 
 
-def _declared(model: nn.Module, attribute: str) -> tuple[Callable[[], Any] | None, str]:
+def _declared(
+    model: nn.Module, attribute: str
+) -> tuple[Callable[..., Any] | None, str]:
     """The method ``attribute`` that the class of ``model``, inside its
     wrappers, declares for its own ``forward``, bound to that model, or
     ``None``, and then why there is none."""
@@ -71,6 +73,30 @@ def _declared(model: nn.Module, attribute: str) -> tuple[Callable[[], Any] | Non
     if hasattr(build, "__get__"):  # a function, a classmethod or a staticmethod
         build = build.__get__(network, type(network))
     return build, why
+
+
+def _built_method(build: Callable[..., Any], name: str) -> DiffusionMethod:
+    """What the declaration of the class ``name`` builds, checked."""
+    method = build()
+    if not isinstance(method, DiffusionMethod):
+        raise TypeError(
+            f"{name}.default_method() must return a DiffusionMethod, got "
+            f"{type(method).__name__}"
+        )
+    return method
+
+
+def _built_sampler(
+    build: Callable[..., Any], name: str, settings: Mapping[str, Any] | None = None
+) -> Any:
+    """As :func:`_built_method`, for the sampler with ``settings``."""
+    sampler = build(**(settings or {}))
+    if not callable(getattr(sampler, "sample_bound", None)):
+        raise TypeError(
+            f"{name}.default_sampler() must return a sampler (an object with "
+            f"sample_bound), got {type(sampler).__name__}"
+        )
+    return sampler
 
 
 def default_method_of(model: nn.Module, *, entry: str) -> DiffusionMethod:
@@ -110,13 +136,7 @@ def default_method_of(model: nn.Module, *, entry: str) -> DiffusionMethod:
             f"the model was trained with: {entry}({arguments}, method=method). "
             f"{why}".rstrip()
         )
-    method = build()
-    if not isinstance(method, DiffusionMethod):
-        raise TypeError(
-            f"{name}.default_method() must return a DiffusionMethod, got "
-            f"{type(method).__name__}"
-        )
-    return method
+    return _built_method(build, name)
 
 
 def default_sampler_of(model: nn.Module, *, entry: str) -> Any:
@@ -154,13 +174,37 @@ def default_sampler_of(model: nn.Module, *, entry: str) -> Any:
             f"{', '.join(needed)}, which {entry} does not take. Build the sampler "
             f"and pass it: {call}"
         )
-    sampler = build()
-    if not callable(getattr(sampler, "sample_bound", None)):
-        raise TypeError(
-            f"{name}.default_sampler() must return a sampler (an object with "
-            f"sample_bound), got {type(sampler).__name__}"
-        )
-    return sampler
+    return _built_sampler(build, name)
+
+
+def defaults_for_generate(
+    model: nn.Module, settings: Mapping[str, Any]
+) -> tuple[DiffusionMethod, Any]:
+    """The method and the sampler that ``model.generate`` runs: the defaults
+    that the class declares, found by the rule of :func:`default_method_of`, so
+    that a subclass that computes something else does not generate with its
+    parent's. ``settings`` go to ``default_sampler`` by name.
+
+    Raises:
+        TypeError: If the class does not declare one of them, or a declaration
+            returns something else. What a declaration raises itself is passed on.
+    """
+    name = type(unwrapped(model)).__name__
+    found = []
+    for attribute in ("default_method", "default_sampler"):
+        build, why = _declared(model, attribute)
+        if build is None:
+            raise TypeError(
+                "generate uses the default method and the default sampler of the "
+                f"model's class, and {name} has no {attribute}. Pass the method the "
+                "model was trained with to a sampler: "
+                f"sampler.sample(model, method=method, ...). {why}".rstrip()
+            )
+        found.append(build)
+    build_method, build_sampler = found
+    return _built_method(build_method, name), _built_sampler(
+        build_sampler, name, settings
+    )
 
 
 def check_model(model: object, *, entry: str) -> None:

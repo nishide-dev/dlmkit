@@ -66,7 +66,8 @@ call under a structure whose prefix does not look forward, not about what
 the published weights produce under such a structure.
 """
 
-from typing import Any
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 
 import torch
 import torch.nn.functional as F
@@ -77,6 +78,7 @@ from transformers.activations import ACT2FN
 from transformers.modeling_layers import GradientCheckpointingLayer
 from transformers.models.llama.modeling_llama import LlamaRMSNorm
 
+from dlmkit.models._generate import DiffusionGenerateOutput, generate_with_defaults
 from dlmkit.models._layers import checked_position_ids, network_mask
 from dlmkit.models._network import (
     DiffusionModelOutput,
@@ -89,6 +91,10 @@ from dlmkit.models._prefix_cache import (
     refuse_checkpointed_cache,
 )
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
+
+if TYPE_CHECKING:
+    from dlmkit.methods import DiffusionMethod
+    from dlmkit.samplers import LLaDASampler
 
 
 def _rotate_half(x: Tensor) -> Tensor:
@@ -327,9 +333,13 @@ class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionPreTrainedModel):
     not run concurrently with other attention calls in the same process.
 
     The network refuses, when it is built, a configuration that
-    :meth:`LLaDAConfig.check` refuses (one changed after it was built). The
-    model does not generate (it has no ``generate``): sampling is a
-    sampler's.
+    :meth:`LLaDAConfig.check` refuses (one changed after it was built).
+
+    The class declares its default method and sampler
+    (:meth:`default_method`, :meth:`default_sampler`), which
+    :meth:`generate`, the samplers and the evaluation use. ``generate`` is
+    LLaDA's own generation, not transformers': ``can_generate()`` is false, and
+    no generation configuration is read or saved.
     """
 
     config_class = LLaDAConfig
@@ -381,6 +391,126 @@ class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionPreTrainedModel):
 
     def set_output_embeddings(self, new_embeddings: nn.Module) -> None:
         self.model.transformer.ff_out = new_embeddings
+
+    def default_method(self) -> "DiffusionMethod":
+        """:func:`~dlmkit.methods.llada_method` with the mask token of this
+        model's configuration: what :meth:`generate`, DLMKit's samplers and
+        evaluation use without ``method=``. The class gives it; the checkpoint
+        is not asked how it was trained."""
+        from dlmkit.methods import llada_method
+
+        return llada_method(mask_token_id=self.config.mask_token_id)
+
+    def default_sampler(
+        self,
+        *,
+        steps: int | None = None,
+        block_length: int | None = None,
+        temperature: float | None = None,
+        remasking: str | None = None,
+        cfg_scale: float | None = None,
+        confidence_eos_token_id: int | Sequence[int] | None = None,
+    ) -> "LLaDASampler":
+        """:func:`~dlmkit.methods.llada_sampler`, with the settings of
+        :meth:`generate` that are given in the place of its own: what
+        ``generate`` uses, and what evaluation uses without ``sampler=``."""
+        from dlmkit.methods import llada_sampler
+        from dlmkit.samplers import LLaDASampler
+
+        preset = llada_sampler()
+        given = {
+            "num_steps": steps,
+            "block_length": block_length,
+            "temperature": temperature,
+            "remasking": remasking,
+            "cfg_scale": cfg_scale,
+            "confidence_eos_token_id": confidence_eos_token_id,
+        }
+        settings: dict[str, Any] = {
+            name: getattr(preset, name) if value is None else value
+            for name, value in given.items()
+        }
+        return LLaDASampler(**settings)
+
+    def generate(
+        self,
+        input_ids: Tensor,
+        attention_mask: Tensor | None = None,
+        *,
+        max_new_tokens: int,
+        generator: torch.Generator | None = None,
+        return_dict_in_generate: bool = False,
+        steps: int | None = None,
+        block_length: int | None = None,
+        temperature: float | None = None,
+        remasking: str | None = None,
+        cfg_scale: float | None = None,
+        confidence_eos_token_id: int | Sequence[int] | None = None,
+    ) -> Tensor | DiffusionGenerateOutput:
+        """Generate ``max_new_tokens`` tokens after each prompt, with
+        :meth:`default_method` and :meth:`default_sampler`: the result is that
+        of ``sampler.sample(model, ...)`` with these two. For another method or
+        sampler, call the sampler.
+
+        A setting left at ``None`` has the value of
+        :func:`~dlmkit.methods.llada_sampler`. Every row has the full length:
+        the generation does not stop at an end-of-sequence token, and the
+        tokens after one are returned. This is not transformers' ``generate``:
+        its other arguments (``generation_config``, ``eos_token_id``,
+        ``logits_processor``, ``streamer``, ...) are a ``TypeError``.
+
+        Args:
+            input_ids: The prompts, ``[B, P]``.
+            attention_mask: ``[B, P]``, False (or 0) at padding. Prompts of
+                different lengths are padded on the left.
+            max_new_tokens: How many positions to generate in every row.
+            generator: The generator every random number is drawn from, on the
+                model's device; ``None`` draws from torch's default one.
+            return_dict_in_generate: Return the counts beside the tokens.
+            steps: The number of steps over the whole generation
+                (``num_steps`` of :class:`~dlmkit.samplers.LLaDASampler`): a
+                whole number per block.
+            block_length: The length of the blocks that are filled in order;
+                ``max_new_tokens`` is a whole number of them. By default, one
+                block.
+            temperature: The temperature of the Gumbel noise; 0 takes the
+                argmax.
+            remasking: What a step reveals by: ``"low_confidence"`` or
+                ``"random"``.
+            cfg_scale: The scale of classifier-free guidance; 0 is without.
+            confidence_eos_token_id: As in
+                :class:`~dlmkit.samplers.LLaDASampler`. It does not stop the
+                generation.
+
+        Returns:
+            The prompts and the generated tokens, ``[B, P + max_new_tokens]``;
+            with ``return_dict_in_generate``, a ``ModelOutput`` with them as
+            ``sequences``, the number of model calls ``nfe``, ``num_masked``
+            per row, and ``lengths``, which is ``None``.
+
+        Raises:
+            TypeError: If the class of the model overrides ``forward`` without
+                declaring the defaults again, or declares none.
+            TypeError, ValueError: For invalid arguments, as
+                :class:`~dlmkit.samplers.LLaDASampler` and its ``sample``; all
+                before any random draw or model call.
+        """
+        return generate_with_defaults(
+            self,
+            input_ids,
+            attention_mask,
+            max_new_tokens=max_new_tokens,
+            generator=generator,
+            return_dict_in_generate=return_dict_in_generate,
+            settings={
+                "steps": steps,
+                "block_length": block_length,
+                "temperature": temperature,
+                "remasking": remasking,
+                "cfg_scale": cfg_scale,
+                "confidence_eos_token_id": confidence_eos_token_id,
+            },
+        )
 
     def forward(
         self,

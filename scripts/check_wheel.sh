@@ -87,6 +87,7 @@ TESTS=(
     tests/models/test_flung_loading.py
     tests/models/test_flung_network.py
     tests/models/test_llada_config.py
+    tests/models/test_llada_generate.py
     tests/models/test_llada_loading.py
     tests/models/test_mdlm_config.py
     tests/models/test_mdlm_loading.py
