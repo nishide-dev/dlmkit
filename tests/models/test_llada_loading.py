@@ -18,9 +18,8 @@ from transformers import AutoModel, PreTrainedModel
 from transformers.cache_utils import DynamicLayer
 
 from dlmkit.models._network import DiffusionNetwork
-from dlmkit.models.llada._rotary import LLaDARotary
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
-from dlmkit.models.llada.modeling_llada import LLaDAModelLM
+from dlmkit.models.llada.modeling_llada import LLaDAModelLM, LLaDARotary
 from dlmkit.types import DiffusionState
 from tests.models.ports.test_ports import _llada_published_names
 from tests.support.published_layouts import write_published
