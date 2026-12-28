@@ -1,0 +1,37 @@
+{#-
+  Adds to the theme's main.html (zensical-ui 0.0.44, installed with Zensical
+  0.1.5), through its blocks: the SVG favicon, the top of the home page, the
+  dithered band under the header of the other pages and the one above the
+  footer. The patterns are backgrounds set in stylesheets/extra.css. The
+  document's own heading, "DLMKit", is hidden from view on the home page, where
+  the logo stands for it.
+-#}
+{% extends "base.html" %}
+{% block extrahead %}
+  <link rel="icon" type="image/svg+xml" sizes="any" href="{{ 'assets/logo/favicon.svg' | url }}">
+{% endblock %}
+{% block hero %}
+  {# Zensical does not set page.is_homepage; only the home page has an empty
+     address (the 404 page has none). #}
+  {% if page.url == "" %}
+    <div class="dlm-hero">
+      <div class="md-grid">
+        <div class="dlm-hero__inner">
+          {% for ground in ["light", "dark"] %}
+            <img class="dlm-logo dlm-logo--{{ ground }}" src="{{ ('assets/logo/wordmark-' ~ ground ~ '.svg') | url }}" width="792" height="160" alt="{{ config.site_name }}">
+          {% endfor %}
+          <p class="dlm-hero__text">{{ config.site_description }}</p>
+          <a class="dlm-hero__link" href="{{ 'guides/train-and-sample/' | url }}">Train and sample a model</a>
+          <a class="dlm-hero__link" href="#installation">Installation</a>
+          <p class="dlm-hero__note">alpha / Apache-2.0</p>
+        </div>
+      </div>
+    </div>
+  {% else %}
+    <div class="dlm-band dlm-band--top" aria-hidden="true"></div>
+  {% endif %}
+{% endblock %}
+{% block footer %}
+  <div class="dlm-band dlm-band--bottom" aria-hidden="true"></div>
+  {{ super() }}
+{% endblock %}
