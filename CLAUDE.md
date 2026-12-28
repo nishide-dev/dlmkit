@@ -26,9 +26,9 @@
 | `experiments/` | 公開の結果との比べと、その道具(パッケージに入らない)。記録は既定で git 管理外の `outputs/` に書く。利用者向けの要約は `docs/validation/` のページ |
 | `scripts/check_wheel.sh` | wheel を作り、extra なしで新しい環境に入れて import する |
 | `scripts/make_site_art.py` | ロゴ、ディザの模様、README のバッジと帯を描く(`docs/assets/` の下)。乱数も書体も使わず、いつも同じバイト列を書く。これらの画像は手で編集せず、スクリプトを直して描き直す(`tests/test_docs_site.py` が、ファイルがスクリプトの出力と同じことを確かめる) |
+| `scripts/make_figures.py` | 文書の図を `docs/assets/figures/` に描く。ディザ、ピクセル文字、SVG の書き出しは `make_site_art.py` のものを使い、いつも同じバイト列を書く。SVG は手で編集しない。ページへの入れ方と決まりは `docs/development.md` の「Figures」 |
 | `scripts/check_site_contrast.py` | サイトの色のコントラスト(WCAG 2)を確かめる。色は `docs/stylesheets/extra.css` の `--dlm-` のプロパティから読み、どの色がどの地に載るかは、スクリプトの一覧に手で書く。色を足したら、一覧にも足す |
 | `overrides/` | 文書のサイトで、テーマのテンプレートを置き換えるもの(`zensical.toml` の `custom_dir`)。ヘッダー(`partials/header.html`。ロゴをホームへのリンクにする)と、`main.html`(SVG のファビコン、ホームの最初の画面、ディザの帯)。もとにしたテーマの版と変えた点は、ファイルの先頭に書く |
-| `.claude/skills/sumi/` | 図を描く Sumi のスキル(コーディングエージェント用)。Sumi のリリースから変えずに写したもので、編集しない。版と更新の仕方は `docs/development.md` の「Figures」 |
 | `zensical.toml` | 文書のサイト(https://nishide-dev.github.io/dlmkit/)の設定。依存のグループ `docs`。ナビゲーションは手で書き、`tests/test_docs_site.py` がすべての文書が載っていることを確かめる(日本語の README とリリースノートはサイトから外す)。色と書体は `docs/stylesheets/`、API リファレンスのページは `docs/api/` |
 
 ## 設計上の約束
@@ -66,7 +66,7 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
 - コードと設定のファイルは、識別子、コメント、docstring、ログと出力の文字列まで英語で書く。コミットメッセージとリリースノートも英語。
 - 文書は英語で書く(`docs/` の文書、`examples/README.md`、`experiments/README.md`、`tests/golden/README.md`)。日本語で書くのは、README の日本語版 `docs/README-ja.md` と、この `CLAUDE.md` だけである。
 - `README.md` は英語で、これを正とする。日本語版は `docs/README-ja.md` に置き、見出しの構成とコードブロックを英語版と同じに保つ(`tests/test_docs.py` が検査する)。README を変えるときは、同じ変更で両方を直す。
-- git が管理するファイルに日本語が入ると `tests/test_language.py` が失敗する。検査しないのは、`*.md`、ライセンス文、`uv.lock`、バイナリのファイル、このテストの `ALLOWED` に理由を付けて挙げたファイルと、`COPIED_DIRECTORIES` に挙げた、変えずに写した外部のファイルのディレクトリだけ。
+- git が管理するファイルに日本語が入ると `tests/test_language.py` が失敗する。検査しないのは、`*.md`、ライセンス文、`uv.lock`、バイナリのファイルと、このテストの `ALLOWED` に理由を付けて挙げたファイルだけ。
 - GitHub の Issue と PR は、タイトルを英語、本文を日本語で書く。
 - このリポジトリは公開を前提に書く。マシンに固有のもの(マウント名、アカウントを含む絶対パス、ホスト名、ユーザー名)と、内部の作業の記録を、追跡するファイル、コミット、Issue、PR に書かない。
 
