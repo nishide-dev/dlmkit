@@ -496,17 +496,33 @@ def test_the_default_method_is_the_preset_for_the_vocabulary() -> None:
     assert declared.time_input == preset.time_input
 
 
-def test_the_default_sampler_is_the_preset_and_that_of_the_checkpoints_row() -> None:
-    """For any configuration: the canvas is the published one also for this
-    small model, whose configuration has another."""
+def test_the_default_sampler_is_the_preset_for_the_configured_canvas() -> None:
+    """The canvas is read from the configuration, as transformers' ``generate``
+    reads it; every other setting is the preset's. With the published canvas it
+    is the sampler of the checkpoint's row."""
     _, own = pair()
     assert list(inspect.signature(own.default_sampler).parameters) == []
-    declared = to_config(own.default_sampler())
-    assert declared == to_config(diffusion_gemma_sampler())
-    (row,) = [row for row in CHECKPOINTS if row["model"] == NAME]
-    assert declared == to_config(made(row["sampler"], own))
     assert own.config.canvas_length == C != 256
-    assert own.default_sampler().canvas_length == 256
+    preset = DiffusionGemmaSampler(canvas_length=C)
+    assert to_config(own.default_sampler()) == to_config(preset)
+    assert to_config(diffusion_gemma_sampler(canvas_length=C)) == to_config(preset)
+    own.config.canvas_length = 256
+    (row,) = [row for row in CHECKPOINTS if row["model"] == NAME]
+    published = to_config(made(row["sampler"], own))
+    assert to_config(own.default_sampler()) == published
+    assert published == to_config(DiffusionGemmaSampler())
+
+
+def test_a_sampler_given_with_another_canvas_is_used_as_it_is() -> None:
+    _, own = pair()
+    sampler = DiffusionGemmaSampler(2, canvas_length=C - 2)
+    out = sampler.sample(
+        own,
+        prompt_ids=small.tokens(1, 5, seed=1),
+        seq_len=5 + C - 2,
+        generator=torch.Generator().manual_seed(0),
+    )
+    assert out.tokens.shape == (1, 5 + C - 2)
 
 
 def test_the_default_sampler_agrees_with_the_recorded_published_settings() -> None:
@@ -518,10 +534,12 @@ def test_the_default_sampler_agrees_with_the_recorded_published_settings() -> No
     (row,) = [row for row in CHECKPOINTS if row["model"] == NAME]
     files = row["files"]
     assert all(len(files[name]["sha256"]) == 64 for name in files)
-    _, own = pair()
-    sampler = own.default_sampler()
     config = files["config.json"]["values"]
-    assert config["canvas_length"] == sampler.canvas_length
+    _, own = pair()
+    own.config.canvas_length = config["canvas_length"]
+    sampler = own.default_sampler()
+    assert config["canvas_length"] == sampler.canvas_length == 256
+    assert to_config(sampler) == to_config(diffusion_gemma_sampler())
     process: Any = diffusion_gemma_method().process
     assert config["text_config.vocab_size"] == process.vocab_size
     generation = dict(files["generation_config.json"]["values"])

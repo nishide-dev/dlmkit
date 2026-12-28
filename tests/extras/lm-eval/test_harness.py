@@ -38,7 +38,6 @@ from dlmkit.methods import (
     DiffusionMethod,
     bd3lm_method,
     diffusion_gemma_method,
-    diffusion_gemma_sampler,
     dream_method,
     dream_sampler,
     llada_method,
@@ -477,22 +476,21 @@ def test_dreams_sampler_is_asked_for_and_its_method_is_not() -> None:
 
 
 def test_diffusion_gemmas_own_defaults_give_what_given_ones_give() -> None:
-    """Each request is one canvas of the published length, the adapter's
-    default number of positions."""
+    """The canvas is the model's configured one, of which a request takes two."""
     model = small.own(small.upstream(torch.float32, vocab_size=inputs.VOCAB))
     method = diffusion_gemma_method(vocab_size=inputs.VOCAB)
-    given = HarnessLM(
-        model, _tokenizer(), method=method, sampler=diffusion_gemma_sampler(), seed=3
-    )
+    sampler = DiffusionGemmaSampler(canvas_length=small.C)
+    given = HarnessLM(model, _tokenizer(), method=method, sampler=sampler, seed=3)
     declared = HarnessLM(model, _tokenizer(), seed=3)
     assert declared.sampler is None
-    requests = [_request("generate_until", text, {}) for text in ("1 + 2 =", "3 =")]
+    length = {"max_gen_toks": 2 * small.C}
+    requests = [_request("generate_until", text, length) for text in ("1 + 2 =", "3 =")]
     texts = declared.generate_until(requests)
     assert texts == given.generate_until(requests)
     assert any(texts)
     info = declared.get_model_info()
     assert same_values(info, given.get_model_info())
-    assert info["dlmkit"]["sampler"]["config"] == to_config(diffusion_gemma_sampler())
+    assert info["dlmkit"]["sampler"]["config"] == to_config(sampler)
 
 
 def test_the_adapter_binds_the_model_once(monkeypatch: pytest.MonkeyPatch) -> None:

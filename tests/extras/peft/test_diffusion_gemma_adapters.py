@@ -31,7 +31,7 @@ from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
 
 from dlmkit.evaluation import CountdownPrompted, evaluate
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.methods.presets import diffusion_gemma_method, diffusion_gemma_sampler
+from dlmkit.methods.presets import diffusion_gemma_method
 from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
 from dlmkit.samplers import DiffusionGemmaSampler
 from tests.baseline import inputs
@@ -219,13 +219,13 @@ def test_the_sampler_runs_the_adapted_model(use_cache: bool) -> None:
 
 def test_the_adapted_model_is_evaluated_with_the_defaults_of_the_class_inside() -> None:
     """The whole record, with the tokens, and the generator's state are those of
-    the preset method and sampler given; the tokens are not those without the
-    adapters."""
+    the preset method and a sampler of the configured canvas given; the tokens
+    are not those without the adapters."""
     _, peft_model = adapted(own())
     task = CountdownPrompted(
         [([3, 5, 7], 8)],
         tokenizer=inputs.CharacterTokenizer(),
-        gen_length=256,  # one canvas of the published length
+        gen_length=2 * C,
         system_prompt="Solve.",
     )
 
@@ -237,7 +237,7 @@ def test_the_adapted_model_is_evaluated_with_the_defaults_of_the_class_inside() 
     record, state = run(
         peft_model,
         method=diffusion_gemma_method(vocab_size=V),
-        sampler=diffusion_gemma_sampler(),
+        sampler=DiffusionGemmaSampler(canvas_length=C),
     )
     declared, after = run(peft_model)
     assert declared == record and torch.equal(after, state)

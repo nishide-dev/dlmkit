@@ -50,12 +50,12 @@ from dlmkit.methods import (
     BoundMethod,
     DiffusionMethod,
     diffusion_gemma_method,
-    diffusion_gemma_sampler,
     mdlm_method,
 )
 from dlmkit.models import TransformerModel
 from dlmkit.objectives import MDLMObjective
 from dlmkit.samplers import (
+    DiffusionGemmaSampler,
     FLUNGBlockSampler,
     MaskedAncestralSampler,
     NemotronSigmaSampler,
@@ -232,21 +232,31 @@ def test_the_record_is_that_of_evaluate_bound(
     assert network.training
 
 
-@pytest.mark.parametrize("wrap", [lambda model: model, DataParallel])
+@pytest.mark.parametrize(
+    ("wrap", "canvas"),
+    [
+        (lambda model: model, small.C),
+        (DataParallel, small.C),
+        (lambda model: model, 256),
+    ],
+    ids=["model", "DataParallel", "published canvas"],
+)
 def test_diffusion_gemma_is_evaluated_with_the_defaults_of_its_class(
-    wrap: Callable[[nn.Module], nn.Module],
+    wrap: Callable[[nn.Module], nn.Module], canvas: int
 ) -> None:
     """The whole record, with the tokens, and the generator's state are those of
-    the preset method and sampler given, whichever is left out."""
+    the preset method and a sampler of the configured canvas given, whichever is
+    left out."""
     model = small.own(small.upstream(torch.float32, vocab_size=inputs.VOCAB))
+    model.config.canvas_length = canvas
     task = CountdownPrompted(
         [([3, 5, 7], 8)],
         tokenizer=inputs.CharacterTokenizer(),
-        gen_length=256,  # one canvas of the published length
+        gen_length=canvas if canvas == 256 else 2 * canvas,
         system_prompt="Solve.",
     )
     method = {"method": diffusion_gemma_method(vocab_size=inputs.VOCAB)}
-    sampler = {"sampler": diffusion_gemma_sampler()}
+    sampler = {"sampler": DiffusionGemmaSampler(canvas_length=canvas)}
     counted = Counter(model)
     given = _run(evaluate, model, task, keep_tokens=True, **method, **sampler)
     calls = counted.calls
