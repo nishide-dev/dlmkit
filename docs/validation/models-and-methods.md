@@ -31,7 +31,7 @@ Before the tests were moved to this form, most of them compared these classes wi
 | MDLM, BD3-LM, SEDD, UDLM, Duo | The records; the golden outputs of MDLM and SEDD | The same method over `DDiTModel` with the same weights, bit for bit: predictions in float64, float32 and bfloat16, loss, metrics and gradients also with dropout, samples, and the likelihood bounds of BD3-LM, SEDD, UDLM and Duo |
 | Gaussian embedding diffusion and FLUNG's flow | The records; the golden outputs of the Gaussian method | The same method over the model's network and table held apart, bit for bit |
 | ELF | The records; the golden predictions, losses and samples; the prediction as the network's own output, bit for bit; the loss, metrics and gradients by the formulas (relative 1e-5, absolute 1e-6) | The two forms of the sampler |
-| DiffusionGemma | The records; transformers' own calls and `generate` on another object, of transformers' own class with the same weights, bit for bit, in float64 and bfloat16 | The cache; without a `timestep`, every field of the output of transformers' call |
+| DiffusionGemma | The records; transformers' own calls (float64 and bfloat16) and `generate` (float64, float32 and bfloat16) on another object, of transformers' own class with the same weights, bit for bit | The cache; without a `timestep`, every field of the output of transformers' call |
 | FLUNG, Nemotron-Labs-Sigma | The records; the publishers' recorded calls and generation | The cache; other forms of the same call |
 
 What the records hold differs by family. All have predictions and samples. DiffusionGemma, FLUNG and Nemotron-Labs-Sigma have no loss. A likelihood bound is recorded for BD3-LM, block diffusion, SEDD, UDLM, Duo and D3PM.

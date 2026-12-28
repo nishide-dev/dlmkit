@@ -6,11 +6,13 @@ Status: implemented (the call was first released in 0.1.0; later additions are n
 
 ## Calling a network
 
-Each network is a `PreTrainedModel` that can be used on its own, read back with `from_pretrained` of its own class; `import dlmkit.models` registers the classes of the published families in `AutoConfig` / `AutoModel` ([which ones](methods.md#registration-with-transformers-auto-classes); `auto_map` and `trust_remote_code` are not used). All are called the same way. `DiffusionGemmaForBlockDiffusion` extends transformers' class of the same name and is not registered.
+Each network is a `PreTrainedModel` that can be used on its own, read back with `from_pretrained` of its own class; `import dlmkit.models` registers the classes of the published families in `AutoConfig` / `AutoModel` ([which ones](methods.md#registration-with-transformers-auto-classes); `auto_map` and `trust_remote_code` are not used). All are called the same way, but for one exception in the positional arguments (below the signature). `DiffusionGemmaForBlockDiffusion` extends transformers' class of the same name and is not registered.
 
 ```text
 network(input_ids=None, timestep=None, attention_mask=None, *, latents=None, ...) -> DiffusionModelOutput
 ```
+
+**The exception: `DiffusionGemmaForBlockDiffusion`.** Its positional arguments are those of transformers' `forward`, so the second one is `attention_mask`, and `timestep` is taken by keyword only: `network(input_ids, timestep=..., attention_mask=...)`. Without `timestep=` the call is transformers' own, and a time given in the second place is read as a mask ([DiffusionGemma](../models/diffusiongemma.md#the-class)). Passing `timestep` and `attention_mask` by keyword works for every network.
 
 - Pass exactly one of `input_ids` (tokens `[B, L]`) and `latents` (continuous states `[B, L, D]`): the one the network reads. Passing the other raises `ValueError`.
 - `timestep`: `[B]`. The network's time input (`t`, or the total noise, as the method's `time_input` says). A network that declares `positionwise_time` also takes `[B, L]`.
