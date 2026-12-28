@@ -29,6 +29,8 @@ from dlmkit.methods import (
     llada_method,
     llada_sampler,
     mdlm_method,
+    nemotron_diffusion_method,
+    nemotron_diffusion_sampler,
 )
 from dlmkit.methods.method import unwrapped
 from dlmkit.models import ELF, MDLM, DDiTConfig, DDiTModel, DreamModel, MDLMConfig
@@ -38,6 +40,7 @@ from dlmkit.samplers import ELFSampler, MaskedAncestralSampler, StepSampler
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
 from tests.baseline import weighted
+from tests.baseline.inputs import EOS
 from tests.support import bound_families as families
 from tests.support.bits import assert_same_bits
 from tests.support.bound_methods import Counter, check_routing, network
@@ -421,3 +424,23 @@ def test_an_adapted_dream_generates_with_the_end_it_is_given() -> None:
         ).to_json()
 
     assert record() == record(method=method)
+
+
+def test_an_adapted_nemotron_diffusion_generates_with_its_class_defaults() -> None:
+    """As for LLaDA, but for the width: the tokens of ``generate`` end where the
+    longest row does."""
+    adapted, plain = _adapted(weighted.nemotron)
+    prompt = torch.tensor([[5, 6, 7], [4, 8, 9]])
+    sampler = nemotron_diffusion_sampler(eos_token_id=EOS, pad_token_id=EOS)
+    options: dict[str, Any] = {"prompt_ids": prompt, "seq_len": 35}
+    counted = Counter(adapted)
+    declared = sampler.sample(adapted, **options)
+    assert counted.calls == declared.nfe
+    method = nemotron_diffusion_method(mask_token_id=MASK)
+    written = sampler.sample(adapted, method=method, **options)
+    assert_same_bits(declared.tokens, written.tokens, "tokens")
+    assert declared.lengths is not None
+    end = int(declared.lengths.max())
+    generated = adapted.generate(prompt, max_new_tokens=32)
+    assert_same_bits(generated, declared.tokens[:, :end], "tokens")
+    assert not torch.equal(sampler.sample(plain, **options).tokens, declared.tokens)

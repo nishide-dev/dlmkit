@@ -40,7 +40,6 @@ from typing import Any
 import pytest
 import torch
 from tokenizers import Tokenizer, models, pre_tokenizers
-from torch import Tensor
 from transformers import PreTrainedTokenizerFast
 from transformers.models.qwen2 import Qwen2Tokenizer
 
@@ -790,9 +789,13 @@ def test_a_generate_with_another_count_or_ids_fails_alone(
 ) -> None:
     generate = NemotronLabsDiffusionModel.generate
 
-    def other(self: Any, *args: Any, **kwargs: Any) -> tuple[Tensor, int]:
-        ids, nfe = generate(self, *args, **kwargs)
-        return (ids, nfe + 1) if wrong == "count" else (ids[:, :-1], nfe)
+    def other(self: Any, *args: Any, **kwargs: Any) -> Any:
+        output: Any = generate(self, *args, **kwargs)
+        if wrong == "count":
+            output.nfe += 1
+        else:
+            output.sequences = output.sequences[:, :-1]
+        return output
 
     monkeypatch.setattr(NemotronLabsDiffusionModel, "generate", other)
     result = _run(NEMOTRON, nemotron)

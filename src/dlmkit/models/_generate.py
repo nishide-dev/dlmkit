@@ -21,10 +21,14 @@ class DiffusionGenerateOutput(ModelOutput):
     """What ``generate`` returns with ``return_dict_in_generate=True``.
 
     Attributes:
-        sequences: The prompt and the generated tokens, ``[B, P + N]``.
+        sequences: The prompt and the generated tokens, ``[B, L]``. With
+            ``lengths``, ``L`` is the end of the longest row, and a shorter row
+            holds padding after its own end.
         nfe: The number of calls of the model.
-        lengths: Per row, how many positions the generation produced, for a
-            family whose generation can end early; otherwise ``None``.
+        lengths: Per row, where it ends, ``[B]``, counted from the start of
+            ``sequences`` (the prompt included): row ``b``'s output is
+            ``sequences[b, :lengths[b]]``. ``None`` for a generation without an
+            end-of-sequence rule, whose rows all have the full length.
         num_masked: Per row, how many generated positions still hold the mask
             token, for a method with a mask token; otherwise ``None``.
     """
@@ -47,7 +51,8 @@ def generate_with_defaults(
 ) -> Tensor | DiffusionGenerateOutput:
     """``sampler.sample_bound(method.bind(model), ...)`` with the method and the
     sampler that the model's class declares, the sampler built with those of
-    ``settings`` that are not ``None``.
+    ``settings`` that are not ``None``. When the sampler says where the rows
+    end, the tokens are cut at the end of the longest one.
 
     Raises:
         TypeError, ValueError: Before the model is called or a number is
@@ -77,10 +82,13 @@ def generate_with_defaults(
         generator=generator,
         **masked,
     )
+    sequences = output.tokens
+    if output.lengths is not None:
+        sequences = sequences[:, : int(output.lengths.max())]
     if not return_dict_in_generate:
-        return output.tokens
+        return sequences
     return DiffusionGenerateOutput(
-        sequences=output.tokens,
+        sequences=sequences,
         nfe=output.nfe,
         lengths=output.lengths,
         num_masked=output.num_masked,

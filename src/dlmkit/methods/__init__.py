@@ -12,7 +12,8 @@ methods and samplers of the supported models.
   Neither is saved with a model nor chosen from its checkpoint: the caller
   builds both, or leaves out what the model's class declares a default for
   (``default_method()``, ``default_sampler()``). Of DLMKit's classes,
-  :class:`~dlmkit.models.LLaDAModelLM` declares both, and
+  :class:`~dlmkit.models.LLaDAModelLM` and
+  :class:`~dlmkit.models.NemotronLabsDiffusionModel` declare both, and
   :class:`~dlmkit.models.DreamModel` (whose sampler needs ``eps``) and
   :class:`~dlmkit.models.DiffusionGemmaForBlockDiffusion` a method.
 
