@@ -1,6 +1,6 @@
 # Third-party notices
 
-DLMKit is licensed under the Apache License, Version 2.0 (`LICENSE`). The distribution contains the third-party material below, listed with its source, licence and notice. Each file marks the material with a comment beginning "Third-party material:".
+DLMKit is licensed under the Apache License, Version 2.0 (`LICENSE`). The third-party material below is listed with its source, licence and notice. Some of it is distributed with the package; the rest is only in the repository, and its entry says "not part of the distribution". Each Python file that holds such material marks it with a comment beginning "Third-party material:"; files copied whole and unchanged carry no such comment.
 
 ## d1
 
