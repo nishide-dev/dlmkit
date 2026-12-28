@@ -277,10 +277,12 @@ def test_the_capabilities_follow_the_shift() -> None:
         assert _effective_capabilities(model, "forward")[0] == expected
 
 
-def test_the_network_does_not_generate() -> None:
+def test_the_model_generates_without_transformers_generation() -> None:
+    """What it generates is in ``test_dream_generate.py``."""
     model = DreamModel(_tiny())
     assert not model.can_generate()
-    assert not hasattr(model, "generate")
+    assert callable(model.generate)
+    assert "generate" in vars(DreamModel)
 
 
 def test_the_embeddings_are_the_published_modules() -> None:

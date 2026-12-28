@@ -19,6 +19,7 @@ Status: implemented (first released in 0.1.0; later additions are noted where th
 - **The configuration.** A `Qwen2Config` with `mask_token_id`, `shift_logits` (the default `True` moves each output to the position it predicts) and `is_causal` (only `False`). As for LLaDA, the publishers' fields are read, refused unless at the published value, or ignored, and an unknown argument is refused. The published `rope_scaling` (`null`) is read and not saved: transformers deprecates the field, and warns when its `Trainer` resumes from a checkpoint whose `config.json` has it. The saved file keeps `rope_theta`.
 - **The precision.** `from_pretrained` loads in the dtype the file names, `bfloat16` for the published files but DiffuCoder-7B-Base's (`float16`), unless `dtype=` gives another.
 - **The configuration object is changed.** Building a `DreamModel` sets `layer_types` and `rope_parameters` again on the configuration object it is given, and the model keeps that object as `model.config`. After `config.num_hidden_layers = 1`, for example, `DreamModel(config)` also shortens `config.layer_types`. Give each model its own configuration, or a `copy.deepcopy`, when the object is used elsewhere.
+- **The defaults of the class.** `DreamModel` declares `dream_method()`, with the mask token of its configuration, as its [default method](../concepts/samplers.md#the-defaults-of-a-class), so the samplers and the evaluation take the model without `method=`. It does not choose between the two samplers: the evaluation needs `sampler=`, and [`generate`](#dreams-generate) needs `eps`.
 - **What the network takes.** With the shift, padding but no attention structure, position ids or cache; without it, all of them.
 - **The tokenizer.** Read it with `Qwen2Tokenizer.from_pretrained(...)`. The published files name a tokenizer class in the publisher's own code, so `AutoTokenizer.from_pretrained(...)` raises `ValueError` without `trust_remote_code=True`.
 
@@ -281,7 +282,24 @@ out = sampler.sample(
 )
 answer = tokenizer.decode(out.tokens[0, prompt["input_ids"].shape[1] :])
 print(answer.split("<|dlm_pad|>")[0])
+
+# The same call with the model's own generate, from a new generator with the
+# same seed. eps has to be given, and top_k=0 is the sampler's None.
+ids = model.generate(
+    prompt["input_ids"].to("cuda"),
+    max_new_tokens=256,
+    eps=1e-12,
+    steps=256,
+    algorithm="entropy",
+    algorithm_temperature=0.0,
+    temperature=0.4,
+    top_p=0.95,
+    top_k=0,
+    generator=torch.Generator("cuda").manual_seed(0),
+)
 ```
+
+`generate` is described [below](#dreams-generate). This example was not run with it.
 
 DiffuCoder's weights are licensed for non-commercial research only ([Licensing](../licensing.md)).
 
@@ -348,3 +366,83 @@ assert torch.equal(sampled.tokens, ids)
 - **Subclasses.** A subclass that overrides `forward` does not generate until it declares `default_method` and `default_sampler` again (`TypeError`). The settings above are passed to `default_sampler` by name when they are given, so a `default_sampler` of your own that takes none works for a `generate` without settings.
 - **Wrapped models.** A PEFT `PeftModel` with LoRA adapters, made without a `task_type`, hands `generate` to the model inside, which has the adapters in its layers. Only that form was tested: PEFT's wrapper for the task type `CAUSAL_LM` expects a `prepare_inputs_for_generation`, which this model does not have. Other kinds of adapters were not tested: with one that works in the `PeftModel`'s own `forward` (prompt tuning, for example), `generate` does not go through it, so use a sampler on the `PeftModel`. `DataParallel` and `DistributedDataParallel` have no `generate`: call `sampler.sample(wrapper, ...)`, which goes through the wrapper. `generate` of the model inside bypasses it: `DataParallel` does not distribute the calls, and the wrapper's hooks do not run.
 - **Checked** on small random models on the CPU (`tests/models/test_llada_generate.py`): the tokens, `nfe`, `num_masked` and the generator's state are those of the sampler, bit for bit. The same tests, with those of the refused arguments, `can_generate()` and saving, also pass with transformers 5.24.0, the lower bound. Not verified: `generate` on published weights, on a GPU or in bfloat16.
+
+### Dream's `generate`
+
+`DreamModel.generate` runs `DreamSampler` with `dream_method()`, the method that the class declares, and returns the tokens of `sampler.sample(model, ...)` with the same generator state. It serves the Dream and the DiffuCoder checkpoints, and `eps` says which:
+
+```python
+import torch
+
+from dlmkit.methods import diffucoder_sampler, dream_sampler
+from dlmkit.models import DreamConfig, DreamModel
+from dlmkit.samplers import DreamSampler
+
+torch.manual_seed(0)
+model = DreamModel(
+    DreamConfig(
+        vocab_size=64,
+        hidden_size=32,
+        intermediate_size=48,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        mask_token_id=63,
+        pad_token_id=0,
+        bos_token_id=0,
+        eos_token_id=0,
+    )
+).eval()
+prompt = torch.tensor([[5, 6, 7], [0, 8, 9]])
+attention_mask = torch.tensor([[1, 1, 1], [0, 1, 1]])  # padded on the left
+
+# eps=1e-3 for a Dream checkpoint, eps=1e-12 for a DiffuCoder one.
+ids = model.generate(
+    prompt,
+    attention_mask,
+    max_new_tokens=8,
+    eps=1e-3,
+    steps=4,
+    generator=torch.Generator().manual_seed(1),
+)
+assert ids.shape == (2, 3 + 8)
+
+# The same with the sampler, whose method can be left out too.
+sampled = DreamSampler(num_steps=4, eps=1e-3).sample(
+    model,
+    prompt_ids=prompt,
+    attention_mask=attention_mask,
+    seq_len=3 + 8,
+    generator=torch.Generator().manual_seed(1),
+)
+assert torch.equal(sampled.tokens, ids)
+
+# Without eps nothing is chosen.
+try:
+    model.generate(prompt, attention_mask, max_new_tokens=8)
+except TypeError as error:
+    assert "eps=0.001 for Dream" in str(error)
+    assert "eps=1e-12 for DiffuCoder" in str(error)
+assert (dream_sampler().eps, diffucoder_sampler().eps) == (1e-3, 1e-12)
+```
+
+| `generate` | `DreamSampler` and `sample` | The publishers' `diffusion_generate` | Default |
+|---|---|---|---|
+| `input_ids` | `prompt_ids` | `inputs` | required |
+| `attention_mask` | `attention_mask` | `attention_mask` | none |
+| `max_new_tokens` | `seq_len` − prompt length | `max_new_tokens` | required |
+| `eps` | `eps` | `eps` (Dream); fixed at `1e-12` (DiffuCoder) | required |
+| `steps` | `num_steps` | `steps` | 512 |
+| `algorithm` | `algorithm` | `alg` | `"origin"` |
+| `temperature` | `temperature` | `temperature` | 1.0 |
+| `top_p` | `top_p` | `top_p` | none; 1 is none too |
+| `top_k` | `top_k` | `top_k` | 50; 0 is none |
+| `algorithm_temperature` | `algorithm_temperature` | `alg_temp` | none; 0 is none too |
+| `generator` | `generator` | none (torch's global generator) | torch's default generator |
+
+- **`eps` is required.** The two publishers' routines are the same but for the end of the time grid: `1e-3` in Dream's, `1e-12` in DiffuCoder's. The class and the network's settings are the same, so the model cannot tell which one it is. The published `generation_config.json` does not tell either: the three DiffuCoder files hold `eps: 0.001`, which DiffuCoder's routine does not read. Without `eps`, `generate` raises `TypeError` with the two values before the model is called, and so does what else would need a sampler of the class: `evaluate` with a generation task and a `HarnessLM` that generates, without `sampler=`. A wrong `eps` is not noticed.
+- **The length is required.** The publishers' routine has no length of its own: without one it falls back to transformers' generic 20 tokens and warns that `max_new_tokens` should be given. The examples of the publishers' README files use different values.
+- **`None` is the default, also for `top_k`.** A setting that is left out, or `None`, has the value of `dream_sampler()`, which but for `eps` is that of `diffucoder_sampler()`. So `top_k=None` is 50 here, while `DreamSampler(top_k=None)` keeps all tokens; that is `top_k=0`, as in transformers' `generate`.
+- **The settings of the published files are not used.** The `config.json` and the `generation_config.json` of the five checkpoints were read once, from local copies. But for Dream-v0-Base-7B's, which has no settings, the generation configurations hold `temperature: 0.0` and `top_k: null`; the defaults here are what the routine uses when it is called without a generation configuration ([above](#generation)). To generate with the values of those files, pass `temperature=0.0, top_k=0`.
+- **As LLaDA's `generate`.** What is returned (`lengths` is `None`), the absence of an end-of-sequence rule, the arguments of transformers' that raise `TypeError`, another method or sampler, subclasses and wrapped models are as described [for LLaDA](#lladas-generate). A subclass for the models of one publisher can declare a `default_sampler` that needs no `eps`; the evaluation then needs no `sampler=`.
+- **Checked** on small random models on the CPU (`tests/models/test_dream_generate.py`), with and without the shift of the output: the tokens, `nfe`, `num_masked` and the generator's state are those of the sampler, bit for bit. Not verified: `generate` on published weights, on a GPU or in bfloat16.
