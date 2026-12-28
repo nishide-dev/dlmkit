@@ -20,8 +20,8 @@ from torch import Tensor
 from dlmkit._validation import positive_int
 from dlmkit.models._config import check_published
 from dlmkit.models._loading import _read
-from dlmkit.models.ddit._network_call import _check_rotary
 from dlmkit.models.ddit.configuration_published_ddit import SEDDConfig
+from dlmkit.models.ddit.modeling_ddit import _check_rotary
 from dlmkit.models.ddit.modeling_published_ddit import SEDD
 
 _SECTIONS = ("graph", "noise", "model")
