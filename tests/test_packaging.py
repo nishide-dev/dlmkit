@@ -121,21 +121,63 @@ NOT_AT_THE_LOWER_BOUNDS = {
     "tests/models/ports/test_published_ddit.py",
     "tests/models/ports/test_published_elf.py",
     "tests/models/ports/test_published_score_ddit.py",
+    # Their extra is not installed in that run.
+    "tests/extras/mauve/test_documented_examples.py",
+    "tests/extras/mauve/test_mauve.py",
+    "tests/extras/mauve/test_remdm_mauve.py",
+    # They need published weights, the outputs recorded from them, the records of
+    # the registered comparisons or a file of the local Hub cache, which are not
+    # in the repository: without them some or all of their tests skip.
+    "tests/evaluation/test_golden_metrics.py",
+    "tests/models/ports/test_diffusion_gemma_published.py",
+    "tests/models/ports/test_diffusion_gemma_validation.py",
+    "tests/models/ports/test_published_bd3lm.py",
+    "tests/models/ports/test_published_generation.py",
+    "tests/models/ports/test_published_nemotron_diffusion.py",
+    "tests/models/ports/test_published_nemotron_generation.py",
+    "tests/models/ports/test_published_nemotron_objective.py",
+    "tests/models/ports/test_published_ports.py",
+    "tests/models/test_golden_published.py",
+    "tests/models/test_udlm_duo.py",
+    "tests/samplers/test_golden_published_samples.py",
+    # Both reasons above and below: they need the records of the registered
+    # comparisons, and compare with the publishers' outputs bit for bit. The Sigma
+    # tool also refuses versions other than those of uv.lock.
+    "tests/models/ports/test_flung_8b_validation.py",
+    "tests/models/ports/test_sigma_8b_validation.py",
+    # They compare bit for bit with outputs recorded from the publishers' code
+    # under another torch release; some of these comparisons fail with torch 2.7.
+    "tests/models/ports/test_flung.py",
+    "tests/models/ports/test_flung_generation.py",
+    "tests/models/ports/test_flung_published.py",
+    "tests/models/ports/test_nemotron_sigma.py",
+    "tests/models/ports/test_nemotron_sigma_generation.py",
+    "tests/models/ports/test_nemotron_sigma_published.py",
+    # They compare bit for bit a structure passed without a mask with the additive
+    # bias, or with outputs pinned under the locked torch release. With torch 2.7
+    # `scaled_dot_product_attention` rounds differently when it keeps grouped key
+    # and value heads, and eight of these comparisons fail
+    # (docs/validation/training.md).
+    "tests/models/test_backbone_attention_arguments.py",
+    "tests/models/test_structured_attention.py",
 }
 
 
-# The other test files of the directories in LISTED_BY_FILE. They are not among
-# the tests that the run was made for, and no reason is recorded for each. They
-# are listed so that a new file of these directories is decided on: it is named
-# in the script, in NOT_AT_THE_LOWER_BOUNDS with its reason, or here.
+# The other test files of the directories in LISTED_BY_FILE: they pass at the
+# lower bounds, and were left out because what they use of torch, transformers,
+# the other required dependencies and the extras is also used by a file that the
+# run has, or is only torch's arithmetic. A new file of these directories is
+# decided on: it is named in the script, in NOT_AT_THE_LOWER_BOUNDS with its
+# reason, or here.
 NOT_CHOSEN_FOR_THE_LOWER_BOUNDS = {
+    # Tasks, metrics and records: arithmetic, sampling loops and argument checks.
+    # The tasks that score text do it with the scorer of test_scorer.py.
     "tests/evaluation/test_block_likelihood.py",
     "tests/evaluation/test_comparison.py",
     "tests/evaluation/test_conditioned_likelihood.py",
     "tests/evaluation/test_countdown.py",
     "tests/evaluation/test_discrete_time_likelihood.py",
     "tests/evaluation/test_entropy.py",
-    "tests/evaluation/test_golden_metrics.py",
     "tests/evaluation/test_held_out_loss.py",
     "tests/evaluation/test_infilling.py",
     "tests/evaluation/test_likelihood.py",
@@ -144,65 +186,45 @@ NOT_CHOSEN_FOR_THE_LOWER_BOUNDS = {
     "tests/evaluation/test_perplexity.py",
     "tests/evaluation/test_records.py",
     "tests/evaluation/test_score_entropy_likelihood.py",
-    "tests/evaluation/test_scorer.py",
     "tests/evaluation/test_sequence_entropy.py",
     "tests/evaluation/test_sudoku4x4.py",
     "tests/evaluation/test_sweep.py",
     "tests/evaluation/test_tasks.py",
-    "tests/evaluation/test_text_features.py",
     "tests/evaluation/test_words.py",
+    # Training, loading and adapters of more models through the paths that the
+    # chosen files of the same directories take (test_trainer.py,
+    # test_device_map.py, test_module.py, test_lora.py), and the grouping of an
+    # experiment's rows.
     "tests/extras/accelerate/test_block_diffusion.py",
     "tests/extras/accelerate/test_conditioning.py",
-    "tests/extras/accelerate/test_evaluation_trainer_callback.py",
-    "tests/extras/accelerate/test_offload.py",
     "tests/extras/accelerate/test_published_device_map.py",
-    "tests/extras/accelerate/test_trainer_callbacks.py",
-    "tests/extras/datasets/test_datasets.py",
     "tests/extras/datasets/test_sedd_zero_shot_grouping.py",
     "tests/extras/lightning/test_block_diffusion.py",
     "tests/extras/lightning/test_conditioning.py",
     "tests/extras/lightning/test_ema.py",
-    "tests/extras/lightning/test_evaluation_callback.py",
-    "tests/extras/mauve/test_documented_examples.py",
-    "tests/extras/mauve/test_mauve.py",
-    "tests/extras/mauve/test_remdm_mauve.py",
     "tests/extras/peft/test_documented_examples.py",
-    "tests/extras/peft/test_published_adapters.py",
+    # The maintainers' tools for comparisons with published weights.
     "tests/models/ports/test_complete_loading.py",
-    "tests/models/ports/test_diffusion_gemma.py",
-    "tests/models/ports/test_diffusion_gemma_experts.py",
-    "tests/models/ports/test_diffusion_gemma_published.py",
-    "tests/models/ports/test_diffusion_gemma_validation.py",
-    "tests/models/ports/test_flung.py",
-    "tests/models/ports/test_flung_8b_validation.py",
-    "tests/models/ports/test_flung_generation.py",
-    "tests/models/ports/test_flung_published.py",
-    "tests/models/ports/test_nemotron_diffusion.py",
     "tests/models/ports/test_nemotron_generation_cached_bitwise.py",
     "tests/models/ports/test_nemotron_generation_comparison.py",
-    "tests/models/ports/test_nemotron_sigma.py",
-    "tests/models/ports/test_nemotron_sigma_generation.py",
-    "tests/models/ports/test_nemotron_sigma_published.py",
+    # The families' networks, which the chosen loading and configuration tests of
+    # each family and tests/methods read, save, call and cache.
+    "tests/models/ports/test_diffusion_gemma.py",
+    "tests/models/ports/test_diffusion_gemma_experts.py",
+    "tests/models/ports/test_nemotron_diffusion.py",
     "tests/models/ports/test_ports.py",
-    "tests/models/ports/test_published_bd3lm.py",
-    "tests/models/ports/test_published_generation.py",
-    "tests/models/ports/test_published_nemotron_diffusion.py",
-    "tests/models/ports/test_published_nemotron_generation.py",
-    "tests/models/ports/test_published_nemotron_objective.py",
-    "tests/models/ports/test_published_ports.py",
-    "tests/models/ports/test_sigma_8b_validation.py",
-    "tests/models/test_backbone_attention_arguments.py",
+    # Calls and transformers' DynamicCache through the networks and `predict`,
+    # which tests/methods and test_cache_under_checkpointing.py use; the checks of
+    # the state's fields; DLMKit's own networks, whose loading, initialisation and
+    # attention setting test_initialisation.py, test_network_contracts.py and
+    # test_user_network.py check.
     "tests/models/test_bound_training.py",
     "tests/models/test_clean_tokens_and_log_snr.py",
-    "tests/models/test_custom_code_sharing.py",
     "tests/models/test_embedding_representation.py",
     "tests/models/test_embedding_unit_init.py",
     "tests/models/test_flung_preset.py",
-    "tests/models/test_golden_published.py",
     "tests/models/test_golden_tiny.py",
-    "tests/models/test_initialisation.py",
     "tests/models/test_module_calls.py",
-    "tests/models/test_network_contracts.py",
     "tests/models/test_network_self_condition.py",
     "tests/models/test_networks.py",
     "tests/models/test_prediction_errors.py",
@@ -214,13 +236,11 @@ NOT_CHOSEN_FOR_THE_LOWER_BOUNDS = {
     "tests/models/test_self_condition.py",
     "tests/models/test_single_query_attention.py",
     "tests/models/test_state_to_logits.py",
-    "tests/models/test_structured_attention.py",
     "tests/models/test_target_time.py",
     "tests/models/test_targets.py",
     "tests/models/test_tied_embeddings.py",
     "tests/models/test_training_inputs.py",
-    "tests/models/test_udlm_duo.py",
-    "tests/models/test_user_network.py",
+    # The samplers' rules, options and refusals. tests/methods runs the samplers.
     "tests/samplers/test_block_diffusion_cache.py",
     "tests/samplers/test_block_diffusion_eos.py",
     "tests/samplers/test_block_diffusion_sampler.py",
@@ -228,7 +248,6 @@ NOT_CHOSEN_FOR_THE_LOWER_BOUNDS = {
     "tests/samplers/test_diffusion_gemma_sampler.py",
     "tests/samplers/test_flung_block_sampler.py",
     "tests/samplers/test_flung_sampler.py",
-    "tests/samplers/test_golden_published_samples.py",
     "tests/samplers/test_golden_samples.py",
     "tests/samplers/test_interpolating_options.py",
     "tests/samplers/test_llada_eos_confidence.py",

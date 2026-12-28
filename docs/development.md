@@ -51,6 +51,12 @@ side of a comparison its own inputs), `tests/models/test_elf_configuration.py`
 sampler of every published checkpoint of the documented table), and
 the tests of the training collator (`tests/data/test_collator.py` and, with rows
 of a `datasets.Dataset`, `tests/extras/datasets/test_collator_datasets.py`).
+It also runs the files that use a dependency in a way none of these does:
+the GPT-2 scorer and its text features, also with accelerate's hooks; packing in
+`Dataset.map`; the initialisation of missing weights; a user's own network; the
+sharing of custom code; the setting of the attention implementation; an
+adapter's directory given to `from_pretrained`; and the evaluation callbacks of
+`Trainer` and Lightning and the resumed runs of `Trainer`.
 `tests/test_installed_package.py` checks that `dlmkit` is imported from that
 environment, not from `src/`, in the test process and in a process it starts
 (the run removes `PYTHONPATH` and the like from the environment). A skipped
@@ -105,7 +111,7 @@ not reproduce the recorded tokens, and marking the comparison
 `recorded_environment` again (and moving it out of the list of the guard) is
 such a decision, to be stated in the pull request, not a silent fix.
 
-Measured at commit `f2323c4` on the CPU with Python 3.11: 4274 tests passed,
+Measured at commit `9a3112e` on the CPU with Python 3.11: 4691 tests passed,
 none failed and none was skipped, with torch 2.7.0, transformers 5.24.0,
 safetensors 0.8.0, huggingface-hub 1.31.0, PyYAML 6.0.1, accelerate 1.15.0,
 datasets 5.1.0, lightning 2.5.0, lm-eval 0.4.13 and peft 0.22.0. Not run at the lower bounds:
@@ -115,10 +121,14 @@ datasets 5.1.0, lightning 2.5.0, lm-eval 0.4.13 and peft 0.22.0. Not run at the 
   as skipped.
 - The test files that `NOT_AT_THE_LOWER_BOUNDS` in
   `tests/test_packaging.py` names, with the reasons: the torchao tests, the
-  tests of the `published_gate*.py` harnesses, and
-  `tests/models/ports/test_published_ddit.py`,
-  `test_published_score_ddit.py` and `test_published_elf.py`, which
-  need the published weights.
+  tests of the `published_gate*.py` harnesses, the files that need published
+  weights or records that are not in the repository, the MAUVE tests (the extra
+  is not installed), the files that compare bit for bit with outputs recorded
+  from the publishers' code under another torch release, and
+  `tests/models/test_backbone_attention_arguments.py` and
+  `tests/models/test_structured_attention.py`, eight of whose bit-for-bit
+  comparisons fail with torch 2.7.0 by the rounding described in
+  [Validation](validation/training.md).
 - The two tests named `test_the_kept_reference_gives_the_ignored_tensors_digests`,
   in `tests/models/ports/test_flung_8b_validation.py` and
   `tests/models/ports/test_sigma_8b_validation.py`. They check the digests that
@@ -126,7 +136,10 @@ datasets 5.1.0, lightning 2.5.0, lm-eval 0.4.13 and peft 0.22.0. Not run at the 
   and are skipped without them; the check does not list these two files.
 - The other test files of `tests/evaluation`, `tests/extras`, `tests/models` and
   `tests/samplers`, which `NOT_CHOSEN_FOR_THE_LOWER_BOUNDS` in
-  `tests/test_packaging.py` lists. A new test file of these directories fails
+  `tests/test_packaging.py` lists by the reason they were left out: they pass at
+  the lower bounds (4,616 tests, run once by hand at commit `cc60083`), and
+  what they use of the dependencies is also used by a file that is run, or is
+  only torch's arithmetic. A new test file of these directories fails
   that test until the script or one of the two lists names it.
 - `tests/test_packaging.py`: checks of the repository and of the built
   distributions, among them the guard of the lower-bound check's list of tests.
