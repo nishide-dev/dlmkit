@@ -190,16 +190,20 @@ these. Each scheme gives the colours by role:
 
 - Orange is never text on the light ground (2.03:1), and blue never on the dark
   one (3.33:1). In the light scheme orange is a fill under near-black text or
-  part of a pattern.
+  part of a pattern. The logo is the exception, below.
 - No text is put on a dithered pattern, only on a flat colour.
 - There is no green: inserted and deleted lines of a diff are a blue and a red
   tint, and keep their signs.
 
 `scripts/check_site_contrast.py` reads the colours from the stylesheet and
-prints the contrast ratio of each pair the site uses; a pair below 4.5:1 for
-text and code, or 3:1 for outlines and icons, fails, and so does a colour that no
-pair names. The pairs are listed in the script, so a rule that puts a colour on
-a new ground needs a new pair. `tests/test_docs_site.py` runs the check.
+prints the contrast ratio of each pair in its list; a pair below 4.5:1 for text
+and code, or 3:1 for outlines and icons, fails. The list is written by hand, so a
+rule that puts a colour on a new ground needs a new pair, and the script does not
+notice a missing one. It does notice a new colour: a `--dlm-` colour declared
+in `:root` or in a scheme must be in a pair, and other rules may only refer to
+those. It does not compute the colours written without a `--dlm-` property, the
+theme's own colours (the search dialog), colours with an opacity, or the colours
+of images (the logo and the patterns). `tests/test_docs_site.py` runs the check.
 
 `scripts/make_site_art.py` draws the logo (the large word, the small cut for the
 header, the mark and the favicon) and the patterns (the wave of the home page,
@@ -215,6 +219,16 @@ python scripts/make_site_art.py
 The large word is for about 60 pixels of height and more. In the header, at 24
 pixels, its dither would blur, so there each letter has one flat colour in the
 order of the gradient.
+
+The logo is drawn as an image and does not follow the rules for text: WCAG asks
+no contrast of a logotype. In both cuts, on the light ground, orange is 2.03:1
+and red 3.72:1; on the dark ground, blue is 3.33:1. The images have the name
+`DLMKit` as their alternative text.
+
+The READMEs refer to the logo by relative paths. These resolve in the repository,
+but not in the sdist, which holds `README.md` without `docs/`, nor in the
+package's metadata, which holds the text of `README.md` alone. Before the
+package is published to an index, the README's images need absolute URLs.
 
 The templates in `overrides/` hold the logo of the header, the top of the home
 page and the bands. The first lines of each say what differs from the theme.
