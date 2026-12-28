@@ -21,6 +21,8 @@ Written under docs/assets/:
 - ``logo/mark-<ground>.svg``: the letter D in a square of 24x24 squares.
 - ``logo/favicon.svg`` and ``favicon.png``: a D drawn for 16x16 pixels, on a
   tile of its own, since a browser's tab bar may be light or dark.
+- ``readme/``: the badges and the band of the READMEs' header, each one file for
+  both grounds like ``logo/wordmark.svg``. A badge is for two pixels a square.
 - ``patterns/``: the wave of the home page, the bands under the header and
   above the footer, the strip above a section heading and the lower edge of an
   admonition's title. Each repeats without a seam: its width is a multiple of
@@ -239,6 +241,98 @@ def favicon() -> tuple[Cells, int, int]:
     return cells, 16, 16
 
 
+# --- Header of the READMEs -------------------------------------------------
+
+# Capitals five squares high, for the badges.
+GLYPHS = {
+    "A": (".##.", "#..#", "####", "#..#", "#..#"),
+    "B": ("###.", "#..#", "###.", "#..#", "###."),
+    "C": (".###", "#...", "#...", "#...", ".###"),
+    "E": ("####", "#...", "###.", "#...", "####"),
+    "F": ("####", "#...", "###.", "#...", "#..."),
+    "H": ("#..#", "#..#", "####", "#..#", "#..#"),
+    "I": ("#", "#", "#", "#", "#"),
+    "L": ("#...", "#...", "#...", "#...", "####"),
+    "M": ("#...#", "##.##", "#.#.#", "#...#", "#...#"),
+    "N": ("#...#", "##..#", "#.#.#", "#..##", "#...#"),
+    "O": (".##.", "#..#", "#..#", "#..#", ".##."),
+    "P": ("###.", "#..#", "###.", "#...", "#..."),
+    "R": ("###.", "#..#", "###.", "#.#.", "#..#"),
+    "S": (".###", "#...", ".##.", "...#", "###."),
+    "T": ("#####", "..#..", "..#..", "..#..", "..#.."),
+    "U": ("#..#", "#..#", "#..#", "#..#", ".##."),
+    "Y": ("#...#", ".#.#.", "..#..", "..#..", "..#.."),
+    "0": (".##.", "#..#", "#..#", "#..#", ".##."),
+    "1": (".#.", "##.", ".#.", ".#.", "###"),
+    "2": ("###.", "...#", ".##.", "#...", "####"),
+    "3": ("###.", "...#", ".##.", "...#", "###."),
+    ".": (".", ".", ".", ".", "#"),
+    "-": ("...", "...", "###", "...", "..."),
+    "+": ("...", ".#.", "###", ".#.", "..."),
+    " ": ("..", "..", "..", "..", ".."),
+}
+BADGE_ROWS = 11
+# The columns over which a badge's two halves dissolve into each other.
+BADGE_SEAM = 6
+
+# The badges: the label, the value, and the colours of the value's ground and
+# text. Only facts that a release does not change.
+BADGES = {
+    "python": ("Python", "3.11+", BLUE, CREAM),
+    "built-on": ("Built on", "PyTorch + transformers", BLUE, CREAM),
+    "license": ("License", "Apache-2.0", ORANGE, INK),
+    "status": ("Status", "alpha", RED, INK),
+}
+
+
+def _text(text: str, left: int, top: int) -> tuple[list[tuple[int, int]], int]:
+    """The squares of a line of text, and the column after it."""
+    squares = []
+    for character in text.upper():
+        glyph = GLYPHS[character]
+        squares += [
+            (left + x, top + y)
+            for y, row in enumerate(glyph)
+            for x, square in enumerate(row)
+            if square == "#"
+        ]
+        left += len(glyph[0]) + 1
+    return squares, left - 1
+
+
+def badge(name: str, ground: str) -> tuple[Cells, int, int]:
+    """A label and its value. The label is the inverse of the ground."""
+    label, value, colour, ink = BADGES[name]
+    paper, letters = (INK, CREAM) if ground == "light" else (CREAM, INK)
+    first, seam = _text(label, 4, 3)
+    seam += 2
+    second, end = _text(value, seam + BADGE_SEAM + 1, 3)
+    width = end + 4
+    cells: Cells = {}
+    for y in range(BADGE_ROWS):
+        for x in range(width):
+            share = (x - seam + 0.5) / BADGE_SEAM
+            cells[x, y] = colour if share > threshold(x, y) else paper
+    for corner in ((0, 0), (width - 1, 0), (0, 10), (width - 1, 10)):
+        del cells[corner]
+    cells |= dict.fromkeys(first, letters) | dict.fromkeys(second, ink)
+    return cells, width, BADGE_ROWS
+
+
+def readme_band(ground: str) -> tuple[Cells, int, int]:
+    """The site's band as one wide picture, since a README cannot repeat a
+    small one."""
+    tile, period, rows = strip(BAND_STOPS[ground], 8, 0.85)
+    width = 176
+    cells = {
+        (x, y): tile[x % period, y]
+        for y in range(rows)
+        for x in range(width)
+        if (x % period, y) in tile
+    }
+    return cells, width, rows
+
+
 # --- Patterns --------------------------------------------------------------
 
 WAVE_STOPS = {
@@ -288,39 +382,51 @@ def wave(ground: str) -> tuple[Cells, int, int]:
 # --- Files -----------------------------------------------------------------
 
 
+def _class(colour: str) -> str:
+    """The class of the squares that have ``colour`` in a light scheme only."""
+    return f"dlm-{colour[1:].lower()}"
+
+
 def svg(
     cells: Cells,
     width: int,
     height: int,
     title: str = "",
-    dark: Mapping[str, str] | None = None,
+    dark: Cells | None = None,
 ) -> bytes:
     """The picture as an SVG. With a title it is an image with that name;
-    without one it is decoration. ``dark`` gives the colours that others
-    become in a dark colour scheme."""
-    paths: dict[str, list[str]] = {}
+    without one it is decoration. ``dark`` is the same picture, square for
+    square, in the colours it has in a dark colour scheme."""
+    other = cells if dark is None else dark
+    if other.keys() != cells.keys():
+        raise ValueError("the two schemes do not have the same squares")
+    # The squares of one colour in each scheme.
+    paths: dict[tuple[str, str], list[str]] = {}
     for y in range(height):
         x = 0
         while x < width:
-            colour = cells.get((x, y))
+            pair = cells.get((x, y)), other.get((x, y))
             end = x + 1
-            while end < width and cells.get((end, y)) == colour:
+            while end < width and (cells.get((end, y)), other.get((end, y))) == pair:
                 end += 1
-            if colour:
-                paths.setdefault(colour, []).append(f"M{x} {y}h{end - x}v1H{x}z")
+            light, night = pair
+            if light and night:
+                paths.setdefault((light, night), []).append(
+                    f"M{x} {y}h{end - x}v1H{x}z"
+                )
             x = end
-    # A class is named after the colour it replaces.
-    classes = {colour: f"dlm-{colour[1:].lower()}" for colour in dark or {}}
+    changed = {light: night for light, night in sorted(paths) if light != night}
+    if len(changed) != sum(light != night for light, night in paths):
+        raise ValueError("a colour becomes two different colours")
     body = "".join(
         "<path"
-        + (f' class="{classes[colour]}"' if colour in classes else "")
-        + f' fill="{colour}" d="{"".join(parts)}"/>'
-        for colour, parts in sorted(paths.items())
+        + (f' class="{_class(light)}"' if light != night else "")
+        + f' fill="{light}" d="{"".join(parts)}"/>'
+        for (light, night), parts in sorted(paths.items())
     )
-    if dark:
+    if changed:
         rules = "".join(
-            f".{classes[colour]}{{fill:{other}}}"
-            for colour, other in sorted(dark.items())
+            f".{_class(light)}{{fill:{night}}}" for light, night in changed.items()
         )
         body = f"<style>@media (prefers-color-scheme:dark){{{rules}}}</style>{body}"
     name = f' role="img" aria-label="{title}"><title>{title}</title>' if title else ">"
@@ -368,14 +474,11 @@ def png(cells: Cells, width: int, height: int, scale: int) -> bytes:
 
 def files() -> dict[str, bytes]:
     """Every file, by its path under docs/assets/."""
-    # The two words have the same squares; only the colours differ.
-    dark = {
-        colour: other
-        for colour, other in zip(LOGO_STOPS["light"], LOGO_STOPS["dark"], strict=True)
-        if colour != other
-    }
     pictures = {
-        "logo/wordmark.svg": svg(*wordmark("light"), "DLMKit", dark),
+        "logo/wordmark.svg": svg(
+            *wordmark("light"), "DLMKit", dark=wordmark("dark")[0]
+        ),
+        "readme/band.svg": svg(*readme_band("light"), dark=readme_band("dark")[0]),
         "logo/favicon.svg": svg(*favicon(), "DLMKit"),
         "favicon.png": png(*favicon(), scale=4),
     }
@@ -393,6 +496,10 @@ def files() -> dict[str, bytes]:
             ),
             f"patterns/rule-{ground}.svg": svg(*strip(RULE_STOPS[ground], 3, 0.95)),
         }
+    for name, (label, value, _, _) in BADGES.items():
+        pictures[f"readme/{name}.svg"] = svg(
+            *badge(name, "light"), f"{label}: {value}", dark=badge(name, "dark")[0]
+        )
     for name, colour in EDGE_COLOURS.items():
         pictures[f"patterns/edge-{name}.svg"] = svg(*strip((colour, None), 4, 1.0))
     return pictures

@@ -341,17 +341,58 @@ def test_the_repository_link_shows_the_github_mark() -> None:
     assert _config()["theme"]["icon"]["repo"] == "fontawesome/brands/github"
 
 
-def test_the_header_has_no_rule_of_its_own() -> None:
-    # The theme already draws a hairline under the header (a box shadow in
-    # the divider colour); a border of the site's own on the header stacked
-    # with it into a line twice as thick. The dithered band of the inner pages
-    # is an element below the header (overrides/main.html), not a rule of the
-    # header: it scrolls away, and the hairline stays.
+def test_the_header_and_the_footer_have_no_line() -> None:
+    # The theme draws a hairline under the header (a box shadow in the divider
+    # colour) and a border above the footer; the stylesheet turns both off and
+    # adds none of its own. The dithered band of the inner pages is an element
+    # below the header (overrides/main.html), not a rule of the header: it
+    # scrolls away. The header's background is then all that parts it from the
+    # text scrolled under it, so it must be the opaque page background.
     css = (DOCS / "stylesheets" / "extra.css").read_text(encoding="utf-8")
     css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+    lines: dict[str, list[tuple[str, str]]] = {".md-header": [], ".md-footer": []}
+    grounds: dict[str, list[str]] = {".md-header": [], ".md-footer": []}
     for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
-        if ".md-header" in [s.strip() for s in selectors.split(",")]:
-            assert "border" not in body, body
+        for selector in {s.strip() for s in selectors.split(",")} & lines.keys():
+            lines[selector] += re.findall(r"(border[\w-]*|box-shadow): (.*);", body)
+            grounds[selector] += re.findall(r"background-color: (.*);", body)
+    assert lines == {
+        ".md-header": [("box-shadow", "none")],
+        ".md-footer": [("border-top", "0")],
+    }
+    assert grounds == {
+        ".md-header": ["var(--dlm-bg)"],
+        ".md-footer": ["var(--dlm-bg)"],
+    }
+
+
+def test_the_footer_holds_the_page_links_only() -> None:
+    # The stylesheet hides the bar of the copyright and the generator's name,
+    # so nothing may be configured that would be shown there. The licence is
+    # on the home page.
+    project = _config()
+    assert "navigation.footer" in project["theme"]["features"]
+    assert "copyright" not in project
+    assert project["extra"] == {"generator": False}
+    css = (DOCS / "stylesheets" / "extra.css").read_text(encoding="utf-8")
+    assert ".md-footer-meta {\n  display: none;\n}" in css
+    home = (ROOT / "overrides" / "main.html").read_text(encoding="utf-8")
+    assert "Apache-2.0" in home
+
+
+def test_the_top_of_the_home_page_fills_the_first_screen() -> None:
+    # A minimum and not a height: on a low window the content is higher than
+    # the screen and is not cut off. The maximum is inside the minimum, for
+    # very tall windows. The plain viewport unit comes first, for browsers
+    # that do not know the small one.
+    css = (DOCS / "stylesheets" / "extra.css").read_text(encoding="utf-8")
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+    hero = re.search(r"\n\.dlm-hero \{([^{}]*)\}", css)
+    assert hero is not None
+    assert re.findall(r"^\s*([\w-]*height): (.*);$", hero.group(1), re.MULTILINE) == [
+        ("min-height", "min(100vh - 2.4rem, 60rem)"),
+        ("min-height", "min(100svh - 2.4rem, 60rem)"),
+    ]
 
 
 def _load(name: str) -> ModuleType:
@@ -381,7 +422,9 @@ def test_the_logo_and_the_patterns_are_what_the_script_draws() -> None:
         str(path.relative_to(assets)): path.read_bytes()
         for path in assets.rglob("*")
         if path.is_file()
-        and (path.parent.name in {"logo", "patterns"} or path.parent == assets)
+        and (
+            path.parent.name in {"logo", "patterns", "readme"} or path.parent == assets
+        )
     }
     assert committed.keys() == drawn.keys()
     differing = [name for name in drawn if committed[name] != drawn[name]]
@@ -427,6 +470,19 @@ def test_the_logo_of_the_readmes_holds_both_schemes() -> None:
     for ground, shapes in (("light", light), ("dark", dark)):
         expected = path.findall(drawn[f"logo/wordmark-{ground}.svg"].decode())
         assert shapes == {(fill, shape) for _, fill, shape in expected}
+
+
+def test_the_badges_say_what_their_alternative_text_says() -> None:
+    header = (ROOT / "README.md").read_text(encoding="utf-8").partition("</div>")[0]
+    named = dict(re.findall(r'/readme/([\w-]+)\.svg" alt="([^"]+)"', header))
+    assert named == {
+        name: f"{label}: {value}" for name, (label, value, *_) in art.BADGES.items()
+    }
+    # Two pixels a square, in both directions.
+    for name in named:
+        width, height = art.badge(name, "light")[1:]
+        assert f'{name}.svg" alt="{named[name]}" width="{2 * width}"' in header
+        assert header.count(f'height="{2 * height}"') == len(named)
 
 
 def test_the_pictures_stand_alone() -> None:

@@ -230,14 +230,21 @@ no contrast of a logotype. In both cuts, on the light ground, orange is 2.03:1
 and red 3.72:1; on the dark ground, blue is 3.33:1. The images have the name
 `DLMKit` as their alternative text.
 
-The READMEs show the large word as one plain image, `wordmark.svg`, without a
-`<picture>` element. The file has the colours for a light ground and a style
-that changes them when the viewer's system or browser asks for a dark scheme.
-It cannot follow the theme chosen in GitHub's own settings: where that differs
-from the system's scheme, the word has the colours for the other ground, and its
-near-black or cream part is hard to see.
+The READMEs start with a centred header: the large word as the title, the
+tagline, a row of links, a row of badges and a band. The title is written once,
+as the logo's alternative text. The badges (`docs/assets/readme/`) are drawn by
+the script too and name facts of `pyproject.toml`; a test compares them. There is
+no badge from a badge service: such a service cannot read a private
+repository.
 
-The READMEs refer to the logo by relative paths. These resolve in the repository,
+Each image there is one plain `<img>`, without a `<picture>` element. The file
+has the colours for a light ground and a style that changes them when the
+viewer's system or browser asks for a dark scheme. It cannot follow the theme
+chosen in GitHub's own settings: where that differs from the system's scheme, the
+images have the colours for the other ground, and the near-black or cream part of
+the word is hard to see.
+
+The READMEs refer to these images by relative paths. These resolve in the repository,
 but not in the sdist, which holds `README.md` without `docs/`, nor in the
 package's metadata, which holds the text of `README.md` alone. Before the
 package is published to an index, the README's images need absolute URLs.

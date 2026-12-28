@@ -7,7 +7,6 @@ site_description = "Discrete and continuous diffusion language models on the Hug
 site_url = "https://nishide-dev.github.io/dlmkit/"
 repo_url = "https://github.com/nishide-dev/dlmkit"
 repo_name = "nishide-dev/dlmkit"
-copyright = "DLMKit is licensed under Apache-2.0."
 docs_dir = "docs"
 site_dir = "site"
 # Warnings (broken links and anchors, unresolved API references) fail the
@@ -98,6 +97,11 @@ nav = [
 [project.validation]
 invalid_links = true
 invalid_link_anchors = true
+
+# No line under the previous and next links: neither a copyright line (the
+# licence is on the home page) nor the theme's "Made with Zensical".
+[project.extra]
+generator = false
 
 [project.theme]
 language = "en"

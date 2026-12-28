@@ -1,14 +1,29 @@
-<img src="assets/logo/wordmark.svg" alt="DLMKit" width="396" height="80">
+<div align="center">
 
-# DLMKit
-
-[English](../README.md)(英語版を正とする) · [ドキュメント](https://nishide-dev.github.io/dlmkit/)(英語)
+<h1 align="center"><img src="assets/logo/wordmark.svg" alt="DLMKit" width="495"></h1>
 
 **Hugging Face のエコシステムを土台にした、拡散言語モデルのための PyTorch ライブラリ。**
+
+[ドキュメント](https://nishide-dev.github.io/dlmkit/)
+· [はじめに](index.md)
+· [モデル](models/index.md)
+· [検証](validation/overview.md)
+· [English](../README.md)
+
+[<img src="assets/readme/python.svg" alt="Python: 3.11+" width="134" height="22">](#対応バージョン)
+[<img src="assets/readme/built-on.svg" alt="Built on: PyTorch + transformers" width="324" height="22">](#対応バージョン)
+[<img src="assets/readme/license.svg" alt="License: Apache-2.0" width="188" height="22">](../LICENSE)
+[<img src="assets/readme/status.svg" alt="Status: alpha" width="144" height="22">](releases/README.md)
+
+<p><img src="assets/readme/band.svg" alt="" width="100%"></p>
+
+</div>
 
 DLMKit は、離散拡散(マスク型、一様型)と連続拡散(ガウス型、埋め込み空間型)の言語モデルを扱う。ネットワークは transformers の `PreTrainedModel` である。拡散の手法は、前向き過程、パラメータ化、目的関数を組み合わせたオブジェクトとしてモデルの外に置く。モデルの保存と読み込みの API や各種の連携機能は transformers のものを使う。PEFT、量子化、`device_map` も、対応している範囲で使える。検証した内容は [Validation](validation/overview.md) を参照。
 
 新しい手法を学習から試したい研究者と、公開されている拡散言語モデルを、再現可能なサンプリングのもとで動かし、ファインチューニングし、評価したい人に向けたライブラリである。
+
+この README は英語版を正とする。ドキュメントは英語で書いている。
 
 ## 特徴
 
