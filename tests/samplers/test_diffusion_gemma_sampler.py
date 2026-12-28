@@ -148,7 +148,7 @@ def _sample(
     seed: int,
     options: dict[str, Any],
 ) -> SamplerOutput:
-    return DiffusionGemmaSampler(**options).sample(
+    return DiffusionGemmaSampler(**options).sample_bound(
         model,
         prompt_ids=prompt,
         seq_len=prompt.shape[1] + canvases * C,
@@ -469,7 +469,7 @@ def test_a_canvas_it_cannot_fill_is_refused_before_any_draw_or_call(
     _refused(
         model,
         monkeypatch,
-        lambda generator: sampler.sample(
+        lambda generator: sampler.sample_bound(
             model, generator=generator, **_canvas_case(name)
         ),
         error,
@@ -568,7 +568,7 @@ def test_a_model_it_cannot_drive_is_refused_before_any_draw_or_call(
     _refused(
         model,
         monkeypatch,
-        lambda generator: sampler.sample(
+        lambda generator: sampler.sample_bound(
             model, prompt_ids=PROMPT, seq_len=3 + C, generator=generator
         ),
         IncompatibleComponentsError,
@@ -624,5 +624,5 @@ def test_there_is_no_step_form(monkeypatch: pytest.MonkeyPatch) -> None:
     model = _model(torch.float32)
     counted = _Counted(model, monkeypatch)
     with pytest.raises(ValueError, match="step form"):
-        DiffusionGemmaSampler().scheduler(model)
+        DiffusionGemmaSampler().scheduler_bound(model)
     assert counted.calls == 0

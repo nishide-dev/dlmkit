@@ -466,7 +466,7 @@ def compare_generation(
         sampler = sampler_for(record, run["canvases"], form == "cached")
         generator = torch.Generator(device=device).manual_seed(run["seed"])
         with torch.no_grad(), ref.decoder_calls(network(model).decoder) as hashes:
-            out = sampler.sample(
+            out = sampler.sample_bound(
                 model, prompt_ids=prompt, seq_len=width, generator=generator
             )
         tokens = out.tokens.cpu().tolist()

@@ -617,7 +617,11 @@ def main() -> None:
             print(f"step {step:3d}: loss {loss.item():.4f}")
 
     out = sampler.sample(
-        model, batch_size=64, seq_len=LENGTH, generator=torch.Generator().manual_seed(2)
+        network,
+        method=method,
+        batch_size=64,
+        seq_len=LENGTH,
+        generator=torch.Generator().manual_seed(2),
     )
     rate = rule_rate(out.tokens)
     print(f"sampled with NFE {out.nfe}: pairs following the cycle {rate:.3f}")
@@ -642,7 +646,7 @@ def main() -> None:
 
     try:
         MaskedAncestralSampler(LinearTimeGrid(LENGTH)).sample(
-            model, batch_size=1, seq_len=LENGTH
+            network, method=method, batch_size=1, seq_len=LENGTH
         )
     except IncompatibleComponentsError as error:
         print(f"MaskedAncestralSampler refused: {error}")

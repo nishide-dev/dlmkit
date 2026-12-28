@@ -22,7 +22,7 @@ and nothing chooses a method for a checkpoint.
 import copy
 import sys
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 import torch
 from torch import Tensor, nn
@@ -124,6 +124,22 @@ def unwrapped(model: nn.Module) -> nn.Module:
         return model
 
 
+def holds_bound_method(model: nn.Module) -> bool:
+    """Whether ``model`` is a :class:`BoundMethod`, also inside the wrappers
+    that :func:`unwrapped` removes and those of ``torch.compile``.
+
+    The latter are recognised by their type, and only when the module that
+    defines it has been imported (``torch.compile`` imports it): a module of
+    the user's own may have a child under the same name.
+    """
+    while True:
+        model = unwrapped(model)
+        dynamo = sys.modules.get("torch._dynamo.eval_frame")
+        if dynamo is None or not isinstance(model, dynamo.OptimizedModule):
+            return isinstance(model, BoundMethod)
+        model = cast(nn.Module, model._orig_mod)
+
+
 class DiffusionMethod(nn.Module):
     """The process, the parameterization and the objective of a diffusion
     method, with the network's time input, outside any model.
@@ -160,8 +176,8 @@ class DiffusionMethod(nn.Module):
     cannot tell which method a checkpoint was trained with, so weights
     trained with another method bind without error when the declarations
     fit. Nothing selects a method for a checkpoint, and nothing here
-    generates: sample with a sampler (``sampler.sample(method.bind(model),
-    ...)``).
+    generates: sample with a sampler (``sampler.sample(model, method=method,
+    ...)``, which binds).
 
     Binding moves nothing: the method's tensors (a schedule's buffers, for
     example) stay where they are, and ``model.to(...)`` does not reach the
@@ -266,13 +282,19 @@ class DiffusionMethod(nn.Module):
         method the weights were trained with.
 
         Raises:
-            TypeError: If ``model`` is not an ``nn.Module``.
+            TypeError: If ``model`` is not an ``nn.Module``, or is already
+                bound to a method.
             IncompatibleComponentsError: If the model and the method do not
                 fit.
         """
         if not isinstance(model, nn.Module):
             raise TypeError(
                 f"bind takes the model as an nn.Module, got {type(model).__name__}"
+            )
+        if holds_bound_method(model):
+            raise TypeError(
+                "the model is already bound to a method; bind the model itself "
+                "(bound.model)"
             )
         network = unwrapped(model)
         representation = declared_representation(network)

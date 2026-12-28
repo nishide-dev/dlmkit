@@ -747,7 +747,7 @@ for name in ("cosine", "linear c=1"):
             sampler = GaussianODESampler(
                 LinearTimeGrid(steps, t_end=0.0), method=method
             )
-            out = sampler.sample(
+            out = sampler.sample_bound(
                 model,
                 batch_size=B,
                 seq_len=1,
@@ -772,7 +772,7 @@ for name in ("cosine", "linear c=1"):
 
 # The ODE sampler refuses sigma(1) != 1, ELF's straight path with c = 2 included.
 try:
-    GaussianODESampler(LinearTimeGrid(4)).sample(
+    GaussianODESampler(LinearTimeGrid(4)).sample_bound(
         GaussianData(SCHEDULES["linear c=2"]), batch_size=1, seq_len=1
     )
 except ValueError as error:
@@ -800,7 +800,7 @@ gain = a_t * S**2 / (a_t**2 * S**2 + s_t**2)
 final_var = (gain**2 * var).item()
 end_var = (gain**2 * (a_t**2 * S**2 + s_t**2)).item()  # the exact x_t at t_last
 B = 100_000
-out = GaussianAncestralSampler(LinearTimeGrid(steps, t_end=0.0)).sample(
+out = GaussianAncestralSampler(LinearTimeGrid(steps, t_end=0.0)).sample_bound(
     GaussianData(schedule),
     batch_size=B,
     seq_len=1,

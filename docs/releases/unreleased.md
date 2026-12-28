@@ -16,6 +16,21 @@ Changes on `main` since DLMKit 0.4.0 that no release contains yet. At the next r
   | `flung_sampler()` | `FLUNGSampler(LinearTimeGrid(128, t_end=0.01))` (from `dlmkit.samplers` and `dlmkit.schedules`) |
 
   `flung_sampler()` still exists but returns another sampler: `FLUNGBlockSampler`, the published model's, which refuses an `EmbeddingDiffusionModel`. The table's values and `time_mean` are no longer arguments of `flung_method` and raise `TypeError`; `objective` stays. `flung_objective` takes either all three values of the table or `time_mean` alone, and raises `ValueError` otherwise; before, the three values were required and silently unused beside `time_mean` or `objective`. The error of a method for inference only (`InferenceOnlyObjective`) is reworded. The documentation page `models/flung-8b` is now `models/flung`.
+- **Breaking: samplers take the model, with the method as `method=`.** `sampler.sample`, `sampler.scheduler` and `StepSampler.sample` take the model itself and bind it to the method; the forms that take a bound object have names of their own, for extensions. The old calls are gone, without an alias: passing a bound object to the new ones raises `TypeError` with the name to use, and so does passing a model that is not bound to `sample_bound`, to `check`, or to `scheduler_bound` of a sampler with a step form (the samplers without one, and `BlockDiffusionSampler(use_cache=True)`, keep their own error).
+
+  | Before | After |
+  |---|---|
+  | `sampler.sample(method.bind(model), ...)` | `sampler.sample(model, method=method, ...)` |
+  | `sampler.scheduler(bound)` | `sampler.scheduler(model, method=method)` |
+  | `StepSampler(sampler.scheduler(bound)).sample(bound, ...)` | `StepSampler(sampler.scheduler(model, method=method)).sample(model, method=method, ...)` |
+  | `sampler.sample(bound, ...)` with an object of your own that predicts (`SamplingModel`) | `sampler.sample_bound(bound, ...)` |
+  | `sampler.scheduler(bound)` and `StepSampler(...).sample(bound, ...)` with such an object | `sampler.scheduler_bound(bound)` and `StepSampler(...).sample_bound(bound, ...)` |
+  | a sampler of your own that defines `scheduler(self, model)` | the same method named `scheduler_bound(self, bound)`. A subclass of `Sampler` that still defines `scheduler` is refused when its class is made (`TypeError`). The step form it returns is not changed; if it keeps `bound.method` as `diffusion_method`, `StepSampler(...).sample(model)` may leave `method=` out |
+  | a sampler of your own that overrides `sample(self, model, ...)`, or has it without deriving from `Sampler` | the same method named `sample_bound(self, bound, ...)`, which the evaluation calls. A subclass of `Sampler` that still defines `sample` is refused when its class is made (`TypeError`) |
+
+  The options, the tokens and the random draws do not change. `generate(model, canvas, ...)`, `check(model)` and `check_canvas(model, canvas)` still receive the bound model, and `evaluate`, `sweep_samplers`, the likelihood functions and `HarnessLM` still take it. `Sampler.check` now requires all four members of `SamplingModel` (`process`, `parameterization`, `representation`, `predict`): an object without `predict`, enough before for a check alone, is refused (`TypeError`). A step form made by `scheduler(model, method=method)` keeps the method and refers weakly to the model, so the bound object no longer has to be kept in a variable; it refuses another model or another method (`ValueError`).
+- **Breaking: `method.bind` refuses a model that is already bound** (`TypeError`). It used to wrap the bound object once more. Bind the model itself, `bound.model`.
+- **A class of models can declare the method used when `method=` is left out**, with `default_method()` (the page Samplers of the documentation, "The default method of a class"). No class of DLMKit declares one, so `method=` is required with them; without it, `TypeError` before the model is called.
 
 ## Fixed
 

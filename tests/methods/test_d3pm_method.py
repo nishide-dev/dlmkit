@@ -248,9 +248,9 @@ def _sample(
     """The output, the generator afterwards and the number of network calls."""
     calls: list[None] = []
     handle = model.network.register_forward_hook(lambda *_: calls.append(None))
-    sample = sampler.sample
+    sample = sampler.sample_bound
     if form == "step":
-        sample = StepSampler(sampler.scheduler(model)).sample
+        sample = StepSampler(sampler.scheduler_bound(model)).sample_bound
     generator = procedures.seeded(51)
     options: dict[str, Any] = (
         {"prompt_ids": PROMPT.clone()} if prompted else {"batch_size": 2}
@@ -307,7 +307,7 @@ def test_absorbing_diffusion_refuses_two_last_steps(
     sampler = inputs.interpolating_samplers(None)[final_step]
     bound = bound_model("absorbing")
     message = _message(
-        lambda: sampler.sample(bound, batch_size=1, seq_len=4),
+        lambda: sampler.sample_bound(bound, batch_size=1, seq_len=4),
         IncompatibleComponentsError,
     )
     assert reason in message
@@ -317,7 +317,7 @@ def test_uniform_diffusion_refuses_a_prompt() -> None:
     sampler = inputs.interpolating_samplers(None)["to_zero"]
     bound = bound_model("uniform")
     message = _message(
-        lambda: sampler.sample(bound, prompt_ids=PROMPT, seq_len=12),
+        lambda: sampler.sample_bound(bound, prompt_ids=PROMPT, seq_len=12),
         IncompatibleComponentsError,
     )
     assert "keeps a prompt fixed under absorbing diffusion only" in message
@@ -473,9 +473,9 @@ def test_the_golden_samples(golden_case, graph: str, label: str, form: str) -> N
     case = golden_case(GOLDENS[graph])
     bound = golden_bound(graph, case)
     sampler = SAMPLERS[label]()
-    sample = sampler.sample
+    sample = sampler.sample_bound
     if form == "step":
-        sample = StepSampler(sampler.scheduler(bound)).sample
+        sample = StepSampler(sampler.scheduler_bound(bound)).sample_bound
     result = run(sample, bound, **CALL_OPTIONS.get(label, {}))
     entry = case.meta["samples"][label]
     prefix = f"sample/{label}"

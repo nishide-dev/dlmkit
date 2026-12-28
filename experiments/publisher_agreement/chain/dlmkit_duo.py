@@ -3,6 +3,9 @@ stand-in network, compared with the publisher's recorded loop
 (pub_duo.py's output).
 
 Usage: dlmkit_duo.py trace PUB_TRACE.pt | dlmkit_duo.py dist PUB_DIST.pt
+
+Written for the API of DLMKit 0.4.0 (``sampler.sample`` takes the bound model
+there); it does not run with later versions.
 """
 
 import json

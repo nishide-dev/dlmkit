@@ -257,10 +257,10 @@ def test_the_models_and_the_samplers_are_not_mixed_up() -> None:
     with pytest.raises(IncompatibleComponentsError, match="GaussianCrossEntropy"):
         _method(**SIZES).bind(published)
     with pytest.raises(IncompatibleComponentsError, match="FLUNGSampler"):
-        _sampler().sample(flung_method().bind(published), batch_size=1, seq_len=2)
+        _sampler().sample(published, method=flung_method(), batch_size=1, seq_len=2)
     with pytest.raises(IncompatibleComponentsError, match="FLUNGBlockSampler"):
         FLUNGBlockSampler(max_new_tokens=2, eos_token_id=0, pad_token_id=0).sample(
-            flung_method().bind(_network()), batch_size=1, seq_len=2
+            _network(), method=flung_method(), batch_size=1, seq_len=2
         )
 
 
@@ -293,7 +293,7 @@ def test_a_short_training_run_lowers_the_loss_without_warnings() -> None:
 
 def test_a_tiny_model_generates_a_whole_sequence_at_once() -> None:
     model = _model().eval()
-    out = _sampler().sample(
+    out = _sampler().sample_bound(
         model, batch_size=2, seq_len=4, generator=torch.Generator().manual_seed(3)
     )
     assert out.tokens.shape == (2, 4)
@@ -305,7 +305,7 @@ def test_generation_repeats_with_the_same_generator() -> None:
     model = _model().eval()
     short = FLUNGSampler(LinearTimeGrid(4, t_end=0.01))
     first, second = (
-        short.sample(
+        short.sample_bound(
             model,
             batch_size=2,
             seq_len=4,

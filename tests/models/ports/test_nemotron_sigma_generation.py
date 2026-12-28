@@ -239,7 +239,7 @@ def _run(
     prompt = cases.generation_prompt(case)
     generator = torch.Generator().manual_seed(case.seed)
     with _probes(model) as probes:
-        output = sampler.sample(
+        output = sampler.sample_bound(
             model,
             prompt_ids=prompt,
             seq_len=case.prompt_length + case.max_new_tokens,
@@ -492,7 +492,7 @@ def test_the_draws_are_the_documented_ones_in_order(
         mock.patch.object(nemotron_sigma._Run, "_draw", recorded),
         _probes(model) as probes,
     ):
-        _sampler(case).sample(
+        _sampler(case).sample_bound(
             model,
             prompt_ids=cases.generation_prompt(case),
             seq_len=case.prompt_length + case.max_new_tokens,

@@ -2052,7 +2052,7 @@ def run_sampler(
     generator.manual_seed(setting.seed or 0)
     model.predict = predict
     try:
-        output = sampler.sample(
+        output = sampler.sample_bound(
             model,
             prompt_ids=prompt,
             seq_len=prompt_length + max_new_tokens,

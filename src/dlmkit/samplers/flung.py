@@ -352,10 +352,10 @@ class FLUNGSampler(Sampler):
             x = flow.step(log_probs, x, i, generator)
         return SamplerOutput(tokens=x, nfe=flow.num_steps)
 
-    def scheduler(self, model: SamplingModel) -> "FLUNGScheduler":
-        """The step form for ``model`` (see :class:`FLUNGScheduler`)."""
-        self.check(model)
-        return FLUNGScheduler(self, model)
+    def scheduler_bound(self, bound: SamplingModel) -> "FLUNGScheduler":
+        """The step form for ``bound`` (see :class:`FLUNGScheduler`)."""
+        self.check(bound)
+        return FLUNGScheduler(self, bound)
 
 
 class FLUNGScheduler(BoundScheduler):

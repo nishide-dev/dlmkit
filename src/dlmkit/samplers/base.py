@@ -5,7 +5,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Protocol, SupportsIndex, cast
+from typing import TYPE_CHECKING, Any, Protocol, SupportsIndex, cast
 
 import torch
 from torch import Tensor, nn
@@ -28,11 +28,15 @@ from dlmkit.registry import Component
 from dlmkit.types import DiffusionState, Prediction
 
 if TYPE_CHECKING:
+    from dlmkit.methods.method import DiffusionMethod
     from dlmkit.samplers.steps import StepScheduler
 
 
 class SamplingModel(Protocol):
-    """What a sampler needs of the model it samples.
+    """What a sampler needs of the model it samples: a model bound to its
+    method (``method.bind(model)``, which :meth:`Sampler.sample` builds), or an
+    object made by hand, which only the entries for extensions take
+    (:meth:`Sampler.sample_bound`, :meth:`Sampler.scheduler_bound`).
 
     - ``process``: the forward process; the sampler draws the prior from it
       and reads its schedule.
@@ -156,6 +160,32 @@ def sampling_mode(model: object) -> Generator[None]:
     finally:
         for module, training in modes:
             module.training = training
+
+
+SAMPLING_MODEL = ("process", "parameterization", "representation", "predict")
+"""The members of :class:`SamplingModel`."""
+
+
+def has_sampling_members(model: object) -> bool:
+    """Whether ``model`` has the members of :class:`SamplingModel`."""
+    return all(hasattr(model, name) for name in SAMPLING_MODEL)
+
+
+def check_sampling_model(model: object) -> None:
+    """Refuse a model that is not bound to a method where a
+    :class:`SamplingModel` is taken.
+
+    Raises:
+        TypeError: If ``model`` lacks one of the members, with the calls that
+            take the model itself.
+    """
+    if not has_sampling_members(model):
+        raise TypeError(
+            f"got {type(model).__name__}, which is not bound to a method (it lacks "
+            f"some of {', '.join(SAMPLING_MODEL)}): call sampler.sample(model, "
+            "method=method) or sampler.scheduler(model, method=method), or bind it "
+            "with method.bind(model)"
+        )
 
 
 def sampling_device(model: object, device: torch.device | str | None) -> torch.device:
@@ -597,8 +627,10 @@ class Sampler(Component, ABC):
     can be sampled by several of them. It owns its loop, and its state lives
     only inside one call.
 
-    Every sampler has the same call, :meth:`sample`: the sequences (a batch
-    size and a length, or a prompt), the generator and the device. It checks
+    Every sampler has the same call, :meth:`sample`: the model, the method
+    where the default of the model's class is not wanted, the sequences (a
+    batch size and a length, or a prompt), the generator and the device. It
+    binds the method to the model and calls :meth:`sample_bound`, which checks
     the arguments, the model's components (:meth:`check`) and the canvas
     (:meth:`check_canvas`) before any random draw or model call, then runs
     :meth:`generate` under :func:`sampling_mode`. Subclasses implement
@@ -635,10 +667,18 @@ class Sampler(Component, ABC):
 
     Samplers are registered components: :func:`dlmkit.registry.to_config`
     writes one as ``{"type": name, **arguments}``.
-    Each built-in sampler but ``NemotronDiffusionSampler`` and
-    ``DiffusionGemmaSampler`` also has a step form (:meth:`scheduler`) that the
+    Each built-in sampler but ``NemotronDiffusionSampler``,
+    ``DiffusionGemmaSampler``, ``FLUNGBlockSampler`` and
+    ``NemotronSigmaSampler`` also has a step form (:meth:`scheduler`) that the
     generic loop :class:`~dlmkit.samplers.StepSampler` drives to the same
-    result, bit for bit.
+    result, bit for bit; some options have none.
+
+    A subclass that replaces the whole call overrides :meth:`sample_bound`,
+    which the evaluation calls too, and one with a step form of its own
+    :meth:`scheduler_bound`. One that defines ``sample`` or ``scheduler``,
+    itself or through a mixin, is refused when the class is made
+    (``TypeError``): the calls of the bound entries would pass by it without a
+    word.
     """
 
     requires: tuple[type, ...] = ()
@@ -652,6 +692,18 @@ class Sampler(Component, ABC):
     supports_padding: bool = False
     variable_length: bool = False
 
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        for name in ("sample", "scheduler"):
+            if getattr(cls, name) is not getattr(Sampler, name):
+                raise TypeError(
+                    f"{cls.__name__} defines {name}, which only binds the model "
+                    f"and calls {name}_bound; a call of {name}_bound (the "
+                    "evaluation calls sample_bound) would pass by it. Define "
+                    f"{name}_bound(self, bound, ...) instead, which takes the "
+                    "bound model"
+                )
+
     def check(self, model: SamplingModel) -> None:
         """Check that ``model`` can be sampled by this sampler: the protocols
         and prediction fields it requires
@@ -664,9 +716,12 @@ class Sampler(Component, ABC):
         (:func:`dlmkit.protocols.check_required_structure`).
 
         Raises:
+            TypeError: If ``model`` is not bound to a method: it lacks a
+                member of :class:`SamplingModel`.
             IncompatibleComponentsError: If the model's components do not
                 provide what this sampler requires.
         """
+        check_sampling_model(model)
         check_requirements(
             self,
             process=model.process,
@@ -706,8 +761,9 @@ class Sampler(Component, ABC):
 
     def sample(
         self,
-        model: SamplingModel,
+        model: nn.Module,
         *,
+        method: "DiffusionMethod | None" = None,
         batch_size: int | None = None,
         seq_len: int | None = None,
         prompt_ids: Tensor | None = None,
@@ -719,8 +775,14 @@ class Sampler(Component, ABC):
         """Generate sequences.
 
         Args:
-            model: The model to sample from; its modules' training modes are
+            model: The model to sample from, as ``method.bind`` takes it (a
+                training wrapper included); its modules' training modes are
                 restored afterwards.
+            method: The method to sample it with, used as given. When it is
+                left out, the one that the model's class declares
+                (``default_method()``); a class that declares none is
+                refused. Whether the weights were trained with that method
+                cannot be checked.
             batch_size: Number of sequences (without a prompt, required).
             seq_len: Length of each sequence (required, except with a
                 ``prompt_mask``).
@@ -748,16 +810,54 @@ class Sampler(Component, ABC):
             method, the final continuous state.
 
         Raises:
+            TypeError: If the model is already bound to a method or made by
+                hand (:meth:`sample_bound` takes these), or ``method`` is left
+                out and the model's class declares no default.
             TypeError, ValueError: For invalid arguments (see the arguments
                 above), a canvas longer than the model's network
                 declares (``max_position_embeddings``), a generator on another
                 device, or a prompt token that is the mask token or outside the
                 vocabulary; all before any random draw or model call.
-            IncompatibleComponentsError: If the model's components do not
-                provide what this sampler requires, or a prompt is given to a
-                sampler or a process that cannot keep it.
+            IncompatibleComponentsError: If the model and the method do not
+                fit, the model's components do not provide what this sampler
+                requires, or a prompt is given to a sampler or a process that
+                cannot keep it.
         """
-        device = sampling_device(model, device)
+        from dlmkit.methods._entry import bind_for
+
+        return self.sample_bound(
+            bind_for(model, method, entry="sample"),
+            batch_size=batch_size,
+            seq_len=seq_len,
+            prompt_ids=prompt_ids,
+            prompt_mask=prompt_mask,
+            attention_mask=attention_mask,
+            generator=generator,
+            device=device,
+        )
+
+    def sample_bound(
+        self,
+        bound: SamplingModel,
+        *,
+        batch_size: int | None = None,
+        seq_len: int | None = None,
+        prompt_ids: Tensor | None = None,
+        prompt_mask: Tensor | None = None,
+        attention_mask: Tensor | None = None,
+        generator: torch.Generator | None = None,
+        device: torch.device | str | None = None,
+    ) -> SamplerOutput:
+        """:meth:`sample` for extensions: it takes a model bound to its method
+        (``method.bind(model)``) or a :class:`SamplingModel` made by hand, and
+        chooses no method. The other arguments, the result and the exceptions
+        are those of :meth:`sample`, which calls this once with the model it has
+        bound; so does the evaluation runner for each batch, and a sampler that
+        replaces the whole call overrides this method. A model that is not
+        bound is refused (``TypeError``), with the call that takes it.
+        """
+        check_sampling_model(bound)
+        device = sampling_device(bound, device)
         canvas = make_canvas(
             batch_size=batch_size,
             seq_len=seq_len,
@@ -767,10 +867,10 @@ class Sampler(Component, ABC):
             attention_mask=attention_mask,
         )
         check_generator(generator, device)
-        self.check(model)
-        self.check_canvas(model, canvas)
-        with sampling_mode(model):
-            return self.generate(model, canvas, generator=generator)
+        self.check(bound)
+        self.check_canvas(bound, canvas)
+        with sampling_mode(bound):
+            return self.generate(bound, canvas, generator=generator)
 
     @abstractmethod
     def generate(
@@ -783,20 +883,59 @@ class Sampler(Component, ABC):
         """Generate as :meth:`sample` does, once the arguments and the model
         have been checked; call ``sample`` rather than this method."""
 
-    def scheduler(self, model: SamplingModel) -> "StepScheduler":
+    def scheduler(
+        self, model: nn.Module, *, method: "DiffusionMethod | None" = None
+    ) -> "StepScheduler":
         """The step form of this sampler for ``model``: an object of the
         one-step protocol (:class:`~dlmkit.samplers.StepScheduler`) that
         :class:`~dlmkit.samplers.StepSampler` drives to the same result as
         :meth:`sample`.
 
-        The model is checked first, as :meth:`sample` checks it.
+        ``model`` and ``method`` are those of :meth:`sample`, and are checked
+        first as it checks them. A built-in step form remembers both, the
+        model without keeping it alive: ``StepSampler(...).sample(model)`` uses
+        the method given here when it is given none, and another model or
+        method is refused.
+
+        A sampler of one's own implements :meth:`scheduler_bound`, not this
+        method. The bound object that one receives from here is built for the
+        call and is not kept, so a step form of one's own keeps what it needs
+        of it itself. It is returned as it is. It may keep the method as its
+        attribute ``diffusion_method`` (``bound.method``); without that,
+        ``StepSampler.sample`` needs ``method=``.
 
         Raises:
+            TypeError: As :meth:`sample`, for the model and the method.
+            IncompatibleComponentsError: As :meth:`sample`.
+            NotImplementedError, ValueError: As :meth:`scheduler_bound`.
+        """
+        from dlmkit.methods._entry import bind_for
+        from dlmkit.samplers.steps import BoundScheduler
+
+        bound = bind_for(model, method, entry="scheduler")
+        form = self.scheduler_bound(bound)
+        if isinstance(form, BoundScheduler):
+            form.hold(bound)
+        return form
+
+    def scheduler_bound(self, bound: SamplingModel) -> "StepScheduler":
+        """:meth:`scheduler` for extensions: the step form for a model bound to
+        its method, or for a :class:`SamplingModel` made by hand. The caller
+        keeps ``bound`` and samples with ``StepSampler(...).sample_bound(bound)``.
+        A sampler with a step form overrides this method, and checks the model
+        first (:meth:`check`), which refuses a model that is not bound. A
+        sampler without one, or an option that refuses it before that check,
+        gives the error below for any model.
+
+        Raises:
+            TypeError: If the sampler has a step form and ``bound`` is not
+                bound to a method (:meth:`check`).
             NotImplementedError: If the sampler has no step form (every
-                built-in sampler but ``NemotronDiffusionSampler`` and
-                ``DiffusionGemmaSampler``, which raise ``ValueError`` with
-                their reason, has one; some options
-                refuse it with ``ValueError`` too).
+                built-in sampler but ``NemotronDiffusionSampler``,
+                ``DiffusionGemmaSampler``, ``FLUNGBlockSampler`` and
+                ``NemotronSigmaSampler``, which raise ``ValueError`` with their
+                reason, has one; some options refuse it with ``ValueError``
+                too).
         """
         raise NotImplementedError(f"{type(self).__name__} has no step form")
 

@@ -263,9 +263,9 @@ def _sample(
         lambda _module, _args, given: times.append(given["timestep"].clone()),
         with_kwargs=True,
     )
-    sample = sampler.sample
+    sample = sampler.sample_bound
     if form == "step":
-        sample = StepSampler(sampler.scheduler(model)).sample
+        sample = StepSampler(sampler.scheduler_bound(model)).sample_bound
     generator = seeded(51)
     try:
         output = sample(model, batch_size=2, seq_len=10, generator=generator)
@@ -482,9 +482,9 @@ def test_the_golden_samples(
     case = golden_case(GOLDENS[prediction])
     bound = golden_bound(prediction, case)
     sampler = GOLDEN_SAMPLERS[label]()
-    sample = sampler.sample
+    sample = sampler.sample_bound
     if form == "step":
-        sample = StepSampler(sampler.scheduler(bound)).sample
+        sample = StepSampler(sampler.scheduler_bound(bound)).sample_bound
     result = run(sample, bound)
     entry = case.meta["samples"][label]
     prefix = f"sample/{label}"

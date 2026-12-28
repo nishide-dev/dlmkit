@@ -250,10 +250,10 @@ class DreamSampler(Sampler):
             num_masked=writable_positions(x, mask_token_id, free).sum(-1),
         )
 
-    def scheduler(self, model: SamplingModel) -> "DreamScheduler":
-        """The step form for ``model`` (see :class:`DreamScheduler`)."""
-        self.check(model)
-        return DreamScheduler(self, model)
+    def scheduler_bound(self, bound: SamplingModel) -> "DreamScheduler":
+        """The step form for ``bound`` (see :class:`DreamScheduler`)."""
+        self.check(bound)
+        return DreamScheduler(self, bound)
 
 
 class DreamScheduler(BoundScheduler):

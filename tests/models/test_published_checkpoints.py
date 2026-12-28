@@ -116,7 +116,7 @@ def _start(sampler: Any, bound: Any, **options: Any) -> None:
     handle = bound.model.register_forward_pre_hook(stop)
     try:
         with pytest.raises(_FirstCall):
-            sampler.sample(bound, **options)
+            sampler.sample_bound(bound, **options)
     finally:
         handle.remove()
 
@@ -184,7 +184,7 @@ def test_a_sampler_of_other_checkpoints_does_not_reach_the_network() -> None:
     bound = made(ROWS[name]["method"], model).bind(model)
     other = made(ROWS[name.replace("nfe4", "nfe8")]["sampler"], model)
     with pytest.raises(IncompatibleComponentsError, match="exactly 4 steps"):
-        other.sample(bound, prompt_ids=torch.tensor([[5, 6]]), seq_len=2 + 128)
+        other.sample_bound(bound, prompt_ids=torch.tensor([[5, 6]]), seq_len=2 + 128)
 
 
 def test_the_values_no_model_checks() -> None:

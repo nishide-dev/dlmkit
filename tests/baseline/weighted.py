@@ -43,7 +43,8 @@ import datetime
 import json
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import ExitStack, contextmanager
 from functools import cache
 from importlib import import_module
 from pathlib import Path
@@ -72,6 +73,7 @@ from dlmkit.objectives import (
 )
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import UniformDiffusion
+from dlmkit.samplers import Sampler, StepSampler
 from dlmkit.schedules import LogLinearInterpolatingSchedule, UniformTimeSampler
 from dlmkit.types import LossOutput
 from tests.baseline import inputs, procedures
@@ -804,10 +806,31 @@ def computed(value: Any) -> Any:
     return value
 
 
+@contextmanager
+def _bound_entries() -> Generator[None]:
+    """At the pinned commit ``sample`` and ``scheduler`` themselves take the
+    bound object; there, give them the names that the procedures call. Where the
+    names exist, nothing is changed."""
+    with ExitStack() as stack:
+        for owner in (Sampler, StepSampler):
+            for name in ("sample", "scheduler"):
+                if name not in vars(owner) or hasattr(owner, f"{name}_bound"):
+                    continue
+
+                def entry(self: Any, *args: Any, _name: str = name, **options: Any):
+                    return getattr(self, _name)(*args, **options)
+
+                stack.enter_context(
+                    mock.patch.object(owner, f"{name}_bound", entry, create=True)
+                )
+        yield
+
+
 def run(name: str, work: Path) -> procedures.Outputs:
     """Run one case with one intra-op thread."""
     models = SimpleNamespace(**{**vars(inputs), **BUILDERS})
     with (
+        _bound_entries(),
         procedures.one_thread(),
         mock.patch.object(procedures, "cases", models),
         # The procedures use these two, which the bound object and its output

@@ -407,7 +407,7 @@ def generation_run(
     prompt = torch.tensor(ids, dtype=torch.long, device=device)[None]
     width = len(ids) + v.budget(len(ids), sampler.max_new_tokens)
     with torch.no_grad(), probes(model, [], with_cache=False) as record:
-        output = sampler.sample(
+        output = sampler.sample_bound(
             model, prompt_ids=prompt, seq_len=width, generator=generator
         )
     if output.lengths is None:

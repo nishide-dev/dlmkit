@@ -92,7 +92,7 @@ and fine-tuning runs, and what is not verified.
 
 MDLM at a small size: the network is a transformers model, and the method
 (masked diffusion, SUBS and the MDLM objective) an object outside it. The loss
-comes from the method, and a sampler generates from the two bound together, with
+comes from the method, and a sampler generates from the two, with
 the random numbers of both drawn from the generator given. It runs on the CPU in
 a few seconds, without downloads.
 
@@ -129,11 +129,12 @@ optimizer.step()
 
 # Sample with an explicit generator; the prompt stays fixed.
 model.eval()
-bound = method.bind(model)
 sampler = ConfidenceUnmaskingSampler(num_steps=8)
 prompt = batch["input_ids"][:2, :4]
 generator = torch.Generator().manual_seed(0)
-out = sampler.sample(bound, prompt_ids=prompt, seq_len=16, generator=generator)
+out = sampler.sample(
+    model, method=method, prompt_ids=prompt, seq_len=16, generator=generator
+)
 assert torch.equal(out.tokens[:, :4], prompt) and out.nfe == 8
 ```
 

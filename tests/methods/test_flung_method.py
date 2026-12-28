@@ -199,7 +199,7 @@ def _sample(
     """The output, and the number of calls of the network."""
     calls: list[int] = []
     handle = model.network.register_forward_hook(lambda *_: calls.append(1))
-    out = sampler.sample(
+    out = sampler.sample_bound(
         model,
         prompt_ids=inputs.tokens(1, length, seed=seed) if length else None,
         batch_size=None if length else 1,

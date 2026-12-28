@@ -131,7 +131,7 @@ def test_the_adapters_change_the_samples(dtype: torch.dtype, tmp_path: Path) -> 
 
     def sample(model: BoundMethod) -> tuple[SamplerOutput, Tensor]:
         generator = torch.Generator().manual_seed(9)
-        out = generation._sampler(case).sample(
+        out = generation._sampler(case).sample_bound(
             model,
             prompt_ids=inputs.tokens(1, 5, seed=33),
             seq_len=5 + case.max_new_tokens,

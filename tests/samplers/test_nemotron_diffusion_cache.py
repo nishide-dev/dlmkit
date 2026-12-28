@@ -122,7 +122,7 @@ def _sample(
 ) -> SamplerOutput:
     handle = install(network_of(bound), bias or Bias())
     try:
-        return NemotronDiffusionSampler(block_length, **options).sample(
+        return NemotronDiffusionSampler(block_length, **options).sample_bound(
             bound,
             prompt_ids=prompt,
             seq_len=prompt.shape[1] + block_length * blocks,
@@ -478,13 +478,13 @@ def _refused(
     generator = torch.Generator().manual_seed(3)
     before, global_before = generator.get_state(), torch.get_rng_state()
     with pytest.raises(IncompatibleComponentsError, match=match):
-        NemotronDiffusionSampler(3, temperature=1.0, use_cache=True).sample(
+        NemotronDiffusionSampler(3, temperature=1.0, use_cache=True).sample_bound(
             bound, prompt_ids=_prompt(2, 4), seq_len=10, generator=generator
         )
     assert torch.equal(generator.get_state(), before)
     assert torch.equal(torch.get_rng_state(), global_before)
     assert not calls.calls
-    out = NemotronDiffusionSampler(3, temperature=1.0).sample(
+    out = NemotronDiffusionSampler(3, temperature=1.0).sample_bound(
         bound, prompt_ids=_prompt(2, 4), seq_len=10, generator=generator
     )
     assert out.nfe == len(calls.calls) > 0
@@ -550,7 +550,7 @@ def test_use_cache_is_kept_in_the_configuration() -> None:
 
 def test_the_step_form_is_refused_with_the_cache_too() -> None:
     with pytest.raises(ValueError, match="step form"):
-        NemotronDiffusionSampler(3, use_cache=True).scheduler(model())
+        NemotronDiffusionSampler(3, use_cache=True).scheduler_bound(model())
 
 
 def test_each_run_has_its_own_cache(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -560,9 +560,9 @@ def test_each_run_has_its_own_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _Calls(bound, monkeypatch)
     sampler = NemotronDiffusionSampler(2, use_cache=True)
     prompt = _prompt(2, 3)
-    first = sampler.sample(bound, prompt_ids=prompt, seq_len=9)
+    first = sampler.sample_bound(bound, prompt_ids=prompt, seq_len=9)
     count = len(calls.calls)
-    second = sampler.sample(bound, prompt_ids=prompt, seq_len=9)
+    second = sampler.sample_bound(bound, prompt_ids=prompt, seq_len=9)
     assert torch.equal(first.tokens, second.tokens)
     assert calls.calls[0]["before"] == calls.calls[count]["before"] == 0
     assert calls.calls[0]["cache"] is not calls.calls[count]["cache"]

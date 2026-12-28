@@ -546,7 +546,7 @@ class NemotronDiffusionSampler(Sampler):
                     return x, nfe
         return x, nfe
 
-    def scheduler(self, model: SamplingModel) -> StepScheduler:
+    def scheduler_bound(self, bound: SamplingModel) -> StepScheduler:
         """There is no step form.
 
         Raises:

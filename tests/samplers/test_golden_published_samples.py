@@ -31,9 +31,9 @@ def test_published_samples_match(published_golden, name: str, form: str) -> None
     preset = published_checkpoints.made(row["sampler"], model)
     assert type(preset) is type(sampler)
     sample = (
-        sampler.sample
+        sampler.sample_bound
         if form == "loop"
-        else StepSampler(sampler.scheduler(model)).sample
+        else StepSampler(sampler.scheduler_bound(model)).sample_bound
     )
     entry = recorded.entry["sample"]
     result = run(

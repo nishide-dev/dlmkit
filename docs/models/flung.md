@@ -53,7 +53,8 @@ prompt_ids = torch.tensor([prompt], device="cuda")
 # prompt and the budget, min(2048, 16384 - P).
 budget = min(2048, 16384 - prompt_ids.shape[1])
 out = flung_sampler().sample(
-    flung_method().bind(model.eval()),
+    model.eval(),
+    method=flung_method(),
     prompt_ids=prompt_ids,
     seq_len=prompt_ids.shape[1] + budget,
     generator=torch.Generator("cuda").manual_seed(1973),

@@ -143,7 +143,8 @@ def outputs(network, method):
     with torch.no_grad():
         prediction = model.predict(state())
         tokens = ConfidenceUnmaskingSampler(num_steps=3).sample(
-            model,
+            network,
+            method=method,
             batch_size=2,
             seq_len=6,
             generator=torch.Generator().manual_seed(0),

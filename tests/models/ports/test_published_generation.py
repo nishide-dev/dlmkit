@@ -140,8 +140,10 @@ def test_the_samplers_give_the_routines_tokens(published: Any, form: str) -> Non
         prompt = torch.tensor(run["input_ids"], device="cuda")
         mask = torch.tensor(run["attention_mask"], device="cuda")
         generator = torch.Generator(device="cuda").manual_seed(run["seed"] or 0)
-        runner = sampler if form == "loop" else StepSampler(sampler.scheduler(model))
-        out = runner.sample(
+        runner = (
+            sampler if form == "loop" else StepSampler(sampler.scheduler_bound(model))
+        )
+        out = runner.sample_bound(
             model,
             prompt_ids=prompt,
             attention_mask=mask,

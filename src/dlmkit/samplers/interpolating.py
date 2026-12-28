@@ -432,8 +432,10 @@ class InterpolatingAncestralSampler(Sampler):
             x = _ancestral_draw(log_probs, x, values, log_pi, dtype, generator)
         return SamplerOutput(tokens=x, nfe=len(model_times))
 
-    def scheduler(self, model: SamplingModel) -> "InterpolatingAncestralScheduler":
-        """The step form for ``model`` (an
+    def scheduler_bound(
+        self, bound: SamplingModel
+    ) -> "InterpolatingAncestralScheduler":
+        """The step form for ``bound`` (an
         :class:`InterpolatingAncestralScheduler`).
 
         Raises:
@@ -442,7 +444,7 @@ class InterpolatingAncestralSampler(Sampler):
                 its last call reads ``logits`` and the others ``log_probs``,
                 but a step form steps on one prediction field.
         """
-        self.check(model)
+        self.check(bound)
         if self.final_step == "greedy":
             raise ValueError(
                 "InterpolatingAncestralSampler with final_step 'greedy' has no "
@@ -450,7 +452,7 @@ class InterpolatingAncestralSampler(Sampler):
                 "others its log_probs, but a step form steps on one field; use "
                 "sampler.sample(...)"
             )
-        return InterpolatingAncestralScheduler(self, model)
+        return InterpolatingAncestralScheduler(self, bound)
 
 
 class InterpolatingAncestralScheduler(BoundScheduler):
@@ -705,10 +707,10 @@ class AnalyticScoreSampler(Sampler):
             x = _analytic_draw(log_score, x, values, log_pi, dtype, generator)
         return SamplerOutput(tokens=x, nfe=len(model_times))
 
-    def scheduler(self, model: SamplingModel) -> "AnalyticScoreScheduler":
-        """The step form for ``model`` (see :class:`AnalyticScoreScheduler`)."""
-        self.check(model)
-        return AnalyticScoreScheduler(self, model)
+    def scheduler_bound(self, bound: SamplingModel) -> "AnalyticScoreScheduler":
+        """The step form for ``bound`` (see :class:`AnalyticScoreScheduler`)."""
+        self.check(bound)
+        return AnalyticScoreScheduler(self, bound)
 
 
 class AnalyticScoreScheduler(BoundScheduler):

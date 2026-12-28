@@ -128,10 +128,10 @@ def test_the_step_form_runs_the_loop_s_computation(sampler: FLUNGSampler) -> Non
         out = sample(model, batch_size=B, seq_len=L, generator=generator)
         return out, list(states), generator.get_state()
 
-    loop = run(sampler.sample)
-    scheduler = sampler.scheduler(model)
+    loop = run(sampler.sample_bound)
+    scheduler = sampler.scheduler_bound(model)
     for _ in range(2):
-        steps = run(StepSampler(scheduler).sample)
+        steps = run(StepSampler(scheduler).sample_bound)
         assert torch.equal(loop[0].tokens, steps[0].tokens)
         assert loop[0].nfe == steps[0].nfe == len(loop[1]) == len(steps[1])
         assert loop[0].final_state is None and steps[0].final_state is None
@@ -155,7 +155,7 @@ def test_every_draw_comes_from_the_generator() -> None:
 
     def run(seed: int) -> tuple[Tensor, Tensor]:
         states.clear()
-        tokens = _sample(sampler.sample, model, seed=seed).tokens
+        tokens = _sample(sampler.sample_bound, model, seed=seed).tokens
         return tokens, torch.stack([state.x for state in states])
 
     torch.manual_seed(1)
@@ -173,7 +173,7 @@ def test_the_model_is_called_at_backtracked_times_above_zero() -> None:
     model = _model()
     states, _ = _recording(model)
     grid = LinearTimeGrid(4, t_end=0.0)
-    _sample(FLUNGSampler(grid, gamma=5.0).sample, model, seed=3)
+    _sample(FLUNGSampler(grid, gamma=5.0).sample_bound, model, seed=3)
     times = grid.times(device=torch.device("cpu"))
     assert len(states) == 4
     for i, state in enumerate(states):
@@ -188,7 +188,7 @@ def test_the_model_is_called_at_backtracked_times_above_zero() -> None:
 def test_the_self_conditioning_input_is_zero_then_the_previous_estimate() -> None:
     model = _model()
     states, predictions = _recording(model)
-    _sample(FLUNGSampler(LinearTimeGrid(3, t_end=0.01)).sample, model, seed=4)
+    _sample(FLUNGSampler(LinearTimeGrid(3, t_end=0.01)).sample_bound, model, seed=4)
     first = states[0].self_condition
     assert first is not None and not bool(first.any())
     representation = model.representation
@@ -214,7 +214,7 @@ def test_the_table_is_read_at_most_once_per_call(steps: int, reads: int) -> None
         return encode(input_ids)
 
     representation.encode = counted
-    _sample(FLUNGSampler(LinearTimeGrid(steps, t_end=0.01)).sample, model, seed=3)
+    _sample(FLUNGSampler(LinearTimeGrid(steps, t_end=0.01)).sample_bound, model, seed=3)
     assert calls == [(1, VOCAB)] * reads
 
 
@@ -225,7 +225,7 @@ def test_gamma_zero_is_the_fresh_noise_update() -> None:
     model = _model()
     grid = LinearTimeGrid(3, t_end=0.01)
     states, _ = _recording(model)
-    out = _sample(FLUNGSampler(grid, gamma=0.0).sample, model, seed=5)
+    out = _sample(FLUNGSampler(grid, gamma=0.0).sample_bound, model, seed=5)
     model.predict = type(model).predict.__get__(model)  # the original
     times = grid.times(device=torch.device("cpu"))
     representation = model.representation
@@ -283,7 +283,7 @@ def test_a_tiny_temperature_samples_finite_states() -> None:
     model = _model()
     states, _ = _recording(model)
     sampler = FLUNGSampler(LinearTimeGrid(3, t_end=0.01), temperature=1e-40)
-    _sample(sampler.sample, model, seed=3)
+    _sample(sampler.sample_bound, model, seed=3)
     for state in states:
         assert bool(torch.isfinite(state.x).all())
         assert state.self_condition is not None
@@ -400,7 +400,7 @@ def _backtrack(t: float, t_next: float) -> tuple[float, float, float]:
 def test_the_sampler_on_literal_numbers() -> None:
     model = _LiteralModel()
     sampler = FLUNGSampler(GRID, gamma=GAMMA, temperature=TEMPERATURE, top_p=TOP_P)
-    out = sampler.sample(
+    out = sampler.sample_bound(
         model, batch_size=1, seq_len=2, generator=torch.Generator().manual_seed(9)
     )
     generator = torch.Generator().manual_seed(9)
@@ -468,7 +468,7 @@ class _HalfPrecisionModel(_LiteralModel):
 def test_a_lower_precision_prediction_gives_a_float32_estimate() -> None:
     model = _HalfPrecisionModel()
     sampler = FLUNGSampler(GRID, gamma=GAMMA, temperature=TEMPERATURE, top_p=TOP_P)
-    out = sampler.sample(
+    out = sampler.sample_bound(
         model, batch_size=1, seq_len=2, generator=torch.Generator().manual_seed(9)
     )
     assert out.tokens.shape == (1, 2)
@@ -541,9 +541,9 @@ def test_the_sampler_refuses_models_it_cannot_sample(
     with pytest.raises(IncompatibleComponentsError, match=match):
         sampler.check(model)  # ty: ignore[invalid-argument-type] - a stand-in model
     with pytest.raises(IncompatibleComponentsError, match=match):
-        sampler.scheduler(model)  # ty: ignore[invalid-argument-type] - a stand-in model
+        sampler.scheduler_bound(model)  # ty: ignore[invalid-argument-type] - a stand-in model
     with pytest.raises(IncompatibleComponentsError, match=match):
-        sampler.sample(model, batch_size=1, seq_len=2)  # ty: ignore[invalid-argument-type] - a stand-in model
+        sampler.sample_bound(model, batch_size=1, seq_len=2)  # ty: ignore[invalid-argument-type] - a stand-in model
 
 
 @pytest.mark.parametrize(

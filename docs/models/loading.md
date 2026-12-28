@@ -29,7 +29,8 @@ prompt = tokenizer.apply_chat_template(
 
 # The weights come without a method or a sampler: build both.
 output = llada_sampler().sample(
-    llada_method().bind(model),
+    model,
+    method=llada_method(),
     prompt_ids=prompt.to(model.device),
     seq_len=prompt.shape[1] + 128,
     generator=torch.Generator(model.device).manual_seed(0),
@@ -61,7 +62,8 @@ model = AutoModel.from_pretrained(
 method = bd3lm_method(mask_token_id=50257, block_size=4, time_range=model.time_range())
 sampler = bd3lm_sampler(block_size=4)
 output = sampler.sample(
-    method.bind(model.eval()),
+    model.eval(),
+    method=method,
     batch_size=1,
     seq_len=1024,
     generator=torch.Generator().manual_seed(0),

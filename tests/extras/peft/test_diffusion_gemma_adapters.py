@@ -114,7 +114,7 @@ def test_a_peft_model_bound_without_the_wrapper_is_refused_before_it_runs() -> N
     with pytest.raises(
         IncompatibleComponentsError, match=r"DiffusionGemmaForBlockDiffusion"
     ):
-        DiffusionGemmaSampler(**port_sampler._options(3)).sample(
+        DiffusionGemmaSampler(**port_sampler._options(3)).sample_bound(
             bound,
             prompt_ids=small.tokens(2, 5, seed=62),
             seq_len=5 + C,
@@ -183,7 +183,7 @@ def test_the_sampler_runs_the_adapted_model(use_cache: bool) -> None:
     bound = diffusion_gemma_method(vocab_size=V).bind(DiffusionGemmaWrapper(model))
     prompt = small.tokens(2, 5, seed=75)
     options = port_sampler._options(6, use_cache=use_cache)
-    sampled = DiffusionGemmaSampler(**options).sample(
+    sampled = DiffusionGemmaSampler(**options).sample_bound(
         bound,
         prompt_ids=prompt,
         seq_len=5 + 2 * C,

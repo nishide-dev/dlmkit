@@ -146,10 +146,10 @@ def _run(
     biased = Biased(model, shift, eos, generator)
     try:
         if form == "loop":
-            out = sampler.sample(model, generator=generator, **canvas)
+            out = sampler.sample_bound(model, generator=generator, **canvas)
         else:
-            loop = StepSampler(sampler.scheduler(model))
-            out = loop.sample(model, generator=generator, **canvas)
+            loop = StepSampler(sampler.scheduler_bound(model))
+            out = loop.sample_bound(model, generator=generator, **canvas)
     finally:
         biased.close()
     return out, biased, generator.get_state()
@@ -416,10 +416,10 @@ def test_reading_the_rule_changes_nothing_and_draws_nothing(
             try:
                 sampler = _sampler(reveal)
                 if form == "loop":
-                    full = sampler.sample(model, generator=generator, **options)
+                    full = sampler.sample_bound(model, generator=generator, **options)
                 else:
-                    scheduler = sampler.scheduler(model)
-                    full = StepSampler(scheduler).sample(
+                    scheduler = sampler.scheduler_bound(model)
+                    full = StepSampler(scheduler).sample_bound(
                         model, generator=generator, **options
                     )
             finally:
@@ -434,10 +434,10 @@ def test_reading_the_rule_changes_nothing_and_draws_nothing(
             try:
                 sampler = _sampler(reveal, **_rule(3))
                 if form == "loop":
-                    out = sampler.sample(model, generator=generator, **options)
+                    out = sampler.sample_bound(model, generator=generator, **options)
                 else:
-                    probe.scheduler = sampler.scheduler(model)
-                    out = StepSampler(probe.scheduler).sample(
+                    probe.scheduler = sampler.scheduler_bound(model)
+                    out = StepSampler(probe.scheduler).sample_bound(
                         model, generator=generator, **options
                     )
             finally:
@@ -501,9 +501,11 @@ def test_the_loop_exits_after_the_call_that_ends_the_last_row() -> None:
     for form in ("loop", "steps"):
         model = Table(table)
         out = (
-            sampler.sample(model, batch_size=2, seq_len=8, generator=torch.Generator())
+            sampler.sample_bound(
+                model, batch_size=2, seq_len=8, generator=torch.Generator()
+            )
             if form == "loop"
-            else StepSampler(sampler.scheduler(model)).sample(
+            else StepSampler(sampler.scheduler_bound(model)).sample_bound(
                 model, batch_size=2, seq_len=8, generator=torch.Generator()
             )
         )
@@ -517,7 +519,9 @@ def test_the_loop_exits_after_the_call_that_ends_the_last_row() -> None:
         ]
     # A row without EOS runs the whole plan.
     model = Table(torch.tensor([[1, 2, EOS, 4], [2, 1, 4, 5]]))
-    out = sampler.sample(model, batch_size=2, seq_len=4, generator=torch.Generator())
+    out = sampler.sample_bound(
+        model, batch_size=2, seq_len=4, generator=torch.Generator()
+    )
     assert out.nfe == model.calls == 4
     assert out.lengths is not None and out.lengths.tolist() == [3, 4]
     assert out.tokens.tolist() == [[1, 2, EOS, PAD], [2, 1, 4, 5]]
@@ -533,7 +537,7 @@ def test_the_rule_reads_committed_positions_only() -> None:
     for seed in range(8):
         model = Table(torch.tensor([[1, 2, EOS, 4]]))
         model.objective = BlockDiffusionObjective(4)
-        out = sampler.sample(
+        out = sampler.sample_bound(
             model,
             batch_size=1,
             seq_len=4,
@@ -590,9 +594,9 @@ def test_ids_equal_to_the_mask_token_are_refused_before_any_call(
     try:
         with pytest.raises(ValueError, match=match):
             if form == "loop":
-                sampler.sample(model, batch_size=2, seq_len=8)
+                sampler.sample_bound(model, batch_size=2, seq_len=8)
             else:
-                StepSampler(sampler.scheduler(model)).sample(
+                StepSampler(sampler.scheduler_bound(model)).sample_bound(
                     model, batch_size=2, seq_len=8
                 )
     finally:
@@ -612,27 +616,27 @@ def test_a_fixed_position_after_a_generated_one_is_refused(form: str) -> None:
     try:
         with pytest.raises(ValueError, match="after"):
             if form == "loop":
-                sampler.sample(model, prompt_ids=ids, prompt_mask=mask)
+                sampler.sample_bound(model, prompt_ids=ids, prompt_mask=mask)
             else:
-                StepSampler(sampler.scheduler(model)).sample(
+                StepSampler(sampler.scheduler_bound(model)).sample_bound(
                     model, prompt_ids=ids, prompt_mask=mask
                 )
     finally:
         biased.close()
     assert not biased.calls
-    BlockDiffusionSampler(4).sample(model, prompt_ids=ids, prompt_mask=mask)
+    BlockDiffusionSampler(4).sample_bound(model, prompt_ids=ids, prompt_mask=mask)
 
 
 def test_the_step_form_is_refused_with_the_cache() -> None:
     model = _model()
     with pytest.raises(ValueError, match="use_cache"):
-        BlockDiffusionSampler(4, use_cache=True, **_rule(3)).scheduler(model)
+        BlockDiffusionSampler(4, use_cache=True, **_rule(3)).scheduler_bound(model)
 
 
 def test_padding_is_still_refused() -> None:
     model = _model()
     with pytest.raises(IncompatibleComponentsError, match="padding"):
-        BlockDiffusionSampler(4, **_rule(3)).sample(
+        BlockDiffusionSampler(4, **_rule(3)).sample_bound(
             model,
             prompt_ids=torch.tensor([[0, 1, 2, 4], [1, 2, 4, 5]]),
             attention_mask=torch.tensor([[False, True, True, True], [True] * 4]),
@@ -648,13 +652,13 @@ def test_the_declarations_follow_the_options() -> None:
     plain = BlockDiffusionSampler(4)
     assert plain.variable_length is False
     assert plain.eos_token_id is None and plain.pad_token_id is None
-    scheduler = plain.scheduler(model)
+    scheduler = plain.scheduler_bound(model)
     assert scheduler.eos_token_id is None and scheduler.pad_token_id is None
     assert StepSampler(scheduler).variable_length is False
     ending = BlockDiffusionSampler(4, eos_token_id=[3, 9], pad_token_id=PAD)
     assert ending.variable_length is True
     assert ending.eos_token_id == [3, 9] and ending.pad_token_id == PAD
-    scheduler = ending.scheduler(model)
+    scheduler = ending.scheduler_bound(model)
     assert scheduler.eos_token_id == [3, 9] and scheduler.pad_token_id == PAD
     assert StepSampler(scheduler).variable_length is True
     # A padding id alone sets no rule.
@@ -684,7 +688,7 @@ def test_the_options_are_kept_in_the_configuration(eos: int | list[int]) -> None
     assert to_config(rebuilt) == config and rebuilt.variable_length is True
     only_pad = to_config(BlockDiffusionSampler(4, pad_token_id=PAD))
     assert only_pad["pad_token_id"] == PAD and "eos_token_id" not in only_pad
-    out = rebuilt.sample(
+    out = rebuilt.sample_bound(
         _model(), batch_size=2, seq_len=8, generator=torch.Generator().manual_seed(0)
     )
     assert out.lengths is not None
@@ -708,8 +712,8 @@ def test_evaluate_passes_the_lengths_to_a_task_that_takes_them() -> None:
     )
     # The runner's two batches, drawn the same way with one generator.
     generator = torch.Generator().manual_seed(0)
-    first = sampler.sample(model, batch_size=2, seq_len=8, generator=generator)
-    second = sampler.sample(model, batch_size=1, seq_len=8, generator=generator)
+    first = sampler.sample_bound(model, batch_size=2, seq_len=8, generator=generator)
+    second = sampler.sample_bound(model, batch_size=1, seq_len=8, generator=generator)
     assert first.lengths is not None and second.lengths is not None
     lengths = [*first.lengths.tolist(), *second.lengths.tolist()]
     assert result.lengths == lengths

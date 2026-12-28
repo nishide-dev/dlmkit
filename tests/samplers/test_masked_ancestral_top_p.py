@@ -144,7 +144,7 @@ def test_top_p_of_one_draws_as_without_the_option(
             final_step=final_step,  # ty: ignore[invalid-argument-type] - one of the two
         )
         generator = torch.Generator().manual_seed(5)
-        out = sampler.sample(model, batch_size=3, seq_len=8, generator=generator)
+        out = sampler.sample_bound(model, batch_size=3, seq_len=8, generator=generator)
         outputs.append((out.tokens, out.nfe, torch.rand(4, generator=generator)))
     (tokens, nfe, after), (tokens_one, nfe_one, after_one) = outputs
     assert torch.equal(tokens, tokens_one)
@@ -164,7 +164,7 @@ def test_tokens_are_drawn_from_the_renormalised_nucleus(
     sampler = MaskedAncestralSampler(
         LinearTimeGrid(1), top_p=0.6, sampling_dtype=sampling_dtype
     )
-    out = sampler.sample(
+    out = sampler.sample_bound(
         model,
         batch_size=200,
         seq_len=200,
@@ -184,7 +184,7 @@ def test_tokens_are_drawn_from_the_renormalised_nucleus(
 def test_a_token_at_the_boundary_is_drawn_and_the_next_is_not() -> None:
     model = ConstantPrediction([0.5, 0.25, 0.25, 0.0])
     sampler = MaskedAncestralSampler(LinearTimeGrid(1), top_p=0.5)
-    out = sampler.sample(
+    out = sampler.sample_bound(
         model,
         batch_size=50,
         seq_len=50,
@@ -204,7 +204,7 @@ def test_a_half_precision_prediction_is_filtered_without_nan(
     sampler = MaskedAncestralSampler(
         LinearTimeGrid(2), top_p=0.6, sampling_dtype=sampling_dtype
     )
-    out = sampler.sample(
+    out = sampler.sample_bound(
         model, batch_size=20, seq_len=50, generator=torch.Generator().manual_seed(3)
     )
     counts = torch.bincount(out.tokens.flatten(), minlength=MASK + 1)
@@ -214,7 +214,7 @@ def test_a_half_precision_prediction_is_filtered_without_nan(
 
 
 def test_a_one_hot_prediction_gives_its_token() -> None:
-    out = MaskedAncestralSampler(LinearTimeGrid(3), top_p=0.3).sample(
+    out = MaskedAncestralSampler(LinearTimeGrid(3), top_p=0.3).sample_bound(
         ConstantPrediction([0.0, 0.0, 1.0, 0.0]),
         batch_size=4,
         seq_len=6,
@@ -230,14 +230,16 @@ def test_fixed_positions_are_kept_with_a_nucleus(form: str) -> None:
     generator = torch.Generator().manual_seed(6)
     if form == "prefix":
         prompt = torch.tensor([[3, 4], [5, 6]])
-        out = sampler.sample(model, prompt_ids=prompt, seq_len=8, generator=generator)
+        out = sampler.sample_bound(
+            model, prompt_ids=prompt, seq_len=8, generator=generator
+        )
         assert torch.equal(out.tokens[:, :2], prompt)
     else:
         ids = torch.zeros(2, 8, dtype=torch.long)
         fixed = torch.zeros(2, 8, dtype=torch.bool)
         ids[:, [1, 5]] = torch.tensor([[7, 9], [11, 13]])
         fixed[:, [1, 5]] = True
-        out = sampler.sample(
+        out = sampler.sample_bound(
             model, prompt_ids=ids, prompt_mask=fixed, generator=generator
         )
         assert torch.equal(out.tokens[fixed], ids[fixed])
@@ -259,9 +261,9 @@ def test_the_loop_and_the_step_form_agree_bit_for_bit(final_step: str) -> None:
     )
     options: dict[str, Any] = {"batch_size": 2, "seq_len": 8}
     loop_generator = torch.Generator().manual_seed(2)
-    loop = sampler.sample(model, generator=loop_generator, **options)
+    loop = sampler.sample_bound(model, generator=loop_generator, **options)
     step_generator = torch.Generator().manual_seed(2)
-    steps = StepSampler(sampler.scheduler(model)).sample(
+    steps = StepSampler(sampler.scheduler_bound(model)).sample_bound(
         model, generator=step_generator, **options
     )
     assert torch.equal(loop.tokens, steps.tokens)
@@ -274,7 +276,7 @@ def test_the_nucleus_changes_the_draws() -> None:
     model = _tiny_model()
     tokens = [
         MaskedAncestralSampler(LinearTimeGrid(4), top_p=top_p)
-        .sample(model, batch_size=8, seq_len=8, generator=torch.Generator())
+        .sample_bound(model, batch_size=8, seq_len=8, generator=torch.Generator())
         .tokens
         for top_p in (None, 0.2)
     ]
@@ -302,7 +304,7 @@ def test_a_top_p_of_one_is_written_and_filters_nothing() -> None:
     assert rebuilt.top_p == 1.0
     model = _tiny_model()
     outputs = [
-        sampler.sample(
+        sampler.sample_bound(
             model, batch_size=2, seq_len=8, generator=torch.Generator().manual_seed(4)
         ).tokens
         for sampler in (rebuilt, MaskedAncestralSampler(LinearTimeGrid(4)))

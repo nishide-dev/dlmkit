@@ -7,7 +7,7 @@ the wrapper's ``__call__``."""
 
 import copy
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +24,8 @@ from dlmkit.evaluation import HeldOutBatchOneLoss, masked_diffusion_nelbo
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod, DiffusionMethod, unwrapped
 from dlmkit.methods.presets import mdlm_method
-from dlmkit.samplers import MaskedAncestralSampler
+from dlmkit.models import TransformerModel
+from dlmkit.samplers import MaskedAncestralSampler, SamplerOutput, StepSampler
 from dlmkit.schedules import LinearTimeGrid
 from tests.baseline import inputs, weighted
 from tests.support.bound_methods import (
@@ -259,6 +260,37 @@ def test_a_distributed_model_is_called_through_its_wrapper() -> None:
     check_routing(wrapper, inner)
 
 
+class Declaring(TransformerModel):
+    """A class that declares MDLM's method."""
+
+    def default_method(self) -> DiffusionMethod:
+        return mdlm_method(mask_token_id=inputs.MASK)
+
+
+@pytest.mark.usefixtures("process_group")
+def test_a_sampler_takes_a_distributed_model_with_or_without_the_method() -> None:
+    """The default is read from the model inside; the calls go through the
+    wrapper as given."""
+    torch.manual_seed(0)
+    wrapper = DistributedDataParallel(Declaring(inputs.transformer_network()))
+    method = mdlm_method(mask_token_id=inputs.MASK)
+    sampler = MaskedAncestralSampler(LinearTimeGrid(3))
+    counted = Counter(wrapper)
+
+    def tokens(call: Callable[..., SamplerOutput], *model: Any, **given: Any) -> Tensor:
+        generator = torch.Generator().manual_seed(1)
+        return call(
+            *model, batch_size=2, seq_len=6, generator=generator, **given
+        ).tokens
+
+    expected = tokens(sampler.sample_bound, method.bind(wrapper))
+    assert torch.equal(tokens(sampler.sample, wrapper, method=method), expected)
+    assert torch.equal(tokens(sampler.sample, wrapper), expected)
+    loop = StepSampler(sampler.scheduler(wrapper))
+    assert torch.equal(tokens(loop.sample, wrapper), expected)
+    assert counted.calls == 4 * 3
+
+
 def test_wrappers_inside_wrappers_are_removed() -> None:
     inner = network(dropout=0.0)
     assert unwrapped(DataParallel(DataParallel(inner))) is inner
@@ -282,7 +314,7 @@ def test_a_model_without_weights_has_no_device_to_run_on() -> None:
         _ = bound.device
     sampler = MaskedAncestralSampler(LinearTimeGrid(2))
     with pytest.raises(IncompatibleComponentsError, match="no device to run"):
-        sampler.sample(bound, batch_size=1, seq_len=4)
+        sampler.sample_bound(bound, batch_size=1, seq_len=4)
 
 
 def test_the_bound_object_is_a_child_like_any_module() -> None:

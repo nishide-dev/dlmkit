@@ -555,7 +555,7 @@ def test_masked_samplers_run_over_the_whole_canvas(sampler: Any) -> None:
     # no autoregressive first token per block): nothing more is claimed.
     model = _bound()
     prompt = _tokens(batch=2, length=4)
-    out = sampler.sample(
+    out = sampler.sample_bound(
         model,
         prompt_ids=prompt,
         seq_len=8,

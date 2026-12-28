@@ -5,17 +5,18 @@ samples; ``all-linear`` leaves out the output layer. Nothing here needs
 Lightning or Accelerate's trainer."""
 
 from pathlib import Path
+from typing import Any
 
 import torch
 from peft import LoraConfig, PeftModel, get_peft_model
 from torch import Tensor, nn
 
-from dlmkit.methods import BoundMethod, mdlm_method
+from dlmkit.methods import BoundMethod, DiffusionMethod, mdlm_method
 from dlmkit.methods.method import unwrapped
 from dlmkit.models import ELF, MDLM, DDiTConfig, DDiTModel, MDLMConfig
 from dlmkit.objectives import ELFState
 from dlmkit.protocols import check_capabilities
-from dlmkit.samplers import ELFSampler, MaskedAncestralSampler
+from dlmkit.samplers import ELFSampler, MaskedAncestralSampler, StepSampler
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
 from tests.support import bound_families as families
@@ -82,7 +83,9 @@ def sample(model: BoundMethod) -> Tensor:
     """Masked ancestral sampling from all-masked sequences, fixed generator."""
     sampler = MaskedAncestralSampler(LinearTimeGrid(num_steps=4))
     generator = torch.Generator().manual_seed(4)
-    return sampler.sample(model, batch_size=32, seq_len=10, generator=generator).tokens
+    return sampler.sample_bound(
+        model, batch_size=32, seq_len=10, generator=generator
+    ).tokens
 
 
 def test_a_reloaded_adapter_gives_the_same_losses_and_samples(tmp_path: Path) -> None:
@@ -109,6 +112,43 @@ def test_a_reloaded_adapter_gives_the_same_losses_and_samples(tmp_path: Path) ->
     assert not torch.equal(loss(trained), loss(without))
     assert torch.equal(sample(reloaded), sample(trained))
     assert not torch.equal(sample(reloaded), sample(without))
+
+
+class Declaring(MDLM):
+    """A class that declares MDLM's method."""
+
+    def default_method(self) -> DiffusionMethod:
+        return mdlm_method(mask_token_id=MASK)
+
+
+def test_a_sampler_takes_a_peft_model_with_or_without_the_method(
+    tmp_path: Path,
+) -> None:
+    """The default is read from the base model; the calls go through the
+    ``PeftModel``, so the adapters act."""
+    model = Declaring(base(tmp_path).config)
+    model.load_state_dict(MDLM.from_pretrained(tmp_path).state_dict())
+    plain = sample(bind(model.eval()))
+    adapted = get_peft_model(model, lora()).eval()
+    generator = torch.Generator().manual_seed(5)
+    with torch.no_grad():
+        for name, parameter in adapted.named_parameters():
+            if "lora_" in name:
+                parameter.add_(torch.randn(parameter.shape, generator=generator))
+    expected = sample(bind(adapted))
+    assert not torch.equal(expected, plain)
+
+    sampler = MaskedAncestralSampler(LinearTimeGrid(num_steps=4))
+    canvas: dict[str, Any] = {"batch_size": 32, "seq_len": 10}
+    method = mdlm_method(mask_token_id=MASK)
+    for given in ({"method": method}, {}):
+        for call in (
+            sampler.sample,
+            StepSampler(sampler.scheduler(adapted, **given)).sample,
+        ):
+            seeded = torch.Generator().manual_seed(4)
+            out = call(adapted, generator=seeded, **canvas, **given)
+            assert torch.equal(out.tokens, expected)
 
 
 def test_all_linear_leaves_out_a_token_networks_output_layer() -> None:
@@ -180,7 +220,7 @@ def test_an_elf_model_with_adapters_takes_its_self_conditioning_input() -> None:
                 parameter.fill_(0.5)
         changed = bound.predict(state).x0
         assert changed is not None and not torch.equal(changed, before)
-        out = ELFSampler(2, gamma=1.0, guidance_scale=1.0).sample(
+        out = ELFSampler(2, gamma=1.0, guidance_scale=1.0).sample_bound(
             bound,
             batch_size=2,
             seq_len=6,

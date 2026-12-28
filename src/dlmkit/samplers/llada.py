@@ -310,10 +310,10 @@ class LLaDASampler(Sampler):
             num_masked=writable_positions(x, mask_token_id, free).sum(-1),
         )
 
-    def scheduler(self, model: SamplingModel) -> "LLaDAScheduler":
-        """The step form for ``model`` (see :class:`LLaDAScheduler`)."""
-        self.check(model)
-        return LLaDAScheduler(self, model)
+    def scheduler_bound(self, bound: SamplingModel) -> "LLaDAScheduler":
+        """The step form for ``bound`` (see :class:`LLaDAScheduler`)."""
+        self.check(bound)
+        return LLaDAScheduler(self, bound)
 
 
 class LLaDAScheduler(BoundScheduler):
