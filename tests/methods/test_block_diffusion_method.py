@@ -356,7 +356,11 @@ def _sample(
         lambda module, args, kwargs: lengths.append(kwargs["input_ids"].shape[1]),
         with_kwargs=True,
     )
-    sample = StepSampler(sampler.scheduler(model)).sample if step else sampler.sample
+    sample = (
+        StepSampler(sampler.scheduler_bound(model)).sample_bound
+        if step
+        else sampler.sample_bound
+    )
     generator = procedures.seeded(65)
     try:
         out = sample(model, generator=generator, **SAMPLER_CALLS[call])

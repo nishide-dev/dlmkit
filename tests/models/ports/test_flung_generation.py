@@ -12,7 +12,7 @@ early steps and settles in the late ones), a prompt drawn there, the
 routine's settings and seed, with float32 weights (no autocast) and with
 bf16 weights (under the CPU autocast the routine enters for them), with one
 intra-op thread. The tests run the sampler on the bound model of
-``flung_8b_method`` with the same weights, prompt, settings and a CPU
+``flung_method`` with the same weights, prompt, settings and a CPU
 generator of the same seed, and require, bit for bit:
 
 - the output: the routine's ``reply_ids`` followed by its end token in
@@ -214,11 +214,11 @@ def _run(
     length = case.prompt_length + _budget(case)
     with _probes(model) as probes:
         if case.prompt_length:
-            output = _sampler(case).sample(
+            output = _sampler(case).sample_bound(
                 model, prompt_ids=prompt[None], seq_len=length, generator=generator
             )
         else:
-            output = _sampler(case).sample(
+            output = _sampler(case).sample_bound(
                 model, batch_size=1, seq_len=length, generator=generator
             )
     return output, probes
@@ -403,12 +403,12 @@ def test_the_table_follows_the_weights_between_runs(one_thread: None) -> None:
         return tables[-1]
 
     with mock.patch.object(flung_block, "_normalized_table", recorded):
-        sampler.sample(
+        sampler.sample_bound(
             model, batch_size=1, seq_len=20, generator=torch.Generator().manual_seed(0)
         )
         with torch.no_grad():
             model.network.get_parameter("embed_table.weight").mul_(-1)
-        sampler.sample(
+        sampler.sample_bound(
             model, batch_size=1, seq_len=20, generator=torch.Generator().manual_seed(0)
         )
     assert len(tables) == 2

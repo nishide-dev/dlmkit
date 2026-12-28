@@ -224,7 +224,7 @@ def test_training_through_forward_learns_to_read_the_label() -> None:
 def test_the_sampler_generates_each_row_in_its_label_direction() -> None:
     model = _trained()
     labels = [0, 1] * 8
-    out = LabeledSampler(labels=labels, num_steps=LENGTH).sample(
+    out = LabeledSampler(labels=labels, num_steps=LENGTH).sample_bound(
         model,
         batch_size=len(labels),
         seq_len=LENGTH,
@@ -245,7 +245,7 @@ def test_the_built_in_sampler_cannot_build_labelled_states() -> None:
 
     model = conditional_method().eval()
     with pytest.raises(TypeError, match="reads LabeledState"):
-        ConfidenceUnmaskingSampler(num_steps=2).sample(
+        ConfidenceUnmaskingSampler(num_steps=2).sample_bound(
             model,
             batch_size=2,
             seq_len=LENGTH,

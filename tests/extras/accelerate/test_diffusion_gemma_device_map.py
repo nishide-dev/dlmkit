@@ -258,7 +258,7 @@ def test_the_samples_are_those_of_the_model_read_whole(
     outputs = []
     for model in (bound, whole):
         generator = torch.Generator().manual_seed(76)
-        sample = DiffusionGemmaSampler(**options(4, use_cache=use_cache)).sample(
+        sample = DiffusionGemmaSampler(**options(4, use_cache=use_cache)).sample_bound(
             model,
             prompt_ids=small.tokens(2, 5, seed=75),
             seq_len=5 + 3 * C,
@@ -396,7 +396,7 @@ def test_the_sampler_is_refused_when_it_feeds_back_an_estimate(
 
     def sample(model: BoundMethod, steps: int) -> Tensor:
         sampler = DiffusionGemmaSampler(**options(steps))
-        return sampler.sample(
+        return sampler.sample_bound(
             model,
             prompt_ids=small.tokens(2, 5, seed=75),
             seq_len=5 + C,
@@ -411,7 +411,7 @@ def test_the_sampler_is_refused_when_it_feeds_back_an_estimate(
 
 def sample_without_a_device(model: Any, steps: int) -> tuple[Tensor, Tensor]:
     generator = torch.Generator().manual_seed(76)
-    output = DiffusionGemmaSampler(**options(steps)).sample(
+    output = DiffusionGemmaSampler(**options(steps)).sample_bound(
         model, prompt_ids=small.tokens(2, 5, seed=75), seq_len=5 + 2 * C,
         generator=generator,
     )  # fmt: skip

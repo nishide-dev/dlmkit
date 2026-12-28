@@ -455,7 +455,7 @@ def _sample(
     model: Any, sampler: NemotronDiffusionSampler, prompt: Tensor, new: int, seed: int
 ) -> tuple[SamplerOutput, Tensor]:
     generator = torch.Generator().manual_seed(seed)
-    out = sampler.sample(
+    out = sampler.sample_bound(
         model,
         prompt_ids=prompt,
         seq_len=prompt.shape[1] + new,

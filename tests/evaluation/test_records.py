@@ -301,7 +301,7 @@ class _RaisingSampler:
     def __repr__(self) -> str:
         return "a secret path /somewhere/private"
 
-    def sample(self, model: object, **kwargs: Any) -> SamplerOutput:
+    def sample_bound(self, model: object, **kwargs: Any) -> SamplerOutput:
         raise AssertionError("not called")
 
 
@@ -328,7 +328,7 @@ from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.samplers import SamplerOutput
 
 class Plain:
-    def sample(self, model, *, batch_size=None, seq_len=None, **kw):
+    def sample_bound(self, model, *, batch_size=None, seq_len=None, **kw):
         tokens = torch.ones(batch_size, seq_len, dtype=torch.long)
         return SamplerOutput(tokens=tokens, nfe=1)
 
@@ -510,7 +510,7 @@ class Counting:
     def __init__(self) -> None:
         self.calls = 0
 
-    def sample(
+    def sample_bound(
         self,
         model: object,
         *,
@@ -625,7 +625,9 @@ def test_a_prompted_task_through_the_generic_loop() -> None:
     model = _tiny()
     puzzles, solutions = generate_sudoku(2, blanks=10, generator=torch.Generator())
     loop = StepSampler(
-        MaskedAncestralSampler(LinearTimeGrid(2), final_step="argmax").scheduler(model)
+        MaskedAncestralSampler(LinearTimeGrid(2), final_step="argmax").scheduler_bound(
+            model
+        )
     )
     assert loop.supports_prompt
     result = evaluate(
@@ -660,7 +662,7 @@ def test_an_incompatible_scheduler_fails_before_sampling(
 
     model, other = _tiny(), _tiny()
     # A step form bound to another model refuses this one in its check.
-    loop = StepSampler(MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(other))
+    loop = StepSampler(MaskedAncestralSampler(LinearTimeGrid(2)).scheduler_bound(other))
     predictions = _count_predictions(monkeypatch)
     with pytest.raises(ValueError, match="built for another model"):
         evaluate(
@@ -671,7 +673,7 @@ def test_an_incompatible_scheduler_fails_before_sampling(
         )
     assert predictions == []
     # The count sees the predictions of a run that does start.
-    fits = StepSampler(MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(model))
+    fits = StepSampler(MaskedAncestralSampler(LinearTimeGrid(2)).scheduler_bound(model))
     evaluate(
         model,
         UnconditionalGeneration(2, 4),
@@ -741,7 +743,7 @@ def test_a_later_batch_breaking_the_samplers_rule_fails_before_sampling(
     model = llada_method(mask_token_id=MASK).bind(network)
     sampler = LLaDASampler(4, block_length=4)
     runner: Any = (
-        sampler if form == "sampler" else StepSampler(sampler.scheduler(model))
+        sampler if form == "sampler" else StepSampler(sampler.scheduler_bound(model))
     )
     generator = torch.Generator().manual_seed(0)
     state = generator.get_state()
@@ -778,9 +780,9 @@ class _Recording:
     def check_canvas(self, model: Any, canvas: Any) -> None:
         self.sampler.check_canvas(model, canvas)
 
-    def sample(self, model: Any, **arguments: Any) -> Any:
+    def sample_bound(self, model: Any, **arguments: Any) -> Any:
         self.calls.append(arguments)
-        return self.sampler.sample(model, **arguments)
+        return self.sampler.sample_bound(model, **arguments)
 
 
 class _Prompts(GenerationTask):
@@ -933,7 +935,7 @@ class _PromptsWithoutPadding:
     def __init__(self) -> None:
         self.calls = 0
 
-    def sample(
+    def sample_bound(
         self,
         model: object,
         *,

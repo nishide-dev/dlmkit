@@ -424,9 +424,9 @@ def test_mdlms_recorded_samples(published_golden, form: str) -> None:
     recorded = published_golden("mdlm-owt")
     bound = _bound("mdlm-owt", published_directory("mdlm-owt"))
     sampler = PUBLISHED_SAMPLERS["mdlm-owt"]()
-    sample = sampler.sample
+    sample = sampler.sample_bound
     if form == "step":
-        sample = StepSampler(sampler.scheduler(bound)).sample
+        sample = StepSampler(sampler.scheduler_bound(bound)).sample_bound
     entry, tensors = recorded.entry["sample"], recorded.tensors
     result = run(
         sample, bound, batch_size=entry["batch_size"], seq_len=entry["seq_len"]

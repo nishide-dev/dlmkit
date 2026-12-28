@@ -215,7 +215,8 @@ prompt = tokenizer(texts, add_special_tokens=False, padding=True, return_tensors
 # llada_sampler() has the defaults of LLaDA's own routine (128 steps); the
 # padding of the shorter prompt is neither attended to nor generated.
 out = llada_sampler().sample(
-    llada_method().bind(model),
+    model,
+    method=llada_method(),
     prompt_ids=prompt["input_ids"].to("cuda"),
     attention_mask=prompt["attention_mask"].to("cuda"),
     seq_len=prompt["input_ids"].shape[1] + 128,
@@ -261,7 +262,8 @@ sampler = DreamSampler(
     top_k=None,
 )
 out = sampler.sample(
-    dream_method().bind(model),
+    model,
+    method=dream_method(),
     prompt_ids=prompt["input_ids"].to("cuda"),
     seq_len=prompt["input_ids"].shape[1] + 256,
     generator=torch.Generator("cuda").manual_seed(0),

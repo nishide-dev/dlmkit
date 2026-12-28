@@ -70,8 +70,11 @@ def test_step_form_equals_the_sampler(
 ) -> None:
     model = golden_method(golden_case(name))
     sampler = SAMPLERS[label]()
-    loop = StepSampler(sampler.scheduler(model))
-    _same(run(sampler.sample, model, seed=seed), run(loop.sample, model, seed=seed))
+    loop = StepSampler(sampler.scheduler_bound(model))
+    _same(
+        run(sampler.sample_bound, model, seed=seed),
+        run(loop.sample_bound, model, seed=seed),
+    )
 
 
 def _prompt() -> dict[str, Any]:
@@ -92,9 +95,9 @@ def test_step_form_equals_the_sampler_with_a_prompt(
     model = golden_method(golden_case(name))
     sampler = SAMPLERS[label]()
     seq_len = 6 if "prompt_mask" in prompt else 10
-    loop = StepSampler(sampler.scheduler(model))
-    first = run(sampler.sample, model, seq_len=seq_len, **prompt)
-    second = run(loop.sample, model, seq_len=seq_len, **prompt)
+    loop = StepSampler(sampler.scheduler_bound(model))
+    first = run(sampler.sample_bound, model, seq_len=seq_len, **prompt)
+    second = run(loop.sample_bound, model, seq_len=seq_len, **prompt)
     _same(first, second)
 
 
@@ -110,9 +113,9 @@ def test_the_margin_rule_step_form_equals_the_sampler(
     model = golden_method(golden_case("mdlm_transformer"))
     sampler = ConfidenceUnmaskingSampler(4, confidence="margin")
     seq_len = 6 if "prompt_mask" in prompt else 10
-    loop = StepSampler(sampler.scheduler(model))
-    first = run(sampler.sample, model, seed=seed, seq_len=seq_len, **prompt)
-    second = run(loop.sample, model, seed=seed, seq_len=seq_len, **prompt)
+    loop = StepSampler(sampler.scheduler_bound(model))
+    first = run(sampler.sample_bound, model, seed=seed, seq_len=seq_len, **prompt)
+    second = run(loop.sample_bound, model, seed=seed, seq_len=seq_len, **prompt)
     _same(first, second)
 
 
@@ -138,8 +141,10 @@ def test_num_inference_steps_gives_the_sampler_with_that_many_steps(
     else:
         config["num_steps"] = steps
     sampler = type(SAMPLERS[label]()).from_config(config)
-    loop = StepSampler(SAMPLERS[label]().scheduler(model), num_inference_steps=steps)
-    _same(run(sampler.sample, model), run(loop.sample, model))
+    loop = StepSampler(
+        SAMPLERS[label]().scheduler_bound(model), num_inference_steps=steps
+    )
+    _same(run(sampler.sample_bound, model), run(loop.sample_bound, model))
 
 
 class PlainMaskedScheduler:
@@ -187,7 +192,7 @@ def test_a_scheduler_written_from_scratch_runs_in_the_loop(golden_case) -> None:
     case = golden_case("mdlm_ddit")
     model = golden_method(case)
     scheduler: StepScheduler = PlainMaskedScheduler(mask_token_id=63, num_steps=8)
-    result = run(StepSampler(scheduler).sample, model)
+    result = run(StepSampler(scheduler).sample_bound, model)
     # The same method as the built-in sampler, so the recorded sample.
     golden.assert_matches(
         result.output.tokens, case.tensor("sample/masked_reveal/tokens"), what="tokens"
@@ -197,7 +202,7 @@ def test_a_scheduler_written_from_scratch_runs_in_the_loop(golden_case) -> None:
 
 def test_step_returns_a_tuple_without_return_dict(golden_case) -> None:
     model = golden_method(golden_case("mdlm_ddit"))
-    scheduler = MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(model)
+    scheduler = MaskedAncestralSampler(LinearTimeGrid(2)).scheduler_bound(model)
     scheduler.set_timesteps()
     sample = model.process.sample_prior((1, 4), device=torch.device("cpu"))
     output = torch.zeros(1, 4, 64).log_softmax(-1)
@@ -212,7 +217,7 @@ def test_a_scheduler_is_rejected_on_an_incompatible_model(golden_case) -> None:
 
     model = golden_method(golden_case("gaussian_transformer"))
     with pytest.raises(IncompatibleComponentsError):
-        MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(model)
+        MaskedAncestralSampler(LinearTimeGrid(2)).scheduler_bound(model)
 
 
 def test_the_loop_rejects_a_model_without_the_schedulers_prediction(
@@ -223,7 +228,7 @@ def test_the_loop_rejects_a_model_without_the_schedulers_prediction(
     model = golden_method(golden_case("sedd_absorbing_ddit"))  # provides log_score only
     scheduler = PlainMaskedScheduler(mask_token_id=63, num_steps=2)
     with pytest.raises(IncompatibleComponentsError, match="log_probs"):
-        StepSampler(scheduler).sample(model, batch_size=1, seq_len=4)
+        StepSampler(scheduler).sample_bound(model, batch_size=1, seq_len=4)
 
 
 @pytest.mark.parametrize(
@@ -241,12 +246,12 @@ def test_a_step_form_refuses_a_model_it_was_not_built_for(
 ) -> None:
     first = golden_method(golden_case(built_for))
     second = golden_method(golden_case(used_with))
-    loop = StepSampler(SAMPLERS[label]().scheduler(first))
+    loop = StepSampler(SAMPLERS[label]().scheduler_bound(first))
     with (
         recording_predict(second) as states,
         pytest.raises(ValueError, match="built for another model"),
     ):
-        loop.sample(second, batch_size=1, seq_len=4)
+        loop.sample_bound(second, batch_size=1, seq_len=4)
     assert not states
 
 
@@ -271,7 +276,7 @@ def test_the_loop_keeps_the_prompt_against_a_scheduler_that_overwrites_it(
     model = golden_method(golden_case("mdlm_ddit"))
     prompt = torch.tensor([[3, 4], [5, 6]])
     with recording_predict(model) as states:
-        out = StepSampler(DeclaredOverwritingScheduler(63, 4)).sample(
+        out = StepSampler(DeclaredOverwritingScheduler(63, 4)).sample_bound(
             model, prompt_ids=prompt, seq_len=6, generator=torch.Generator()
         )
     assert torch.equal(out.tokens[:, :2], prompt)
@@ -286,7 +291,7 @@ def test_the_loop_refuses_a_prompt_for_a_scheduler_that_does_not_declare_it(
 
     model = golden_method(golden_case("mdlm_ddit"))
     with pytest.raises(IncompatibleComponentsError, match="does not take a prompt"):
-        StepSampler(OverwritingScheduler(63, 4)).sample(
+        StepSampler(OverwritingScheduler(63, 4)).sample_bound(
             model, prompt_ids=torch.tensor([[3]]), seq_len=6
         )
 
@@ -311,7 +316,7 @@ def test_set_timesteps_resets_the_state_after_an_interrupted_run(
 ) -> None:
     model = golden_method(golden_case(name))
     sampler = SAMPLERS[label]()
-    loop = StepSampler(sampler.scheduler(model))
+    loop = StepSampler(sampler.scheduler_bound(model))
     original = model.predict
     calls = 0
 
@@ -325,10 +330,12 @@ def test_set_timesteps_resets_the_state_after_an_interrupted_run(
     model.__dict__["predict"] = failing
     try:
         with pytest.raises(Interrupted):
-            loop.sample(model, batch_size=2, seq_len=8, generator=torch.Generator())
+            loop.sample_bound(
+                model, batch_size=2, seq_len=8, generator=torch.Generator()
+            )
     finally:
         del model.__dict__["predict"]
-    _same(run(sampler.sample, model), run(loop.sample, model))
+    _same(run(sampler.sample_bound, model), run(loop.sample_bound, model))
 
 
 def test_a_bound_step_form_reads_the_models_current_process(golden_case) -> None:
@@ -337,15 +344,15 @@ def test_a_bound_step_form_reads_the_models_current_process(golden_case) -> None
 
     model = golden_method(golden_case("mdlm_ddit"))
     sampler = SAMPLERS["masked_reveal"]()
-    loop = StepSampler(sampler.scheduler(model))
-    before = run(loop.sample, model)
+    loop = StepSampler(sampler.scheduler_bound(model))
+    before = run(loop.sample_bound, model)
     model.method = model.method.swap(
         process=MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.2), 62)
     )
-    after = run(loop.sample, model)
-    fresh = run(StepSampler(sampler.scheduler(model)).sample, model)
+    after = run(loop.sample_bound, model)
+    fresh = run(StepSampler(sampler.scheduler_bound(model)).sample_bound, model)
     _same(after, fresh)
-    _same(after, run(sampler.sample, model))
+    _same(after, run(sampler.sample_bound, model))
     # The second run starts from the new mask token.
     assert bool((before.calls[0].x == 63).all())
     assert bool((after.calls[0].x == 62).all())
@@ -358,13 +365,13 @@ def test_a_bound_confidence_step_form_rechecks_the_parameterization(
     from dlmkit.parameterizations import SoftmaxParameterization
 
     model = golden_method(golden_case("mdlm_ddit"))
-    loop = StepSampler(SAMPLERS["confidence"]().scheduler(model))
+    loop = StepSampler(SAMPLERS["confidence"]().scheduler_bound(model))
     model.method = model.method.swap(parameterization=SoftmaxParameterization())
     with (
         recording_predict(model) as states,
         pytest.raises(IncompatibleComponentsError, match="zero_mask_probability"),
     ):
-        loop.sample(model, batch_size=1, seq_len=4)
+        loop.sample_bound(model, batch_size=1, seq_len=4)
     assert not states
 
 
@@ -376,17 +383,17 @@ def test_a_bound_step_form_decodes_with_the_models_current_representation(
 
     model = golden_method(golden_case("gaussian_transformer"))
     sampler = SAMPLERS[label]()
-    loop = StepSampler(sampler.scheduler(model))
+    loop = StepSampler(sampler.scheduler_bound(model))
     torch.manual_seed(1)
     representation = EmbeddingRepresentation(EmbeddingRepresentationConfig(64, 8))
     model.network.representation = representation
     assert model.representation is representation
-    result = run(loop.sample, model)
+    result = run(loop.sample_bound, model)
     assert result.output.final_state is not None
     with torch.no_grad():
         decoded = representation.decode(result.output.final_state)
     assert torch.equal(result.output.tokens, decoded)
-    _same(result, run(StepSampler(sampler.scheduler(model)).sample, model))
+    _same(result, run(StepSampler(sampler.scheduler_bound(model)).sample_bound, model))
 
 
 def _small_model() -> Any:
@@ -398,7 +405,7 @@ def test_a_step_form_does_not_keep_its_model_alive() -> None:
     import weakref
 
     model = _small_model()
-    scheduler = MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(model)
+    scheduler = MaskedAncestralSampler(LinearTimeGrid(2)).scheduler_bound(model)
     alive = weakref.ref(model)
     del model
     gc.collect()
@@ -413,12 +420,12 @@ def test_a_copied_step_form_stays_bound_to_the_same_model() -> None:
 
     model = _small_model()
     sampler = MaskedAncestralSampler(LinearTimeGrid(2))
-    scheduler = sampler.scheduler(model)
+    scheduler = sampler.scheduler_bound(model)
     copied = copy.deepcopy(scheduler)
     assert copied.model is model
     _same(
-        run(StepSampler(scheduler).sample, model, seq_len=4),
-        run(StepSampler(copied).sample, model, seq_len=4),
+        run(StepSampler(scheduler).sample_bound, model, seq_len=4),
+        run(StepSampler(copied).sample_bound, model, seq_len=4),
     )
     assert copy.copy(scheduler).model is model
     with pytest.raises(TypeError, match="cannot be pickled"):
@@ -435,7 +442,7 @@ def test_the_generic_loop_exposes_its_schedulers_declarations() -> None:
     model, other = (
         mdlm(9, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8) for _ in range(2)
     )
-    loop = StepSampler(MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(model))
+    loop = StepSampler(MaskedAncestralSampler(LinearTimeGrid(2)).scheduler_bound(model))
     assert loop.supports_prompt is True
     loop.check(model)
     with pytest.raises(ValueError, match="built for another model"):

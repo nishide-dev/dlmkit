@@ -97,7 +97,7 @@ def _outputs(model: Any) -> procedures.Outputs:
             block_length=4,
             guidance_scale=guidance,
             max_new_tokens=6,
-        ).sample(
+        ).sample_bound(
             model,
             prompt_ids=inputs.tokens(1, 3, seed=260),
             seq_len=9,

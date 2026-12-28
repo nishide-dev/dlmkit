@@ -135,12 +135,12 @@ def test_the_step_form_matches_the_weighted_baseline(
     against the record of the sampler's own loop."""
     calls = []
 
-    def sample(self: Any, model: Any, **options: Any) -> Any:
+    def sample_bound(self: Any, model: Any, **options: Any) -> Any:
         calls.append(self)
-        return StepSampler(self.scheduler(model)).sample(model, **options)
+        return StepSampler(self.scheduler_bound(model)).sample_bound(model, **options)
 
     def compute() -> procedures.Outputs:
-        monkeypatch.setattr(STEP_FORMS[case], "sample", sample)
+        monkeypatch.setattr(STEP_FORMS[case], "sample_bound", sample_bound)
         outputs = weighted.run(case, tmp_path)
         assert calls
         return outputs

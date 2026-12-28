@@ -69,8 +69,7 @@ class _SigmaConfig(Protocol):
 
 
 class _SigmaNetwork(Protocol):
-    """What the sampler reads of the network (a network class with the shared
-    call ``NemotronSigmaNetworkCall``)."""
+    """What the sampler reads of the network (``NemotronLabsSigmaModel``)."""
 
     config: _SigmaConfig
 
@@ -443,14 +442,14 @@ class NemotronSigmaSampler(Sampler):
             IncompatibleComponentsError: If the model's components do not
                 provide what this sampler requires.
         """
-        from dlmkit.models.nemotron_sigma._network_call import (
-            NemotronSigmaNetworkCall,
+        from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import (
+            NemotronLabsSigmaModel,
         )
 
         super().check(model)
         name = type(self).__name__
         network = getattr(model, "network", None)
-        if not isinstance(network, NemotronSigmaNetworkCall):
+        if not isinstance(network, NemotronLabsSigmaModel):
             raise IncompatibleComponentsError(
                 f"{name} is the generation of the Nemotron-Labs-Sigma network and "
                 "reads its embedding table and noise-level ends; the model's "
@@ -578,7 +577,7 @@ class NemotronSigmaSampler(Sampler):
     ) -> SamplerOutput:
         return _Run(self, model, canvas, generator).generate()
 
-    def scheduler(self, model: SamplingModel) -> StepScheduler:
+    def scheduler_bound(self, bound: SamplingModel) -> StepScheduler:
         """There is no step form.
 
         Raises:

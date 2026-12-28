@@ -43,7 +43,8 @@ import datetime
 import json
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import ExitStack, contextmanager
 from functools import cache
 from importlib import import_module
 from pathlib import Path
@@ -72,6 +73,7 @@ from dlmkit.objectives import (
 )
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import UniformDiffusion
+from dlmkit.samplers import Sampler, StepSampler
 from dlmkit.schedules import LogLinearInterpolatingSchedule, UniformTimeSampler
 from dlmkit.types import LossOutput
 from tests.baseline import inputs, procedures
@@ -418,10 +420,21 @@ class _NarrowFlungConfig(FlungConfig):
         return 24
 
 
+def _flung_method(**table: Any) -> DiffusionMethod:
+    """FLUNG's method, with its training objective for the ``table``'s values
+    if they are given. The pinned commit has no ``flung_objective``: there the
+    method without an objective and the one for a table are two functions."""
+    if hasattr(presets, "flung_objective"):
+        objective = presets.flung_objective(**table) if table else None
+        return presets.flung_method(objective=objective)
+    pinned: Any = presets
+    return pinned.flung_method(**table) if table else pinned.flung_8b_method()
+
+
 def flung(seed: int) -> BoundMethod:
     config = _NarrowFlungConfig(vocab_size=inputs.VOCAB, d_model=16, depth=2, n_heads=2)
     model = initialised("flung", FlungModel(config), seed)
-    return presets.flung_8b_method().bind(model)
+    return _flung_method().bind(model)
 
 
 def sigma(seed: int, distilled: bool = False) -> BoundMethod:
@@ -521,7 +534,7 @@ def embedding_flow(
         EmbeddingDiffusionConfig(network=network, representation=table)
     )
     assert table.row_norm is not None
-    method = presets.flung_method(
+    method = _flung_method(
         vocab_size=inputs.VOCAB,
         embedding_dim=inputs.FLOW_WIDTH,
         row_norm=table.row_norm,
@@ -793,10 +806,31 @@ def computed(value: Any) -> Any:
     return value
 
 
+@contextmanager
+def _bound_entries() -> Generator[None]:
+    """At the pinned commit ``sample`` and ``scheduler`` themselves take the
+    bound object; there, give them the names that the procedures call. Where the
+    names exist, nothing is changed."""
+    with ExitStack() as stack:
+        for owner in (Sampler, StepSampler):
+            for name in ("sample", "scheduler"):
+                if name not in vars(owner) or hasattr(owner, f"{name}_bound"):
+                    continue
+
+                def entry(self: Any, *args: Any, _name: str = name, **options: Any):
+                    return getattr(self, _name)(*args, **options)
+
+                stack.enter_context(
+                    mock.patch.object(owner, f"{name}_bound", entry, create=True)
+                )
+        yield
+
+
 def run(name: str, work: Path) -> procedures.Outputs:
     """Run one case with one intra-op thread."""
     models = SimpleNamespace(**{**vars(inputs), **BUILDERS})
     with (
+        _bound_entries(),
         procedures.one_thread(),
         mock.patch.object(procedures, "cases", models),
         # The procedures use these two, which the bound object and its output

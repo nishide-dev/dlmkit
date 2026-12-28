@@ -13,10 +13,10 @@ import copy
 import inspect
 import weakref
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any, Protocol, Self, SupportsIndex
+from typing import TYPE_CHECKING, Any, Protocol, Self, SupportsIndex, cast
 
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 from transformers.utils import ModelOutput
 
 from dlmkit.exceptions import IncompatibleComponentsError
@@ -36,6 +36,7 @@ from dlmkit.samplers.base import (
     check_length,
     check_padding,
     check_prompt,
+    check_sampling_model,
     make_canvas,
     predicted,
     representation_dim,
@@ -45,6 +46,7 @@ from dlmkit.samplers.base import (
 from dlmkit.types import DiffusionState
 
 if TYPE_CHECKING:
+    from dlmkit.methods.method import BoundMethod, DiffusionMethod
     from dlmkit.samplers.base import Sampler
 
 
@@ -117,8 +119,13 @@ class StepScheduler(Protocol):
     - ``check(model)``: reject a model before any call. A scheduler that
       holds components of a model (a schedule, a mask id, a representation)
       checks here that it is given that model: the built-in step forms are
-      bound to the model ``sampler.scheduler(model)`` built them for and
-      refuse any other with ``ValueError``.
+      bound to the model and the method that ``sampler.scheduler(model,
+      method=method)`` built them for and refuse any other with
+      ``ValueError``.
+    - ``diffusion_method``: the method the scheduler was built with, which
+      ``StepSampler.sample(model)`` uses when it is given none; without it (or
+      with ``None``) that call needs ``method=``. It is only read. The built-in
+      step forms of ``sampler.scheduler(model, method=method)`` have it.
     - ``check_canvas(model, canvas)``: refuse a canvas the scheduler cannot
       fill, before any draw or model call (the generic loop passes its
       ``num_inference_steps`` when the method takes that keyword). The
@@ -212,7 +219,7 @@ class StepSampler:
 
     Args:
         scheduler: An object of the protocol, such as the step form of a
-            built-in sampler (``sampler.scheduler(model)``).
+            built-in sampler (``sampler.scheduler(model, method=method)``).
         num_inference_steps: Passed to ``set_timesteps``; ``None`` keeps the
             scheduler's own number.
     """
@@ -347,8 +354,9 @@ class StepSampler:
 
     def sample(
         self,
-        model: SamplingModel,
+        model: nn.Module,
         *,
+        method: "DiffusionMethod | None" = None,
         batch_size: int | None = None,
         seq_len: int | None = None,
         prompt_ids: Tensor | None = None,
@@ -359,6 +367,14 @@ class StepSampler:
     ) -> SamplerOutput:
         """Generate sequences, with the arguments of
         :meth:`dlmkit.samplers.Sampler.sample`.
+
+        When ``method`` is left out, it is the one the scheduler was built with
+        (its ``diffusion_method``, which the built-in step forms of
+        ``sampler.scheduler(model, method=...)`` have). A scheduler of one's own
+        without one needs ``method=``: the default of the model's class is not
+        used for it, since it may have been built with another method. A
+        built-in step form of ``scheduler_bound(bound)`` is refused: it samples
+        with :meth:`sample_bound`.
 
         A prompt needs a scheduler that declares ``supports_prompt`` and a
         process of absorbing diffusion; the loop puts its tokens back after
@@ -382,14 +398,62 @@ class StepSampler:
         each row's end on; the running state is never padded.
 
         Raises:
-            ValueError: Besides the checks of
+            TypeError: As :meth:`dlmkit.samplers.Sampler.sample`, or if
+                ``method`` is left out and the scheduler has no
+                ``diffusion_method``.
+            ValueError: If the scheduler was built for another model or
+                method, or is a built-in step form made by
+                ``scheduler_bound(bound)``. Besides that and the checks of
                 :meth:`dlmkit.samplers.Sampler.sample`, an incomplete
                 end-of-sequence rule (see :meth:`check`), a canvas with a
                 fixed position after a generated one under the rule, or a
                 ``row_ends`` result that is not one bool and one integer
                 per row within the canvas.
         """
-        device = sampling_device(model, device)
+        from dlmkit.methods._entry import bind_for, check_model
+
+        check_model(model, entry="sample")
+        if method is None:
+            method = getattr(self.scheduler, "diffusion_method", None)
+        if method is None:
+            raise TypeError(
+                "sample needs method=...: the scheduler, a "
+                f"{type(self.scheduler).__name__}, has no diffusion_method, the "
+                "method it was built with. Pass the method: sample(model, "
+                "method=method)"
+            )
+        return self.sample_bound(
+            bind_for(model, method, entry="sample"),
+            batch_size=batch_size,
+            seq_len=seq_len,
+            prompt_ids=prompt_ids,
+            prompt_mask=prompt_mask,
+            attention_mask=attention_mask,
+            generator=generator,
+            device=device,
+        )
+
+    def sample_bound(
+        self,
+        bound: SamplingModel,
+        *,
+        batch_size: int | None = None,
+        seq_len: int | None = None,
+        prompt_ids: Tensor | None = None,
+        prompt_mask: Tensor | None = None,
+        attention_mask: Tensor | None = None,
+        generator: torch.Generator | None = None,
+        device: torch.device | str | None = None,
+    ) -> SamplerOutput:
+        """:meth:`sample` for extensions: it takes a model bound to its method,
+        or a :class:`~dlmkit.samplers.SamplingModel` made by hand, and chooses
+        no method (see :meth:`dlmkit.samplers.Sampler.sample_bound`). A
+        built-in step form is then the one of ``sampler.scheduler_bound(bound)``
+        for the same object, or of ``sampler.scheduler(model, method=method)``
+        for the model and the method that are bound in it.
+        """
+        check_sampling_model(bound)
+        device = sampling_device(bound, device)
         canvas = make_canvas(
             batch_size=batch_size,
             seq_len=seq_len,
@@ -400,8 +464,8 @@ class StepSampler:
         )
         check_generator(generator, device)
         scheduler = self.scheduler
-        self.check(model)
-        self.check_canvas(model, canvas)
+        self.check(bound)
+        self.check_canvas(bound, canvas)
         field = getattr(scheduler, "prediction", "log_probs")
         options: dict[str, Any] = {}
         accepted = inspect.signature(scheduler.set_timesteps).parameters
@@ -417,12 +481,12 @@ class StepSampler:
                 if canvas.prompt_mask is None
                 else canvas.prompt_mask
             )
-        with sampling_mode(model):
+        with sampling_mode(bound):
             scheduler.set_timesteps(self.num_inference_steps, device=device, **options)
             shape: tuple[int, ...] = (canvas.batch_size, canvas.seq_len)
-            if model.representation is not None:
-                shape = (*shape, representation_dim(model))
-            x = model.process.sample_prior(shape, device=device, generator=generator)
+            if bound.representation is not None:
+                shape = (*shape, representation_dim(bound))
+            x = bound.process.sample_prior(shape, device=device, generator=generator)
             x = canvas.place(x)
             model_state = getattr(scheduler, "model_state", None)
             mask_options: dict[str, Any] = {}
@@ -430,7 +494,7 @@ class StepSampler:
                 "attention_mask" in inspect.signature(model_state).parameters
             ):
                 mask_options["attention_mask"] = canvas.attention_mask
-            structured = requires_structure(model)
+            structured = requires_structure(bound)
             row_ends = (
                 getattr(scheduler, "row_ends", None) if self.variable_length else None
             )
@@ -456,7 +520,7 @@ class StepSampler:
                         "without an attention_structure, but the model's objective "
                         "requires one; the loop does not predict on it"
                     )
-                output = predicted(model.predict(state), field)
+                output = predicted(bound.predict(state), field)
                 nfe += 1
                 result = scheduler.step(output, timestep, x, generator=generator)
                 # A scheduler that takes a prompt cannot change it.
@@ -487,7 +551,7 @@ class StepSampler:
             assert pad is not None  # checked by _check_end_of_sequence
             num_masked = None
             if remaining is not None:
-                num_masked = _masks_before(model, canvas, x, lengths)
+                num_masked = _masks_before(bound, canvas, x, lengths)
             if decode is None:
                 return SamplerOutput(
                     tokens=_pad_after(x, lengths, int(pad)),
@@ -567,11 +631,19 @@ def _with_mask(
 class BoundScheduler:
     """The base of the built-in step forms.
 
-    A step form is bound to the model ``sampler.scheduler(model)`` built it
-    for, through a weak reference: it does not keep the model object alive,
-    and a copy (``copy.copy``, ``copy.deepcopy``) stays bound to the same
-    model. When built, it holds only the sampler's settings and the weak
-    reference, not the model's components. A successful ``set_timesteps``
+    A step form is bound to what it was built for, and does not keep the model
+    alive:
+
+    - From ``sampler.scheduler(model, method=method)``: to the pair. It holds
+      the model through a weak reference and the method through a strong one
+      (a method written in the call, or the default of the model's class, has
+      no other owner). It binds the two again whenever a run starts.
+    - From ``sampler.scheduler_bound(bound)``: to that object, through a weak
+      reference; the caller keeps the object.
+
+    A copy (``copy.copy``, ``copy.deepcopy``) stays bound to the same objects.
+    When built, a step form holds only the sampler's settings and these
+    references, not the model's components. A successful ``set_timesteps``
     re-checks the sampler against the model's current components
     (:meth:`begin`) before it stores the components that run needs
     (depending on the step form: the schedule or values read from it, the
@@ -583,10 +655,10 @@ class BoundScheduler:
     ``set_timesteps`` replaces them or the step form is dropped, even if the
     model itself is gone.
 
-    :meth:`check` refuses another model; the generic loop calls it before any
-    model call. A bound step form cannot be pickled (it refers to its model
-    by a weak reference); pickle the sampler, a registered component, and
-    build the step form again.
+    :meth:`check` refuses another model or method; the generic loop calls it
+    before any model call. A bound step form cannot be pickled (it refers to
+    its model by a weak reference); pickle the sampler, a registered component,
+    and build the step form again.
     """
 
     supports_prompt = False
@@ -594,16 +666,35 @@ class BoundScheduler:
     def __init__(self, sampler: "Sampler", model: object) -> None:
         self.sampler = sampler
         self._model = weakref.ref(model)
+        self._diffusion_method: DiffusionMethod | None = None
         self.timesteps = torch.empty(0)
         self._index = 0
 
+    def hold(self, bound: "BoundMethod") -> None:
+        """Be bound to the model and the method of ``bound``, in place of the
+        object ``bound`` itself (``sampler.scheduler`` calls it)."""
+        self._model = weakref.ref(bound.model)
+        self._diffusion_method = bound.method
+
     @property
-    def model(self) -> Any:
-        """The bound model.
+    def diffusion_method(self) -> "DiffusionMethod":
+        """The method the step form was built with.
 
         Raises:
-            RuntimeError: If it no longer exists.
+            ValueError: If it was built for a bound object
+                (``sampler.scheduler_bound(bound)``).
         """
+        if self._diffusion_method is None:
+            raise ValueError(
+                f"{type(self).__name__} was built with sampler.scheduler_bound(bound): "
+                "sample with sample_bound(bound), or build it with "
+                "sampler.scheduler(model, method=method)"
+            )
+        return self._diffusion_method
+
+    def _referent(self) -> Any:
+        """What the weak reference is to: the model of the pair, or the bound
+        object."""
         model = self._model()
         if model is None:
             raise RuntimeError(
@@ -611,20 +702,48 @@ class BoundScheduler:
             )
         return model
 
+    @property
+    def model(self) -> Any:
+        """The bound model that the sampler reads: the pair, bound anew at
+        every access, or the object given to ``scheduler_bound``.
+
+        Raises:
+            RuntimeError: If it no longer exists.
+            IncompatibleComponentsError: If the model and the method of the
+                pair do not fit any more.
+        """
+        model = self._referent()
+        method = self._diffusion_method
+        return model if method is None else method.bind(model)
+
     def check(self, model: object) -> None:
-        """Refuse a model other than the bound one, then run the sampler's
+        """Refuse a model other than the bound one (for a pair, an object that
+        does not bind this model and this method), then run the sampler's
         checks on the model's current components.
 
         Raises:
-            ValueError: If ``model`` is not the bound model.
+            ValueError: If ``model`` is not the bound model, or binds another
+                method.
             IncompatibleComponentsError: If the sampler's checks fail.
         """
-        if model is not self.model:
+        held = self._referent()
+        method = self._diffusion_method
+        given = model if method is None else getattr(model, "model", None)
+        if given is not held:
             raise ValueError(
                 f"{type(self).__name__} was built for another model; build its "
-                "step form for this one with sampler.scheduler(model)"
+                "step form for this one with sampler.scheduler(model, "
+                "method=method), or for a bound object with "
+                "sampler.scheduler_bound(bound)"
             )
-        self.sampler.check(model)
+        if method is not None and getattr(model, "method", None) is not method:
+            raise ValueError(
+                f"{type(self).__name__} was built with another method; build its "
+                "step form for this one with sampler.scheduler(model, "
+                "method=method), or leave method out of sample to use the one it "
+                "was built with"
+            )
+        self.sampler.check(cast(Any, model))
 
     def check_canvas(
         self,
@@ -662,17 +781,16 @@ class BoundScheduler:
         copied = object.__new__(type(self))
         memo[id(self)] = copied
         for name, value in self.__dict__.items():
-            # The weak reference is shared: the copy is bound to the same model.
-            copied.__dict__[name] = (
-                value if name == "_model" else copy.deepcopy(value, memo)
-            )
+            # Shared: the copy is bound to the same model and method.
+            shared = name in ("_model", "_diffusion_method")
+            copied.__dict__[name] = value if shared else copy.deepcopy(value, memo)
         return copied
 
     def __reduce_ex__(self, protocol: SupportsIndex) -> Any:
         raise TypeError(
             f"{type(self).__name__} cannot be pickled: it refers to its model by a "
             "weak reference; pickle the sampler and build the step form again "
-            "with sampler.scheduler(model)"
+            "with sampler.scheduler(model, method=method)"
         )
 
 

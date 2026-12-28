@@ -309,10 +309,10 @@ class ELFSampler(Sampler):
             tokens=representation.unembed(y), nfe=self.num_steps + 1, final_state=y
         )
 
-    def scheduler(self, model: SamplingModel) -> "ELFScheduler":
-        """The step form for ``model`` (see :class:`ELFScheduler`)."""
-        self.check(model)
-        return ELFScheduler(self, model)
+    def scheduler_bound(self, bound: SamplingModel) -> "ELFScheduler":
+        """The step form for ``bound`` (see :class:`ELFScheduler`)."""
+        self.check(bound)
+        return ELFScheduler(self, bound)
 
 
 class ELFScheduler(BoundScheduler):

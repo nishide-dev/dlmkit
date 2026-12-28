@@ -345,10 +345,10 @@ class MaskedAncestralSampler(Sampler):
         x = argmax_unmask(log_probs, x, process.mask_token_id)
         return SamplerOutput(tokens=x, nfe=num_steps + 1)
 
-    def scheduler(self, model: SamplingModel) -> "MaskedAncestralScheduler":
-        """The step form for ``model`` (see :class:`MaskedAncestralScheduler`)."""
-        self.check(model)
-        return MaskedAncestralScheduler(self, model)
+    def scheduler_bound(self, bound: SamplingModel) -> "MaskedAncestralScheduler":
+        """The step form for ``bound`` (see :class:`MaskedAncestralScheduler`)."""
+        self.check(bound)
+        return MaskedAncestralScheduler(self, bound)
 
 
 class MaskedAncestralScheduler(BoundScheduler):
@@ -560,10 +560,10 @@ class ConfidenceUnmaskingSampler(Sampler):
             num_masked -= count
         return SamplerOutput(tokens=x, nfe=len(counts))
 
-    def scheduler(self, model: SamplingModel) -> "ConfidenceUnmaskingScheduler":
-        """The step form for ``model`` (see :class:`ConfidenceUnmaskingScheduler`)."""
-        self.check(model)
-        return ConfidenceUnmaskingScheduler(self, model)
+    def scheduler_bound(self, bound: SamplingModel) -> "ConfidenceUnmaskingScheduler":
+        """The step form for ``bound`` (see :class:`ConfidenceUnmaskingScheduler`)."""
+        self.check(bound)
+        return ConfidenceUnmaskingScheduler(self, bound)
 
 
 class ConfidenceUnmaskingScheduler(BoundScheduler):

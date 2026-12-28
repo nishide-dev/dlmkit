@@ -1,16 +1,19 @@
 """Samplers that own their loop, the one-step protocol and a generic loop.
 
-A sampler stays outside the model: it takes the model, calls only
-``model.predict`` and draws every random number from the generator it is
-given. Every sampler has the same call (``sampler.sample(model, batch_size=...,
-seq_len=..., generator=...)``, or a prompt instead of the batch size) and
-returns a :class:`SamplerOutput`. Each built-in sampler but
+A sampler stays outside the model: it takes the model and binds it to a
+method (the one given, or the default that the model's class declares), calls
+only ``predict`` of the bound model and draws every random number from the
+generator it is given. Every sampler has the same call
+(``sampler.sample(model, method=method, batch_size=..., seq_len=...,
+generator=...)``, or a prompt instead of the batch size) and returns a
+:class:`SamplerOutput`. Each built-in sampler but
 :class:`NemotronDiffusionSampler`, :class:`DiffusionGemmaSampler`,
 :class:`FLUNGBlockSampler` and :class:`NemotronSigmaSampler` also has a step
-form
-(``sampler.scheduler(model)``), an object of the one-step protocol
-:class:`StepScheduler` that the generic loop :class:`StepSampler` drives to
-the same result, bit for bit.
+form (``sampler.scheduler(model, method=method)``), an object of the one-step
+protocol :class:`StepScheduler` that the generic loop :class:`StepSampler`
+drives to the same result, bit for bit. A model that is already bound, or one
+made by hand, goes to ``sample_bound`` and ``scheduler_bound``, the entries for
+extensions.
 """
 
 from dlmkit.samplers.base import (

@@ -215,7 +215,9 @@ def test_the_preset_refuses_what_it_does_not_take(preset: str) -> None:
     with pytest.raises(IncompatibleComponentsError, match="uniform"):
         model.method.swap(process=MaskedDiffusion(LogLinearInterpolatingSchedule(), 8))
     with pytest.raises(IncompatibleComponentsError, match="HasMaskingSchedule"):
-        MaskedAncestralSampler(LinearTimeGrid(4)).sample(model, batch_size=1, seq_len=3)
+        MaskedAncestralSampler(LinearTimeGrid(4)).sample_bound(
+            model, batch_size=1, seq_len=3
+        )
     # The discrete-time bound is derived for the chain that ends at t = 0;
     # the presets' default samplers end otherwise.
     with pytest.raises(IncompatibleComponentsError, match="to_zero"):
@@ -267,7 +269,7 @@ def test_a_tiny_model_samples_with_the_presets_sampler(preset: str) -> None:
     model = _bound(preset, 23)
     sampler = SAMPLERS[preset]()
     assert isinstance(sampler, InterpolatingAncestralSampler)
-    out = sampler.sample(
+    out = sampler.sample_bound(
         model, batch_size=2, seq_len=4, generator=torch.Generator().manual_seed(3)
     )
     assert out.tokens.shape == (2, 4)
@@ -370,7 +372,7 @@ def test_the_distilled_example_runs_with_the_greedy_tail() -> None:
     )
     assert to_config(sampler) == to_config(expected)
     model = _bound("duo", 23)
-    out = sampler.sample(
+    out = sampler.sample_bound(
         model, batch_size=2, seq_len=4, generator=torch.Generator().manual_seed(3)
     )
     assert out.tokens.shape == (2, 4)

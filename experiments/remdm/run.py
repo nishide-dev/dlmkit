@@ -320,7 +320,7 @@ def generate_chunk(
     """
     generator = torch.Generator(device=device).manual_seed(int(seed))
     with _precision(precision, device):
-        output = sampler.sample(
+        output = sampler.sample_bound(
             model,
             batch_size=count,
             seq_len=sequence_length,

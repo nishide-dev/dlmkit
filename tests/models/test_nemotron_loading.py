@@ -38,7 +38,7 @@ from transformers.models.ministral3.modeling_ministral3 import (
     Ministral3PreTrainedModel,
 )
 
-from dlmkit.models._network import DiffusionNetwork, NetworkOutput
+from dlmkit.models._network import DiffusionModelOutput, DiffusionPreTrainedModel
 from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
     NemotronLabsDiffusionConfig,
 )
@@ -204,7 +204,7 @@ def test_the_outputs_do_not_depend_on_return_dict(tmp_path: Path) -> None:
             expected = network(input_ids=tokens, attention_mask=mask)
             network.config.return_dict = False
             got = network(input_ids=tokens, attention_mask=mask)
-        assert type(got) is type(expected) is NetworkOutput
+        assert type(got) is type(expected) is DiffusionModelOutput
         assert_same_bits(got.logits, expected.logits, "logits")
 
 
@@ -348,7 +348,7 @@ def test_the_names_are_those_the_published_file_points_to() -> None:
 def test_the_declarations_of_the_network() -> None:
     cls = NemotronLabsDiffusionModel
     assert cls.__bases__ == (
-        DiffusionNetwork,
+        DiffusionPreTrainedModel,
         Ministral3PreTrainedModel,
         GenerationMixin,
     )

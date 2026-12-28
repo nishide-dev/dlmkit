@@ -379,7 +379,7 @@ def record_sample(
             model, "predict", times, lambda state: state.t.detach().clone()
         ):
             if rounding is None:
-                out = sampler.sample(
+                out = sampler.sample_bound(
                     model,
                     batch_size=batch_size,
                     seq_len=seq_len,
@@ -390,7 +390,7 @@ def record_sample(
                 with instance_wrapper(
                     representation, rounding, rounded, lambda x: x.detach().clone()
                 ):
-                    out = sampler.sample(
+                    out = sampler.sample_bound(
                         model,
                         batch_size=batch_size,
                         seq_len=seq_len,

@@ -10,7 +10,7 @@ from torch import Tensor, nn
 from transformers import PreTrainedModel
 
 from dlmkit.models._layers import reset_module
-from dlmkit.models._network import NetworkOutput, refuse_resizing
+from dlmkit.models._network import DiffusionModelOutput, refuse_resizing
 from dlmkit.models.embedding.configuration_embedding import (
     EmbeddingRepresentationConfig,
 )
@@ -116,6 +116,6 @@ class EmbeddingRepresentation(PreTrainedModel):
         """Round to the nearest embedding, ``[B, L, D]`` -> ``[B, L]`` long."""
         return self.decode_logits(x).argmax(dim=-1)
 
-    def forward(self, input_ids: Tensor) -> NetworkOutput:
+    def forward(self, input_ids: Tensor) -> DiffusionModelOutput:
         """``encode`` as a model call: the embeddings as ``logits``."""
-        return NetworkOutput(logits=self.encode(input_ids))
+        return DiffusionModelOutput(logits=self.encode(input_ids))

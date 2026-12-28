@@ -28,7 +28,12 @@ from transformers import PreTrainedConfig
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.masked import masked_nll, mdlm_weight, subs_log_probs
 from dlmkit.methods import BoundMethod, mdlm_method
-from dlmkit.models import MDLM, DiffusionNetwork, MDLMConfig, NetworkOutput
+from dlmkit.models import (
+    MDLM,
+    DiffusionModelOutput,
+    DiffusionPreTrainedModel,
+    MDLMConfig,
+)
 from dlmkit.objectives import (
     DenoisingModel,
     MDLMObjective,
@@ -55,11 +60,11 @@ class PackedConfig(PreTrainedConfig):
 
 
 @dataclass
-class PackedOutput(NetworkOutput):
+class PackedOutput(DiffusionModelOutput):
     planner_logits: Tensor | None = None
 
 
-class PackedNet(DiffusionNetwork):
+class PackedNet(DiffusionPreTrainedModel):
     """Vocabulary logits plus one packed planner channel in ``logits``; the
     planner channel also as a separate output field."""
 

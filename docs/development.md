@@ -80,7 +80,7 @@ They are bit for bit, and they run only when every item of the record's environm
 versions, torch's build, the BLAS and parallel libraries, the CPU capability)
 is the one here, and skip otherwise; bitwise equality is not expected across
 torch versions. The lower-bound check deselects them. The comparisons
-of the publisher-named FLUNG 8B and Nemotron-Labs-Sigma networks with the
+of the publisher-named FLUNG and Nemotron-Labs-Sigma networks with the
 outputs recorded from their publishers' code
 (`tests/models/test_flung_network.py`, `tests/models/test_sigma_network.py`) carry
 the marker for the same reason: the hashes were not reproduced under the lowest

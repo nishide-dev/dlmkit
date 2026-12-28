@@ -67,9 +67,9 @@ def test_every_draw_comes_from_the_generator(
     model = golden_method(golden_case(CASE_OF[label]))
     sampler = SAMPLERS[label]()
     sample = (
-        sampler.sample
+        sampler.sample_bound
         if form == "loop"
-        else StepSampler(sampler.scheduler(model)).sample
+        else StepSampler(sampler.scheduler_bound(model)).sample_bound
     )
     torch.manual_seed(1)
     before = torch.random.get_rng_state()
@@ -92,11 +92,11 @@ def test_without_a_generator_the_default_generator_is_used(
     model = golden_method(golden_case(CASE_OF[label]))
     sampler = SAMPLERS[label]()
     torch.manual_seed(3)
-    first = _sample(sampler.sample, model, seed=None)
+    first = _sample(sampler.sample_bound, model, seed=None)
     torch.manual_seed(3)
-    second = _sample(sampler.sample, model, seed=None)
+    second = _sample(sampler.sample_bound, model, seed=None)
     torch.manual_seed(4)
-    third = _sample(sampler.sample, model, seed=None)
+    third = _sample(sampler.sample_bound, model, seed=None)
     assert _equal(first, second)
     assert not _equal(first, third)
 
@@ -107,11 +107,11 @@ def test_a_generator_on_another_device_is_rejected_before_any_call(golden_case) 
         recording_predict(model) as states,
         pytest.raises(ValueError, match="generator"),
     ):
-        MaskedAncestralSampler(LinearTimeGrid(2)).sample(
+        MaskedAncestralSampler(LinearTimeGrid(2)).sample_bound(
             model, batch_size=1, seq_len=4, generator=torch.Generator(), device="meta"
         )
     with pytest.raises(TypeError, match="generator"):
-        MaskedAncestralSampler(LinearTimeGrid(2)).sample(
+        MaskedAncestralSampler(LinearTimeGrid(2)).sample_bound(
             model,
             batch_size=1,
             seq_len=4,
@@ -122,7 +122,7 @@ def test_a_generator_on_another_device_is_rejected_before_any_call(golden_case) 
 
 def test_the_output_is_a_model_output(golden_case) -> None:
     model = golden_method(golden_case("gaussian_transformer"))
-    out = SAMPLERS["ancestral"]().sample(
+    out = SAMPLERS["ancestral"]().sample_bound(
         model, batch_size=2, seq_len=8, generator=torch.Generator().manual_seed(0)
     )
     assert isinstance(out, ModelOutput)
@@ -130,7 +130,7 @@ def test_the_output_is_a_model_output(golden_case) -> None:
     assert out.tokens.dtype == torch.long
     assert out.final_state is not None and out.final_state.shape == (2, 8, 8)
     assert out["nfe"] == 8
-    discrete = SAMPLERS["masked_reveal"]().sample(
+    discrete = SAMPLERS["masked_reveal"]().sample_bound(
         golden_method(golden_case("mdlm_ddit")), batch_size=1, seq_len=4
     )
     assert discrete.final_state is None
@@ -139,7 +139,7 @@ def test_the_output_is_a_model_output(golden_case) -> None:
 
 def test_the_device_defaults_to_the_models(golden_case) -> None:
     model = golden_method(golden_case("mdlm_ddit"))
-    out = SAMPLERS["masked_reveal"]().sample(model, batch_size=1, seq_len=4)
+    out = SAMPLERS["masked_reveal"]().sample_bound(model, batch_size=1, seq_len=4)
     assert out.tokens is not None and out.tokens.device == model.device
 
 
@@ -149,7 +149,7 @@ def test_training_modes_are_restored_and_no_gradient_is_kept(golden_case) -> Non
     model.network.eval()
     modes = {name: module.training for name, module in model.named_modules()}
     with recording_predict(model) as states:
-        out = SAMPLERS["masked_reveal"]().sample(model, batch_size=1, seq_len=4)
+        out = SAMPLERS["masked_reveal"]().sample_bound(model, batch_size=1, seq_len=4)
     assert {name: module.training for name, module in model.named_modules()} == modes
     assert out.tokens is not None and not out.tokens.requires_grad
     assert states  # the model was called, in eval mode, without gradients
@@ -171,8 +171,8 @@ def test_the_call_checks_its_arguments(
 ) -> None:
     model = golden_method(golden_case("mdlm_ddit"))
     for sample in (
-        SAMPLERS["masked_reveal"]().sample,
-        StepSampler(SAMPLERS["masked_reveal"]().scheduler(model)).sample,
+        SAMPLERS["masked_reveal"]().sample_bound,
+        StepSampler(SAMPLERS["masked_reveal"]().scheduler_bound(model)).sample_bound,
     ):
         with recording_predict(model) as states, pytest.raises(error, match=match):
             sample(model, **arguments)
@@ -210,7 +210,9 @@ def test_the_rebuilt_sampler_samples_like_the_original(golden_case, label: str) 
     model = golden_method(golden_case(CASE_OF[label]))
     sampler = SAMPLERS[label]()
     rebuilt = Sampler.from_config(json.loads(json.dumps(to_config(sampler))))
-    assert _equal(_sample(sampler.sample, model, 0), _sample(rebuilt.sample, model, 0))
+    assert _equal(
+        _sample(sampler.sample_bound, model, 0), _sample(rebuilt.sample_bound, model, 0)
+    )
 
 
 def test_a_sampling_dtype_is_kept_by_name() -> None:
@@ -322,7 +324,7 @@ def test_incompatible_models_are_rejected_before_any_call(
 ) -> None:
     model = golden_method(golden_case(case))
     with recording_predict(model) as states, pytest.raises(IncompatibleComponentsError):
-        SAMPLERS[label]().sample(model, batch_size=1, seq_len=4)
+        SAMPLERS[label]().sample_bound(model, batch_size=1, seq_len=4)
     assert not states
 
 
@@ -360,12 +362,12 @@ class CountingSampler(Sampler):
 
 def test_a_user_sampler_gets_the_shared_call_and_has_no_step_form(golden_case) -> None:
     model = golden_method(golden_case("mdlm_ddit"))
-    out = CountingSampler().sample(model, batch_size=2, seq_len=3)
+    out = CountingSampler().sample_bound(model, batch_size=2, seq_len=3)
     assert out.tokens is not None and out.tokens.shape == (2, 3)
     with pytest.raises(NotImplementedError, match="no step form"):
-        CountingSampler().scheduler(model)
+        CountingSampler().scheduler_bound(model)
     with pytest.raises(IncompatibleComponentsError, match="does not take a prompt"):
-        CountingSampler().sample(model, prompt_ids=torch.tensor([[1]]), seq_len=3)
+        CountingSampler().sample_bound(model, prompt_ids=torch.tensor([[1]]), seq_len=3)
 
 
 @pytest.mark.parametrize(
@@ -400,9 +402,9 @@ def test_a_canvas_longer_than_the_model_takes_is_refused_first(
     model = golden_method(golden_case("elf"))  # max_position_embeddings 16
     sampler = SAMPLERS["elf_preset"]()
     sample = (
-        sampler.sample
+        sampler.sample_bound
         if form == "loop"
-        else StepSampler(sampler.scheduler(model)).sample
+        else StepSampler(sampler.scheduler_bound(model)).sample_bound
     )
     generator = torch.Generator().manual_seed(0)
     state = generator.get_state()

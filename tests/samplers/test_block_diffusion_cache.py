@@ -123,7 +123,7 @@ def test_each_cached_call_agrees_with_the_uncached_call_on_its_state(
 ) -> None:
     model = _model(dtype)
     calls = _Calls(model)
-    out = SAMPLERS[label](use_cache=True).sample(
+    out = SAMPLERS[label](use_cache=True).sample_bound(
         model, generator=torch.Generator().manual_seed(3), **PROMPTS[prompt]
     )
     assert out.nfe == len(calls.calls)
@@ -160,10 +160,10 @@ def test_the_number_of_calls_is_that_of_the_uncached_run(
     label: str, prompt: str
 ) -> None:
     model = _model()
-    cached = SAMPLERS[label](use_cache=True).sample(
+    cached = SAMPLERS[label](use_cache=True).sample_bound(
         model, generator=torch.Generator().manual_seed(1), **PROMPTS[prompt]
     )
-    uncached = SAMPLERS[label]().sample(
+    uncached = SAMPLERS[label]().sample_bound(
         model, generator=torch.Generator().manual_seed(1), **PROMPTS[prompt]
     )
     assert cached.nfe == uncached.nfe
@@ -179,7 +179,7 @@ def test_tokens_of_a_cached_float64_run_as_a_fixed_seed_regression(
     numerical difference at a discrete choice can make two runs differ."""
     model = _model(torch.float64)
     outputs = [
-        SAMPLERS[label](use_cache=use_cache).sample(
+        SAMPLERS[label](use_cache=use_cache).sample_bound(
             model, generator=torch.Generator().manual_seed(seed), **PROMPTS[prompt]
         )
         for seed in (0, 1)
@@ -238,13 +238,13 @@ def test_without_the_cache_the_outputs_are_unchanged_bit_for_bit(
 ) -> None:
     model = _model()
     options = {"use_cache": False} if explicit else {}
-    prompted = SAMPLERS[label](**options).sample(
+    prompted = SAMPLERS[label](**options).sample_bound(
         model,
         prompt_ids=torch.tensor([[3, 4, 5, 6, 7], [6, 7, 8, 9, 10]]),
         seq_len=12,
         generator=torch.Generator().manual_seed(5),
     )
-    free = SAMPLERS[label](**options).sample(
+    free = SAMPLERS[label](**options).sample_bound(
         model, batch_size=2, seq_len=8, generator=torch.Generator().manual_seed(6)
     )
     tokens, nfe, free_tokens, free_nfe = RECORDED[label]
@@ -255,8 +255,8 @@ def test_without_the_cache_the_outputs_are_unchanged_bit_for_bit(
 def test_the_step_form_is_refused_with_the_cache() -> None:
     model = _model()
     with pytest.raises(ValueError, match="use_cache"):
-        BlockDiffusionSampler(4, use_cache=True).scheduler(model)
-    BlockDiffusionSampler(4).scheduler(model)
+        BlockDiffusionSampler(4, use_cache=True).scheduler_bound(model)
+    BlockDiffusionSampler(4).scheduler_bound(model)
 
 
 def test_use_cache_is_a_bool_kept_in_the_configuration() -> None:
@@ -324,7 +324,7 @@ def test_a_network_without_the_cache_is_refused_before_any_call(name: str) -> No
     assert set(BlockDiffusionSampler(4).requires_network) <= set(network.capabilities)
     calls = _Calls(model)
     with pytest.raises(IncompatibleComponentsError, match="prefix_cache"):
-        BlockDiffusionSampler(4, use_cache=True).sample(
+        BlockDiffusionSampler(4, use_cache=True).sample_bound(
             model, batch_size=2, seq_len=8, generator=torch.Generator().manual_seed(0)
         )
     assert not calls.calls
@@ -349,12 +349,12 @@ def test_a_parameterization_that_is_not_positionwise_is_refused() -> None:
     model = swapped(_model(), parameterization=_RegisteredMean())
     calls = _Calls(model)
     with pytest.raises(IncompatibleComponentsError, match="positionwise"):
-        BlockDiffusionSampler(4, use_cache=True).sample(
+        BlockDiffusionSampler(4, use_cache=True).sample_bound(
             model, batch_size=2, seq_len=8, generator=torch.Generator().manual_seed(0)
         )
     assert not calls.calls
     # Without the cache it samples as before.
-    BlockDiffusionSampler(4).sample(
+    BlockDiffusionSampler(4).sample_bound(
         model, batch_size=2, seq_len=8, generator=torch.Generator().manual_seed(0)
     )
 

@@ -9,8 +9,8 @@ import torch
 from torch import nn
 
 from dlmkit.models._network import (
-    DiffusionNetwork,
-    NetworkOutput,
+    DiffusionModelOutput,
+    DiffusionPreTrainedModel,
     SDPAAttention,
     refuse_output_replacement,
     refuse_resizing,
@@ -30,7 +30,7 @@ _NETWORKS: dict[type, type[TransformerModel] | type[DDiTModel]] = {
 }
 
 
-class EmbeddingDiffusionModel(SDPAAttention, DiffusionNetwork):
+class EmbeddingDiffusionModel(SDPAAttention, DiffusionPreTrainedModel):
     """An embedding table and a network over continuous states, as one
     ``PreTrainedModel`` (:class:`EmbeddingDiffusionConfig`, ``model_type``
     ``"dlmkit_embedding_diffusion"``).
@@ -100,8 +100,8 @@ class EmbeddingDiffusionModel(SDPAAttention, DiffusionNetwork):
         bound to the model gives as its ``representation``."""
         return self.representation
 
-    def forward(self, *args: Any, **kwargs: Any) -> NetworkOutput:
-        """The network's call (:class:`~dlmkit.models.DiffusionNetwork`):
+    def forward(self, *args: Any, **kwargs: Any) -> DiffusionModelOutput:
+        """The network's call (:class:`~dlmkit.models.DiffusionPreTrainedModel`):
         every argument is passed to ``network`` as given."""
         return self.network(*args, **kwargs)
 

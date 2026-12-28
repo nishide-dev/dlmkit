@@ -683,9 +683,9 @@ def test_the_short_samplers_are_the_baselines() -> None:
 
 
 def _sample(sampler: Sampler, model: Any, form: str) -> tuple[Any, Tensor, list[Call]]:
-    sample = sampler.sample
+    sample = sampler.sample_bound
     if form == "step":
-        sample = StepSampler(sampler.scheduler(model)).sample
+        sample = StepSampler(sampler.scheduler_bound(model)).sample_bound
     generator = seeded(71)
     output, calls = recorded(
         model, lambda: sample(model, batch_size=2, seq_len=10, generator=generator)
@@ -821,8 +821,10 @@ def test_the_canvases_refused(options: dict[str, Any], message: str, form: str) 
     def call(model: Any) -> Any:
         sampler, own = _short(), copy.deepcopy(options)
         if form == "step":
-            return StepSampler(sampler.scheduler(model)).sample(model, **own)
-        return sampler.sample(model, **own)
+            return StepSampler(sampler.scheduler_bound(model)).sample_bound(
+                model, **own
+            )
+        return sampler.sample_bound(model, **own)
 
     if form == "step":
         message = message.replace("ELFSampler", "ELFScheduler")
@@ -1071,9 +1073,9 @@ def test_the_golden_samples(golden_case, label: str, form: str) -> None:
     case = golden_case("elf")
     bound = golden_bound(case)
     sampler = GOLDEN_SAMPLERS[label]()
-    sample = sampler.sample
+    sample = sampler.sample_bound
     if form == "step":
-        sample = StepSampler(sampler.scheduler(bound)).sample
+        sample = StepSampler(sampler.scheduler_bound(bound)).sample_bound
     result = run(sample, bound)
     entry = case.meta["samples"][label]
     prefix = f"sample/{label}"

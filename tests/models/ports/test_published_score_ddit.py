@@ -67,8 +67,8 @@ from dlmkit.models import (
     convert_checkpoint,
 )
 from dlmkit.models._loading import _read
-from dlmkit.models.ddit._network_call import rotary_frequencies
 from dlmkit.models.ddit.configuration_published_ddit import BD3LMConfig, SEDDConfig
+from dlmkit.models.ddit.modeling_ddit import rotary_frequencies
 from dlmkit.models.ddit.modeling_published_ddit import BD3LM, SEDD
 from dlmkit.models.ddit.modeling_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from dlmkit.samplers import InterpolatingAncestralSampler, Sampler, StepSampler
@@ -415,7 +415,7 @@ def test_the_predictions_are_finite_and_a_short_sample_makes_its_calls(
         assert bool(prediction.log_score[read].isfinite().all())
 
     sampler, calls = SHORT_SAMPLERS[name]
-    result = run(sampler().sample, bound, batch_size=2, seq_len=32)
+    result = run(sampler().sample_bound, bound, batch_size=2, seq_len=32)
     assert result.output.tokens.shape == (2, 32)
     assert len(result.calls) == calls
 
@@ -536,9 +536,9 @@ def test_the_recorded_samples(published_golden, name: str, form: str) -> None:
     network = _network(name, published_directory(name))
     bound = _bind(name, _with_the_recorded_expression(name, network))
     sampler = PUBLISHED_SAMPLERS[name]()
-    sample = sampler.sample
+    sample = sampler.sample_bound
     if form == "step":
-        sample = StepSampler(sampler.scheduler(bound)).sample
+        sample = StepSampler(sampler.scheduler_bound(bound)).sample_bound
     entry, tensors = recorded.entry["sample"], recorded.tensors
     result = run(
         sample, bound, batch_size=entry["batch_size"], seq_len=entry["seq_len"]

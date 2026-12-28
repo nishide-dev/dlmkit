@@ -84,9 +84,10 @@ text = tokenizer.apply_chat_template(
     enable_thinking=False,
 )
 prompt = tokenizer(text, return_tensors="pt")["input_ids"].to("cuda")
-bound = nemotron_sigma_method().bind(model)
+method = nemotron_sigma_method()
 output = nemotron_sigma_sampler().sample(
-    bound,
+    model,
+    method=method,
     prompt_ids=prompt,
     seq_len=prompt.shape[1] + 128,
     generator=torch.Generator("cuda").manual_seed(0),
@@ -108,7 +109,8 @@ recommended = NemotronSigmaSampler(
     max_new_tokens=256,
 )
 output = recommended.sample(
-    bound,
+    model,
+    method=method,
     prompt_ids=prompt,
     seq_len=prompt.shape[1] + 256,
     generator=torch.Generator("cuda").manual_seed(0),

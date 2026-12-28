@@ -27,7 +27,11 @@ def sample(model: Any, *, step: bool = False) -> tuple[Tensor, int | None]:
     """Masked ancestral sampling (6 steps, 3 rows of 10), fixed generator:
     the tokens and the number of model calls."""
     chosen = MaskedAncestralSampler(LinearTimeGrid(num_steps=6))
-    call = StepSampler(chosen.scheduler(model)).sample if step else chosen.sample
+    call = (
+        StepSampler(chosen.scheduler_bound(model)).sample_bound
+        if step
+        else chosen.sample_bound
+    )
     out = call(
         model, batch_size=3, seq_len=10, generator=torch.Generator().manual_seed(2)
     )

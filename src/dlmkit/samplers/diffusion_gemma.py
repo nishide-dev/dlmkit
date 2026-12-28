@@ -574,7 +574,7 @@ class DiffusionGemmaSampler(Sampler):
                 break
         return argmax, calls, kept
 
-    def scheduler(self, model: SamplingModel) -> StepScheduler:
+    def scheduler_bound(self, bound: SamplingModel) -> StepScheduler:
         """There is no step form.
 
         Raises:

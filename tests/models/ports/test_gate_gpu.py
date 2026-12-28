@@ -69,7 +69,7 @@ def _dream_generation(weights: Path) -> dict[str, Any]:
         sampler, new_tokens = published_generation.dream_sampler(chosen)
         prompt = torch.tensor([[1, 2, 3, 4, 5], [1, 1, 6, 7, 8]])
         mask = torch.tensor([[1, 1, 1, 1, 1], [0, 0, 1, 1, 1]])
-        out = sampler.sample(
+        out = sampler.sample_bound(
             model,
             prompt_ids=prompt,
             attention_mask=mask,

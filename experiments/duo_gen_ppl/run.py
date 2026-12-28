@@ -271,7 +271,7 @@ def generate_chunk(
     CPU."""
     generator = torch.Generator(device=device).manual_seed(int(seed))
     with precision_path(model, precision, device):
-        output = sampler.sample(
+        output = sampler.sample_bound(
             model,
             batch_size=count,
             seq_len=sequence_length,

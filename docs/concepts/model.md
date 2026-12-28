@@ -9,14 +9,14 @@ Status: implemented (the call was first released in 0.1.0; later additions are n
 Each network is a `PreTrainedModel` that can be used on its own, read back with `from_pretrained` of its own class; `import dlmkit.models` registers the classes of the published families in `AutoConfig` / `AutoModel` ([which ones](methods.md#registration-with-transformers-auto-classes); `auto_map` and `trust_remote_code` are not used). All are called the same way. DiffusionGemma is transformers' own class; `DiffusionGemmaWrapper` gives it this call.
 
 ```text
-network(input_ids=None, timestep=None, attention_mask=None, *, latents=None, ...) -> NetworkOutput
+network(input_ids=None, timestep=None, attention_mask=None, *, latents=None, ...) -> DiffusionModelOutput
 ```
 
 - Pass exactly one of `input_ids` (tokens `[B, L]`) and `latents` (continuous states `[B, L, D]`): the one the network reads. Passing the other raises `ValueError`.
 - `timestep`: `[B]`. The network's time input (`t`, or the total noise, as the method's `time_input` says). A network that declares `positionwise_time` also takes `[B, L]`.
 - `attention_mask`: `[B, L]`, True (or 1) at valid positions. Integer masks in the transformers convention are also read.
   - A network that declares `attention_structure` also takes a structured `[B, 1, L, L]` mask (True or 1 where the query may attend to the key), applied as given. Every query must allow at least one key (in a direct call, the output of a row that allows none is unspecified and not refused; [Attention structure, position ids and a time per position](attention-structure.md)).
-  - For DDiT, Transformer, Nemotron-Labs-Diffusion, DiffusionGemma and FLUNG 8B, other shapes and values raise `ValueError`.
+  - For DDiT, Transformer, Nemotron-Labs-Diffusion, DiffusionGemma and FLUNG, other shapes and values raise `ValueError`.
   - LLaDA and Dream convert a 2-dimensional mask to booleans without checking its shape or values; a mask with another number of dimensions is checked as a structured one (other shapes and values raise `ValueError`).
 - `position_ids` (keyword, networks that declare `position_ids`): `[B, L]` or `[1, L]` integers, the positions to encode.
 - `cache` (keyword, networks that declare `prefix_cache`; since 0.2.9): a transformers `DynamicCache` holding the keys and values of `p` earlier positions in every attention layer. Each layer appends those of the `L` positions given and attends to all `p + L`; `attention_mask` is then `[B, p + L]` or `[B, 1, L, p + L]`, and the positions default to `p .. p + L − 1`. The cache keeps what was appended; `predict` cuts it back ([The cache of a clean prefix](attention-structure.md#the-cache-of-a-clean-prefix)).
@@ -25,7 +25,7 @@ network(input_ids=None, timestep=None, attention_mask=None, *, latents=None, ...
 - `clean_tokens` (keyword, networks that declare `clean_tokens`): the token ids of the clean positions, `[B, L]` integers in the dtype the state holds them in. It has a meaning only at the positions whose time is 0, and nothing the network computes depends on it at the positions of positive time, whatever id stands there ([The clean tokens and the log-SNR](attention-structure.md#the-clean-tokens-and-the-log-snr)).
 - `log_snr` (keyword, networks that declare `log_snr`): the noise level as the log signal-to-noise ratio, in the forms of `timestep` (a single value, `[B]`, or `[B, L]`) and in the dtype the state holds it in (a float64 value stays float64). It has a meaning only at the positions whose time is positive, and nothing the network computes depends on it at the positions of time 0 (the same page).
 - Inputs specific to a network are passed after these, by keyword (ELF: `guidance_scale`, `decode`).
-- The return value is a `NetworkOutput`, whose `logits` is the raw output: logits over the vocabulary `[B, L, V]` for networks that read tokens, and for networks that read continuous states either `[B, L, D]` or, for DDiT and Transformer with `output="logits"` and for FLUNG 8B, logits `[B, L, V]`. The parameterization gives it its meaning.
+- The return value is a `DiffusionModelOutput`, whose `logits` is the raw output: logits over the vocabulary `[B, L, V]` for networks that read tokens, and for networks that read continuous states either `[B, L, D]` or, for DDiT and Transformer with `output="logits"` and for FLUNG, logits `[B, L, V]`. The parameterization gives it its meaning.
 
 | Network | `model_type` | Reads | Notes |
 |---|---|---|---|
@@ -37,7 +37,7 @@ network(input_ids=None, timestep=None, attention_mask=None, *, latents=None, ...
 | `SEDD` | `sedd` | Tokens | A DDiT that reads the total noise ([MDLM and SEDD](../models/mdlm-and-sedd.md#sedd)) |
 | `UDLM`, `DUO` | `udlm`, `DUO` | Tokens | A DDiT that reads the total noise ([UDLM and Duo](../models/udlm-and-duo.md)) |
 | `ELF` | `elf` | Continuous states and the fields of `ELFState` | Also holds the frozen T5 encoder and the unembedding ([ELF](../models/elf.md)) |
-| `FlungModel` | `flung` | Continuous states of the width of the network, a self-conditioning input and a target time | Also holds the embedding table; returns logits ([FLUNG 8B](../models/flung-8b.md)) |
+| `FlungModel` | `flung` | Continuous states of the width of the network, a self-conditioning input and a target time | Also holds the embedding table; returns logits ([FLUNG](../models/flung.md)) |
 | `NemotronLabsSigmaModel` | `nemotron_labs_sigma` | Continuous states, clean tokens, the log-SNR and a self-conditioning estimate | Also holds the embedding table; returns logits ([Nemotron-Labs-Sigma](../models/nemotron-labs-sigma.md)) |
 | `EmbeddingDiffusionModel` | `dlmkit_embedding_diffusion` | Continuous states | An embedding table and one of the next two networks ([Diffusion over an embedding table](../models/embedding-diffusion.md)) |
 | `DDiTModel` | `dlmkit_ddit` | Tokens given `vocab_size`, continuous states given `embedding_dim`; with continuous states, `output="logits"` returns logits over `vocab_size` instead of states, and `self_condition=True` also reads a previous estimate of the clean state | DLMKit's own: the DiT shape and names of the MDLM and SEDD reference implementations, to build in code. `time_conditioning`. `rotary_frequencies`: the float32 expression of the rotary frequencies, `"negative_power"` (`10000^(-2j / d)`, the default, which the recorded reference outputs use) or `"reciprocal"` (`1 / 10000^(2j / d)`, which the publisher-named classes with a DDiT compute); other values are refused when the configuration is built, and a configuration saved without the field reads the default |
@@ -62,29 +62,29 @@ A network exposes, as attributes, the settings that `bind` and the samplers chec
 
 | Capability (`dlmkit.protocols.NETWORK_CAPABILITIES`) | The call takes | Declared by |
 |---|---|---|
-| `attention_structure` | A structured `[B, 1, L, L]` boolean `attention_mask` | The DDiT networks (`MDLM`, `BD3LM`, `SEDD`, `UDLM`, `DUO`, `DDiTModel`), Transformer, `EmbeddingDiffusionModel`, LLaDA, Dream without `shift_logits`, Nemotron-Labs-Diffusion, DiffusionGemma (one structure only), FLUNG 8B, Nemotron-Labs-Sigma |
+| `attention_structure` | A structured `[B, 1, L, L]` boolean `attention_mask` | The DDiT networks (`MDLM`, `BD3LM`, `SEDD`, `UDLM`, `DUO`, `DDiTModel`), Transformer, `EmbeddingDiffusionModel`, LLaDA, Dream without `shift_logits`, Nemotron-Labs-Diffusion, DiffusionGemma (one structure only), FLUNG, Nemotron-Labs-Sigma |
 | `position_ids` | `position_ids`, `[B, L]` | The same |
-| `positionwise_time` | A `timestep` of `[B, L]` | The DDiT networks without time conditioning (`MDLM`, `BD3LM` and `DDiTModel` so configured), LLaDA, Dream, Nemotron-Labs-Diffusion, DiffusionGemma (which requires it), FLUNG 8B, Nemotron-Labs-Sigma |
-| `prefix_cache` (since 0.2.9) | `cache`, a `DynamicCache`, with a `[B, 1, q, p + q]` mask; each position computed from itself alone outside the attention | The DDiT networks without time conditioning; LLaDA; Nemotron-Labs-Diffusion, and Dream without `shift_logits`, under the rotary embeddings `"default"` and `"yarn"`; DiffusionGemma under the rotary embeddings `"default"` and `"proportional"` on every layer type, with its own cache, `new_cache()` ([its page](../models/diffusiongemma.md)); FLUNG 8B; Nemotron-Labs-Sigma (its rotary embedding is YaRN) |
-| `self_condition` (since 0.3.0) | `self_condition`, `[B, L, ...]`, the state's field of that name; each position's use of it computed from that position's entry alone | ELF (required by `ELFObjective`, `ELFSampler` and `ELFScheduler`); DDiT and Transformer configured with `self_condition=True`; DiffusionGemma; FLUNG 8B; Nemotron-Labs-Sigma |
-| `target_time` | `target_time`, the state's field of that name (a single time, one per row or one per position); nothing computed depends on it at the positions of time 0 | FLUNG 8B |
+| `positionwise_time` | A `timestep` of `[B, L]` | The DDiT networks without time conditioning (`MDLM`, `BD3LM` and `DDiTModel` so configured), LLaDA, Dream, Nemotron-Labs-Diffusion, DiffusionGemma (which requires it), FLUNG, Nemotron-Labs-Sigma |
+| `prefix_cache` (since 0.2.9) | `cache`, a `DynamicCache`, with a `[B, 1, q, p + q]` mask; each position computed from itself alone outside the attention | The DDiT networks without time conditioning; LLaDA; Nemotron-Labs-Diffusion, and Dream without `shift_logits`, under the rotary embeddings `"default"` and `"yarn"`; DiffusionGemma under the rotary embeddings `"default"` and `"proportional"` on every layer type, with its own cache, `new_cache()` ([its page](../models/diffusiongemma.md)); FLUNG; Nemotron-Labs-Sigma (its rotary embedding is YaRN) |
+| `self_condition` (since 0.3.0) | `self_condition`, `[B, L, ...]`, the state's field of that name; each position's use of it computed from that position's entry alone | ELF (required by `ELFObjective`, `ELFSampler` and `ELFScheduler`); DDiT and Transformer configured with `self_condition=True`; DiffusionGemma; FLUNG; Nemotron-Labs-Sigma |
+| `target_time` | `target_time`, the state's field of that name (a single time, one per row or one per position); nothing computed depends on it at the positions of time 0 | FLUNG |
 | `clean_tokens` | `clean_tokens`, the state's field of that name (`[B, L]` integers); nothing computed depends on it at the positions of positive time | Nemotron-Labs-Sigma |
 | `log_snr` | `log_snr`, the state's field of that name (a single value, one per row or one per position, in its own dtype); nothing computed depends on it at the positions of time 0 | Nemotron-Labs-Sigma |
 
 `EmbeddingDiffusionModel` declares the capabilities of the network inside it.
 
-The base class is `DiffusionNetwork`: every network but DiffusionGemma's wrapper subclasses it, and so does a network of your own ([New networks](../guides/new-method.md)). Module names such as `attn_qkv` and `attn_out` (the DDiT networks) can be used in PEFT's `target_modules`. `_no_split_modules` are the classes of the blocks.
+The base class of the models is `DiffusionPreTrainedModel`: every model in the table of networks above but DiffusionGemma's wrapper subclasses it, and so does a model of your own ([New networks](../guides/new-method.md)). Module names such as `attn_qkv` and `attn_out` (the DDiT networks) can be used in PEFT's `target_modules`. `_no_split_modules` are the classes of the blocks.
 
 What the networks declare to transformers:
 
-- Attention implementation. LLaDA, the DDiT networks, Transformer, ELF, `EmbeddingDiffusionModel` and FLUNG 8B compute attention with `torch.nn.functional.scaled_dot_product_attention` in their own code, not through transformers' attention interface. They declare SDPA (`config._attn_implementation` is `"sdpa"`), accept `attn_implementation="sdpa"` or no value, and refuse any other value with `ValueError` when built or loaded. `set_attn_implementation` with another value raises the same `ValueError`, or, for FLUNG 8B, changes nothing; in no case is another implementation recorded. Dream and Nemotron-Labs-Diffusion run transformers' attention interface and accept what their transformers models accept. Nemotron-Labs-Sigma runs transformers' attention interface with one function of its own, registered with transformers as `"dlmkit_nemotron_sigma"`, which is its implementation when none is given; it refuses any other value with `ValueError` when built or loaded and in `set_attn_implementation`. A network written by a user that subclasses `DiffusionNetwork` declares nothing and keeps transformers' defaults. The implementation is not saved: a model read back after `save_pretrained` has the default again.
+- Attention implementation. LLaDA, the DDiT networks, Transformer, ELF, `EmbeddingDiffusionModel` and FLUNG compute attention with `torch.nn.functional.scaled_dot_product_attention` in their own code, not through transformers' attention interface. They declare SDPA (`config._attn_implementation` is `"sdpa"`), accept `attn_implementation="sdpa"` or no value, and refuse any other value with `ValueError` when built or loaded. `set_attn_implementation` with another value raises the same `ValueError`, or, for FLUNG, changes nothing; in no case is another implementation recorded. Dream and Nemotron-Labs-Diffusion run transformers' attention interface and accept what their transformers models accept. Nemotron-Labs-Sigma runs transformers' attention interface with one function of its own, registered with transformers as `"dlmkit_nemotron_sigma"`, which is its implementation when none is given; it refuses any other value with `ValueError` when built or loaded and in `set_attn_implementation`. A network written by a user that subclasses `DiffusionPreTrainedModel` declares nothing and keeps transformers' defaults. The implementation is not saved: a model read back after `save_pretrained` has the default again.
 - Gradient checkpointing. LLaDA, Dream and Nemotron-Labs-Diffusion have checkpointed layers, turned on by `model.activation_checkpointing_enable()` (which transformers prefers to the deprecated `gradient_checkpointing_enable()`) or by `Trainer` with the training argument enabled. Which classes refuse it, and what a checkpointed network refuses, is in [Known limitations](methods.md#known-limitations).
 - Saving. `save_pretrained` is transformers', and writes the network's own parameter names. The exception is a model read with `from_pretrained(..., key_mapping=...)`: by default the tensors that the mapping renamed are saved under their source names, and reading them back needs the same `key_mapping`. Pass `save_original_format=False` to save the network's own names ([Before training: save the converted model once](../guides/from-causal-lm.md#before-training-save-the-converted-model-once)).
 - Resizing the vocabulary. LLaDA, Dream and Nemotron-Labs-Diffusion resize as transformers' language models do (`resize_token_embeddings`); then rebuild the method when the mask token moves. The other networks raise `NotImplementedError` and change nothing: build the network from a configuration with the new vocabulary size and load the weights that carry over. A network that returns logits names its output layer with `get_output_embeddings`, so that transformers' quantizers and PEFT's `all-linear` targets treat it as a language model's output layer; the networks that do not resize refuse `set_output_embeddings` too.
 
 ### Initialisation
 
-Initialisation follows the rules written in each module's `reset_parameters` (zero for the output heads and the adaLN-Zero regressions, `U(-1/sqrt(H), 1/sqrt(H))` for the token embeddings of the DDiT networks and Transformer, a Xavier uniform distribution and `N(0, 0.02^2)` for ELF). A network's `_init_weights(module)` only calls it, and a network written by a user that subclasses `DiffusionNetwork` inherits exactly this. `LLaDAModelLM`, `DreamModel` and `NemotronLabsDiffusionModel` also subclass `DiffusionNetwork`, and set `_init_weights` back to that of their transformers family (`PreTrainedModel._init_weights` for LLaDA; `Qwen2PreTrainedModel` and `Ministral3PreTrainedModel`, which Dream and Nemotron-Labs-Diffusion also subclass, for the other two), so they keep the published models' initialisation. The inherited rule:
+Initialisation follows the rules written in each module's `reset_parameters` (zero for the output heads and the adaLN-Zero regressions, `U(-1/sqrt(H), 1/sqrt(H))` for the token embeddings of the DDiT networks and Transformer, a Xavier uniform distribution and `N(0, 0.02^2)` for ELF). A network's `_init_weights(module)` only calls it, and a network written by a user that subclasses `DiffusionPreTrainedModel` inherits exactly this. `LLaDAModelLM`, `DreamModel` and `NemotronLabsDiffusionModel` also subclass `DiffusionPreTrainedModel`, and set `_init_weights` back to that of their transformers family (`PreTrainedModel._init_weights` for LLaDA; `Qwen2PreTrainedModel` and `Ministral3PreTrainedModel`, which Dream and Nemotron-Labs-Diffusion also subclass, for the other two), so they keep the published models' initialisation. The inherited rule:
 
 - For a module with a callable `reset_parameters` (torch's `nn.Linear`, `nn.Embedding` and `nn.LayerNorm`, for example, and any layer of your own that defines one), it calls that method. It does not check what the method writes: which parameters it writes, and how (which matters at loading, below), are up to whoever writes it.
 - For a `PreTrainedModel` it does nothing. So its call for the network itself does not write the parameters registered on the network (`self.gate = nn.Parameter(...)` in the network's `__init__`); for a transformers model nested inside the network, transformers dispatches that model's own `_init_weights` instead.
@@ -116,7 +116,7 @@ from torch import nn
 from transformers import PreTrainedConfig
 from transformers import initialization as init
 
-from dlmkit.models import DiffusionNetwork, NetworkOutput
+from dlmkit.models import DiffusionModelOutput, DiffusionPreTrainedModel
 
 
 class GatedConfig(PreTrainedConfig):
@@ -136,7 +136,7 @@ class Scale(nn.Module):
         self.weight = nn.Parameter(torch.empty(width))
 
 
-class Gated(DiffusionNetwork):
+class Gated(DiffusionPreTrainedModel):
     config_class = GatedConfig
     reads_time = False
     capabilities = ()
@@ -159,7 +159,7 @@ class Gated(DiffusionNetwork):
 
     def forward(self, input_ids=None, timestep=None, attention_mask=None, **kwargs):
         h = self.embed(input_ids) * self.scale.weight + self.gate
-        return NetworkOutput(logits=self.head(h))
+        return DiffusionModelOutput(logits=self.head(h))
 
 
 # Both parameters missing from the weights read: the rule writes them.

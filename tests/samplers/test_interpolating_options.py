@@ -164,8 +164,8 @@ def _runner(
 ) -> Callable[..., SamplerOutput]:
     """``sampler.sample``, or the generic loop over its step form."""
     if form == "sampler":
-        return sampler.sample
-    return StepSampler(sampler.scheduler(model)).sample
+        return sampler.sample_bound
+    return StepSampler(sampler.scheduler_bound(model)).sample_bound
 
 
 GRIDS = {
@@ -309,7 +309,7 @@ def test_every_step_of_uniform_diffusion_is_udlm_eq15(
     sampler = InterpolatingAncestralSampler(
         DYADIC, final_step=final_step, sampling_dtype=sampling_dtype
     )
-    sampler.sample(model, batch_size=2, seq_len=5)
+    sampler.sample_bound(model, batch_size=2, seq_len=5)
     handle.remove()
     assert len(steps) == len(seen) == len(ends)
     # float32 predictions: the family's normalization tolerance 2 (V + 8) u32;
@@ -333,7 +333,7 @@ def test_the_absorbing_denoise_step_draws_masked_positions_from_the_prediction(
     model = _model("subs")
     steps = _capture(monkeypatch)
     seen, handle = _record(model)
-    InterpolatingAncestralSampler(DYADIC, final_step="denoise").sample(
+    InterpolatingAncestralSampler(DYADIC, final_step="denoise").sample_bound(
         model, batch_size=2, seq_len=5
     )
     handle.remove()
@@ -358,7 +358,9 @@ def test_greedy_takes_the_argmax_of_the_logits_at_the_last_call(
     seen, handle = _record(model)
     out = InterpolatingAncestralSampler(
         DYADIC, final_step="greedy", sampling_dtype=sampling_dtype
-    ).sample(model, batch_size=2, seq_len=5, generator=torch.Generator().manual_seed(2))
+    ).sample_bound(
+        model, batch_size=2, seq_len=5, generator=torch.Generator().manual_seed(2)
+    )
     handle.remove()
     raw, state = seen[-1]
     assert float(state.t[0]) == 0.25
@@ -387,7 +389,7 @@ def test_greedy_takes_the_lowest_id_among_tied_logits() -> None:
         parameterization=PlugInParameterization(),
         objective=ScoreEntropyObjective(score_from="log_score"),
     )
-    out = InterpolatingAncestralSampler(DYADIC, final_step="greedy").sample(
+    out = InterpolatingAncestralSampler(DYADIC, final_step="greedy").sample_bound(
         model, batch_size=3, seq_len=4, generator=torch.Generator().manual_seed(0)
     )
     assert bool((out.tokens == 1).all())
@@ -510,7 +512,7 @@ def test_a_prediction_off_its_own_precision_is_refused_in_every_dtype(
     # renormalized in float64 but refused, as in float32.
     sampler = InterpolatingAncestralSampler(DYADIC, sampling_dtype=dtype)
     with pytest.raises(ValueError, match="normalized"):
-        sampler.sample(_off_model(1e-4), batch_size=1, seq_len=3)
+        sampler.sample_bound(_off_model(1e-4), batch_size=1, seq_len=3)
 
 
 class _Float64Off(Parameterization):
@@ -579,7 +581,7 @@ def test_a_prediction_outside_float32_and_float64_is_refused(
         f"got {dtype}"
     )
     with pytest.raises(ValueError, match=re.escape(match)):
-        sampler.sample(model, batch_size=1, seq_len=3)
+        sampler.sample_bound(model, batch_size=1, seq_len=3)
 
 
 def test_a_float64_row_off_its_own_precision_is_refused_in_float32() -> None:
@@ -595,9 +597,9 @@ def test_a_float64_row_off_its_own_precision_is_refused_in_float32() -> None:
     assert (VOCAB_SIZE + 8) * 2.0**-52 < 1e-7 < (VOCAB_SIZE + 8) * 2.0**-23
     sampler = InterpolatingAncestralSampler(DYADIC, sampling_dtype="float32")
     with pytest.raises(ValueError, match="normalized"):
-        sampler.sample(model, batch_size=1, seq_len=3)
+        sampler.sample_bound(model, batch_size=1, seq_len=3)
     model.parameterization = _Float64Off(0.0)
-    out = sampler.sample(model, batch_size=1, seq_len=3)
+    out = sampler.sample_bound(model, batch_size=1, seq_len=3)
     assert out.nfe == 4
 
 
@@ -605,7 +607,7 @@ def test_a_float64_row_off_its_own_precision_is_refused_in_float32() -> None:
 def test_rows_the_step_does_not_read_are_not_checked(dtype: str) -> None:
     model = _model("subs")
     model.parameterization = _SUBSFloat64OffWhereUnmasked()
-    out = InterpolatingAncestralSampler(DYADIC, sampling_dtype=dtype).sample(
+    out = InterpolatingAncestralSampler(DYADIC, sampling_dtype=dtype).sample_bound(
         model, batch_size=2, seq_len=5, generator=torch.Generator().manual_seed(0)
     )
     assert not bool((out.tokens == MASK_ID).any())
@@ -618,7 +620,7 @@ def test_a_float32_row_within_its_precision_is_renormalized_in_float64(
     # float64 (|logsumexp| of every float64 step within float64's tolerance).
     shift = 4 * 2.0**-24
     steps = _capture(monkeypatch)
-    InterpolatingAncestralSampler(DYADIC, sampling_dtype="float64").sample(
+    InterpolatingAncestralSampler(DYADIC, sampling_dtype="float64").sample_bound(
         _off_model(shift), batch_size=1, seq_len=3
     )
     assert len(steps) == 4
@@ -678,7 +680,7 @@ def test_greedy_refuses_logits_without_a_finite_largest_value(
     model.parameterization = _LastLogits(edit)
     sampler = InterpolatingAncestralSampler(DYADIC, final_step="greedy")
     with pytest.raises(ValueError, match=match):
-        sampler.sample(model, batch_size=1, seq_len=3)
+        sampler.sample_bound(model, batch_size=1, seq_len=3)
 
 
 def test_greedy_never_takes_a_token_at_minus_infinity() -> None:
@@ -691,7 +693,7 @@ def test_greedy_never_takes_a_token_at_minus_infinity() -> None:
 
     model = _off_model(0.0)
     model.parameterization = _LastLogits(edit)
-    out = InterpolatingAncestralSampler(DYADIC, final_step="greedy").sample(
+    out = InterpolatingAncestralSampler(DYADIC, final_step="greedy").sample_bound(
         model, batch_size=2, seq_len=3, generator=torch.Generator().manual_seed(0)
     )
     expected = torch.full((2, 3), 3)
@@ -705,7 +707,7 @@ def test_greedy_takes_no_prompt_under_uniform_diffusion() -> None:
     model = _model("plug_in")
     seen, handle = _record(model)
     with pytest.raises(IncompatibleComponentsError):
-        InterpolatingAncestralSampler(DYADIC, final_step="greedy").sample(
+        InterpolatingAncestralSampler(DYADIC, final_step="greedy").sample_bound(
             model,
             prompt_ids=torch.zeros(1, 4, dtype=torch.long),
             prompt_mask=torch.tensor([[True, False, False, False]]),
@@ -721,7 +723,7 @@ def test_stop_returns_the_last_drawn_state(monkeypatch: pytest.MonkeyPatch) -> N
     model = _model("plug_in")
     steps = _capture(monkeypatch)
     seen, handle = _record(model)
-    out = InterpolatingAncestralSampler(DYADIC, final_step="stop").sample(
+    out = InterpolatingAncestralSampler(DYADIC, final_step="stop").sample_bound(
         model, batch_size=2, seq_len=5
     )
     handle.remove()
@@ -736,7 +738,7 @@ def test_the_extra_call_sees_the_state_at_t_end(
     model = _model("plug_in")
     steps = _capture(monkeypatch)
     seen, handle = _record(model)
-    InterpolatingAncestralSampler(DYADIC, final_step=final_step).sample(
+    InterpolatingAncestralSampler(DYADIC, final_step=final_step).sample_bound(
         model, batch_size=2, seq_len=5
     )
     handle.remove()
@@ -850,9 +852,9 @@ def test_stop_and_greedy_refuse_an_absorbing_process(
     seen, handle = _record(model)
     with pytest.raises(IncompatibleComponentsError, match=f"final_step '{final_step}'"):
         if form == "sampler":
-            sampler.sample(model, batch_size=1, seq_len=4)
+            sampler.sample_bound(model, batch_size=1, seq_len=4)
         else:
-            sampler.scheduler(model)
+            sampler.scheduler_bound(model)
     handle.remove()
     assert not seen
 
@@ -879,14 +881,14 @@ def test_greedy_refuses_a_parameterization_without_logits() -> None:
     assert sampler.requires_prediction == ("log_probs", "logits")
     assert InterpolatingAncestralSampler(DYADIC).requires_prediction == ("log_probs",)
     with pytest.raises(IncompatibleComponentsError, match="logits"):
-        sampler.sample(model, batch_size=1, seq_len=4)
+        sampler.sample_bound(model, batch_size=1, seq_len=4)
 
 
 def test_greedy_has_no_step_form() -> None:
     model = _model("plug_in")
     sampler = InterpolatingAncestralSampler(DYADIC, final_step="greedy")
     with pytest.raises(ValueError, match="greedy"):
-        sampler.scheduler(model)
+        sampler.scheduler_bound(model)
 
 
 @pytest.mark.parametrize("final_step", ["stop", "denoise", "greedy"])

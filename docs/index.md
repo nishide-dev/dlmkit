@@ -73,7 +73,7 @@ print(dlmkit.__version__)
   port's two attention modes (8B Instruct; compared in float32 on the CPU
   only, the bfloat16 comparison on a GPU has not been run); the DiffusionGemma
   port against transformers' `DiffusionGemmaForBlockDiffusion` (26B A4B, text
-  only, in bfloat16 on two GPUs); the FLUNG 8B port and its generation
+  only, in bfloat16 on two GPUs); the FLUNG port and its generation
   routine against the publisher's code on the published weights (in
   bfloat16 on one GPU, bit for bit; [Validation](validation/published-ports.md#flung-8b-against-the-publishers-code-on-the-published-weights));
   the Nemotron-Labs-Sigma port and its generation against the publisher's
@@ -92,7 +92,7 @@ and fine-tuning runs, and what is not verified.
 
 MDLM at a small size: the network is a transformers model, and the method
 (masked diffusion, SUBS and the MDLM objective) an object outside it. The loss
-comes from the method, and a sampler generates from the two bound together, with
+comes from the method, and a sampler generates from the two, with
 the random numbers of both drawn from the generator given. It runs on the CPU in
 a few seconds, without downloads.
 
@@ -129,11 +129,12 @@ optimizer.step()
 
 # Sample with an explicit generator; the prompt stays fixed.
 model.eval()
-bound = method.bind(model)
 sampler = ConfidenceUnmaskingSampler(num_steps=8)
 prompt = batch["input_ids"][:2, :4]
 generator = torch.Generator().manual_seed(0)
-out = sampler.sample(bound, prompt_ids=prompt, seq_len=16, generator=generator)
+out = sampler.sample(
+    model, method=method, prompt_ids=prompt, seq_len=16, generator=generator
+)
 assert torch.equal(out.tokens[:, :4], prompt) and out.nfe == 8
 ```
 
@@ -145,7 +146,7 @@ More examples, each on the page that describes it:
 - [Loading weights](models/loading.md): published models from their
   repository, the known checkpoints at pinned revisions, local copies, and the converted SEDD and ELF checkpoints;
   [LLaDA and Dream](models/llada-and-dream.md): chat generation with the
-  publishers' routines, and LoRA on 4-bit weights; [FLUNG 8B](models/flung-8b.md):
+  publishers' routines, and LoRA on 4-bit weights; [FLUNG](models/flung.md):
   chat generation with the publisher's routine.
 - [Samplers](concepts/samplers.md#prompts): prompts, the step form under
   the generic loop; [Block diffusion](concepts/block-diffusion.md):

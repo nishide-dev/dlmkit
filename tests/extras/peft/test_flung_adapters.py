@@ -1,5 +1,5 @@
-"""PEFT's LoRA on the publisher-named FLUNG 8B network (``FlungModel``) bound
-to ``flung_8b_method``, for inference, at a tiny size with random weights on
+"""PEFT's LoRA on the publisher-named FLUNG network (``FlungModel``) bound
+to ``flung_method``, for inference, at a tiny size with random weights on
 the CPU: seeded random adapters change the predictions and the samples, which
 are bit for bit the base model's while the adapters are disabled, and adapters
 saved with ``PeftModel.save_pretrained`` read back to the same predictions.
@@ -21,7 +21,7 @@ from transformers import DynamicCache
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod
-from dlmkit.methods.presets import flung_8b_method
+from dlmkit.methods.presets import flung_method
 from dlmkit.models.flung.modeling_flung import FlungModel
 from dlmkit.samplers import SamplerOutput
 from dlmkit.types import DiffusionState, Prediction
@@ -71,7 +71,7 @@ def adapted(
 
 
 def _bound(model: Any) -> BoundMethod:
-    return flung_8b_method().bind(model)
+    return flung_method().bind(model)
 
 
 def _states(model: Any) -> list[tuple[str, DiffusionState, int | None]]:
@@ -131,7 +131,7 @@ def test_the_adapters_change_the_samples(dtype: torch.dtype, tmp_path: Path) -> 
 
     def sample(model: BoundMethod) -> tuple[SamplerOutput, Tensor]:
         generator = torch.Generator().manual_seed(9)
-        out = generation._sampler(case).sample(
+        out = generation._sampler(case).sample_bound(
             model,
             prompt_ids=inputs.tokens(1, 5, seed=33),
             seq_len=5 + case.max_new_tokens,

@@ -662,7 +662,7 @@ def test_with_exact_conditionals_the_output_follows_q(
             "prompt_ids": torch.where(prompt_mask, 1, 0),
             "prompt_mask": prompt_mask,
         }
-    out = SetDiffusionSampler(window, shape).sample(
+    out = SetDiffusionSampler(window, shape).sample_bound(
         Oracle(), generator=torch.Generator().manual_seed(0), **options
     )
     assert out.nfe == LENGTH - (fixed is not None)
@@ -681,7 +681,7 @@ def test_each_call_holds_the_committed_tokens_in_commit_order_and_the_next_set(
     oracle = Oracle()
     rows = 5
     prompt_mask = torch.tensor([[False, True, False, False]] * rows)
-    out = SetDiffusionSampler(0.6, grid=grid).sample(
+    out = SetDiffusionSampler(0.6, grid=grid).sample_bound(
         oracle,
         prompt_ids=torch.where(prompt_mask, 2, 0),
         prompt_mask=prompt_mask,
@@ -781,11 +781,11 @@ def test_every_draw_comes_from_the_generator() -> None:
     model = tiny_model()
     sampler = SetDiffusionSampler(0.5, grid=4)
     state = torch.get_rng_state()
-    first = sampler.sample(
+    first = sampler.sample_bound(
         model, batch_size=3, seq_len=SEQ, generator=torch.Generator().manual_seed(2)
     )
     assert torch.equal(torch.get_rng_state(), state)
-    second = sampler.sample(
+    second = sampler.sample_bound(
         model, batch_size=3, seq_len=SEQ, generator=torch.Generator().manual_seed(2)
     )
     assert torch.equal(first.tokens, second.tokens) and first.nfe == second.nfe
@@ -796,7 +796,7 @@ def test_what_the_sampler_cannot_sample_is_refused() -> None:
     oracle = Oracle()
     oracle.parameterization = SoftmaxParameterization()  # ty: ignore[invalid-assignment] - another parameterization on purpose
     with pytest.raises(IncompatibleComponentsError, match="zero_mask_probability"):
-        SetDiffusionSampler(0.5).sample(oracle, batch_size=1, seq_len=LENGTH)
+        SetDiffusionSampler(0.5).sample_bound(oracle, batch_size=1, seq_len=LENGTH)
 
     class _Plain(nn.Module):
         def forward(self, *args: Any, **kwargs: Any) -> Tensor:
@@ -805,9 +805,9 @@ def test_what_the_sampler_cannot_sample_is_refused() -> None:
     blind = Oracle()
     blind.network = _Plain()  # ty: ignore[invalid-assignment] - a network without capabilities on purpose
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
-        SetDiffusionSampler(0.5).sample(blind, batch_size=1, seq_len=LENGTH)
+        SetDiffusionSampler(0.5).sample_bound(blind, batch_size=1, seq_len=LENGTH)
     with pytest.raises(IncompatibleComponentsError, match="padding"):
-        SetDiffusionSampler(0.5).sample(
+        SetDiffusionSampler(0.5).sample_bound(
             Oracle(),
             prompt_ids=torch.tensor([[0, 1]]),
             attention_mask=torch.tensor([[False, True]]),
@@ -823,7 +823,7 @@ def test_a_model_whose_objective_needs_no_structure_is_refused() -> None:
     generator = torch.Generator().manual_seed(0)
     before = generator.get_state()
     with pytest.raises(IncompatibleComponentsError, match="attention structure"):
-        SetDiffusionSampler(0.5).sample(
+        SetDiffusionSampler(0.5).sample_bound(
             model, batch_size=2, seq_len=SEQ, generator=generator
         )
     assert torch.equal(generator.get_state(), before)
@@ -831,7 +831,7 @@ def test_a_model_whose_objective_needs_no_structure_is_refused() -> None:
     # here: an experiment with set orders, not its trained factorization).
     method = model.method.swap(objective=BlockDiffusionObjective(4))
     model = method.bind(model.network).eval()
-    out = SetDiffusionSampler(0.5).sample(
+    out = SetDiffusionSampler(0.5).sample_bound(
         model, batch_size=2, seq_len=SEQ, generator=generator
     )
     assert out.nfe == SEQ

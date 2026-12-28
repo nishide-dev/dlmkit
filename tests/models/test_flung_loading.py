@@ -1,4 +1,4 @@
-"""Loading and saving the FLUNG 8B network under the publisher's names.
+"""Loading and saving the FLUNG network under the publisher's names.
 
 A small checkpoint in the published layout (``config.json`` and safetensors
 under the publisher's tensor names, with DLMKit's seeded weights) is read
@@ -20,7 +20,7 @@ from torch import Tensor, nn
 from transformers import AutoModel
 from transformers.cache_utils import DynamicLayer
 
-from dlmkit.models import DiffusionNetwork
+from dlmkit.models import DiffusionPreTrainedModel
 from dlmkit.models._network import SDPAAttention
 from dlmkit.models.flung.configuration_flung import FlungConfig
 from dlmkit.models.flung.modeling_flung import (
@@ -247,7 +247,7 @@ def test_the_names_are_those_the_published_file_points_to() -> None:
 
 
 def test_the_declarations_of_the_network() -> None:
-    assert FlungModel.__bases__ == (SDPAAttention, DiffusionNetwork)
+    assert FlungModel.__bases__ == (SDPAAttention, DiffusionPreTrainedModel)
     assert FlungModel._no_split_modules == ["FlungBlock"]
     assert FlungModel.supports_gradient_checkpointing is False
     for name in ("capabilities", "forward"):

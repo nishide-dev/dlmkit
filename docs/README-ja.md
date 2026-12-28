@@ -16,7 +16,7 @@ DLMKit は、離散拡散(マスク型、一様型)と連続拡散(ガウス型�
 ## 特徴
 
 - **モデルと手法を分けて持つ。** ネットワークは transformers のモデルである。手法はその外に置き、過程、パラメータ化、目的関数からなる。`mdlm_method` などの関数はモデルの族ごとの手法を返し、`DiffusionMethod` には3つの部品を自分で選んで渡す。[Models and methods](concepts/methods.md)
-- **リモートコードなしで公開モデルを読み込める。** LLaDA、Dream、DiffuCoder、Nemotron-Labs-Diffusion、DiffusionGemma(テキストのみ)、FLUNG 8B、BD3-LMs、Nemotron-Labs-Sigma、MDLM、SEDD、ELF、UDLM、Duo の重みを、配布元のリモートコードを実行せずに読み込む。多くは、公開されている形のまま transformers の `AutoModel.from_pretrained` で読み込める。[Ports of published models](models/index.md)
+- **リモートコードなしで公開モデルを読み込める。** LLaDA、Dream、DiffuCoder、Nemotron-Labs-Diffusion、DiffusionGemma(テキストのみ)、FLUNG、BD3-LMs、Nemotron-Labs-Sigma、MDLM、SEDD、ELF、UDLM、Duo の重みを、配布元のリモートコードを実行せずに読み込む。多くは、公開されている形のまま transformers の `AutoModel.from_pretrained` で読み込める。[Ports of published models](models/index.md)
 - **サンプラーはモデルの外に置く。** 各サンプラーは自分のループを持ち、乱数はすべて渡された乱数生成器から引く。[Samplers](concepts/samplers.md)
 - **使い慣れたツールで学習できる。** 素の学習ループでは `method.loss(model, batch)` が損失になる。transformers の `Trainer` と Lightning では、`DiffusionTrainer` と `DiffusionModule` が同じモデルと手法を学習する。[Data and training](concepts/data-and-training.md)
 - **評価では数値の出どころを記録する。** 評価結果には、サンプラー、シード、ライブラリのバージョンなど、その結果を出したときの条件が残る。評価タスクには尤度のバウンドも含まれる。[Evaluation](concepts/evaluation/index.md)
@@ -71,11 +71,12 @@ optimizer.step()
 
 # Sample with an explicit generator; the prompt stays fixed.
 model.eval()
-bound = method.bind(model)
 sampler = ConfidenceUnmaskingSampler(num_steps=8)
 prompt = batch["input_ids"][:2, :4]
 generator = torch.Generator().manual_seed(0)
-out = sampler.sample(bound, prompt_ids=prompt, seq_len=16, generator=generator)
+out = sampler.sample(
+    model, method=method, prompt_ids=prompt, seq_len=16, generator=generator
+)
 print(out.tokens.shape, out.nfe)  # torch.Size([2, 16]) 8
 ```
 
@@ -96,7 +97,7 @@ model = AutoModel.from_pretrained(
     dtype=torch.bfloat16,
 )
 method = llada_method()
-bound = method.bind(model)  # what a sampler and the evaluation take
+bound = method.bind(model)  # what the evaluation takes
 ```
 
 この続きとして生成まで行う例は [Loading weights](models/loading.md#loading) にある。

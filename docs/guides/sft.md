@@ -416,7 +416,8 @@ from dlmkit.samplers import LLaDASampler
 
 prompt = torch.tensor([prompt_and_completion("repeat one two", "")["prompt_ids"]])
 out = LLaDASampler(num_steps=RESPONSE_LENGTH).sample(
-    method.bind(trainer.model),
+    trainer.model,
+    method=method,
     prompt_ids=prompt,
     seq_len=prompt.shape[1] + RESPONSE_LENGTH,
     generator=torch.Generator().manual_seed(0),
@@ -486,13 +487,14 @@ with torch.no_grad():
     ).loss
 assert torch.equal(before, after)
 
-# A sampler takes the bound PEFT model as it takes the bound model.
+# A sampler takes the PEFT model as it takes the model.
 prompt = torch.tensor([prompt_and_completion("repeat one two", "")["prompt_ids"]])
 
 
 def generate(model) -> torch.Tensor:
     out = LLaDASampler(num_steps=RESPONSE_LENGTH).sample(
-        method.bind(model),
+        model,
+        method=method,
         prompt_ids=prompt,
         seq_len=prompt.shape[1] + RESPONSE_LENGTH,
         generator=torch.Generator().manual_seed(0),

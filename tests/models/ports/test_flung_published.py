@@ -1,5 +1,5 @@
-"""The published FLUNG 8B format, read by ``FlungModel``, and the
-inference-only method ``flung_8b_method``, at small sizes with DLMKit's seeded
+"""The published FLUNG format, read by ``FlungModel``, and the
+inference-only method ``flung_method``, at small sizes with DLMKit's seeded
 weights, on the CPU, offline.
 
 The checkpoints in the publisher's layout are written here: the weights of
@@ -30,8 +30,8 @@ from transformers import AutoModel
 
 from dlmkit.methods import (
     BoundMethod,
-    flung_8b_method,
-    flung_8b_sampler,
+    flung_method,
+    flung_sampler,
 )
 from dlmkit.models.flung.configuration_flung import FlungConfig
 from dlmkit.models.flung.modeling_flung import FlungModel
@@ -191,7 +191,7 @@ def test_the_loaded_model_gives_the_publishers_logits_keys_and_values_bit_for_bi
     write_published(tmp_path, dtype, sizes)
     network, _ = _load(tmp_path)
     assert network.dtype == dtype
-    loaded: BoundMethod = flung_8b_method().bind(network)
+    loaded: BoundMethod = flung_method().bind(network)
     actual = _routine(loaded, dtype, sizes)
     assert actual == _routine(_model(dtype, sizes), dtype, sizes)
     recorded = _reference(sizes)["runs"][name]["calls"]
@@ -213,7 +213,7 @@ def test_the_loaded_representation_is_the_published_clean_state(
     state = write_published(tmp_path)
     model, _ = _load(tmp_path)
     representation = model.token_representation
-    assert type(flung_8b_method().bind(model).representation) is type(representation)
+    assert type(flung_method().bind(model).representation) is type(representation)
     tokens = torch.tensor([[0, 5, 96, 41]])
     table = state["embed_table.weight"]
     expected = 1.2 * torch.nn.functional.normalize(table[tokens], dim=-1)
@@ -295,7 +295,7 @@ def test_a_saved_model_reads_back_bitwise(tmp_path: Path) -> None:
     for key, value in model.state_dict().items():
         assert torch.equal(reloaded.state_dict()[key], value), key
     results = [
-        _routine(flung_8b_method().bind(network), torch.float32, cases.TINY)
+        _routine(flung_method().bind(network), torch.float32, cases.TINY)
         for network in (reloaded, model)
     ]
     assert results[0] == results[1]
@@ -351,7 +351,7 @@ def test_a_refused_option_is_refused_when_loading(tmp_path: Path) -> None:
 
 
 def test_the_method_has_the_published_structure_and_sampler() -> None:
-    method = flung_8b_method()
+    method = flung_method()
     assert to_config(method.process) == (
         GaussianDiffusion(LinearGaussianSchedule()).to_config()
     )
@@ -359,7 +359,7 @@ def test_the_method_has_the_published_structure_and_sampler() -> None:
     # The published model is for inference only.
     assert to_config(method.objective) == InferenceOnlyObjective().to_config()
     # The publisher's generation routine, with its default settings.
-    sampler = flung_8b_sampler()
+    sampler = flung_sampler()
     assert (sampler.eos_token_id, sampler.pad_token_id) == (151645, 151643)
     defaults = PUBLISHED["generation_defaults"]
     for name in ("steps", "stable_stop", "temperature", "top_p", "max_new_tokens"):

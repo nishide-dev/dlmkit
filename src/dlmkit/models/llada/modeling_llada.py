@@ -79,8 +79,8 @@ from transformers.models.llama.modeling_llama import LlamaRMSNorm
 
 from dlmkit.models._layers import checked_position_ids, network_mask
 from dlmkit.models._network import (
-    DiffusionNetwork,
-    NetworkOutput,
+    DiffusionModelOutput,
+    DiffusionPreTrainedModel,
     SDPAAttention,
     check_inputs,
 )
@@ -307,7 +307,7 @@ def _attention_bias(mask: Tensor | None) -> Tensor | None:
     )
 
 
-class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionNetwork):
+class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionPreTrainedModel):
     """The LLaDA network with the publishers' parameter names and
     configuration (:class:`LLaDAConfig`, ``model_type`` ``"llada"``).
 
@@ -343,7 +343,7 @@ class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionNetwork):
     }
     supports_gradient_checkpointing = True
 
-    # The initialisation of transformers' models, not DiffusionNetwork's rule
+    # The initialisation of transformers' models, not DiffusionPreTrainedModel's rule
     # of the layers' reset_parameters.
     _init_weights = PreTrainedModel._init_weights
 
@@ -391,7 +391,7 @@ class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionNetwork):
         latents: Tensor | None = None,
         position_ids: Tensor | None = None,
         cache: Cache | None = None,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         """Logits ``[B, L, V]`` for the tokens ``input_ids`` ``[B, L]``.
 
         Args:
@@ -456,7 +456,9 @@ class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionNetwork):
             bias = _attention_bias(mask)
             for block in transformer.blocks:
                 hidden = block(hidden, sin, cos, bias)
-            return NetworkOutput(logits=transformer.ff_out(transformer.ln_f(hidden)))
+            return DiffusionModelOutput(
+                logits=transformer.ff_out(transformer.ln_f(hidden))
+            )
         past = network_prefix_length(cache, self.config.n_layers, type(self).__name__)
         refuse_checkpointed_cache(self)
         mask = network_mask(attention_mask, tokens.shape, past)
@@ -469,4 +471,4 @@ class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionNetwork):
         bias = _attention_bias(mask)
         for index, block in enumerate(transformer.blocks):
             hidden = block(hidden, sin, cos, bias, cache=cache, layer_index=index)
-        return NetworkOutput(logits=transformer.ff_out(transformer.ln_f(hidden)))
+        return DiffusionModelOutput(logits=transformer.ff_out(transformer.ln_f(hidden)))

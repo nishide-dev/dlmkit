@@ -244,7 +244,8 @@ def test_a_mask_left_before_the_eos_gives_the_routines_output(
     handle = routine.install(network[1], bias)
     try:
         out = _sampler(threshold=threshold).sample(
-            nemotron_diffusion_method(mask_token_id=MASK).bind(network[1]),
+            network[1],
+            method=nemotron_diffusion_method(mask_token_id=MASK),
             prompt_ids=prompt,
             seq_len=PROMPT + 4 * BLOCK,
         )
@@ -415,11 +416,11 @@ def test_the_draws_are_those_of_the_sampler_from_the_default_generator() -> None
     outputs = []
     for seed in range(6):
         explicit = torch.Generator().manual_seed(seed)
-        expected = sampler.sample(
+        expected = sampler.sample_bound(
             _bound(network), prompt_ids=prompt, seq_len=length, generator=explicit
         )
         torch.manual_seed(seed)
-        out = sampler.sample(_bound(network), prompt_ids=prompt, seq_len=length)
+        out = sampler.sample_bound(_bound(network), prompt_ids=prompt, seq_len=length)
         assert_same(out.tokens, expected.tokens, "tokens")
         assert torch.equal(torch.get_rng_state(), explicit.get_state())
         torch.manual_seed(seed)

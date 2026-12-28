@@ -1,4 +1,4 @@
-"""The sampler for the generation routine of the published FLUNG 8B weights
+"""The sampler for the generation routine of the published FLUNG weights
 (Abdessaied et al., 2026, "Towards Training Your Language Flow Model from
 Scratch"; ``black-forest-labs/flung-8b``): one row, generated block by block
 after a cached clean prefix, each block denoised from Gaussian noise with
@@ -268,10 +268,10 @@ def _prompt_length(canvas: Canvas) -> int:
 
 @register("flung_block")
 class FLUNGBlockSampler(Sampler):
-    """The generation routine of the published FLUNG 8B weights
+    """The generation routine of the published FLUNG weights
     (``black-forest-labs/flung-8b``) on top of the cached ``model.predict``,
-    for :func:`~dlmkit.methods.flung_8b_method`
-    (:func:`~dlmkit.methods.flung_8b_sampler` returns it).
+    for :func:`~dlmkit.methods.flung_method`
+    (:func:`~dlmkit.methods.flung_sampler` returns it).
 
     One row: a prompt of ``P`` tokens (or none) and a reply of at most
     ``max_new_tokens`` tokens within a context of 16,384 positions, so the
@@ -542,7 +542,7 @@ class FLUNGBlockSampler(Sampler):
         with _autocast(representation, canvas.device):
             return _Run(self, model, canvas, generator).generate()
 
-    def scheduler(self, model: SamplingModel) -> StepScheduler:
+    def scheduler_bound(self, bound: SamplingModel) -> StepScheduler:
         """There is no step form.
 
         Raises:

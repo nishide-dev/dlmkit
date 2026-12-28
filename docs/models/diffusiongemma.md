@@ -10,8 +10,9 @@ transformers has its own DiffusionGemma, so DLMKit has no class of its own for i
 
 ```text
 upstream = DiffusionGemmaForBlockDiffusion.from_pretrained(checkpoint, dtype=...)
-bound = diffusion_gemma_method().bind(DiffusionGemmaWrapper(upstream))
-output = diffusion_gemma_sampler().sample(bound, prompt_ids=..., seq_len=...)
+model = DiffusionGemmaWrapper(upstream)
+method = diffusion_gemma_method()
+output = diffusion_gemma_sampler().sample(model, method=method, prompt_ids=..., seq_len=...)
 ```
 
 `DiffusionGemmaWrapper` (in `dlmkit.models`) is an `nn.Module` whose only child is the upstream model. It gives that model DLMKit's declarations and [network call](../concepts/model.md#calling-a-network), for text and for inference: one form of state (a clean prefix read causally, then a canvas), and only the cache that its `new_cache()` builds ([below](#the-state-and-the-cache)). The wrapper is the entrance to DLMKit; the upstream object is not changed and stays the one to load, save and adapt.

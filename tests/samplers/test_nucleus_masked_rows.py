@@ -105,9 +105,9 @@ def _canvas(kind: str) -> dict[str, Any]:
 def _sample(sampler: Any, model: Any, form: str, canvas: str) -> tuple[Any, Tensor]:
     generator = torch.Generator().manual_seed(11)
     if form == "loop":
-        out = sampler.sample(model, generator=generator, **_canvas(canvas))
+        out = sampler.sample_bound(model, generator=generator, **_canvas(canvas))
     else:
-        out = StepSampler(sampler.scheduler(model)).sample(
+        out = StepSampler(sampler.scheduler_bound(model)).sample_bound(
             model, generator=generator, **_canvas(canvas)
         )
     return out, generator.get_state()
@@ -273,9 +273,9 @@ def _sampled(sampler: Any, model: Any, form: str, **canvas: Any) -> Callable[[],
     def run() -> Any:
         generator = torch.Generator().manual_seed(4)
         if form == "loop":
-            out = sampler.sample(model, generator=generator, **canvas)
+            out = sampler.sample_bound(model, generator=generator, **canvas)
         else:
-            out = StepSampler(sampler.scheduler(model)).sample(
+            out = StepSampler(sampler.scheduler_bound(model)).sample_bound(
                 model, generator=generator, **canvas
             )
         return out.tokens, out.nfe, generator.get_state()
@@ -330,7 +330,7 @@ def test_rows_without_a_finite_entry_at_unmasked_positions(
 
 def _step(kind: str, sampling_dtype: str | None, model: Scripted, x: Tensor) -> Any:
     sampler = EDGE_SAMPLERS[kind](top_p=0.6, sampling_dtype=sampling_dtype)
-    scheduler = sampler.scheduler(model)
+    scheduler = sampler.scheduler_bound(model)
     scheduler.set_timesteps()
     for _ in range(2):  # a later step, where unmask probabilities are below 1
         generator = torch.Generator().manual_seed(8)

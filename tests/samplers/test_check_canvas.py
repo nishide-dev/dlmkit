@@ -71,12 +71,12 @@ def test_llada_blocks_are_checked_before_sampling() -> None:
     _refused(
         LLaDASampler(3, block_length=4), model, _prefix(8), ValueError, "num_steps"
     )
-    loop = StepSampler(sampler.scheduler(model))
+    loop = StepSampler(sampler.scheduler_bound(model))
     loop.check_canvas(model, _prefix(8))
     _refused(loop, model, _prefix(6), ValueError, "block_length")
     # The loop's own number of steps replaces the sampler's.
     _refused(
-        StepSampler(sampler.scheduler(model), num_inference_steps=3),
+        StepSampler(sampler.scheduler_bound(model), num_inference_steps=3),
         model,
         _prefix(8),
         ValueError,
@@ -88,7 +88,7 @@ def test_unequal_free_positions_are_checked_before_sampling() -> None:
     model = _mdlm()
     for runner in (
         ConfidenceUnmaskingSampler(4),
-        StepSampler(ConfidenceUnmaskingSampler(4).scheduler(model)),
+        StepSampler(ConfidenceUnmaskingSampler(4).scheduler_bound(model)),
         LLaDASampler(4),
     ):
         target = _llada() if isinstance(runner, LLaDASampler) else model
@@ -101,7 +101,7 @@ def test_length_and_prompt_support_are_checked_before_sampling() -> None:
     model = _mdlm()
     cast(Any, model.network).config.max_position_embeddings = 4
     sampler = MaskedAncestralSampler(LinearTimeGrid(2))
-    for runner in (sampler, StepSampler(sampler.scheduler(model))):
+    for runner in (sampler, StepSampler(sampler.scheduler_bound(model))):
         _refused(runner, model, _prefix(4), ValueError, "max_position_embeddings")
     _refused(
         GaussianAncestralSampler(LinearTimeGrid(2)),
@@ -145,7 +145,7 @@ def test_sample_refuses_through_the_same_check() -> None:
         recording_predict(model) as states,
         pytest.raises(ValueError, match="refused by the subclass"),
     ):
-        Refusing(LinearTimeGrid(2)).sample(model, batch_size=1, seq_len=4)
+        Refusing(LinearTimeGrid(2)).sample_bound(model, batch_size=1, seq_len=4)
     assert not states
 
 
@@ -172,7 +172,7 @@ def test_padding_needs_the_declared_capability() -> None:
         IncompatibleComponentsError,
         "does not take padding",
     )
-    scheduler = MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(model)
+    scheduler = MaskedAncestralSampler(LinearTimeGrid(2)).scheduler_bound(model)
     loop = StepSampler(scheduler)
     assert loop.supports_padding
     loop.check_canvas(model, canvas)

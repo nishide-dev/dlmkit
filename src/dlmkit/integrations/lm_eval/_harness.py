@@ -258,7 +258,7 @@ class HarnessLM(LM):
     ) -> list[str]:
         width = max(len(prompt) for prompt in prompts)
         if width == 0:
-            output = self.sampler.sample(
+            output = self.sampler.sample_bound(
                 self.model,
                 batch_size=len(prompts),
                 seq_len=length,
@@ -272,7 +272,7 @@ class HarnessLM(LM):
                 if prompt:
                     ids[row, width - len(prompt) :] = torch.tensor(prompt)
                     valid[row, width - len(prompt) :] = True
-            output = self.sampler.sample(
+            output = self.sampler.sample_bound(
                 self.model,
                 prompt_ids=ids.to(self._device),
                 attention_mask=None if bool(valid.all()) else valid.to(self._device),

@@ -29,7 +29,8 @@ prompt = tokenizer.apply_chat_template(
 
 # The weights come without a method or a sampler: build both.
 output = llada_sampler().sample(
-    llada_method().bind(model),
+    model,
+    method=llada_method(),
     prompt_ids=prompt.to(model.device),
     seq_len=prompt.shape[1] + 128,
     generator=torch.Generator(model.device).manual_seed(0),
@@ -61,7 +62,8 @@ model = AutoModel.from_pretrained(
 method = bd3lm_method(mask_token_id=50257, block_size=4, time_range=model.time_range())
 sampler = bd3lm_sampler(block_size=4)
 output = sampler.sample(
-    method.bind(model.eval()),
+    model.eval(),
+    method=method,
     batch_size=1,
     seq_len=1024,
     generator=torch.Generator().manual_seed(0),
@@ -96,7 +98,7 @@ output = sampler.sample(
 | `duo-distilled` | `s-sahoo/duo-distilled` | `08ee71faabfc0e2eaaa6cb1833ed3a486931ef2b` | `AutoModel` | `DUO` | `duo_method(vocab_size=50258)` | `duo_distilled_sampler()` | [loading checked](../validation/published-ports.md#evidence-mdlm-sedd-udlm-duo-and-elf) |
 | `elf-b` | `embedded-language-flows/ELF-B-owt-torch` | `146f84133c1389bfd4ef47f14ec7a955da22faa7` | `convert_checkpoint` | `ELF` | `elf_method()` | `elf_sampler()` | [loading checked](../validation/published-ports.md#evidence-mdlm-sedd-udlm-duo-and-elf) |
 | `diffusiongemma-26b-a4b-it` | `google/diffusiongemma-26B-A4B-it` | `f7f5b7f5fa82ffc52addd066915886d497f5517b` | `DiffusionGemmaWrapper` | `DiffusionGemmaForBlockDiffusion` | `diffusion_gemma_method()` | `diffusion_gemma_sampler()` | [loading checked](../validation/published-ports.md#evidence-diffusiongemma) |
-| `flung-8b` | `black-forest-labs/flung-8b` | `38e2406e4850e04e78f2032a7ad4c07e57ce81fe` | `AutoModel` | `FlungModel` | `flung_8b_method()` | `flung_8b_sampler()` | [validated](../validation/published-ports.md#evidence-flung-8b-and-two-nemotron-labs-sigma-8b-checkpoints) |
+| `flung-8b` | `black-forest-labs/flung-8b` | `38e2406e4850e04e78f2032a7ad4c07e57ce81fe` | `AutoModel` | `FlungModel` | `flung_method()` | `flung_sampler()` | [validated](../validation/published-ports.md#evidence-flung-8b-and-two-nemotron-labs-sigma-8b-checkpoints) |
 | `nemotron-labs-sigma-8b` | `nvidia/Nemotron-Labs-Sigma-8B` | `1ce07d33fb6af06b6d2bf8a60decd360f114caa8` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_sampler()` | [not verified](../validation/published-ports.md#evidence-checkpoints-without-a-run) |
 | `nemotron-labs-sigma-8b-instruct` | `nvidia/Nemotron-Labs-Sigma-8B-instruct` | `cd032e1bb5e3890d285b0e30ea189ebd1f889f12` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_sampler()` | [validated](../validation/published-ports.md#evidence-flung-8b-and-two-nemotron-labs-sigma-8b-checkpoints) |
 | `nemotron-labs-sigma-3b` | `nvidia/Nemotron-Labs-Sigma-3B` | `a1ce62ecb9fcc25e5cfba7eff81e3e6ee5173ebd` | `AutoModel` | `NemotronLabsSigmaModel` | `nemotron_sigma_method()` | `nemotron_sigma_sampler()` | [not verified](../validation/published-ports.md#evidence-checkpoints-without-a-run) |
@@ -126,7 +128,7 @@ output = sampler.sample(
 
 The table is the data of `tests/models/published_checkpoints.json`, and a test compares the two row by row, and the statuses with the sections they link to. Other tests build the method and the sampler of every row and check that they accept a small random model of the class; they read no published file.
 
-The licences of the weights are in [Licensing](../licensing.md#weights-dlmkit-can-load): the DiffuCoder checkpoints are for non-commercial research only, FLUNG 8B for non-commercial use only (CC BY-NC 4.0), and the Nemotron-Labs-Sigma checkpoints under NVIDIA's open model licence. The self-speculative distilled checkpoints of Nemotron-Labs-Sigma (`distill-spec-*`) are not supported.
+The licences of the weights are in [Licensing](../licensing.md#weights-dlmkit-can-load): the DiffuCoder checkpoints are for non-commercial research only, `flung-8b` for non-commercial use only (CC BY-NC 4.0), and the Nemotron-Labs-Sigma checkpoints under NVIDIA's open model licence. The self-speculative distilled checkpoints of Nemotron-Labs-Sigma (`distill-spec-*`) are not supported.
 
 ## Reading a publisher's checkpoint with `from_pretrained`
 
@@ -135,8 +137,8 @@ The licences of the weights are in [Licensing](../licensing.md#weights-dlmkit-ca
 - **No publisher's code is run.** The files' `auto_map` names the publisher's code. After `import dlmkit.models`, `AutoConfig` and `AutoModel` use DLMKit's classes, without `trust_remote_code`.
 - **The configuration is checked field by field.** A field that the network implements at one value only is refused at another with `ValueError`, and so is a field the class does not know; fields that do not concern the network are accepted and not read. Each family's page has its rules.
 - **Missing and unexpected tensors are reported, not refused.** As for any transformers model, a missing weight is initialised at random and an unexpected tensor left out, with a warning. Pass `output_loading_info=True` and check `missing_keys`, `unexpected_keys` and `mismatched_keys` for a file you do not know. A tensor of another shape is refused by transformers itself.
-- **Some tensors are left out without a report**, because the network of these classes has no use for them: `flow_velocity_head.*` of FLUNG 8B, and `noise_schedule.increment_values` and `ar_head.weight` of Nemotron-Labs-Sigma ([FLUNG 8B](flung-8b.md#the-model), [Nemotron-Labs-Sigma](nemotron-labs-sigma.md#the-model)).
-- **The precision.** Without `dtype`, transformers' default `"auto"` applies (in 5.24.0 and 5.26.0 alike) and gives the model the precision the files name: bf16 for the LLaDA, Dream, Nemotron and FLUNG 8B checkpoints and for DiffuCoder but DiffuCoder-7B-Base (saved in float16), float32 for the BD3-LM ones. A file that mixes precisions is read in one ([Nemotron-Labs-Sigma](nemotron-labs-sigma.md#the-model)). Pass `dtype=` for another.
+- **Some tensors are left out without a report**, because the network of these classes has no use for them: `flow_velocity_head.*` of FLUNG, and `noise_schedule.increment_values` and `ar_head.weight` of Nemotron-Labs-Sigma ([FLUNG](flung.md#the-model), [Nemotron-Labs-Sigma](nemotron-labs-sigma.md#the-model)).
+- **The precision.** Without `dtype`, transformers' default `"auto"` applies (in 5.24.0 and 5.26.0 alike) and gives the model the precision the files name: bf16 for the LLaDA, Dream, Nemotron and FLUNG checkpoints and for DiffuCoder but DiffuCoder-7B-Base (saved in float16), float32 for the BD3-LM ones. A file that mixes precisions is read in one ([Nemotron-Labs-Sigma](nemotron-labs-sigma.md#the-model)). Pass `dtype=` for another.
 - **What was read is not recorded.** The model does not say from which commit its files came, nor whether they are the pinned ones: pass `revision=`, and keep it with your results.
 - **A save reads back.** `save_pretrained` writes the publisher's names, so `AutoModel.from_pretrained` reads a save, or a fine-tune in the publisher's layout, as it reads the published files. Its method is the one you trained it with.
 - **A model shared with its own code** (a network or components of yours) is read with transformers' custom-code mechanism, `AutoModel.from_pretrained(..., trust_remote_code=True)` ([Share a model that holds your components](../guides/new-method.md#5-share-a-model-that-holds-your-components)).
@@ -150,13 +152,13 @@ Tokenizers and chat templates are transformers' own, used as they are; DLMKit ad
 | LLaDA | `PreTrainedTokenizerFast` (`AutoTokenizer` asks whether to run the publisher's code, because of `trust_remote_code: true` in its `tokenizer_config.json`) |
 | Dream, DiffuCoder | `Qwen2Tokenizer` (the files name a class in the publisher's own code, so `AutoTokenizer` raises `ValueError` without `trust_remote_code=True`) |
 | Nemotron-Labs-Diffusion | `AutoTokenizer` or `PreTrainedTokenizerFast` |
-| FLUNG 8B | `Qwen2Tokenizer`, the class its `tokenizer_config.json` names |
+| FLUNG | `Qwen2Tokenizer`, the class its `tokenizer_config.json` names |
 | DiffusionGemma | `GemmaTokenizer`, the class its `tokenizer_config.json` names; whether it gives the publisher's token sequences has not been checked |
 | Nemotron-Labs-Sigma | `PreTrainedTokenizerFast`; for the two compared checkpoints it gave the publisher's token ids for the prompts of the comparison on the published weights, and has not been checked on other texts |
 | MDLM, BD3-LM, SEDD, Duo | GPT-2's (`GPT2TokenizerFast`, `openai-community/gpt2`); the repositories of BD3-LM and Duo ship none |
 | UDLM | `google-bert/bert-base-uncased` ([The tokenizers](udlm-and-duo.md#the-tokenizers)) |
 
-For LLaDA, Dream, DiffuCoder and Nemotron-Labs-Diffusion, `apply_chat_template` applies the publisher's template. It gave the token ids of the publisher's tokenizer for two one-message questions in English, on LLaDA-8B-Base, LLaDA-8B-Instruct, LLaDA 1.5, Dream-v0-Base-7B, Dream-v0-Instruct-7B, DiffuCoder-7B-cpGRPO and Nemotron-Labs-Diffusion 8B Instruct (tests marked `published_ports`, which need the files). Other texts, conversations of several messages and the other checkpoints have not been checked, among them DiffuCoder-7B-Base and -Instruct, whose weights were not downloaded. For FLUNG 8B it gave the publisher's token ids for the six prompts and four passages of the comparison on the published weights, and has not been checked on other texts.
+For LLaDA, Dream, DiffuCoder and Nemotron-Labs-Diffusion, `apply_chat_template` applies the publisher's template. It gave the token ids of the publisher's tokenizer for two one-message questions in English, on LLaDA-8B-Base, LLaDA-8B-Instruct, LLaDA 1.5, Dream-v0-Base-7B, Dream-v0-Instruct-7B, DiffuCoder-7B-cpGRPO and Nemotron-Labs-Diffusion 8B Instruct (tests marked `published_ports`, which need the files). Other texts, conversations of several messages and the other checkpoints have not been checked, among them DiffuCoder-7B-Base and -Instruct, whose weights were not downloaded. For FLUNG it gave the publisher's token ids for the six prompts and four passages of the comparison on the published weights, and has not been checked on other texts.
 
 - LLaDA's mask token (126336) is in the vocabulary as `<|mdm_mask|>`, but it is not the tokenizer's `mask_token`; it is referred to by `mask_token_id` in the configuration.
 - The mask token of Dream and DiffuCoder is `<|mask|>` (151666), which is the tokenizer's `mask_token`.

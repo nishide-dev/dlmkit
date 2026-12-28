@@ -86,9 +86,9 @@ def test_free_positions_follow_the_conditional_given_the_prompt(
     model = OracleModel()
     sampler = EXACT[label]()
     sample = (
-        sampler.sample
+        sampler.sample_bound
         if form == "loop"
-        else StepSampler(sampler.scheduler(model)).sample
+        else StepSampler(sampler.scheduler_bound(model)).sample_bound
     )
     n = 4000
     out = sample(
@@ -129,7 +129,7 @@ def test_the_prompt_is_kept_and_seen_as_context(
     ids = torch.tensor([[5, 0, 0, 7, 0, 9, 0, 2], [1, 2, 0, 0, 3, 0, 0, 4]])
     mask = ids != 0
     with recording_predict(model) as states:
-        out = SAMPLERS[label]().sample(
+        out = SAMPLERS[label]().sample_bound(
             model,
             prompt_ids=ids,
             prompt_mask=mask,
@@ -145,7 +145,7 @@ def test_the_prompt_is_kept_and_seen_as_context(
 def test_confidence_counts_only_the_free_positions(golden_case) -> None:
     model = golden_method(golden_case("mdlm_transformer"))
     with recording_predict(model) as states:
-        out = ConfidenceUnmaskingSampler(10).sample(
+        out = ConfidenceUnmaskingSampler(10).sample_bound(
             model,
             prompt_ids=torch.tensor([[3, 4, 5, 6]]),
             seq_len=8,
@@ -177,9 +177,9 @@ def test_a_prompt_is_rejected_where_it_cannot_be_kept(
     sampler = SAMPLERS[label]()
     prompt: dict[str, Any] = {"prompt_ids": torch.tensor([[3]]), "seq_len": 4}
     with recording_predict(model) as states, pytest.raises(IncompatibleComponentsError):
-        sampler.sample(model, **prompt)
+        sampler.sample_bound(model, **prompt)
     with pytest.raises(IncompatibleComponentsError):
-        StepSampler(sampler.scheduler(model)).sample(model, **prompt)
+        StepSampler(sampler.scheduler_bound(model)).sample_bound(model, **prompt)
     assert not states
 
 
@@ -225,18 +225,18 @@ def test_invalid_prompts_are_rejected_before_any_call(
 ) -> None:
     model = golden_method(golden_case("mdlm_ddit"))
     with recording_predict(model) as states, pytest.raises(ValueError, match=error):
-        MaskedAncestralSampler(LinearTimeGrid(2)).sample(model, **prompt)
+        MaskedAncestralSampler(LinearTimeGrid(2)).sample_bound(model, **prompt)
     assert not states
 
 
 def test_a_prompt_must_be_long_integers(golden_case) -> None:
     model = golden_method(golden_case("mdlm_ddit"))
     with pytest.raises(TypeError, match=r"torch\.long"):
-        MaskedAncestralSampler(LinearTimeGrid(2)).sample(
+        MaskedAncestralSampler(LinearTimeGrid(2)).sample_bound(
             model, prompt_ids=torch.tensor([[1.0]]), seq_len=4
         )
     with pytest.raises(TypeError, match=r"torch\.bool"):
-        MaskedAncestralSampler(LinearTimeGrid(2)).sample(
+        MaskedAncestralSampler(LinearTimeGrid(2)).sample_bound(
             model, prompt_ids=torch.tensor([[1, 2]]), prompt_mask=torch.tensor([[1, 0]])
         )
 
@@ -246,7 +246,7 @@ def test_confidence_needs_equal_free_positions(golden_case) -> None:
     ids = torch.tensor([[1, 2, 0, 0], [1, 0, 0, 0]])
     sampler: Sampler = ConfidenceUnmaskingSampler(4)
     with pytest.raises(ValueError, match="same number of free positions"):
-        sampler.sample(model, prompt_ids=ids, prompt_mask=ids != 0)
+        sampler.sample_bound(model, prompt_ids=ids, prompt_mask=ids != 0)
 
 
 class SoftmaxOracleModel(OracleModel):
@@ -264,8 +264,8 @@ def test_confidence_needs_a_zero_mask_probability(form: str) -> None:
     sampler = ConfidenceUnmaskingSampler(LENGTH)
     with pytest.raises(IncompatibleComponentsError, match="zero_mask_probability"):
         if form == "loop":
-            sampler.sample(model, batch_size=2, seq_len=LENGTH)
+            sampler.sample_bound(model, batch_size=2, seq_len=LENGTH)
         else:
-            StepSampler(sampler.scheduler(model)).sample(
+            StepSampler(sampler.scheduler_bound(model)).sample_bound(
                 model, batch_size=2, seq_len=LENGTH
             )

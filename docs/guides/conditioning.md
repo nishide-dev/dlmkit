@@ -40,7 +40,7 @@ import torch
 from torch import Tensor, nn
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
-from dlmkit.models import DiffusionNetwork, NetworkOutput
+from dlmkit.models import DiffusionModelOutput, DiffusionPreTrainedModel
 from dlmkit.types import DiffusionState
 
 LETTERS, LENGTH, CLASSES = 8, 8, 2  # token ids 0..7; the mask token is id 8
@@ -73,7 +73,7 @@ class LabelNetConfig(PreTrainedConfig):
         super().__init__(**kwargs)
 
 
-class LabelNet(DiffusionNetwork):
+class LabelNet(DiffusionPreTrainedModel):
     """Token, position and label embeddings and two convolutions along the
     sequence. An illustration; it ignores the time."""
 
@@ -116,7 +116,7 @@ class LabelNet(DiffusionNetwork):
         )
         for conv in self.mix:
             h = h + torch.relu(conv(h.transpose(1, 2))).transpose(1, 2)
-        return NetworkOutput(logits=self.head(h))
+        return DiffusionModelOutput(logits=self.head(h))
 
 
 AutoConfig.register("label_conv_net", LabelNetConfig, exist_ok=True)
@@ -320,7 +320,8 @@ class ClassConditionalSampler(Sampler):
 
 
 out = ClassConditionalSampler(labels=[0, 1, 0, 1], num_steps=LENGTH).sample(
-    bound,
+    model,
+    method=method,
     batch_size=4,
     seq_len=LENGTH,
     generator=torch.Generator().manual_seed(3),

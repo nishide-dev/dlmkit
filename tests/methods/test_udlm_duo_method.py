@@ -389,11 +389,11 @@ def test_the_greedy_step_form_and_a_prompt_are_refused(
 ) -> None:
     sampler = _distilled_sampler()
     calls: list[tuple[type[Exception], str, Callable[[Any], object]]] = [
-        (ValueError, "'greedy' has no step form", sampler.scheduler),
+        (ValueError, "'greedy' has no step form", sampler.scheduler_bound),
         (
             IncompatibleComponentsError,
             "keeps a prompt fixed under absorbing diffusion only",
-            lambda model: sampler.sample(
+            lambda model: sampler.sample_bound(
                 model, prompt_ids=inputs.tokens(2, 3, seed=37), seq_len=14
             ),
         ),
@@ -461,7 +461,9 @@ def test_the_canvas_is_bounded_by_the_published_context(
         with pytest.raises(
             ValueError, match=f"seq_len {length + 1} is above the {length}"
         ) as refused:
-            PRESET_SAMPLERS[family]().sample(model, batch_size=1, seq_len=length + 1)
+            PRESET_SAMPLERS[family]().sample_bound(
+                model, batch_size=1, seq_len=length + 1
+            )
         messages.add(str(refused.value))
     assert len(messages) == 1
 

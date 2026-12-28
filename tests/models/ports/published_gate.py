@@ -769,10 +769,12 @@ def compare_generation(
             mask = torch.tensor(run["attention_mask"], device=device)
             generator = torch.Generator(device=device).manual_seed(run["seed"] or 0)
             runner = (
-                sampler if form == "loop" else StepSampler(sampler.scheduler(model))
+                sampler
+                if form == "loop"
+                else StepSampler(sampler.scheduler_bound(model))
             )
             with torch.no_grad():
-                out = runner.sample(
+                out = runner.sample_bound(
                     model,
                     prompt_ids=prompt,
                     attention_mask=mask,
