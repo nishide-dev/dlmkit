@@ -38,6 +38,7 @@ from dlmkit.methods import (
     DiffusionMethod,
     bd3lm_method,
     llada_method,
+    llada_sampler,
     mdlm_method,
     sedd_method,
 )
@@ -337,7 +338,7 @@ def test_the_harness_runs_tasks_and_records_the_settings(
 
 
 class Declaring(LLaDAModelLM):
-    """A class that declares both defaults."""
+    """A class that declares both defaults, others than LLaDA's."""
 
     built: ClassVar[list[str]] = []
 
@@ -345,14 +346,23 @@ class Declaring(LLaDAModelLM):
         self.built.append("method")
         return llada_method(mask_token_id=FEW_MASK)
 
-    def default_sampler(self) -> MaskedAncestralSampler:
+    def default_sampler(self, **settings: Any) -> Any:
         self.built.append("sampler")
         return _sampler()
 
 
 class Unfit(Declaring):
-    def default_sampler(self) -> Any:  # reads a score, which LLaDA does not give
+    def default_sampler(self, **settings: Any) -> Any:
+        # It reads a score, which LLaDA does not give.
         return AnalyticScoreSampler(LinearTimeGrid(3))
+
+
+class WithoutASampler(LLaDAModelLM):
+    default_sampler = None
+
+
+class WithoutDefaults(WithoutASampler):
+    default_method = None
 
 
 def _of(cls: type[LLaDAModelLM]) -> LLaDAModelLM:
@@ -399,6 +409,26 @@ def test_declared_components_give_what_given_ones_give(
     assert same_values(declared.get_model_info(), given.get_model_info())
 
 
+def test_lladas_own_defaults_give_what_given_ones_give() -> None:
+    model = _of(LLaDAModelLM)
+    options: dict[str, Any] = {"seed": 3, "likelihood_time_samples": 2}
+    given = HarnessLM(
+        model,
+        _few_words(),
+        method=llada_method(mask_token_id=FEW_MASK),
+        sampler=llada_sampler(),
+        **options,
+    )
+    declared = HarnessLM(model, _few_words(), **options)
+    assert declared.loglikelihood(SCORE) == given.loglikelihood(SCORE)
+    texts = declared.generate_until(GENERATE)
+    assert texts == given.generate_until(GENERATE)
+    assert any(texts)
+    info = declared.get_model_info()
+    assert same_values(info, given.get_model_info())
+    assert info["dlmkit"]["sampler"]["config"]["type"] == "llada"
+
+
 def test_the_adapter_binds_the_model_once(monkeypatch: pytest.MonkeyPatch) -> None:
     bindings: list[Any] = []
     original = DiffusionMethod.bind
@@ -420,7 +450,7 @@ def test_the_adapter_binds_the_model_once(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_a_generation_request_without_a_sampler_is_refused_before_the_model() -> None:
     """The adapter is built, and answers likelihood requests, without one."""
-    model = _of(LLaDAModelLM)
+    model = _of(WithoutASampler)
     lm = HarnessLM(
         model,
         _few_words(),
@@ -429,7 +459,7 @@ def test_a_generation_request_without_a_sampler_is_refused_before_the_model() ->
         likelihood_time_samples=2,
     )
     counted = Counter(model)
-    with pytest.raises(TypeError, match=r"^HarnessLM needs sampler=.*LLaDAModelLM"):
+    with pytest.raises(TypeError, match=r"^HarnessLM needs sampler=.*WithoutASampler"):
         lm.generate_until(GENERATE)
     assert counted.calls == 0
     lm.loglikelihood(SCORE)
@@ -456,8 +486,8 @@ def test_the_adapter_takes_the_model_and_not_a_bound_object() -> None:
         assert "_bound" not in str(raised.value)  # it has no such form
     with pytest.raises(TypeError, match=r"takes the model as an nn\.Module, got str"):
         HarnessLM("llada", _few_words())
-    with pytest.raises(TypeError, match=r"HarnessLM needs method=\.\.\.: LLaDAModelLM"):
-        HarnessLM(bound.model, _few_words())
+    with pytest.raises(TypeError, match=r"HarnessLM needs method=.*: WithoutDefaults"):
+        HarnessLM(_of(WithoutDefaults), _few_words())
 
 
 def _bpe_tokenizer() -> PreTrainedTokenizerFast:

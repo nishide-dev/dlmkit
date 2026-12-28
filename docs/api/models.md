@@ -72,4 +72,6 @@
 
 ::: dlmkit.models.DiffusionModelOutput
 
+::: dlmkit.models.DiffusionGenerateOutput
+
 ::: dlmkit.models.convert_checkpoint

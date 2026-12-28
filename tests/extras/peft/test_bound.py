@@ -20,7 +20,13 @@ from dlmkit.evaluation import (
     evaluate,
     evaluate_bound,
 )
-from dlmkit.methods import BoundMethod, DiffusionMethod, mdlm_method
+from dlmkit.methods import (
+    BoundMethod,
+    DiffusionMethod,
+    llada_method,
+    llada_sampler,
+    mdlm_method,
+)
 from dlmkit.methods.method import unwrapped
 from dlmkit.models import ELF, MDLM, DDiTConfig, DDiTModel, MDLMConfig
 from dlmkit.objectives import ELFState
@@ -28,8 +34,10 @@ from dlmkit.protocols import check_capabilities
 from dlmkit.samplers import ELFSampler, MaskedAncestralSampler, StepSampler
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
+from tests.baseline import weighted
 from tests.support import bound_families as families
-from tests.support.bound_methods import check_routing, network
+from tests.support.bits import assert_same_bits
+from tests.support.bound_methods import Counter, check_routing, network
 
 
 def test_a_peft_model_is_called_through_its_wrapper() -> None:
@@ -286,3 +294,69 @@ def test_an_elf_model_with_adapters_takes_its_self_conditioning_input() -> None:
             generator=torch.Generator().manual_seed(4),
         )
     assert out.tokens.shape == (2, 6)
+
+
+# --- a class with defaults and a generate ---------------------------------------------
+
+
+def _adapted_llada() -> tuple[PeftModel, nn.Module]:
+    """A small LLaDA with trained-looking LoRA adapters, and the same model
+    without them."""
+    torch.manual_seed(0)
+    base = weighted.llada().network
+    adapted = get_peft_model(base, LoraConfig(r=2, target_modules=["q_proj", "v_proj"]))
+    generator = torch.Generator().manual_seed(1)
+    with torch.no_grad():
+        for name, parameter in adapted.named_parameters():
+            if "lora_B" in name:
+                parameter.normal_(generator=generator)
+    assert isinstance(adapted, PeftModel)
+    return adapted.eval(), weighted.llada().network.eval()
+
+
+def test_an_adapted_llada_samples_and_generates_with_its_class_defaults() -> None:
+    """The defaults are read from the model inside; the sampler calls the
+    ``PeftModel``. ``PeftModel`` hands ``generate`` to the model inside, whose
+    layers are the adapted ones, so the tokens are the same."""
+    adapted, plain = _adapted_llada()
+    prompt = torch.tensor([[5, 6, 7], [0, 8, 9]])
+    mask = torch.tensor([[1, 1, 1], [0, 1, 1]])
+    options: dict[str, Any] = {
+        "prompt_ids": prompt,
+        "attention_mask": mask,
+        "seq_len": 11,
+    }
+    counted = Counter(adapted)
+
+    def sample(model: nn.Module, **given: Any) -> Tensor:
+        generator = torch.Generator().manual_seed(2)
+        sampler = llada_sampler()
+        return sampler.sample(model, generator=generator, **options, **given).tokens
+
+    declared = sample(adapted)
+    assert counted.calls == 128
+    method = llada_method(mask_token_id=MASK)
+    assert_same_bits(declared, sample(adapted, method=method), "tokens")
+    generated = adapted.generate(
+        prompt,
+        mask,
+        max_new_tokens=8,
+        generator=torch.Generator().manual_seed(2),
+    )
+    assert_same_bits(generated, declared, "tokens")
+    assert not torch.equal(sample(plain), declared)
+
+
+def test_the_record_of_an_adapted_llada_is_that_of_the_defaults_written() -> None:
+    adapted, _ = _adapted_llada()
+
+    def record(**given: Any) -> str:
+        return evaluate(
+            adapted,
+            UnconditionalGeneration(num_samples=2, seq_len=6),
+            generator=torch.Generator().manual_seed(2),
+            **given,
+        ).to_json()
+
+    method = llada_method(mask_token_id=MASK)
+    assert record() == record(method=method, sampler=llada_sampler())

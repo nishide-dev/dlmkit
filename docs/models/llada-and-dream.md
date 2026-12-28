@@ -10,7 +10,7 @@ Status: implemented (first released in 0.1.0; later additions are noted where th
 
 - **The fields.** The configuration stores the publishers' fields under their names (`d_model`, `n_layers`, `n_heads`, `n_kv_heads`, `mlp_hidden_size`, `mlp_ratio`, `embedding_size`, `vocab_size`, `max_sequence_length`, `rms_norm_eps`, `rope_theta`, `rope_full_precision`, `mask_token_id`, `pad_token_id`, `eos_token_id`, `init_std`), DLMKit's `exact_attention_kernel`, and `tie_word_embeddings` (only `False`). transformers' standard names (`hidden_size`, `num_hidden_layers`, `num_attention_heads`, `num_key_value_heads`, `max_position_embeddings`, `initializer_range`) read and write the same fields. Built in code, the defaults are the published 8B values.
 - **Refusals.** The publishers' fields fall in three groups: read; checked, and refused with `ValueError` unless at the value the network implements (for example `weight_tying=True` is refused); and ignored as irrelevant to the network (accepted at any value and kept). An argument that is none of these, nor one of transformers' configuration fields, nor DLMKit's own (`exact_attention_kernel`, `tie_word_embeddings`), is refused with `ValueError`. The arguments are checked when the configuration is built, and the fields `to_dict()` exposes are checked again when a network is built from it, so a configuration changed after it was built into a refused state builds no network. Fields that transformers removes from `to_dict()` (its transient fields) are outside that check, and nothing is checked for a configuration changed on a network already built. The configuration cannot tell a publisher's file from its own save, so a publisher's file that holds one of transformers' fields or of DLMKit's own fields (for example `exact_attention_kernel`, or `tie_word_embeddings: false`) is accepted without a message.
-- **The model.** `LLaDAModelLM` declares an attention structure, position ids, a time per position and the cache of a clean prefix ([What a network declares](../concepts/model.md#what-a-network-declares)), does not read the time, supports gradient checkpointing, and has no `generate`.
+- **The model.** `LLaDAModelLM` declares an attention structure, position ids, a time per position and the cache of a clean prefix ([What a network declares](../concepts/model.md#what-a-network-declares)), does not read the time, and supports gradient checkpointing. Its class declares `llada_method()`, with the mask token of its configuration, and `llada_sampler()` as its [defaults](../concepts/samplers.md#the-defaults-of-a-class), so the samplers and the evaluation take the model without `method=`, and it generates with them through its own [`generate`](#lladas-generate).
 
 ## The Dream model
 
@@ -226,7 +226,18 @@ answers = tokenizer.batch_decode(
     out.tokens[:, prompt["input_ids"].shape[1] :], skip_special_tokens=True
 )
 print(answers)
+
+# The same call with the model's own generate, from a new generator with the
+# same seed: the one above has been drawn from.
+ids = model.generate(
+    prompt["input_ids"].to("cuda"),
+    prompt["attention_mask"].to("cuda"),
+    max_new_tokens=128,
+    generator=torch.Generator("cuda").manual_seed(0),
+)
 ```
+
+`generate` is described [below](#lladas-generate). This example was not run with it.
 
 DiffuCoder-7B-cpGRPO with the settings of its model card:
 
@@ -273,3 +284,67 @@ print(answer.split("<|dlm_pad|>")[0])
 ```
 
 DiffuCoder's weights are licensed for non-commercial research only ([Licensing](../licensing.md)).
+
+### LLaDA's `generate`
+
+`LLaDAModelLM.generate` runs `llada_sampler()` with `llada_method()`, the defaults that the class declares, and returns the tokens of `sampler.sample(model, ...)` with the same generator state:
+
+```python
+import torch
+
+from dlmkit.models import LLaDAConfig, LLaDAModelLM
+from dlmkit.samplers import LLaDASampler
+
+torch.manual_seed(0)
+model = LLaDAModelLM(
+    LLaDAConfig(
+        vocab_size=64,
+        d_model=32,
+        n_layers=2,
+        n_heads=4,
+        mlp_hidden_size=64,
+        max_sequence_length=32,
+        mask_token_id=63,
+        pad_token_id=0,
+        eos_token_id=0,
+    )
+).eval()
+prompt = torch.tensor([[5, 6, 7], [0, 8, 9]])
+attention_mask = torch.tensor([[1, 1, 1], [0, 1, 1]])  # padded on the left
+
+ids = model.generate(prompt, attention_mask, max_new_tokens=8, steps=4)
+assert ids.shape == (2, 3 + 8)
+output = model.generate(
+    prompt, attention_mask, max_new_tokens=8, steps=4, return_dict_in_generate=True
+)
+assert torch.equal(output.sequences, ids)
+assert output.nfe == 4 and output.num_masked.shape == (2,)
+
+# The same with the sampler, whose method can be left out too.
+sampled = LLaDASampler(num_steps=4).sample(
+    model, prompt_ids=prompt, attention_mask=attention_mask, seq_len=3 + 8
+)
+assert torch.equal(sampled.tokens, ids)
+```
+
+| `generate` | `LLaDASampler` and `sample` | The publisher's `generate` | Default |
+|---|---|---|---|
+| `input_ids` | `prompt_ids` | `prompt` | required |
+| `attention_mask` | `attention_mask` | `attention_mask` | none |
+| `max_new_tokens` | `seq_len` − prompt length | `gen_length` | 128, the publisher's |
+| `steps` | `num_steps` | `steps` | 128 |
+| `block_length` | `block_length` | `block_length` | one block |
+| `temperature` | `temperature` | `temperature` | 0 |
+| `remasking` | `remasking` | `remasking` | `"low_confidence"` |
+| `cfg_scale` | `cfg_scale` | `cfg_scale` | 0 |
+| `confidence_eos_token_id` | `confidence_eos_token_id` | `confidence_eos_eot_inf` (a switch; see above) | none |
+| `generator` | `generator` | none (torch's global generator) | torch's default generator |
+
+- **The length.** Without `max_new_tokens`, 128 positions are generated: the default `gen_length` of LLaDA's `generate.py`, and LLaDA's value only, not one for every model. A `block_length` that is given must divide it.
+- **What it returns.** The prompts and the generated tokens. With `return_dict_in_generate=True`, a `dlmkit.models.DiffusionGenerateOutput` (a `ModelOutput`) with `sequences`, `nfe` (the number of model calls), `num_masked` (per row, the generated positions that still hold the mask token) and `lengths`, which is `None` for LLaDA.
+- **No end-of-sequence rule.** Every row has `max_new_tokens` generated positions, and tokens after an end-of-sequence token are returned as they are. `confidence_eos_token_id` changes the order in which positions are revealed; it does not stop anything.
+- **It is not transformers' `generate`.** The model does not derive from `GenerationMixin`: `can_generate()` is false, and no `generation_config` is read, attached or saved. Arguments of transformers' that are not in the table (`generation_config`, `max_length`, `eos_token_id`, `logits_processor`, `stopping_criteria`, `streamer`, `num_beams`, `num_return_sequences`, ...) raise `TypeError`. The `generation_config.json` of the three published checkpoints was read once, from local copies: it holds token ids and a version only, none of the settings above.
+- **Another method or sampler.** `generate` takes neither: call `sampler.sample(model, method=method, ...)`. A setting that is left out, or `None`, has the value of `llada_sampler()`. Whether the weights were trained with the default method is not checked.
+- **Subclasses.** A subclass that overrides `forward` does not generate until it declares `default_method` and `default_sampler` again (`TypeError`). The settings above are passed to `default_sampler` by name when they are given, so a `default_sampler` of your own that takes none works for a `generate` without settings.
+- **Wrapped models.** A PEFT `PeftModel` with LoRA adapters, made without a `task_type`, hands `generate` to the model inside, which has the adapters in its layers. Only that form was tested: PEFT's wrapper for the task type `CAUSAL_LM` expects a `prepare_inputs_for_generation`, which this model does not have. Other kinds of adapters were not tested: with one that works in the `PeftModel`'s own `forward` (prompt tuning, for example), `generate` does not go through it, so use a sampler on the `PeftModel`. `DataParallel` and `DistributedDataParallel` have no `generate`: call `sampler.sample(wrapper, ...)`, which goes through the wrapper. `generate` of the model inside bypasses it: `DataParallel` does not distribute the calls, and the wrapper's hooks do not run.
+- **Checked** on small random models on the CPU (`tests/models/test_llada_generate.py`): the tokens, `nfe`, `num_masked` and the generator's state are those of the sampler, bit for bit. The same tests, with those of the refused arguments, `can_generate()` and saving, also pass with transformers 5.24.0, the lower bound. Not verified: `generate` on published weights, on a GPU or in bfloat16.

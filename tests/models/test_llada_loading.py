@@ -125,14 +125,16 @@ def test_the_declarations_of_the_network() -> None:
     assert LLaDAModelLM.cache_layer_types == (DynamicLayer,)
 
 
-def test_the_network_does_not_generate() -> None:
+def test_the_model_generates_without_transformers_generation() -> None:
+    """What it generates is in ``test_llada_generate.py``."""
     config = LLaDAConfig(
         d_model=32, n_layers=1, n_heads=4, mlp_hidden_size=48, vocab_size=64,
         embedding_size=64, mask_token_id=63, pad_token_id=0, eos_token_id=0,
     )  # fmt: skip
     model = LLaDAModelLM(config)
     assert not model.can_generate()
-    assert not hasattr(model, "generate")
+    assert callable(model.generate)
+    assert "generate" in vars(LLaDAModelLM)
 
 
 def test_the_embeddings_are_the_published_modules() -> None:

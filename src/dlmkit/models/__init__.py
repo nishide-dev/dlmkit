@@ -26,6 +26,7 @@ from transformers import AutoConfig, AutoModel
 from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
 from dlmkit.models._convert_checkpoint import convert_checkpoint
+from dlmkit.models._generate import DiffusionGenerateOutput
 from dlmkit.models._network import DiffusionModelOutput, DiffusionPreTrainedModel
 from dlmkit.models.ddit.configuration_ddit import DDiTConfig
 from dlmkit.models.ddit.configuration_published_ddit import (
@@ -84,6 +85,7 @@ __all__ = [
     "DDiTModel",
     "DUOConfig",
     "DiffusionGemmaForBlockDiffusion",
+    "DiffusionGenerateOutput",
     "DiffusionModelOutput",
     "DiffusionPreTrainedModel",
     "DreamConfig",
