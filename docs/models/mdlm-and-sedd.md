@@ -2,7 +2,7 @@
 
 This page covers the published MDLM and SEDD models: their classes, how the files are read, their methods and samplers, and the rules that they share with BD3-LM, UDLM and Duo, whose networks are the same DDiT.
 
-Status: implemented (since 0.4.0).
+Status: implemented. The classes `MDLM`, `SEDD` and `BD3LM`, and the methods outside the model, since 0.4.0; 0.3.0 converted the same checkpoints into a `DiffusionLanguageModel`, a class that 0.4.0 removed.
 
 - **MDLM** (Sahoo et al., 2024): `MDLM` reads `kuleshov-group/mdlm-owt` with `from_pretrained`. Its method is `mdlm_method(mask_token_id=50257)`, its sampler `mdlm_sampler()`. [The guide](../guides/train-and-sample.md#12-mdlm) has an example.
 - **SEDD** (Lou et al., 2024): `SEDD` reads `louaaron/sedd-small` after a conversion made once, and `BD3LM` reads `kuleshov-group/sedd-noeos-owt` with `from_pretrained` ([SEDD](#sedd)).

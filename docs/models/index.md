@@ -2,7 +2,7 @@
 
 DLMKit reads published diffusion language models with its own networks, under the publishers' names. This page says what such a port is and which published models share a network; the other pages of the section cover loading, each family of models, and adding a port.
 
-Status: implemented; under these names since 0.4.0 (0.3.0 read the same weights into a `DiffusionLanguageModel`, a class that was removed after 0.3.0). Each model page states its own status. Most published files are read with `AutoModel.from_pretrained` after `import dlmkit.models`; `sedd-small` and ELF-B are converted once with `convert_checkpoint` ([Loading weights](loading.md)). What was compared with what is in [What the tests compare](../validation/models-and-methods.md), and for the published weights in [The published weights](../validation/models-and-methods.md#the-published-weights).
+Status: implemented; the models under the publishers' names, used with a method, since 0.4.0. 0.3.0 read the weights that it supported (LLaDA, Dream, DiffuCoder, Nemotron-Labs-Diffusion, BD3-LM, MDLM, SEDD, UDLM, Duo and ELF-B) into a `DiffusionLanguageModel`, a class that 0.4.0 removed; FLUNG 8B, Nemotron-Labs-Sigma and DiffusionGemma are supported since 0.4.0. Each model page states its own status. Most published files are read with `AutoModel.from_pretrained` after `import dlmkit.models`; `sedd-small` and ELF-B are converted once with `convert_checkpoint` ([Loading weights](loading.md)). What was compared with what is in [What the tests compare](../validation/models-and-methods.md), and for the published weights in [The published weights](../validation/models-and-methods.md#the-published-weights).
 
 ## What a port is
 
