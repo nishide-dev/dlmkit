@@ -6,12 +6,17 @@ each pair of a text or mark colour and a ground that the site uses. Body text,
 links and code need 4.5:1, lines and icons that carry meaning 3:1.
 
 The pairs are listed below, by hand: which colour lies on which is not read
-from the rules of the stylesheet. So that a new colour is not forgotten, a
-colour that a scheme declares and no pair names is an error. ``rule`` is only
-checked as a ground: as a line it separates, and is below 3:1. What the
-script does not see: text on an image (the site puts none on a pattern), a
-colour with an opacity, and the colours that are the theme's own (the search
-dialog).
+from the rules of the stylesheet, so a rule that puts a listed colour on a
+new ground is not noticed. What is noticed is a new ``--dlm-`` colour: one that
+``:root`` or a scheme declares and no pair names is an error, and so is one
+written as a value in any other rule, which may only refer to another
+property. ``rule`` is only checked as a ground: as a line it separates, and is
+below 3:1.
+
+Not covered: a colour written directly in a property such as ``color`` or in
+a property without the ``--dlm-`` prefix, the colours that are the theme's own
+(the search dialog), a colour with an opacity, and the colours of images (the
+logo and the patterns).
 
 Usage: python scripts/check_site_contrast.py [--css FILE]
 
@@ -71,9 +76,12 @@ PAIRS: tuple[tuple[str, str, float], ...] = (
     *((ink, ground, TEXT) for ink in CODE_INKS for ground in CODE_GROUNDS),
 )
 COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
-PROPERTY = re.compile(r"--dlm-([\w-]+)\s*:\s*([^;]+);")
+RULE = re.compile(r"([^{};]+)\{([^{}]*)\}")
+PROPERTY = re.compile(r"--dlm-([\w-]+)\s*:\s*([^;]+)")
 REFERENCE = re.compile(r"var\(--dlm-([\w-]+)\)")
 HEX = re.compile(r"#[0-9a-fA-F]{6}")
+# A value that is no colour: an image, a number or a length.
+NO_COLOUR = re.compile(r"url\([^)]*\)|[\d.]+[a-z%]*")
 
 
 class Result(NamedTuple):
@@ -84,22 +92,31 @@ class Result(NamedTuple):
     minimum: float
 
 
+def _rules(css: str) -> list[tuple[str, dict[str, str]]]:
+    """The selector and the ``--dlm-`` properties of each rule, rules inside
+    ``@media`` included."""
+    return [
+        (selector.strip(), {n: v.strip() for n, v in PROPERTY.findall(body)})
+        for selector, body in RULE.findall(COMMENT.sub("", css))
+    ]
+
+
 def _block(css: str, selector: str) -> dict[str, str]:
-    """The ``--dlm-`` properties of the rule whose selector is exactly
-    ``selector``."""
-    match = re.search(rf"(?:^|[}};])\s*{re.escape(selector)}\s*\{{([^{{}}]*)\}}", css)
-    if match is None:
-        raise ValueError(f"no rule {selector!r} in the stylesheet")
-    return {name: value.strip() for name, value in PROPERTY.findall(match.group(1))}
+    """The ``--dlm-`` properties of the only rule with this selector."""
+    found = [properties for name, properties in _rules(css) if name == selector]
+    if len(found) != 1:
+        raise ValueError(f"{len(found)} rules {selector!r}, expected one")
+    return found[0]
 
 
-def scheme_colours(css: str, scheme: str) -> tuple[dict[str, str], set[str]]:
-    """Every colour a scheme can use, as ``#rrggbb`` by name, and the names
-    that the scheme itself declares."""
-    css = COMMENT.sub("", css)
-    shared = _block(css, ":root")
-    own = _block(css, f'[data-md-color-scheme="{SCHEMES[scheme]}"]')
-    values = shared | own
+def _scheme_selector(scheme: str) -> str:
+    return f'[data-md-color-scheme="{SCHEMES[scheme]}"]'
+
+
+def scheme_colours(css: str, scheme: str) -> dict[str, str]:
+    """Every colour that ``:root`` and a scheme declare, as ``#rrggbb`` by
+    name."""
+    values = _block(css, ":root") | _block(css, _scheme_selector(scheme))
 
     def resolve(name: str, seen: tuple[str, ...] = ()) -> str | None:
         if name in seen:
@@ -111,12 +128,25 @@ def scheme_colours(css: str, scheme: str) -> tuple[dict[str, str], set[str]]:
             return resolve(reference.group(1), (*seen, name))
         if HEX.fullmatch(value):
             return value.lower()
-        if name in own and not value.startswith("url("):
-            raise ValueError(f"--dlm-{name}: {value} is not a #rrggbb colour")
-        return None
+        if NO_COLOUR.fullmatch(value):
+            return None
+        raise ValueError(f"--dlm-{name}: {value} is not a #rrggbb colour")
 
-    colours = {name: colour for name in values if (colour := resolve(name))}
-    return colours, own.keys() & colours.keys()
+    return {name: colour for name in values if (colour := resolve(name))}
+
+
+def _misplaced(css: str) -> list[str]:
+    """The ``--dlm-`` properties outside ``:root`` and the schemes that are
+    neither a reference nor an image, number or length."""
+    declaring = {":root", *map(_scheme_selector, SCHEMES)}
+    return [
+        f"--dlm-{name}: {value} in the rule {selector!r}; declare the colour in "
+        ":root or in the schemes and refer to it"
+        for selector, properties in _rules(css)
+        if selector not in declaring
+        for name, value in properties.items()
+        if not REFERENCE.fullmatch(value) and not NO_COLOUR.fullmatch(value)
+    ]
 
 
 def _luminance(colour: str) -> float:
@@ -137,11 +167,11 @@ def contrast(first: str, second: str) -> float:
 def check(css: str) -> tuple[list[Result], list[str]]:
     """The ratio of every pair in both schemes, and every problem found."""
     results = []
-    problems = []
+    problems = _misplaced(css)
     named = {name for ink, ground, _ in PAIRS for name in (ink, ground)}
     for scheme in SCHEMES:
-        colours, own = scheme_colours(css, scheme)
-        for name in sorted(own - named):
+        colours = scheme_colours(css, scheme)
+        for name in sorted(colours.keys() - named):
             problems.append(f"--dlm-{name} is in no pair ({scheme} scheme)")
         for ink, ground, minimum in PAIRS:
             if missing := {ink, ground} - colours.keys():

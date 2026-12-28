@@ -418,7 +418,7 @@ def test_the_patterns_repeat_without_a_seam() -> None:
 
 
 def test_the_stylesheet_and_the_pictures_share_the_palette() -> None:
-    colours, _ = contrast.scheme_colours(_css(), "light")
+    colours = contrast.scheme_colours(_css(), "light")
     palette = {
         "cream": art.CREAM,
         "orange": art.ORANGE,
@@ -492,9 +492,38 @@ def test_the_contrast_ratio_is_the_one_of_wcag() -> None:
         ("--dlm-muted-fg: #5a5249;", "--dlm-muted-fg: #a09080;", "muted-fg on bg is"),
         ("--dlm-link: var(--dlm-blue);", "--dlm-link: var(--dlm-orange);", "link on"),
         ("--dlm-surface: #fff8ee;", "", "no colour surface"),
-        ("--dlm-rule: #e3cba8;", "--dlm-rule: #e3cba8; --dlm-x: #000000;", "--dlm-x"),
+        (
+            "--dlm-rule: #e3cba8;",
+            "--dlm-rule: #e3cba8; --dlm-x: #000000;",
+            "--dlm-x is in no pair (light scheme)",
+        ),
+        (
+            "--dlm-red: #e8382c;",
+            "--dlm-red: #e8382c; --dlm-x: #000000;",
+            "--dlm-x is in no pair (light scheme)",
+        ),
+        ("--dlm-red: #e8382c;", "--dlm-red: #a01010;", "ink on red is"),
+        (
+            "--dlm-kind: var(--dlm-red);",
+            "--dlm-kind: #a01010;",
+            "--dlm-kind: #a01010 in the rule",
+        ),
+        (
+            "--dlm-kind: var(--dlm-red);",
+            "--dlm-kind: var(--dlm-red); --dlm-x: rgb(0 0 0);",
+            "--dlm-x: rgb(0 0 0) in the rule",
+        ),
     ],
-    ids=["too light", "orange text on cream", "missing", "not covered"],
+    ids=[
+        "too light",
+        "orange text on cream",
+        "missing",
+        "not covered in a scheme",
+        "not covered in :root",
+        "too dark in :root",
+        "a value in another rule",
+        "another notation in another rule",
+    ],
 )
 def test_the_contrast_check_finds_a_bad_colour(
     old: str, new: str, problem: str
@@ -502,4 +531,27 @@ def test_the_contrast_check_finds_a_bad_colour(
     css = _css()
     assert css.count(old) == 1
     problems = contrast.check(css.replace(old, new))[1]
-    assert any(problem in found and "light" in found for found in problems), problems
+    assert any(problem in found for found in problems), problems
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ("@media print { :root { --dlm-bg: #ffffff; } }", "2 rules ':root'"),
+        ('[data-md-color-scheme="slate"] { --dlm-bg: #000000; }', "2 rules"),
+    ],
+    ids=["in a media query", "a second rule of a scheme"],
+)
+def test_the_contrast_check_refuses_a_second_declaring_rule(
+    extra: str, message: str
+) -> None:
+    # Only one rule is read for each, so another one could change a colour
+    # unseen.
+    with pytest.raises(ValueError, match=re.escape(message)):
+        contrast.check(_css() + extra)
+
+
+def test_the_contrast_check_reads_one_notation() -> None:
+    css = _css().replace("--dlm-red: #e8382c;", "--dlm-red: rgb(232 56 44);")
+    with pytest.raises(ValueError, match="is not a #rrggbb colour"):
+        contrast.check(css)
