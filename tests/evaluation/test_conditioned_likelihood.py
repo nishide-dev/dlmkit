@@ -19,13 +19,12 @@ import pytest
 import torch
 from torch import Tensor
 
-from dlmkit.evaluation import (
-    MaskedLikelihoodBound,
-    check_masked_bound,
-    evaluate,
-    masked_diffusion_nelbo,
+from dlmkit.evaluation import MaskedLikelihoodBound, evaluate_bound
+from dlmkit.evaluation.metrics.likelihood import (
+    _check_masked_bound,
+    _masked_diffusion_nelbo,
+    stratified_times,
 )
-from dlmkit.evaluation.metrics.likelihood import stratified_times
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.masked import unmask_probability
 from dlmkit.methods import (
@@ -465,7 +464,7 @@ def _replay_conditioned(
 def test_the_estimators_draws_are_the_conditioned_integrand(schedule: str) -> None:
     model = TimedPosterior(SCHEDULES[schedule](0.3))
     x0 = torch.tensor([[0, 1, 1, 0], [1, 1, 0, 1], [0, 0, 1, 1]])
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         model,
         x0,
         num_time_samples=5,
@@ -522,7 +521,7 @@ def test_the_estimator_converges_to_the_continuous_integral(
     k, batch, replicates = 128, 32768, 4
     tolerance = math.sqrt(moment / (4 * k * batch * replicates) / 1e-3)
     x0 = torch.tensor([[0, 0], [1, 1]]).repeat(batch // 2, 1)
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         model,
         x0,
         num_time_samples=k,
@@ -545,7 +544,7 @@ def test_a_plateau_at_one_near_t_0_is_finite_and_converges() -> None:
     c = 2 * math.log(2)
     tolerance = math.sqrt(c**2 / 0.75 / (4 * k * batch * replicates) / 1e-3)
     x0 = torch.tensor([[0, 0], [1, 1]]).repeat(batch // 2, 1)
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         model,
         x0,
         num_time_samples=k,
@@ -555,7 +554,7 @@ def test_a_plateau_at_one_near_t_0_is_finite_and_converges() -> None:
     assert bool(torch.isfinite(bound.sequence_nll).all())
     assert abs(bound.nelbo - math.log(2) / 2) < tolerance
     # The plateau with alpha(1) = 0 goes through the unconditioned path.
-    zero = masked_diffusion_nelbo(
+    zero = _masked_diffusion_nelbo(
         PairsInTime(Plateau(0.0), a=0.0, b=0.0),
         x0[:512],
         num_time_samples=16,
@@ -635,7 +634,7 @@ def _recorded_case(name: str) -> tuple[Any, Tensor, int, dict[str, Any]]:
 def test_the_path_without_a_clean_end_is_unchanged_bit_for_bit(name: str) -> None:
     model, ids, seed, options = _recorded_case(name)
     generator = torch.Generator().manual_seed(seed)
-    bound = masked_diffusion_nelbo(model, ids, generator=generator, **options)
+    bound = _masked_diffusion_nelbo(model, ids, generator=generator, **options)
     got = [[v.hex() for v in row] for row in bound.sequence_nll.tolist()]
     assert got == RECORDED[name]["sequence_nll"]
     # The same random numbers were drawn: the generator is where it was.
@@ -653,13 +652,13 @@ def test_a_tiny_clean_end_takes_the_conditioned_route_and_agrees(schedule: str) 
     # (measured: at most 1.1e-7 relative; equal for two of the schedules).
     ids = torch.randint(0, 2, (64, 4), generator=torch.Generator().manual_seed(0))
     options: dict[str, Any] = {"num_time_samples": 16, "num_replicates": 4}
-    tiny = masked_diffusion_nelbo(
+    tiny = _masked_diffusion_nelbo(
         TimedPosterior(SCHEDULES[schedule](1e-12)),
         ids,
         generator=torch.Generator().manual_seed(5),
         **options,
     )
-    zero = masked_diffusion_nelbo(
+    zero = _masked_diffusion_nelbo(
         TimedPosterior(SCHEDULES[schedule](0.0)),
         ids,
         generator=torch.Generator().manual_seed(5),
@@ -710,11 +709,11 @@ def test_the_log_linear_estimate_is_the_estimate_under_eps_0_bit_for_bit(
     model = _ddit(eps)
     ids = torch.randint(0, 8, (4, 12), generator=torch.Generator().manual_seed(seed))
     options: dict[str, Any] = {"num_time_samples": 6, "num_replicates": 3}
-    trained = masked_diffusion_nelbo(
+    trained = _masked_diffusion_nelbo(
         model, ids, generator=torch.Generator().manual_seed(seed), **options
     )
     process = MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), 8)
-    swapped = masked_diffusion_nelbo(
+    swapped = _masked_diffusion_nelbo(
         model.method.swap(process=process).bind(model.model),
         ids,
         generator=torch.Generator().manual_seed(seed),
@@ -728,9 +727,9 @@ def test_the_log_linear_estimate_is_the_estimate_under_eps_0_bit_for_bit(
 def test_the_mdlm_preset_is_evaluated_as_trained() -> None:
     network = _network(time_conditioning=False)
     model = mdlm_method(mask_token_id=8).bind(network)
-    assert check_masked_bound(model) is model.process
+    assert _check_masked_bound(model) is model.process
     task = MaskedLikelihoodBound([[0, 1, 2, 3], [4, 5, 6, 7]], num_time_samples=4)
-    result = evaluate(model, task, generator=torch.Generator().manual_seed(0))
+    result = evaluate_bound(model, task, generator=torch.Generator().manual_seed(0))
     assert math.isfinite(result.metrics["nelbo"])
     assert result.metrics["alpha_one"] == pytest.approx(1e-3, rel=1e-15)
 
@@ -761,7 +760,7 @@ def test_an_end_outside_the_unit_interval_is_refused(end: float, message: str) -
     generator = torch.Generator().manual_seed(0)
     state = generator.get_state()
     with pytest.raises(IncompatibleComponentsError, match=message):
-        masked_diffusion_nelbo(
+        _masked_diffusion_nelbo(
             model, torch.tensor([[0, 1]]), num_time_samples=1, generator=generator
         )
     assert torch.equal(generator.get_state(), state)
@@ -785,7 +784,7 @@ def test_a_process_other_than_the_librarys_masked_process_is_refused() -> None:
     model = TimedPosterior()
     model.process = _DuckProcess()  # ty: ignore[invalid-assignment]  # the refused case
     with pytest.raises(IncompatibleComponentsError, match="Derive the process from"):
-        check_masked_bound(model)
+        _check_masked_bound(model)
 
 
 @pytest.mark.parametrize("graph", ["absorbing", "uniform"])
@@ -802,7 +801,7 @@ def test_score_entropy_models_stay_refused_for_their_parameterization(
     model = method.bind(_network())
     message = "log_probs" if graph == "absorbing" else "HasMaskingSchedule"
     with pytest.raises(IncompatibleComponentsError, match=message):
-        check_masked_bound(model)
+        _check_masked_bound(model)
 
 
 def test_a_log_probs_network_reading_the_total_noise_is_bounded_as_it_samples() -> None:
@@ -827,7 +826,7 @@ def test_a_log_probs_network_reading_the_total_noise_is_bounded_as_it_samples() 
         return predict(state, **options)
 
     model.predict = recording  # records the times it is given
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         model,
         torch.tensor([[0, 1, 2, 3]]),
         num_time_samples=3,
@@ -853,7 +852,7 @@ def test_a_zero_probability_gives_an_infinite_bound_not_nan() -> None:
     # it either; in general one infinite draw does not show that): the
     # value, the row's estimate and the record say inf, not nan.
     model = TimedPosterior(_log_linear(0.3), beta=-math.inf)  # p(1) = 0
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         model,
         torch.tensor([[0, 0], [1, 1]]),
         num_time_samples=8,
@@ -866,7 +865,7 @@ def test_a_zero_probability_gives_an_infinite_bound_not_nan() -> None:
     assert bound.perplexity_bound == math.inf
     assert not bool(torch.isnan(bound.sequence_nll).any())
     record = MaskedLikelihoodBound([[0, 0], [1, 1]], num_time_samples=8)
-    result = evaluate(model, record, generator=torch.Generator().manual_seed(0))
+    result = evaluate_bound(model, record, generator=torch.Generator().manual_seed(0))
     assert result.metrics["nelbo"] == math.inf
     assert json.loads(result.to_json())["metrics"]["nelbo"] == "inf"
 
@@ -876,13 +875,13 @@ def test_probability_on_the_mask_token_gives_a_larger_bound() -> None:
     # prediction goes to the mask token.
     ids = torch.tensor([[0, 1, 1, 0], [1, 0, 0, 1]])
     options: dict[str, Any] = {"num_time_samples": 6, "num_replicates": 2}
-    clean = masked_diffusion_nelbo(
+    clean = _masked_diffusion_nelbo(
         TimedPosterior(_log_linear(0.3)),
         ids,
         generator=torch.Generator().manual_seed(3),
         **options,
     )
-    leaky = masked_diffusion_nelbo(
+    leaky = _masked_diffusion_nelbo(
         TimedPosterior(_log_linear(0.3), mask_logit=0.5),
         ids,
         generator=torch.Generator().manual_seed(3),
@@ -897,14 +896,14 @@ def test_an_end_close_to_one_is_accepted_and_finite(alpha_one: float) -> None:
     # The mask probability is a quotient of the schedule's 1 - alpha values,
     # whose closed form keeps their precision; the log-linear one is t.
     model = TimedPosterior(_log_linear(alpha_one))
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         model,
         torch.tensor([[0, 1, 1, 0]]),
         num_time_samples=4,
         num_replicates=2,
         generator=torch.Generator().manual_seed(0),
     )
-    reference = masked_diffusion_nelbo(
+    reference = _masked_diffusion_nelbo(
         TimedPosterior(_log_linear(0.0)),
         torch.tensor([[0, 1, 1, 0]]),
         num_time_samples=4,
@@ -939,14 +938,14 @@ def test_one_block_is_the_conditioned_whole_sequence_estimate_bit_for_bit(
     )
     ids = torch.randint(0, 31, (3, 16), generator=torch.Generator().manual_seed(seed))
     options: dict[str, Any] = {"num_time_samples": 3, "num_replicates": 2}
-    block = masked_diffusion_nelbo(
+    block = _masked_diffusion_nelbo(
         method.bind(network),
         ids,
         generator=torch.Generator().manual_seed(seed),
         block_size=16,
         **options,
     )
-    plain = masked_diffusion_nelbo(
+    plain = _masked_diffusion_nelbo(
         method.swap(objective=MDLMObjective()).bind(network),
         ids,
         generator=torch.Generator().manual_seed(seed),
@@ -961,7 +960,7 @@ def test_one_block_is_the_conditioned_whole_sequence_estimate_bit_for_bit(
 
 def test_the_record_says_what_was_estimated() -> None:
     model = TimedPosterior(_log_linear(0.3))
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         model,
         torch.tensor([[0, 1]]),
         num_time_samples=2,
@@ -973,7 +972,7 @@ def test_the_record_says_what_was_estimated() -> None:
     assert record["num_time_samples"] == 2 and record["num_replicates"] == 2
     assert record["t_min"] == 0.0
     task = MaskedLikelihoodBound([[0, 1], [1, 0], [1, 1]], num_time_samples=2)
-    result = evaluate(model, task, generator=torch.Generator(), batch_size=2)
+    result = evaluate_bound(model, task, generator=torch.Generator(), batch_size=2)
     assert result.metrics["alpha_one"] == pytest.approx(0.3, rel=1e-15)
     estimand = result.conditions["task"]["arguments"]["estimand"]
     assert estimand == {
@@ -985,6 +984,6 @@ def test_the_record_says_what_was_estimated() -> None:
         "network_time": "the model's own time t",
     }
     truncated = MaskedLikelihoodBound([[0, 1]], num_time_samples=2, t_min=0.1)
-    result = evaluate(model, truncated, generator=torch.Generator())
+    result = evaluate_bound(model, truncated, generator=torch.Generator())
     assert result.metrics["alpha_one"] == pytest.approx(0.3, rel=1e-15)
     assert result.conditions["task"]["arguments"]["t_min"] == 0.1

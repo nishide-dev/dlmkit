@@ -698,11 +698,11 @@ def test_the_options_are_kept_in_the_configuration(eos: int | list[int]) -> None
 
 
 def test_evaluate_passes_the_lengths_to_a_task_that_takes_them() -> None:
-    from dlmkit.evaluation import UnconditionalGeneration, evaluate
+    from dlmkit.evaluation import UnconditionalGeneration, evaluate_bound
 
     model = _model()
     sampler = BlockDiffusionSampler(4, **_rule([3, 9]))
-    result = evaluate(
+    result = evaluate_bound(
         model,
         UnconditionalGeneration(3, 8),
         sampler=sampler,
@@ -722,7 +722,7 @@ def test_evaluate_passes_the_lengths_to_a_task_that_takes_them() -> None:
 
 
 def test_evaluate_refuses_a_task_without_lengths_before_generating() -> None:
-    from dlmkit.evaluation import SudokuInfilling, evaluate, generate_sudoku
+    from dlmkit.evaluation import SudokuInfilling, evaluate_bound, generate_sudoku
 
     model = _model()
     puzzles, solutions = generate_sudoku(
@@ -731,7 +731,7 @@ def test_evaluate_refuses_a_task_without_lengths_before_generating() -> None:
     biased = Biased(model, [0.0, 0.0], 3, torch.Generator())
     try:
         with pytest.raises(ValueError, match="lengths"):
-            evaluate(
+            evaluate_bound(
                 model,
                 SudokuInfilling(puzzles, solutions),
                 sampler=BlockDiffusionSampler(1, **_rule(3)),

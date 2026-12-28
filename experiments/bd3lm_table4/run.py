@@ -262,8 +262,9 @@ def evaluate_command(args: argparse.Namespace) -> None:
         target = torch.ones_like(ids, dtype=torch.bool)
         target[:, settings["context_positions"]] = False
         bound = masked_diffusion_nelbo(
-            model,
+            model.model,
             ids,
+            method=model.method,
             target_mask=target,
             num_time_samples=settings["num_time_samples"],
             num_replicates=settings["num_replicates"],

@@ -28,12 +28,11 @@ import torch
 from torch import Tensor
 
 import dlmkit.evaluation.metrics.score_entropy as score_entropy_bound
-from dlmkit.evaluation import (
-    ScoreEntropyLikelihoodBound,
-    check_score_entropy_bound,
-    evaluate,
-    masked_diffusion_nelbo,
-    score_entropy_nelbo,
+from dlmkit.evaluation import ScoreEntropyLikelihoodBound, evaluate_bound
+from dlmkit.evaluation.metrics.likelihood import _masked_diffusion_nelbo
+from dlmkit.evaluation.metrics.score_entropy import (
+    _check_score_entropy_bound,
+    _score_entropy_nelbo,
 )
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.interpolating import (
@@ -706,7 +705,7 @@ def test_each_draw_is_replayed_from_the_definitions(
         target_mask = torch.tensor(targets)
     generator = torch.Generator().manual_seed(11)
     replay = torch.Generator().manual_seed(11)
-    bound = score_entropy_nelbo(
+    bound = _score_entropy_nelbo(
         model,
         torch.tensor(rows),
         target_mask=target_mask,
@@ -775,7 +774,7 @@ def test_the_truncated_estimate_converges_to_the_exact_integral(
     # draws are checked one by one above instead.)
     model = ScoreModel(*case)
     x0, rows, replicates, strata, t_min = (0, 1), 16384, 8, 16, 1e-2
-    bound = score_entropy_nelbo(
+    bound = _score_entropy_nelbo(
         model,
         torch.tensor([x0] * rows),
         num_time_samples=strata,
@@ -882,7 +881,7 @@ def test_the_derived_score_gives_the_masked_bound() -> None:
     mean, variance = _strata_moments(score_model, x0, strata, t_min)
     tolerance = math.sqrt(variance / (rows * replicates * 1e-3))
     ids = torch.tensor([x0] * rows)
-    scored = score_entropy_nelbo(
+    scored = _score_entropy_nelbo(
         score_model,
         ids,
         num_time_samples=strata,
@@ -890,7 +889,7 @@ def test_the_derived_score_gives_the_masked_bound() -> None:
         generator=torch.Generator().manual_seed(8),
         t_min=t_min,
     )
-    masked_bound = masked_diffusion_nelbo(
+    masked_bound = _masked_diffusion_nelbo(
         probs_model,
         ids,
         num_time_samples=strata,
@@ -918,7 +917,7 @@ def test_a_zero_score_gives_inf_and_a_nan_standard_error() -> None:
     task = ScoreEntropyLikelihoodBound(
         [[1, 0], [0, 2]], num_time_samples=4, num_replicates=3
     )
-    result = evaluate(model, task, generator=torch.Generator().manual_seed(0))
+    result = evaluate_bound(model, task, generator=torch.Generator().manual_seed(0))
     assert result.metrics["score_entropy_nelbo"] == math.inf
     assert math.isnan(result.metrics["score_entropy_nelbo_standard_error"])
     assert result.metrics["score_entropy_perplexity_bound"] == math.inf
@@ -938,7 +937,7 @@ def test_a_nan_score_where_it_is_read_raises() -> None:
             return out
 
     with pytest.raises(ValueError, match="NaN"):
-        score_entropy_nelbo(
+        _score_entropy_nelbo(
             _NaN(True, 0.3),
             torch.tensor([(0, 1)]),
             num_time_samples=2,
@@ -949,7 +948,7 @@ def test_a_nan_score_where_it_is_read_raises() -> None:
 def test_the_names_of_the_bound_and_of_the_truncated_integral() -> None:
     model = ScoreModel(False, 0.25)
     ids = torch.tensor(SEQUENCES)
-    bound = score_entropy_nelbo(
+    bound = _score_entropy_nelbo(
         model, ids, num_time_samples=2, generator=torch.Generator().manual_seed(1)
     )
     assert not bound.truncated
@@ -972,7 +971,7 @@ def test_the_names_of_the_bound_and_of_the_truncated_integral() -> None:
     assert bound.to_dict()["score_entropy_nelbo"] == pytest.approx(
         bound.prior_term + bound.diffusion_term, rel=1e-12
     )
-    truncated = score_entropy_nelbo(
+    truncated = _score_entropy_nelbo(
         model,
         ids,
         num_time_samples=2,
@@ -1067,11 +1066,11 @@ def test_refusals_come_before_any_draw(case: str) -> None:
     generator = torch.Generator().manual_seed(0)
     state = generator.get_state()
     with pytest.raises(IncompatibleComponentsError, match=message):
-        score_entropy_nelbo(
+        _score_entropy_nelbo(
             model, torch.tensor([(0, 1)]), num_time_samples=2, generator=generator
         )
     with pytest.raises(IncompatibleComponentsError, match=message):
-        check_score_entropy_bound(model)
+        _check_score_entropy_bound(model)
     assert torch.equal(generator.get_state(), state)
     assert model.calls == []
 
@@ -1113,7 +1112,7 @@ def test_argument_refusals_come_before_any_draw(case: str) -> None:
     generator = torch.Generator().manual_seed(0)
     state = generator.get_state()
     with pytest.raises(error, match=message):
-        score_entropy_nelbo(model, ids, generator=generator, **arguments)
+        _score_entropy_nelbo(model, ids, generator=generator, **arguments)
     assert torch.equal(generator.get_state(), state)
     assert model.calls == []
 
@@ -1148,7 +1147,7 @@ def test_a_sedd_network_on_the_total_noise_is_bounded(
     model = _tiny_sedd(graph)
     model.train()
     ids = torch.tensor([[0, 1, 2, 3, 4], [4, 3, 2, 1, 0]])
-    bound = score_entropy_nelbo(
+    bound = _score_entropy_nelbo(
         model,
         ids,
         num_time_samples=4,
@@ -1168,7 +1167,7 @@ def test_the_task_records_the_estimand_and_its_counts() -> None:
     model = ScoreModel(False, 0.25)
     sequences = [[0, 1], [2, 0, 1], [2, 2], [1, 0, 0]]
     task = ScoreEntropyLikelihoodBound(sequences, num_time_samples=3, num_replicates=3)
-    result = evaluate(
+    result = evaluate_bound(
         model, task, generator=torch.Generator().manual_seed(5), batch_size=4
     )
     arguments = result.conditions["task"]["arguments"]
@@ -1204,7 +1203,7 @@ def test_the_task_records_the_estimand_and_its_counts() -> None:
     generator = torch.Generator().manual_seed(5)
     expected = {}
     for group in ([0, 2], [1, 3]):
-        bound = score_entropy_nelbo(
+        bound = _score_entropy_nelbo(
             model,
             torch.tensor([sequences[i] for i in group]),
             num_time_samples=3,
@@ -1216,7 +1215,7 @@ def test_the_task_records_the_estimand_and_its_counts() -> None:
     assert [row["score_entropy_nelbo"] for row in result.per_example] == [
         expected[i] for i in range(4)
     ]
-    again = evaluate(
+    again = evaluate_bound(
         model, task, generator=torch.Generator().manual_seed(5), batch_size=4
     )
     assert again.to_json() == result.to_json()
@@ -1230,7 +1229,7 @@ def test_the_task_names_a_truncated_integral_as_such() -> None:
         target_masks=[[True, True], [False, True]],
         t_min=0.01,
     )
-    result = evaluate(
+    result = evaluate_bound(
         ScoreModel(True, 0.3), task, generator=torch.Generator().manual_seed(0)
     )
     assert set(result.metrics) == {
@@ -1264,7 +1263,7 @@ def test_the_task_is_registered_and_takes_no_sampler() -> None:
     assert isinstance(task, ScoreEntropyLikelihoodBound)
     sampler = AnalyticScoreSampler(LinearTimeGrid(4, t_end=0))
     with pytest.raises(ValueError, match="takes no sampler"):
-        evaluate(
+        evaluate_bound(
             ScoreModel(True, 0.3),
             task,
             generator=torch.Generator(),
@@ -1297,7 +1296,7 @@ def test_a_time_whose_alpha_rounds_to_one_raises_with_the_remedy(
 
     monkeypatch.setattr(score_entropy_bound, "stratified_times", tiny)
     with pytest.raises(ValueError, match=r"rounds to 1 in float64.*another seed"):
-        score_entropy_nelbo(
+        _score_entropy_nelbo(
             ScoreModel(True, 0.3),
             torch.tensor([(0, 1)]),
             num_time_samples=1,
@@ -1325,14 +1324,14 @@ def test_near_eps_one_alpha_rounds_to_one_at_small_times_and_t_min_avoids_it() -
     with pytest.raises(
         ValueError, match=r"rounds to 1 in float64.*another seed.*raise t_min"
     ):
-        score_entropy_nelbo(
+        _score_entropy_nelbo(
             model, ids, num_time_samples=1, num_replicates=1, generator=generator
         )
     assert model.calls == []
     assert not torch.equal(generator.get_state(), state)
     # A t_min above the threshold avoids it, and the result is named as a
     # truncated estimate.
-    bound = score_entropy_nelbo(
+    bound = _score_entropy_nelbo(
         model,
         ids[:4],
         num_time_samples=1,

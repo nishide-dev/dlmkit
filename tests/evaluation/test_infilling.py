@@ -9,7 +9,7 @@ import torch
 
 from dlmkit.evaluation import (
     HumanEvalInfilling,
-    evaluate,
+    evaluate_bound,
     make_task,
     normalise_lines,
 )
@@ -161,7 +161,7 @@ def test_infilling_end_to_end(sampler: Any) -> None:
         )
         for i, p in enumerate(PROBLEMS)
     ]
-    result = evaluate(
+    result = evaluate_bound(
         Oracle(sequences),
         task,
         sampler=sampler,

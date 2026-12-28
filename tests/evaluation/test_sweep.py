@@ -8,7 +8,7 @@ import torch
 
 from dlmkit.evaluation import (
     SudokuInfilling,
-    evaluate,
+    evaluate_bound,
     generate_sudoku,
     sweep_samplers,
 )
@@ -34,7 +34,7 @@ def _task() -> SudokuInfilling:
 
 
 def test_the_record_gives_the_batch_sizes_and_the_nfe_per_example() -> None:
-    result = evaluate(
+    result = evaluate_bound(
         _model(),
         _task(),
         sampler=MaskedAncestralSampler(LinearTimeGrid(4), final_step="argmax"),
@@ -56,10 +56,12 @@ def test_a_sweep_runs_each_setting_with_the_same_examples_and_seed() -> None:
         "ancestral-8": MaskedAncestralSampler(LinearTimeGrid(8), final_step="argmax"),
         "confidence-10": ConfidenceUnmaskingSampler(num_steps=10),
     }
-    sweep = sweep_samplers(model, task, samplers, seed=7, batch_size=3)
+    sweep = sweep_samplers(
+        model.model, task, samplers, method=model.method, seed=7, batch_size=3
+    )
     assert list(sweep.results) == list(samplers)
     for label, sampler in samplers.items():
-        alone = evaluate(
+        alone = evaluate_bound(
             model,
             task,
             sampler=sampler,
@@ -88,13 +90,15 @@ def test_a_sweep_runs_each_setting_with_the_same_examples_and_seed() -> None:
 
 
 def test_a_sweep_needs_settings_and_a_generation_task() -> None:
+    model = _model()
     with pytest.raises(ValueError, match="at least one"):
-        sweep_samplers(_model(), _task(), {}, seed=0)
+        sweep_samplers(model.model, _task(), {}, method=model.method, seed=0)
     with pytest.raises(ValueError, match="generator"):
         sweep_samplers(
-            _model(),
+            model.model,
             _task(),
             {"a": MaskedAncestralSampler(LinearTimeGrid(4))},
+            method=model.method,
             seed=0,
             generator=torch.Generator(),
         )

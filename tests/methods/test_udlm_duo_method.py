@@ -473,8 +473,9 @@ def test_the_canvas_is_bounded_by_the_published_context(
 
 def _score_entropy(model: Any, generator: torch.Generator) -> Any:
     return score_entropy_nelbo(
-        model,
+        model.model,
         inputs.tokens(2, 10, seed=66),
+        method=model.method,
         num_time_samples=3,
         num_replicates=2,
         generator=generator,
@@ -483,8 +484,9 @@ def _score_entropy(model: Any, generator: torch.Generator) -> Any:
 
 def _discrete_time(steps: int | None) -> Callable[[Any, torch.Generator], Any]:
     return lambda model, generator: discrete_time_nelbo(
-        model,
+        model.model,
         inputs.tokens(2, 10, seed=66),
+        method=model.method,
         sampler=inputs.bound_sampler(),
         num_step_samples=steps,
         num_replicates=2,

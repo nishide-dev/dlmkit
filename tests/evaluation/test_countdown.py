@@ -10,7 +10,7 @@ import torch
 from dlmkit.evaluation import (
     CountdownPrompted,
     check_countdown_answer,
-    evaluate,
+    evaluate_bound,
     extract_countdown_expression,
     make_task,
 )
@@ -166,7 +166,7 @@ def test_countdown_end_to_end(sampler: Any) -> None:
             strict=True,
         )
     )
-    result = evaluate(
+    result = evaluate_bound(
         Answerer(answers, 20),
         task,
         sampler=sampler,

@@ -1,12 +1,15 @@
-"""How an entry that samples takes a model (private): it binds the model to the
-method it is given, or to the default its class declares.
+"""How an entry that samples or evaluates takes a model (private): it binds the
+model to the method it is given, or to the default its class declares, and an
+entry that generates with a sampler left out takes the class's default too.
 
-A class declares its default with a method ``default_method(self)`` that builds
-a :class:`~dlmkit.methods.DiffusionMethod`. Nothing else is read to choose one:
-not the configuration's name, not the checkpoint. A class that declares none is
-refused.
+A class declares its defaults with the methods ``default_method(self)``, which
+builds a :class:`~dlmkit.methods.DiffusionMethod`, and ``default_sampler(self)``,
+which builds a sampler. Nothing else is read to choose one: not the
+configuration's name, not the checkpoint. A class that declares none is refused.
 """
 
+import inspect
+from collections.abc import Callable
 from typing import Any
 
 from torch import nn
@@ -19,6 +22,55 @@ from dlmkit.methods.method import (
 )
 from dlmkit.protocols import _effective_declaration
 from dlmkit.samplers.base import SAMPLING_MODEL, has_sampling_members
+
+_LIKELIHOOD = "evaluate_bound with the task {}"
+
+ENTRIES: dict[str, tuple[str, str | None]] = {
+    "sample": ("model", "sample_bound"),
+    "scheduler": ("model", "scheduler_bound"),
+    "evaluate": ("model, task", "evaluate_bound"),
+    "sweep_samplers": ("model, task, samplers", "evaluate_bound, once per setting"),
+    "masked_diffusion_nelbo": (
+        "model, input_ids",
+        _LIKELIHOOD.format("MaskedLikelihoodBound"),
+    ),
+    "check_masked_bound": ("model", _LIKELIHOOD.format("MaskedLikelihoodBound")),
+    "score_entropy_nelbo": (
+        "model, input_ids",
+        _LIKELIHOOD.format("ScoreEntropyLikelihoodBound"),
+    ),
+    "check_score_entropy_bound": (
+        "model",
+        _LIKELIHOOD.format("ScoreEntropyLikelihoodBound"),
+    ),
+    "discrete_time_nelbo": (
+        "model, input_ids, sampler=sampler",
+        _LIKELIHOOD.format("DiscreteTimeLikelihoodBound"),
+    ),
+    "check_discrete_time_bound": (
+        "model, sampler=sampler",
+        _LIKELIHOOD.format("DiscreteTimeLikelihoodBound"),
+    ),
+    "HarnessLM": ("model, tokenizer", None),
+}
+"""The entries that take the model, by name, for their error messages: the
+arguments that a call has beside ``method=``, and what takes a bound object or
+a :class:`~dlmkit.samplers.SamplingModel` made by hand instead (``None``:
+nothing does)."""
+
+
+def _declared(model: nn.Module, attribute: str) -> tuple[Callable[[], Any] | None, str]:
+    """The method ``attribute`` that the class of ``model``, inside its
+    wrappers, declares for its own ``forward``, bound to that model, or
+    ``None``, and then why there is none."""
+    network = unwrapped(model)
+    declaration, why = _effective_declaration(network, "forward", attribute)
+    if declaration is None or declaration == ():
+        return None, why
+    build: Any = declaration
+    if hasattr(build, "__get__"):  # a function, a classmethod or a staticmethod
+        build = build.__get__(network, type(network))
+    return build, why
 
 
 def default_method_of(model: nn.Module, *, entry: str) -> DiffusionMethod:
@@ -34,31 +86,30 @@ def default_method_of(model: nn.Module, *, entry: str) -> DiffusionMethod:
     with ``default_method = None``. A ``torch.compile`` wrapper is not removed,
     and its class declares none.
 
-    ``entry`` names the entry in the error. Without a declaration, a module
-    with the four members of a :class:`~dlmkit.samplers.SamplingModel` is
-    taken for one made by hand, and the error names ``<entry>_bound`` too.
+    ``entry`` names the entry in the error (:data:`ENTRIES`). Without a
+    declaration, a module with the four members of a
+    :class:`~dlmkit.samplers.SamplingModel` is taken for one made by hand, and
+    the error names what takes these too.
 
     Raises:
         TypeError: If the class declares no default, or its declaration
             returns something else than a method.
     """
-    network = unwrapped(model)
-    name = type(network).__name__
-    declaration, why = _effective_declaration(network, "forward", "default_method")
-    if declaration is None or declaration == ():
-        if has_sampling_members(model):
+    name = type(unwrapped(model)).__name__
+    arguments, extension = ENTRIES[entry]
+    build, why = _declared(model, "default_method")
+    if build is None:
+        if extension is not None and has_sampling_members(model):
             why = (
                 f"{why} An object with {', '.join(SAMPLING_MODEL)} of its own goes "
-                f"to {entry}_bound"
+                f"to {extension}"
             )
         raise TypeError(
             f"{entry} needs method=...: {name} has no default method, and none is "
             "guessed from the configuration or the checkpoint. Pass the method "
-            f"the model was trained with: {entry}(model, method=method). {why}".rstrip()
+            f"the model was trained with: {entry}({arguments}, method=method). "
+            f"{why}".rstrip()
         )
-    build: Any = declaration
-    if hasattr(build, "__get__"):  # a function, a classmethod or a staticmethod
-        build = build.__get__(network, type(network))
     method = build()
     if not isinstance(method, DiffusionMethod):
         raise TypeError(
@@ -68,24 +119,76 @@ def default_method_of(model: nn.Module, *, entry: str) -> DiffusionMethod:
     return method
 
 
+def default_sampler_of(model: nn.Module, *, entry: str) -> Any:
+    """The default sampler that the class of ``model`` declares, found by the
+    rule of :func:`default_method_of` and built by ``default_sampler(self)``,
+    called without arguments. A parameter without a default in that method is
+    a setting that the model cannot tell: it is refused here, by name.
+
+    The sampler is the class's whatever the method is. The sampler's own checks
+    decide whether it can sample the model bound to another method.
+
+    Raises:
+        TypeError: If the class declares no default, or its declaration needs
+            an argument or returns something without ``sample_bound``. What the
+            declaration raises itself is passed on.
+    """
+    name = type(unwrapped(model)).__name__
+    call = f"{entry}({ENTRIES[entry][0]}, sampler=sampler)"
+    build, why = _declared(model, "default_sampler")
+    if build is None:
+        raise TypeError(
+            f"{entry} needs sampler=... to generate: {name} has no default sampler, "
+            "and none is guessed from the configuration or the checkpoint. Pass "
+            f"it: {call}. {why}".rstrip()
+        )
+    needed = [
+        parameter.name
+        for parameter in inspect.signature(build).parameters.values()
+        if parameter.default is parameter.empty
+        and parameter.kind not in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD)
+    ]
+    if needed:
+        raise TypeError(
+            f"{entry} needs sampler=... to generate: {name}.default_sampler needs "
+            f"{', '.join(needed)}, which {entry} does not take. Build the sampler "
+            f"and pass it: {call}"
+        )
+    sampler = build()
+    if not callable(getattr(sampler, "sample_bound", None)):
+        raise TypeError(
+            f"{name}.default_sampler() must return a sampler (an object with "
+            f"sample_bound), got {type(sampler).__name__}"
+        )
+    return sampler
+
+
 def check_model(model: object, *, entry: str) -> None:
     """Refuse, for the entry named ``entry``, what is not a model to bind: an
     object already bound to a method, and one that is not an ``nn.Module``.
 
     Raises:
-        TypeError: With the name ``<entry>_bound``, which takes these.
+        TypeError: With what takes these (:data:`ENTRIES`), if anything does.
     """
+    arguments, extension = ENTRIES[entry]
     if isinstance(model, nn.Module) and holds_bound_method(model):
+        instead = (
+            "" if extension is None else f", or give the bound object to {extension}"
+        )
         raise TypeError(
             f"{entry} takes the model, not a model bound to a method: call "
-            f"{entry}(model, method=method), or give the bound object to "
-            f"{entry}_bound"
+            f"{entry}({arguments}, method=method){instead}"
         )
     if not isinstance(model, nn.Module):
+        instead = (
+            ""
+            if extension is None
+            else f"; an object with {', '.join(SAMPLING_MODEL)} of its own goes to "
+            f"{extension}"
+        )
         raise TypeError(
-            f"{entry} takes the model as an nn.Module, got {type(model).__name__}; "
-            f"an object with {', '.join(SAMPLING_MODEL)} of its own goes to "
-            f"{entry}_bound"
+            f"{entry} takes the model as an nn.Module, got "
+            f"{type(model).__name__}{instead}"
         )
 
 
@@ -101,7 +204,7 @@ def bind_for(
     the caller has said that it is a network, so it is called as one, as by
     ``method.bind(model)``, and its own ``predict`` is not used. Without a
     method and a default, such a module is taken for a sampling model made by
-    hand, and the error names ``<entry>_bound``.
+    hand, and the error names what takes these (:data:`ENTRIES`).
 
     Raises:
         TypeError: As :func:`check_model`; if ``method`` is not a

@@ -16,7 +16,7 @@ import torch
 from dlmkit.evaluation import (
     MaskedLikelihoodBound,
     check_masked_bound,
-    evaluate,
+    evaluate_bound,
     masked_diffusion_nelbo,
 )
 from dlmkit.exceptions import IncompatibleComponentsError
@@ -61,11 +61,12 @@ IDS = torch.tensor([[1, 2, 3, 4]])
 def test_the_likelihood_bound_refuses_a_block_model() -> None:
     model = _block_model()
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
-        check_masked_bound(model)
+        check_masked_bound(model.model, method=model.method)
     with pytest.raises(IncompatibleComponentsError, match="BlockDiffusionObjective"):
         masked_diffusion_nelbo(
-            model,
+            model.model,
             IDS,
+            method=model.method,
             num_time_samples=2,
             num_replicates=1,
             generator=torch.Generator().manual_seed(1),
@@ -75,7 +76,7 @@ def test_the_likelihood_bound_refuses_a_block_model() -> None:
 def test_the_likelihood_task_refuses_a_block_model() -> None:
     task = MaskedLikelihoodBound([[1, 2, 3, 4]], num_time_samples=2, num_replicates=1)
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
-        evaluate(_block_model(), task, generator=torch.Generator().manual_seed(1))
+        evaluate_bound(_block_model(), task, generator=torch.Generator().manual_seed(1))
 
 
 def _samplers() -> list[Any]:
@@ -129,7 +130,7 @@ def test_a_consumer_that_builds_the_structure_is_accepted() -> None:
 
 def test_the_same_network_without_a_structured_objective_is_accepted() -> None:
     model = _with_mdlm_objective(_block_model())
-    check_masked_bound(model)
+    check_masked_bound(model.model, method=model.method)
     MaskedAncestralSampler(LinearTimeGrid(4)).check(model)
 
 

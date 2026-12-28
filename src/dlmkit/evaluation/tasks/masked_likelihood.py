@@ -8,8 +8,9 @@ from typing import Any
 
 import torch
 
+from dlmkit.evaluation._runner import check_bound
 from dlmkit.evaluation._tasks import ModelScoringTask, TaskScores, register_task
-from dlmkit.evaluation.metrics.likelihood import ESTIMAND, masked_diffusion_nelbo
+from dlmkit.evaluation.metrics.likelihood import ESTIMAND, _masked_diffusion_nelbo
 from dlmkit.evaluation.metrics.perplexity import perplexity
 
 
@@ -142,6 +143,7 @@ class MaskedLikelihoodBound(ModelScoringTask):
         *,
         generator: torch.Generator,
     ) -> TaskScores:
+        check_bound(model)
         length = max(len(e["input_ids"]) for e in examples)
         if self.block_size is not None:
             length = -(-length // self.block_size) * self.block_size
@@ -157,7 +159,7 @@ class MaskedLikelihoodBound(ModelScoringTask):
             target[row, :n] = (
                 True if mask is None else torch.tensor(mask, device=device)
             )
-        bound = masked_diffusion_nelbo(
+        bound = _masked_diffusion_nelbo(
             model,
             ids,
             valid,

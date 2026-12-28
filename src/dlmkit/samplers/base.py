@@ -171,9 +171,15 @@ def has_sampling_members(model: object) -> bool:
     return all(hasattr(model, name) for name in SAMPLING_MODEL)
 
 
-def check_sampling_model(model: object) -> None:
+def check_sampling_model(
+    model: object,
+    *,
+    calls: str = "sampler.sample(model, method=method) or "
+    "sampler.scheduler(model, method=method)",
+) -> None:
     """Refuse a model that is not bound to a method where a
-    :class:`SamplingModel` is taken.
+    :class:`SamplingModel` is taken; ``calls`` are the calls that take the
+    model itself, for the error.
 
     Raises:
         TypeError: If ``model`` lacks one of the members, with the calls that
@@ -182,9 +188,8 @@ def check_sampling_model(model: object) -> None:
     if not has_sampling_members(model):
         raise TypeError(
             f"got {type(model).__name__}, which is not bound to a method (it lacks "
-            f"some of {', '.join(SAMPLING_MODEL)}): call sampler.sample(model, "
-            "method=method) or sampler.scheduler(model, method=method), or bind it "
-            "with method.bind(model)"
+            f"some of {', '.join(SAMPLING_MODEL)}): call {calls}, or bind it with "
+            "method.bind(model)"
         )
 
 

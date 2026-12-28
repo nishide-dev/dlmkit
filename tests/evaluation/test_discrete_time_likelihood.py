@@ -25,14 +25,11 @@ from torch import Tensor
 
 import dlmkit.evaluation.metrics.discrete_time as discrete_time
 import dlmkit.samplers.interpolating as interpolating_sampler
-from dlmkit.evaluation import (
-    DiscreteTimeLikelihoodBound,
-    check_discrete_time_bound,
-    discrete_time_nelbo,
-    evaluate,
-)
+from dlmkit.evaluation import DiscreteTimeLikelihoodBound, evaluate_bound
 from dlmkit.evaluation.metrics.discrete_time import (
     KL_ROUNDING_TOLERANCE,
+    _check_discrete_time_bound,
+    _discrete_time_nelbo,
     chain_schedule,
     chain_times,
     step_kl,
@@ -405,7 +402,7 @@ def test_the_libraries_step_kls_and_prior_are_the_definitions(
             # definition's probability.
             a = chain.variational_alpha(chain.alpha[i])
             assert float(change[i]) == pytest.approx(1 - a, rel=1e-13, abs=1e-16)
-        bound = discrete_time_nelbo(
+        bound = _discrete_time_nelbo(
             model,
             torch.tensor([x0]),
             sampler=sampler,
@@ -488,7 +485,7 @@ def test_each_draw_is_replayed_from_the_definitions(
     x0 = torch.tensor(SEQUENCES)
     generator = torch.Generator().manual_seed(7)
     replay = torch.Generator().manual_seed(7)
-    bound = discrete_time_nelbo(
+    bound = _discrete_time_nelbo(
         model,
         x0,
         sampler=sampler,
@@ -529,7 +526,7 @@ def test_the_estimate_converges_to_the_exact_bound(absorbing: bool, eps: float) 
     chain = Chain(model, sampler)
     x0 = (0, 1)
     rows, replicates, strata = 2048, 10, 3
-    bound = discrete_time_nelbo(
+    bound = _discrete_time_nelbo(
         model,
         torch.tensor([x0] * rows),
         sampler=sampler,
@@ -560,7 +557,7 @@ def test_one_step_has_no_diffusion_term_and_is_exact_for_absorbing() -> None:
     sampler = _sampler(1)
     model = Predictor(True, 0.25)
     chain = Chain(model, sampler)
-    bound = discrete_time_nelbo(
+    bound = _discrete_time_nelbo(
         model,
         torch.tensor(SEQUENCES),
         sampler=sampler,
@@ -580,7 +577,7 @@ def test_one_step_has_no_diffusion_term_and_is_exact_for_absorbing() -> None:
     assert bound.standard_error == pytest.approx(0.0, abs=1e-15)
     for strata in (1, -1):
         with pytest.raises(ValueError, match=r"num_step_samples must be in \[0, 0\]"):
-            discrete_time_nelbo(
+            _discrete_time_nelbo(
                 model,
                 torch.tensor(SEQUENCES),
                 sampler=sampler,
@@ -607,7 +604,7 @@ def test_a_zero_probability_gives_inf_and_a_nan_standard_error(absorbing: bool) 
     task = DiscreteTimeLikelihoodBound(
         [[1, 0], [0, 2]], sampler=_sampler(4), num_replicates=3
     )
-    result = evaluate(model, task, generator=torch.Generator().manual_seed(0))
+    result = evaluate_bound(model, task, generator=torch.Generator().manual_seed(0))
     assert result.metrics["discrete_time_nelbo"] == math.inf
     assert math.isnan(result.metrics["discrete_time_nelbo_standard_error"])
     assert result.metrics["discrete_time_perplexity_bound"] == math.inf
@@ -636,14 +633,14 @@ class _GarbageWhenShown(Predictor):
 def test_unmasked_positions_contribute_exactly_zero() -> None:
     sampler = _sampler(4)
     ids = torch.tensor(SEQUENCES)
-    plain = discrete_time_nelbo(
+    plain = _discrete_time_nelbo(
         Predictor(True, 0.0),
         ids,
         sampler=sampler,
         num_replicates=2,
         generator=torch.Generator().manual_seed(1),
     )
-    garbage = discrete_time_nelbo(
+    garbage = _discrete_time_nelbo(
         _GarbageWhenShown(True, 0.0),
         ids,
         sampler=sampler,
@@ -869,7 +866,7 @@ def test_a_meaningfully_negative_kl_raises_and_rounding_is_set_to_zero(
     monkeypatch.setattr(
         discrete_time, "posterior_kl", returning(-KL_ROUNDING_TOLERANCE / 2)
     )
-    bound = discrete_time_nelbo(
+    bound = _discrete_time_nelbo(
         model, ids, sampler=sampler, num_replicates=1, generator=torch.Generator()
     )
     assert float(bound.diffusion.min()) == 0.0
@@ -878,7 +875,7 @@ def test_a_meaningfully_negative_kl_raises_and_rounding_is_set_to_zero(
     with pytest.raises(
         RuntimeError, match="tolerance for its float64 rounding: a numerical failure"
     ):
-        discrete_time_nelbo(
+        _discrete_time_nelbo(
             model, ids, sampler=sampler, num_replicates=1, generator=torch.Generator()
         )
 
@@ -900,7 +897,7 @@ def test_the_raw_step_kls_of_the_tests_stay_within_the_tolerance(
     monkeypatch.setattr(discrete_time, "posterior_kl", spy)
     for absorbing, eps in CASES:
         model = Predictor(absorbing, eps, kappa=40.0, gamma=0.0, beta=0.0)
-        discrete_time_nelbo(
+        _discrete_time_nelbo(
             model,
             torch.tensor(SEQUENCES),
             sampler=_sampler(16),
@@ -1021,11 +1018,11 @@ def test_refusals_come_before_any_draw(case: str) -> None:
     generator = torch.Generator().manual_seed(0)
     state = generator.get_state()
     with pytest.raises(IncompatibleComponentsError, match=message):
-        discrete_time_nelbo(
+        _discrete_time_nelbo(
             model, torch.tensor([(0, 1)]), sampler=sampler, generator=generator
         )
     with pytest.raises(IncompatibleComponentsError, match=message):
-        check_discrete_time_bound(model, sampler)
+        _check_discrete_time_bound(model, sampler)
     assert torch.equal(generator.get_state(), state)
     assert getattr(model, "calls", []) == []
 
@@ -1067,7 +1064,7 @@ def test_argument_refusals_come_before_any_draw(case: str) -> None:
     generator = torch.Generator().manual_seed(0)
     state = generator.get_state()
     with pytest.raises(error, match=message):
-        discrete_time_nelbo(
+        _discrete_time_nelbo(
             model, ids, sampler=_sampler(4), generator=generator, **arguments
         )
     assert torch.equal(generator.get_state(), state)
@@ -1188,7 +1185,7 @@ def test_the_estimator_converges_to_the_prompted_chains_bound() -> None:
     sampler = _sampler(4)
     chain = Chain(model, sampler)
     x0, rows, replicates = (2, 1), 8192, 4
-    bound = discrete_time_nelbo(
+    bound = _discrete_time_nelbo(
         model,
         torch.tensor([x0] * rows),
         sampler=sampler,
@@ -1357,7 +1354,7 @@ def test_a_float32_networks_transition_matches_the_samplers_within_rounding(
         )
         assert torch.allclose(log_transition.double().exp(), ideal.exp(), atol=1e-6)
     # The estimator restores the training mode, as the sampler does.
-    discrete_time_nelbo(
+    _discrete_time_nelbo(
         model,
         torch.randint(0, size - 1, (2, 5), generator=torch.Generator().manual_seed(0)),
         sampler=sampler,
@@ -1372,7 +1369,7 @@ def test_a_network_reading_the_total_noise_is_accepted() -> None:
     # Its predictions at the grid times are defined (the total noise is
     # finite at t = 1 for a model that assembles, so at every grid time).
     model = _tiny_uniform("total_noise")
-    bound = discrete_time_nelbo(
+    bound = _discrete_time_nelbo(
         model,
         torch.randint(0, 5, (2, 4), generator=torch.Generator().manual_seed(0)),
         sampler=_sampler(4),
@@ -1473,7 +1470,7 @@ def test_the_task_records_the_estimand_the_sampler_and_the_chain() -> None:
     task = DiscreteTimeLikelihoodBound(
         sequences, sampler=sampler, num_step_samples=3, num_replicates=3
     )
-    result = evaluate(
+    result = evaluate_bound(
         model, task, generator=torch.Generator().manual_seed(5), batch_size=4
     )
     arguments = result.conditions["task"]["arguments"]
@@ -1518,7 +1515,7 @@ def test_the_task_records_the_estimand_the_sampler_and_the_chain() -> None:
     groups = [[0, 2], [1, 3]]
     expected = {}
     for group in groups:
-        bound = discrete_time_nelbo(
+        bound = _discrete_time_nelbo(
             model,
             torch.tensor([sequences[i] for i in group]),
             sampler=sampler,
@@ -1532,7 +1529,7 @@ def test_the_task_records_the_estimand_the_sampler_and_the_chain() -> None:
         expected[i] for i in range(4)
     ]
     # Determinism: the same generator gives the same record.
-    again = evaluate(
+    again = evaluate_bound(
         model, task, generator=torch.Generator().manual_seed(5), batch_size=4
     )
     assert again.to_json() == result.to_json()
@@ -1546,7 +1543,7 @@ def test_the_task_takes_target_masks_under_absorbing_diffusion() -> None:
         target_masks=[[False, True, True, True], [True, True, False, False]],
         num_replicates=2,
     )
-    result = evaluate(model, task, generator=torch.Generator().manual_seed(0))
+    result = evaluate_bound(model, task, generator=torch.Generator().manual_seed(0))
     assert result.metrics["target_tokens"] == 5.0
     assert result.metrics["discrete_time_nelbo/prior"] == 0.0
     assert result.conditions["task"]["arguments"]["with_target_masks"] is True
@@ -1556,7 +1553,9 @@ def test_the_runner_refuses_a_sampler_for_the_task() -> None:
     sampler = _sampler(4)
     task = DiscreteTimeLikelihoodBound([[0, 1]], sampler=sampler)
     with pytest.raises(ValueError, match="takes no sampler"):
-        evaluate(_tiny_masked(), task, generator=torch.Generator(), sampler=sampler)
+        evaluate_bound(
+            _tiny_masked(), task, generator=torch.Generator(), sampler=sampler
+        )
 
 
 @pytest.mark.parametrize(

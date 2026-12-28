@@ -32,7 +32,7 @@ from lightning.pytorch.strategies import SingleDeviceStrategy
 from torch import Tensor
 
 from dlmkit.data import ShuffledBatches
-from dlmkit.evaluation import GenerationTask, Task, evaluate
+from dlmkit.evaluation import GenerationTask, Task, evaluate_bound
 from dlmkit.methods import BoundMethod
 from dlmkit.training import (
     DiffusionModule,
@@ -309,7 +309,7 @@ def _offline(
     model.network.load_state_dict(state)
     model.eval()
     generator = torch.Generator().manual_seed(derive_seed("evaluation", seed, label))
-    result = evaluate(
+    result = evaluate_bound(
         model,
         task,
         generator=generator,

@@ -469,10 +469,10 @@ def test_it_is_registered_and_the_presets_default() -> None:
 
 
 def test_the_evaluation_runner_samples_with_it() -> None:
-    from dlmkit.evaluation import UnconditionalGeneration, evaluate
+    from dlmkit.evaluation import UnconditionalGeneration, evaluate_bound
 
     model = _tiny_block_model()
-    result = evaluate(
+    result = evaluate_bound(
         model,
         UnconditionalGeneration(3, 8),
         sampler=BlockDiffusionSampler(4),
@@ -487,7 +487,7 @@ def test_the_evaluation_runner_samples_with_it() -> None:
     assert result.conditions["nfe_per_batch"] == [8, 8]
     # The runner checks every batch's canvas before sampling.
     with pytest.raises(ValueError, match="whole number of blocks"):
-        evaluate(
+        evaluate_bound(
             model,
             UnconditionalGeneration(3, 6),
             sampler=BlockDiffusionSampler(4),

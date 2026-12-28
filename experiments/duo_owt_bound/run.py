@@ -412,7 +412,9 @@ def row_values(
     new generator on ``device`` seeded ``seed``; the draws do not depend on
     the precision.
     """
-    from dlmkit.evaluation import score_entropy_nelbo
+    # The private form takes the bound model itself, whose predict calls are
+    # logged; score_entropy_nelbo binds the model anew.
+    from dlmkit.evaluation.metrics.score_entropy import _score_entropy_nelbo
 
     if precision not in ("bf16", "fp32"):
         raise ValueError(f"unknown precision {precision!r}; use bf16 or fp32")
@@ -426,7 +428,7 @@ def row_values(
                 device=device, dtype=torch.int64
             )
             with _precision(precision, device):
-                bound = score_entropy_nelbo(
+                bound = _score_entropy_nelbo(
                     model,
                     batch,
                     num_time_samples=num_time_samples,

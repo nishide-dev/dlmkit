@@ -111,9 +111,11 @@ def test_the_estimate_of_a_row_is_per_scored_token(run: ModuleType) -> None:
     from dlmkit.evaluation import masked_diffusion_nelbo
 
     rows = _rows(count=2)
+    model = _tiny()
     bound = masked_diffusion_nelbo(
-        _tiny(),
+        model.model,
         rows["input_ids"],
+        method=model.method,
         target_mask=rows["target_mask"],
         num_time_samples=2,
         num_replicates=2,

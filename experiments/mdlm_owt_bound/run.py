@@ -455,12 +455,20 @@ def evaluate_command(args: argparse.Namespace) -> None:
         if precision == "bf16":
             with torch.autocast(device_type="cuda", dtype=torch.bfloat16):
                 result = evaluate(
-                    model, task, generator=generator, batch_size=estimator["batch_size"]
+                    model.model,
+                    task,
+                    method=model.method,
+                    generator=generator,
+                    batch_size=estimator["batch_size"],
                 )
         else:
             with torch.autocast(device_type="cuda", enabled=False):
                 result = evaluate(
-                    model, task, generator=generator, batch_size=estimator["batch_size"]
+                    model.model,
+                    task,
+                    method=model.method,
+                    generator=generator,
+                    batch_size=estimator["batch_size"],
                 )
         torch.cuda.synchronize()
     finally:

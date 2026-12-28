@@ -37,7 +37,8 @@ from torch import Tensor, nn
 from torch.utils.hooks import RemovableHandle
 
 import dlmkit.samplers.interpolating as interpolating_samplers
-from dlmkit.evaluation import discrete_time_nelbo, score_entropy_nelbo
+from dlmkit.evaluation.metrics.discrete_time import _discrete_time_nelbo
+from dlmkit.evaluation.metrics.score_entropy import _score_entropy_nelbo
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.uniform import plug_in_log_probs, plug_in_log_score
 from dlmkit.methods import sedd_method
@@ -779,7 +780,7 @@ def test_the_score_entropy_bound_is_udlm_eq18_plus_the_prior_term() -> None:
     x0 = _tokens((3, 6), 4)
     strata = 4
     seen, handle = _record(model)
-    bound = score_entropy_nelbo(
+    bound = _score_entropy_nelbo(
         model,
         x0,
         num_time_samples=strata,
@@ -856,7 +857,7 @@ def test_the_discrete_time_bound_is_the_kl_of_udlm_eq14_and_eq15() -> None:
     x0 = _tokens((3, 6), 6)
     sampler = InterpolatingAncestralSampler(LinearTimeGrid(4, t_end=0.0))
     seen, handle = _record(model)
-    bound = discrete_time_nelbo(
+    bound = _discrete_time_nelbo(
         model,
         x0,
         sampler=sampler,

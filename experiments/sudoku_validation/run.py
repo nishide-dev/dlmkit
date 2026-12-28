@@ -345,8 +345,9 @@ def _run(model: Any, task: SudokuInfilling, sampler: Sampler) -> dict[str, Any]:
     )
     start = time.perf_counter()
     result = evaluate(
-        model,
+        model.model,
         task,
+        method=model.method,
         generator=generator,
         sampler=sampler,
         batch_size=CONFIG["evaluation"]["batch_size"],
@@ -486,8 +487,9 @@ def breakdown(seed: int) -> None:
         model = _read(OUT / f"seed{seed}" / checkpoint)
         device = _device()
         result = evaluate(
-            model,
+            model.model,
             test,
+            method=model.method,
             generator=torch.Generator(device).manual_seed(
                 CONFIG["evaluation"]["generator_seed"]
             ),

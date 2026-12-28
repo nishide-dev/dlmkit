@@ -3,7 +3,7 @@
 import dataclasses
 import math
 from dataclasses import dataclass
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 import torch
 from torch import Tensor, nn
@@ -33,6 +33,9 @@ from dlmkit.protocols import (
 )
 from dlmkit.schedules.interpolating import InterpolatingSchedule
 from dlmkit.types import DiffusionState, Prediction
+
+if TYPE_CHECKING:
+    from dlmkit.methods.method import DiffusionMethod
 
 ALPHA_TOLERANCE = 1e-12
 """The absolute tolerance of the check ``alpha(0) = 1``, evaluated in float64.
@@ -201,9 +204,13 @@ def _block_size(value: object) -> int | None:
 
 
 def check_masked_bound(
-    model: object, *, block_size: int | None = None
+    model: nn.Module,
+    *,
+    method: "DiffusionMethod | None" = None,
+    block_size: int | None = None,
 ) -> HasMaskingSchedule:
-    """Check that :func:`masked_diffusion_nelbo` applies to ``model``.
+    """Check that :func:`masked_diffusion_nelbo` applies to ``model`` with
+    ``method``.
 
     The bound's formula (``docs/discrete-diffusion.md``, 6.5, 6.7 and "The
     bound conditioned on the all-mask end") needs, and this checks in order:
@@ -258,17 +265,32 @@ def check_masked_bound(
     (SEDD).
 
     Args:
-        model: The model.
+        model: The model, as :func:`masked_diffusion_nelbo` takes it.
+        method: The method, as :func:`masked_diffusion_nelbo` takes it.
         block_size: The block size of the block-diffusion bound, or ``None``.
 
     Returns:
-        The process.
+        The method's process.
 
     Raises:
-        IncompatibleComponentsError: Naming the first violated assumption.
-        TypeError: If ``block_size`` is not an integer.
+        IncompatibleComponentsError: If the model and the method do not fit,
+            or naming the first violated assumption.
+        TypeError: If ``block_size`` is not an integer; for the model and the
+            method, as :func:`masked_diffusion_nelbo`.
         ValueError: If ``block_size`` is below 1.
     """
+    from dlmkit.methods._entry import bind_for
+
+    return _check_masked_bound(
+        bind_for(model, method, entry="check_masked_bound"), block_size=block_size
+    )
+
+
+def _check_masked_bound(
+    model: object, *, block_size: int | None = None
+) -> HasMaskingSchedule:
+    """:func:`check_masked_bound` for a model bound to its method, or one made
+    by hand."""
     block_size = _block_size(block_size)
     process = getattr(model, "process", None)
     if not satisfies(process, HasMaskingSchedule):
@@ -393,10 +415,11 @@ def _positive_int(name: str, value: object) -> int:
 
 
 def masked_diffusion_nelbo(
-    model: object,
+    model: nn.Module,
     input_ids: Tensor,
     attention_mask: Tensor | None = None,
     *,
+    method: "DiffusionMethod | None" = None,
     target_mask: Tensor | None = None,
     num_time_samples: int,
     num_replicates: int = 4,
@@ -575,7 +598,12 @@ def masked_diffusion_nelbo(
     (and back afterwards), without gradients.
 
     Args:
-        model: A model that :func:`check_masked_bound` accepts.
+        model: The model, as ``method.bind`` takes it (a training wrapper
+            included). :func:`check_masked_bound` must accept it with the
+            method.
+        method: The method to predict with, used as given. When it is left
+            out, the one that the model's class declares
+            (``default_method()``).
         input_ids: Clean tokens ``[B, L]``.
         attention_mask: ``[B, L]``, True (or 1) at valid positions.
         target_mask: ``[B, L]``, True at the positions to score; the other
@@ -603,6 +631,10 @@ def masked_diffusion_nelbo(
             all context; leave such rows out), a valid position holding the
             mask token, or a generator on another device.
         TypeError: For counts or a block size that are not integers.
+        TypeError: If the model is already bound to a method or made by hand
+            (:func:`~dlmkit.evaluation.evaluate_bound` takes these, with the
+            task ``MaskedLikelihoodBound``), or ``method`` is left out and
+            the model's class declares no default.
 
     Every check of the model's components (:func:`check_masked_bound`, whose
     probe of the prior uses a fresh generator), the counts and the inputs is
@@ -612,10 +644,39 @@ def masked_diffusion_nelbo(
     ``MaskedLikelihoodBound`` calls it once per batch, so it refuses at the
     batch that holds the offending example).
     """
+    from dlmkit.methods._entry import bind_for
+
+    return _masked_diffusion_nelbo(
+        bind_for(model, method, entry="masked_diffusion_nelbo"),
+        input_ids,
+        attention_mask,
+        target_mask=target_mask,
+        num_time_samples=num_time_samples,
+        num_replicates=num_replicates,
+        generator=generator,
+        t_min=t_min,
+        block_size=block_size,
+    )
+
+
+def _masked_diffusion_nelbo(
+    model: object,
+    input_ids: Tensor,
+    attention_mask: Tensor | None = None,
+    *,
+    target_mask: Tensor | None = None,
+    num_time_samples: int,
+    num_replicates: int = 4,
+    generator: torch.Generator,
+    t_min: float = 0.0,
+    block_size: int | None = None,
+) -> LikelihoodBound:
+    """:func:`masked_diffusion_nelbo` for a model bound to its method, or one
+    made by hand."""
     from dlmkit.samplers.base import same_device
 
     block_size = _block_size(block_size)
-    process = check_masked_bound(model, block_size=block_size)
+    process = _check_masked_bound(model, block_size=block_size)
     num_time_samples = _positive_int("num_time_samples", num_time_samples)
     num_replicates = _positive_int("num_replicates", num_replicates)
     if not 0.0 <= float(t_min) < 1.0:

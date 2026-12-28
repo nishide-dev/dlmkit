@@ -16,7 +16,7 @@ from torch import Tensor
 
 from dlmkit.evaluation import (
     HeldOutBatchOneLoss,
-    evaluate,
+    evaluate_bound,
     make_task,
     registered_tasks,
 )
@@ -224,7 +224,9 @@ def _seeds(seed: int, counts: Sequence[int]) -> list[list[int]]:
 
 
 def _run(model: Any, task: HeldOutBatchOneLoss, seed: int = 0, **kw: Any) -> Any:
-    return evaluate(model, task, generator=torch.Generator().manual_seed(seed), **kw)
+    return evaluate_bound(
+        model, task, generator=torch.Generator().manual_seed(seed), **kw
+    )
 
 
 # --- the two means, by hand -----------------------------------------------------------
@@ -608,8 +610,8 @@ def test_repeating_with_the_same_generator_state_repeats_the_record() -> None:
     task = HeldOutBatchOneLoss(SEQUENCES[:4])
     assert _run(model, task).to_dict() == _run(model, task).to_dict()
     generator = torch.Generator().manual_seed(0)
-    once = evaluate(model, task, generator=generator)
-    again = evaluate(model, task, generator=generator)  # it has drawn since
+    once = evaluate_bound(model, task, generator=generator)
+    again = evaluate_bound(model, task, generator=generator)  # it has drawn since
     assert once.metrics != again.metrics
     assert (
         once.conditions["generator"]["state_sha256"]
@@ -654,7 +656,7 @@ def test_a_model_without_an_objective_is_refused_before_drawing() -> None:
     before = generator_state_sha256(generator)
     with pytest.raises(IncompatibleComponentsError, match="objective"):
         # A module without components on purpose: the task must refuse it.
-        evaluate(
+        evaluate_bound(
             torch.nn.Linear(2, 2),  # ty: ignore[invalid-argument-type]
             HeldOutBatchOneLoss([[1]]),
             generator=generator,

@@ -450,8 +450,9 @@ def main() -> None:
             }
             began = time.time()
             result = evaluate(
-                context.model,
+                context.model.model,
                 task,
+                method=context.model.method,
                 generator=torch.Generator(device=device).manual_seed(SEED),
                 sampler=sampler,
                 weights_sha256=args.weights_sha256,

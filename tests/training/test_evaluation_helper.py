@@ -21,7 +21,7 @@ from dlmkit.evaluation import (
     ModelScoringTask,
     TaskScores,
     UnconditionalGeneration,
-    evaluate,
+    evaluate_bound,
 )
 from dlmkit.exceptions import EvaluationContractError
 from dlmkit.methods import (
@@ -211,7 +211,7 @@ def test_an_evaluation_with_the_helper_equals_an_offline_evaluate() -> None:
     model.eval()
     for label, task in tasks.items():
         generator = torch.Generator().manual_seed(derive_seed("evaluation", 5, label))
-        offline = evaluate(
+        offline = evaluate_bound(
             model,
             task,
             generator=generator,

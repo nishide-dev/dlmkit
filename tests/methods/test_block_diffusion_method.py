@@ -431,9 +431,10 @@ def _likelihood(model: Any, seed: int) -> tuple[LikelihoodBound, Tensor]:
     ids, valid, target = inputs.bound_batch()
     generator = procedures.seeded(seed)
     bound = masked_diffusion_nelbo(
-        model,
+        model.model,
         ids,
         valid,
+        method=model.method,
         target_mask=target,
         num_time_samples=3,
         num_replicates=2,
@@ -467,12 +468,17 @@ def test_the_likelihood_bound_refuses_the_causal_clean_stream() -> None:
     ids, valid, target = inputs.bound_batch()
     generator = procedures.seeded(67)
     messages = {
-        _refusal(lambda: check_masked_bound(bound, block_size=BLOCK)),
+        _refusal(
+            lambda: check_masked_bound(
+                bound.model, method=bound.method, block_size=BLOCK
+            )
+        ),
         _refusal(
             lambda: masked_diffusion_nelbo(
-                bound,
+                bound.model,
                 ids,
                 valid,
+                method=bound.method,
                 target_mask=target,
                 num_time_samples=1,
                 num_replicates=2,

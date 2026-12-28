@@ -13,11 +13,10 @@ import pytest
 import torch
 from torch import Tensor
 
-from dlmkit.evaluation import (
-    MaskedLikelihoodBound,
-    check_masked_bound,
-    evaluate,
-    masked_diffusion_nelbo,
+from dlmkit.evaluation import MaskedLikelihoodBound, evaluate_bound
+from dlmkit.evaluation.metrics.likelihood import (
+    _check_masked_bound,
+    _masked_diffusion_nelbo,
 )
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.block import (
@@ -258,7 +257,7 @@ def test_the_estimators_draws_are_the_enumerated_block_integrand(
     target = torch.tensor(
         [[True, True, True, True], [False, False, True, True], [True, True, True, True]]
     )
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         model,
         x0,
         target_mask=target,
@@ -278,7 +277,7 @@ def test_the_draws_with_a_cut_off_are_the_enumerated_block_integrand() -> None:
     model = ExactBlockPosterior(P0, 2, 4)
     x0 = torch.tensor([[0, 1, 1, 1], [2, 0, 0, 0]])
     target = torch.ones_like(x0, dtype=torch.bool)
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         model,
         x0,
         num_time_samples=3,
@@ -361,7 +360,7 @@ def test_the_block_estimator_converges_to_the_exact_bound() -> None:
         _stratified_variance(c1, k) + _stratified_variance(c, k) for c in c2
     ) / ((4 * batch) ** 2 * replicates)
     tolerance = math.sqrt(variance / 1e-3)
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         BlockPairs(),
         x0,
         num_time_samples=k,
@@ -436,7 +435,7 @@ def test_one_block_is_the_masked_diffusion_estimate_bit_for_bit(
     model = _model(dtype, block_size=L, seed=seed)
     ids = _tokens(seed=seed + 10)
     options: dict[str, Any] = {"num_time_samples": 3, "num_replicates": 2}
-    block = masked_diffusion_nelbo(
+    block = _masked_diffusion_nelbo(
         model,
         ids,
         generator=torch.Generator().manual_seed(seed),
@@ -444,7 +443,7 @@ def test_one_block_is_the_masked_diffusion_estimate_bit_for_bit(
         **options,
     )
     model = _swapped(model, objective=MDLMObjective())
-    plain = masked_diffusion_nelbo(
+    plain = _masked_diffusion_nelbo(
         model, ids, generator=torch.Generator().manual_seed(seed), **options
     )
     _same(block, plain)
@@ -467,7 +466,7 @@ def test_one_block_is_the_masked_diffusion_estimate_with_padding_and_context(
         "num_replicates": 3,
         "t_min": t_min,
     }
-    block = masked_diffusion_nelbo(
+    block = _masked_diffusion_nelbo(
         model,
         ids,
         valid,
@@ -476,7 +475,7 @@ def test_one_block_is_the_masked_diffusion_estimate_with_padding_and_context(
         **options,
     )
     model = _swapped(model, objective=MDLMObjective())
-    plain = masked_diffusion_nelbo(
+    plain = _masked_diffusion_nelbo(
         model, ids, valid, generator=torch.Generator().manual_seed(3), **options
     )
     _same(block, plain)
@@ -513,7 +512,7 @@ def test_blocks_of_one_draw_the_autoregressive_terms() -> None:
     ids = _tokens()
     reference = _autoregressive_nll(model, ids)
     k, replicates = 3, 2
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         model,
         ids,
         num_time_samples=k,
@@ -564,7 +563,7 @@ def test_blocks_of_one_estimate_the_autoregressive_likelihood() -> None:
     cells = ids.numel()
     variance = copies * sum(per_cell) / cells**2 / replicates
     tolerance = math.sqrt(variance / 1e-3)
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         model,
         ids,
         num_time_samples=k,
@@ -585,11 +584,11 @@ def test_padding_tokens_are_not_read_and_not_scored() -> None:
     valid[1, -4:] = False
     valid[3, -9:] = False
     options: dict[str, Any] = {"num_time_samples": 3, "block_size": 4}
-    first = masked_diffusion_nelbo(
+    first = _masked_diffusion_nelbo(
         model, ids, valid, generator=torch.Generator().manual_seed(2), **options
     )
     other = ids.masked_fill(~valid, 5)
-    second = masked_diffusion_nelbo(
+    second = _masked_diffusion_nelbo(
         model, other, valid, generator=torch.Generator().manual_seed(2), **options
     )
     _same(first, second)
@@ -602,7 +601,7 @@ def test_a_block_model_is_seen_through_the_two_stream_input() -> None:
     model.network.register_forward_pre_hook(
         lambda module, args, kwargs: seen.append(dict(kwargs)), with_kwargs=True
     )
-    masked_diffusion_nelbo(
+    _masked_diffusion_nelbo(
         model,
         _tokens(),
         num_time_samples=2,
@@ -627,7 +626,7 @@ def _refused(
     generator = torch.Generator().manual_seed(0)
     before = generator.get_state()
     with pytest.raises(error, match=match):
-        masked_diffusion_nelbo(
+        _masked_diffusion_nelbo(
             model, ids, num_time_samples=2, generator=generator, **kwargs
         )
     assert torch.equal(generator.get_state(), before)
@@ -672,8 +671,8 @@ def test_a_network_without_the_capabilities_is_refused() -> None:
         model, _tokens(), IncompatibleComponentsError, "positionwise_time", block_size=L
     )
     with pytest.raises(IncompatibleComponentsError, match="positionwise_time"):
-        check_masked_bound(model, block_size=L)
-    check_masked_bound(model)
+        _check_masked_bound(model, block_size=L)
+    _check_masked_bound(model)
 
 
 @register("test_block_bound_old_process")
@@ -703,7 +702,7 @@ def test_blocks_smaller_than_the_sequence_need_a_block_objective() -> None:
     _refused(
         model, _tokens(), IncompatibleComponentsError, "block-causal", block_size=4
     )
-    masked_diffusion_nelbo(
+    _masked_diffusion_nelbo(
         model, _tokens(), num_time_samples=1, generator=torch.Generator(), block_size=L
     )
 
@@ -740,8 +739,8 @@ def test_the_task_pads_to_whole_blocks_and_passes_the_block_size() -> None:
         pad_token_id=0,
         block_size=2,
     )
-    result = evaluate(model, task, generator=torch.Generator().manual_seed(4))
-    direct = masked_diffusion_nelbo(
+    result = evaluate_bound(model, task, generator=torch.Generator().manual_seed(4))
+    direct = _masked_diffusion_nelbo(
         model,
         torch.tensor([[0, 0, 1, 2], [1, 1, 2, 0]]),
         torch.tensor([[True] * 4, [True, True, True, False]]),
@@ -763,7 +762,7 @@ def test_the_task_rounds_the_padded_length_up_to_a_whole_block() -> None:
     task = MaskedLikelihoodBound(
         [[0, 0, 1]], num_time_samples=1, num_replicates=1, block_size=4
     )
-    result = evaluate(model, task, generator=torch.Generator().manual_seed(0))
+    result = evaluate_bound(model, task, generator=torch.Generator().manual_seed(0))
     assert result.metrics["target_tokens"] == 3.0
 
 
@@ -808,7 +807,7 @@ def test_context_in_the_same_or_an_earlier_block_is_accepted() -> None:
             [True, True, True, True],
         ]
     )
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         model,
         ids,
         target_mask=target,
@@ -820,7 +819,7 @@ def test_context_in_the_same_or_an_earlier_block_is_accepted() -> None:
     assert bound.tokens_per_sequence.tolist() == [3, 1, 4]
     # Padding after the scored positions is not context.
     valid = torch.tensor([[True] * 4, [True, True, False, False], [True] * 4])
-    masked_diffusion_nelbo(
+    _masked_diffusion_nelbo(
         model,
         ids,
         valid,
@@ -836,7 +835,7 @@ def test_without_a_block_size_any_context_is_accepted() -> None:
     from tests.evaluation.test_likelihood import ExactPosterior
 
     model = ExactPosterior({(0, 0, 1): 0.5, (1, 1, 2): 0.5})
-    masked_diffusion_nelbo(
+    _masked_diffusion_nelbo(
         model,
         torch.tensor([[0, 0, 1]]),
         target_mask=torch.tensor([[True, False, False]]),
@@ -857,7 +856,7 @@ def test_the_default_task_records_what_it_recorded_before_block_sizes() -> None:
     from tests.evaluation.test_likelihood import ExactPosterior
 
     task = MaskedLikelihoodBound([[0, 0, 1], [1, 1, 2]], num_time_samples=2)
-    result = evaluate(
+    result = evaluate_bound(
         ExactPosterior(PLAIN), task, generator=torch.Generator().manual_seed(0)
     )
     record = result.to_dict()
@@ -907,7 +906,7 @@ def test_the_default_task_records_what_it_recorded_before_block_sizes() -> None:
         {"nelbo": 0.4065504598225451, "target_tokens": 3.0},
         {"nelbo": 0.563579001952451, "target_tokens": 3.0},
     ]
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         ExactPosterior(PLAIN),
         torch.tensor([[0, 0, 1]]),
         num_time_samples=1,

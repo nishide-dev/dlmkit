@@ -47,6 +47,9 @@ Usage, from the repository root, with ``DUO_CODE`` the publisher's clone:
 The rows file is the one ``experiments/duo_owt_bound/run.py data`` builds;
 the first rows used here are those of the first group of validation
 documents. The publisher's ``config.json`` is read from beside the weights.
+
+Written for the API of DLMKit 0.4.0 (``score_entropy_nelbo`` takes the bound
+model there); it does not run with later versions.
 """
 
 import ast

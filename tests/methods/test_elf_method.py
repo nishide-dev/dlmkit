@@ -833,14 +833,15 @@ def test_the_canvases_refused(options: dict[str, Any], message: str, form: str) 
 
 BOUNDS: dict[str, Callable[..., Any]] = {
     "masked": lambda model, ids, generator: masked_diffusion_nelbo(
-        model, ids, num_time_samples=2, generator=generator
+        model.model, ids, method=model.method, num_time_samples=2, generator=generator
     ),
     "score_entropy": lambda model, ids, generator: score_entropy_nelbo(
-        model, ids, num_time_samples=2, generator=generator
+        model.model, ids, method=model.method, num_time_samples=2, generator=generator
     ),
     "discrete_time": lambda model, ids, generator: discrete_time_nelbo(
-        model,
+        model.model,
         ids,
+        method=model.method,
         sampler=InterpolatingAncestralSampler(
             LinearTimeGrid(4, t_end=0.0), final_step="to_zero"
         ),

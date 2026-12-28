@@ -48,7 +48,7 @@ from dlmkit.evaluation import (
     SamplerSweep,
     TaskScores,
     UnconditionalGeneration,
-    evaluate,
+    evaluate_bound,
     make_task,
     registered_tasks,
     sweep_samplers,
@@ -230,7 +230,7 @@ def evaluations(model: Any) -> dict[str, EvaluationResult]:
         inputs.register_user_tasks()
         for index, (label, task) in enumerate(inputs.evaluation_tasks().items()):
             generation = isinstance(task, GenerationTask)
-            results[label] = evaluate(
+            results[label] = evaluate_bound(
                 model,
                 task,
                 generator=procedures.seeded(80 + index),
@@ -246,12 +246,13 @@ def sweep(model: Any) -> SamplerSweep:
     """``sweep_samplers`` over two step counts, as the baseline's case runs
     it."""
     return sweep_samplers(
-        model,
+        model.model,
         inputs.evaluation_tasks()["uncond"],
         {
             "steps=3": MaskedAncestralSampler(LinearTimeGrid(num_steps=3)),
             "steps=6": inputs.ancestral_sampler(),
         },
+        method=model.method,
         seed=90,
         batch_size=2,
         keep_tokens=True,
@@ -260,7 +261,7 @@ def sweep(model: Any) -> SamplerSweep:
 
 def prompted(model: Any) -> EvaluationResult:
     """LLaDA's prompted task, as the baseline's case runs it."""
-    return evaluate(
+    return evaluate_bound(
         model,
         inputs.llada_prompted_task(),
         generator=procedures.seeded(95),
@@ -359,7 +360,7 @@ def assert_same_but_for_the_config_hash(
 
 def test_the_held_out_record_does_not_depend_on_return_dict() -> None:
     tuples, objects = (
-        evaluate(
+        evaluate_bound(
             model,
             inputs.evaluation_tasks()["heldout"],
             generator=procedures.seeded(81),
@@ -476,7 +477,7 @@ PROMPTED_SEEDS = {"diffusion_gemma": 7}
 def prompted_with(
     model: Any, sampler: Any, pad_token_id: int | None = None
 ) -> dict[str, Any]:
-    return evaluate(
+    return evaluate_bound(
         model,
         family_prompted_task(),
         generator=procedures.seeded(95),
@@ -513,7 +514,7 @@ def test_the_scoring_tasks_record_each_familys_bound_model(family: str) -> None:
         if not isinstance(task, ModelScoringTask):
             continue
         kinds.add(type(task).__name__)
-        actual = evaluate(
+        actual = evaluate_bound(
             bound,
             task,
             generator=procedures.seeded(80 + index),
@@ -546,7 +547,7 @@ def block_tasks() -> dict[str, Any]:
 
 def block_evaluations(model: Any, sampler: str) -> dict[str, dict[str, Any]]:
     return {
-        label: evaluate(
+        label: evaluate_bound(
             model,
             task,
             generator=procedures.seeded(80 + index),
@@ -609,7 +610,7 @@ def scored_evaluations(family: str, model: BoundMethod) -> dict[str, Any]:
     if given.takes_a_prompt:
         tasks["prompted"] = inputs.evaluation_tasks()["prompted"]
     return {
-        label: evaluate(
+        label: evaluate_bound(
             model,
             task,
             generator=procedures.seeded(80 + index),
@@ -727,7 +728,7 @@ def test_a_method_buffer_changes_the_method_hash_and_not_the_weights_hash() -> N
 def test_the_method_identity_reads_back_from_json() -> None:
     bound = mdlm()
     stateful = table_method(2.0).bind(bound.model)
-    result = evaluate(
+    result = evaluate_bound(
         stateful,
         inputs.evaluation_tasks()["heldout"],
         generator=torch.Generator().manual_seed(1),
@@ -769,7 +770,7 @@ def test_registered_user_tasks_evaluate_the_bound_model() -> None:
                 generation = isinstance(task, GenerationTask)
                 assert generation or isinstance(task, ModelScoringTask)
                 results.append(
-                    evaluate(
+                    evaluate_bound(
                         bound,
                         task,
                         generator=torch.Generator().manual_seed(7),
@@ -842,7 +843,7 @@ def test_a_scheduled_evaluation_with_a_method_evaluates_the_bound_model() -> Non
     assert set(evaluation.latest) == set(inputs.training_tasks())
     for label, task in inputs.training_tasks().items():
         seed = derive_seed("evaluation", 3, label)
-        direct = evaluate(
+        direct = evaluate_bound(
             bound,
             task,
             generator=torch.Generator().manual_seed(seed),

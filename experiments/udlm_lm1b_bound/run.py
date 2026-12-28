@@ -236,7 +236,7 @@ def scored_sums(
     from dlmkit.samplers import sampling_mode
     from dlmkit.types import DiffusionState
 
-    process = check_score_entropy_bound(model)
+    process = check_score_entropy_bound(model.model, method=model.method)
     if not isinstance(process, UniformDiffusion):
         raise TypeError("the values are computed for uniform diffusion only")
     schedule = process.schedule

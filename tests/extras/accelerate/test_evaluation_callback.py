@@ -11,7 +11,7 @@ from typing import Any
 import torch
 from transformers import TrainerControl, TrainerState, TrainingArguments
 
-from dlmkit.evaluation import evaluate
+from dlmkit.evaluation import evaluate_bound
 from dlmkit.methods.presets import mdlm_method
 from dlmkit.training import EvaluationTrainerCallback, derive_seed
 from tests.baseline import inputs
@@ -67,7 +67,7 @@ def test_a_method_on_the_callback_evaluates_the_bound_model(tmp_path: Path) -> N
         generator = torch.Generator().manual_seed(derive_seed("evaluation", 5, label))
         sampler = inputs.ancestral_sampler() if label == "uncond" else None
         with torch.no_grad():
-            expected = evaluate(
+            expected = evaluate_bound(
                 bound, tasks[label], generator=generator, sampler=sampler, batch_size=2
             )
         assert result.metrics == expected.metrics and result.metrics, label

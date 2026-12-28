@@ -33,15 +33,8 @@ from transformers import DynamicCache
 from transformers.cache_utils import DynamicLayer
 
 import dlmkit
-from dlmkit.evaluation import (
-    EvaluationResult,
-    GenerationTask,
-    discrete_time_nelbo,
-    evaluate,
-    masked_diffusion_nelbo,
-    score_entropy_nelbo,
-    sweep_samplers,
-)
+from dlmkit.evaluation import EvaluationResult, GenerationTask, _runner, sweep_samplers
+from dlmkit.evaluation.metrics import discrete_time, likelihood, score_entropy
 from dlmkit.samplers import MaskedAncestralSampler, StepSampler
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.training import Muon, muon_param_groups
@@ -415,7 +408,7 @@ class _Examples(torch.utils.data.Dataset):
 
 
 def evaluation(work: Path) -> Outputs:
-    """``evaluate`` on every task of ``cases.evaluation_tasks`` (generation
+    """``evaluate_bound`` on every task of ``cases.evaluation_tasks`` (generation
     tasks with the ancestral sampler, tokens kept, weights hashed), and
     ``sweep_samplers`` over two step counts of unconditional generation. The
     user tasks are registered for this case only."""
@@ -426,7 +419,7 @@ def evaluation(work: Path) -> Outputs:
         cases.register_user_tasks()
         for index, (label, task) in enumerate(cases.evaluation_tasks().items()):
             generation = isinstance(task, GenerationTask)
-            results[label] = evaluate(
+            results[label] = _runner.evaluate_bound(
                 model,
                 task,
                 generator=seeded(80 + index),
@@ -437,12 +430,13 @@ def evaluation(work: Path) -> Outputs:
             )
     outputs.values["evaluate"] = evaluation_values(results)
     sweep = sweep_samplers(
-        model,
+        model.model,
         cases.evaluation_tasks()["uncond"],
         {
             "steps=3": MaskedAncestralSampler(LinearTimeGrid(num_steps=3)),
             "steps=6": cases.ancestral_sampler(),
         },
+        method=model.method,
         seed=90,
         batch_size=2,
         keep_tokens=True,
@@ -456,10 +450,10 @@ def evaluation(work: Path) -> Outputs:
 
 
 def llada_evaluation(work: Path) -> Outputs:
-    """``evaluate`` of a prompted generation task on LLaDA with
+    """``evaluate_bound`` of a prompted generation task on LLaDA with
     ``LLaDASampler`` (tokens kept, weights hashed)."""
     outputs = Outputs()
-    result = evaluate(
+    result = _runner.evaluate_bound(
         cases.llada(seed=8),
         cases.llada_prompted_task(),
         generator=seeded(95),
@@ -800,7 +794,7 @@ def _block_bound(network: Any, seed: int) -> Outputs:
     """The block likelihood bound on a padded batch with context."""
     outputs = Outputs()
     ids, valid, target = cases.bound_batch()
-    bound = masked_diffusion_nelbo(
+    bound = likelihood._masked_diffusion_nelbo(
         cases.block_model(network, seed=seed),
         ids,
         valid,
@@ -999,7 +993,7 @@ def add_score_entropy_bound(
     if context:
         masks["context"] = cases.bound_context(ids)
     for index, (name, mask) in enumerate(masks.items()):
-        bound = score_entropy_nelbo(
+        bound = score_entropy._score_entropy_nelbo(
             model,
             ids,
             target_mask=mask,
@@ -1021,7 +1015,7 @@ def add_discrete_time_bound(
     if context:
         runs["context"] = (cases.bound_context(ids), None)
     for index, (name, (mask, steps)) in enumerate(runs.items()):
-        bound = discrete_time_nelbo(
+        bound = discrete_time._discrete_time_nelbo(
             model,
             ids,
             sampler=cases.bound_sampler(),
