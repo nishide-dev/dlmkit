@@ -15,7 +15,7 @@ Changes on `main` since DLMKit 0.4.0 that no release contains yet. At the next r
   | `flung_method(vocab_size=V, embedding_dim=D, row_norm=c, objective=o)` | `flung_method(objective=o)` |
   | `flung_sampler()` | `FLUNGSampler(LinearTimeGrid(128, t_end=0.01))` (from `dlmkit.samplers` and `dlmkit.schedules`) |
 
-  `flung_sampler()` still exists but returns another sampler: `FLUNGBlockSampler`, the published model's, which refuses an `EmbeddingDiffusionModel`. The old arguments of `flung_method` raise `TypeError`. `flung_objective` takes either all three values of the table or `time_mean` alone, and raises `ValueError` otherwise; before, the three values were required and silently unused beside `time_mean` or `objective`. The error of a method for inference only (`InferenceOnlyObjective`) is reworded and names `flung_objective`. The documentation page `models/flung-8b` is now `models/flung`.
+  `flung_sampler()` still exists but returns another sampler: `FLUNGBlockSampler`, the published model's, which refuses an `EmbeddingDiffusionModel`. The table's values and `time_mean` are no longer arguments of `flung_method` and raise `TypeError`; `objective` stays. `flung_objective` takes either all three values of the table or `time_mean` alone, and raises `ValueError` otherwise; before, the three values were required and silently unused beside `time_mean` or `objective`. The error of a method for inference only (`InferenceOnlyObjective`) is reworded. The documentation page `models/flung-8b` is now `models/flung`.
 
 ## Fixed
 
