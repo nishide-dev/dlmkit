@@ -278,14 +278,15 @@ body {
   backdrop-filter: none;
 }
 
-.md-footer,
-.md-footer-meta {
+.md-footer {
   background-color: var(--dlm-bg);
   border-top: 0;
 }
 
-.md-footer__inner + .md-footer-meta {
-  border-top: 1px solid var(--dlm-rule);
+/* The theme's bar for the copyright and the generator's name, which are both
+   off (zensical.toml). It has nothing to show. */
+.md-footer-meta {
+  display: none;
 }
 
 /* The patterns. Each is drawn at one pixel a square and enlarged by a whole

@@ -354,6 +354,20 @@ def test_the_header_has_no_rule_of_its_own() -> None:
             assert "border" not in body, body
 
 
+def test_the_footer_holds_the_page_links_only() -> None:
+    # The stylesheet hides the bar of the copyright and the generator's name,
+    # so nothing may be configured that would be shown there. The licence is
+    # on the home page.
+    project = _config()
+    assert "navigation.footer" in project["theme"]["features"]
+    assert "copyright" not in project
+    assert project["extra"] == {"generator": False}
+    css = (DOCS / "stylesheets" / "extra.css").read_text(encoding="utf-8")
+    assert ".md-footer-meta {\n  display: none;\n}" in css
+    home = (ROOT / "overrides" / "main.html").read_text(encoding="utf-8")
+    assert "Apache-2.0" in home
+
+
 def test_the_top_of_the_home_page_fills_the_first_screen() -> None:
     # A minimum and not a height: on a low window the content is higher than
     # the screen and is not cut off. The maximum is inside the minimum, for
