@@ -42,6 +42,10 @@ class EmbeddingRepresentation(PreTrainedModel):
 
     config_class = EmbeddingRepresentationConfig
     config: EmbeddingRepresentationConfig
+    # It has no attention. transformers checks an `attn_implementation` given
+    # to a model on every nested PreTrainedModel, and without this refuses
+    # "sdpa" for a model that holds the table.
+    _supports_sdpa = True
 
     def __init__(self, config: EmbeddingRepresentationConfig) -> None:
         super().__init__(config)
