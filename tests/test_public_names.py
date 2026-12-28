@@ -653,8 +653,6 @@ OLD_COLLATOR = "DiffusionLanguageModel" + "Collator"
 OLD_METHODS = "dlmkit." + "_methods"
 OCCURRENCES = {
     OLD_COLLATOR: {
-        # Tells users of the rename.
-        "docs/releases/unreleased.md": 1,
         # The name in a function whose text enters the hashes of recorded
         # procedures, and its import from the current and the pinned library.
         "tests/baseline/inputs.py": 4,
