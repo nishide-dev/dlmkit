@@ -225,6 +225,19 @@ def test_the_record_is_that_of_evaluate_bound(
     assert network.training
 
 
+def test_diffusion_gemma_is_evaluated_with_the_method_of_its_class() -> None:
+    """Its class declares a method and no sampler."""
+    model: Any = FAMILIES["diffusion_gemma"].build(3).model
+    task = _countdown()
+    options = _options(task, "diffusion_gemma")
+    given = _run(evaluate, model, task, method=model.default_method(), **options)
+    assert _run(evaluate, model, task, **options) == given
+    counted = Counter(model)
+    with pytest.raises(TypeError, match=r"^evaluate needs sampler=\.\.\. "):
+        _run(evaluate, model, task, **{**options, "sampler": None})
+    assert counted.calls == 0
+
+
 def test_the_padding_token_and_the_device_are_passed_on() -> None:
     """A ``pad_token_id`` puts the two prompts of different lengths in one
     batch, which the number of calls shows; a device that is not the
