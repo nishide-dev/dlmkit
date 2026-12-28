@@ -1,6 +1,6 @@
 """``published_gate_diffusion_gemma.py`` proven on the CPU with a tiny random
 checkpoint in the publisher's layout: every registered comparison is planned
-and made, a wrapper that computes otherwise fails, what raises is not run,
+and made, a class that computes otherwise fails, what raises is not run,
 and what is refused before loading. Nothing here uses a GPU or the published
 files, and the CPU stands for both devices, so the split over two devices is
 only checked by the device map."""
@@ -16,7 +16,7 @@ import pytest
 import torch
 from transformers import GemmaTokenizer
 
-from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
+from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
 from tests.models.ports import compare_diffusion_gemma as compare
 from tests.models.ports import diffusion_gemma_validation as v
 from tests.models.ports import generate_diffusion_gemma_references as ref
@@ -98,7 +98,7 @@ def test_the_checkpoint_is_the_known_one() -> None:
     assert v.NAME == gate.DIFFUSION_GEMMA
 
 
-def test_the_wrapper_passes_and_leaves_nothing(
+def test_the_class_passes_and_leaves_nothing(
     run: Callable[[], dict[str, Any]], tmp_path: Path
 ) -> None:
     result = run()
@@ -118,18 +118,20 @@ def test_the_wrapper_passes_and_leaves_nothing(
     assert str(tmp_path) not in json.dumps(result)
 
 
-def test_a_wrapper_that_computes_otherwise_fails(
+def test_a_class_that_computes_otherwise_fails(
     run: Callable[[], dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    forward = DiffusionGemmaWrapper.forward
+    forward = OwnDiffusionGemma.forward
 
     def moved(self: Any, *args: Any, **kwargs: Any) -> Any:
-        out = forward(self, *args, **kwargs)
-        assert out.logits is not None
-        out.logits[..., 3] += 1.0
+        out: Any = forward(self, *args, **kwargs)
+        # Only DLMKit's call: the reference is transformers' own.
+        if kwargs.get("timestep") is not None:
+            assert out.logits is not None
+            out.logits[..., 3] += 1.0
         return out
 
-    monkeypatch.setattr(DiffusionGemmaWrapper, "forward", moved)
+    monkeypatch.setattr(OwnDiffusionGemma, "forward", moved)
     result = run()
     assert _verdicts(result, kind="logits") == {"fail"}
     assert _verdicts(result, kind="loading") == {"pass"}

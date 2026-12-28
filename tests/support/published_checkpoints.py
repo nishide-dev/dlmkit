@@ -5,7 +5,7 @@ local copy of a checkpoint as the table says.
 
 ``loaded_with`` is ``"AutoModel"`` (``from_pretrained`` after ``import
 dlmkit.models``), ``"convert_checkpoint"`` (with the row's name) or
-``"DiffusionGemmaWrapper"`` (around transformers' own class).
+``"DiffusionGemmaForBlockDiffusion"`` (``from_pretrained`` of DLMKit's class).
 An argument that is a string is read from the loaded model.
 
 ``status`` says what is known of the checkpoint's published weights in the class
@@ -18,12 +18,12 @@ import os
 from pathlib import Path
 from typing import Any
 
-from transformers import AutoModel, DiffusionGemmaForBlockDiffusion
+from transformers import AutoModel
 
 import dlmkit.methods
 from dlmkit.methods.method import DiffusionMethod
+from dlmkit.models import DiffusionGemmaForBlockDiffusion
 from dlmkit.models._convert_checkpoint import convert_checkpoint
-from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
 
 DATA = Path(__file__).resolve().parents[1] / "models" / "published_checkpoints.json"
 CHECKPOINTS: list[dict[str, Any]] = json.loads(DATA.read_text(encoding="utf-8"))
@@ -60,10 +60,8 @@ def read(name: str, path: str | os.PathLike[str], **options: Any) -> Any:
     entry = _row(name)["loaded_with"]
     if entry == "convert_checkpoint":
         return convert_checkpoint(name, path, **options)
-    if entry == "DiffusionGemmaWrapper":
-        return DiffusionGemmaWrapper(
-            DiffusionGemmaForBlockDiffusion.from_pretrained(path, **options)
-        )
+    if entry == "DiffusionGemmaForBlockDiffusion":
+        return DiffusionGemmaForBlockDiffusion.from_pretrained(path, **options)
     return AutoModel.from_pretrained(path, **options)
 
 

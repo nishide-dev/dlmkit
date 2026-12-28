@@ -2,7 +2,7 @@
 
 This guide goes through DLMKit's main steps with one model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, and the diffusion method held outside it. You build and save a small network, bind it to LLaDA's method, predict, compute the loss, sample, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. The later sections do the same, where they differ, with Dream, Nemotron-Labs-Diffusion, transformers' DiffusionGemma, MDLM, BD3-LM, FLUNG and Nemotron-Labs-Sigma. SEDD, UDLM, Duo, ELF and the diffusion over an embedding table have no section here: their pages ([SEDD](../models/mdlm-and-sedd.md#sedd), [UDLM and Duo](../models/udlm-and-duo.md#the-model), [ELF](../models/elf.md#the-model), [Diffusion over an embedding table](../models/embedding-diffusion.md)) have an example each. The test-suite runs the code blocks of this page on the CPU and without downloads: the blocks of sections 1 to 6 and 9 to 15 in order, like the cells of a notebook, and each training block (sections 7 and 8, which need an extra) in a separate run after the blocks of sections 1 to 6.
 
-Status: implemented (since 0.4.0). The method and its presets are imported from `dlmkit.methods`, the models and the wrapper of DiffusionGemma from `dlmkit.models`, and the two training entry points from `dlmkit.training`. [Models and methods](../concepts/methods.md) describes the design, and [What the tests compare](../validation/models-and-methods.md) what was checked.
+Status: implemented (since 0.4.0). The method and its presets are imported from `dlmkit.methods`, the models from `dlmkit.models`, and the two training entry points from `dlmkit.training`. [Models and methods](../concepts/methods.md) describes the design, and [What the tests compare](../validation/models-and-methods.md) what was checked.
 
 ## 1. Build a network
 
@@ -341,13 +341,13 @@ No other model has a `generate` from DLMKit. [`generate`](../models/nemotron-lab
 
 ## 11. DiffusionGemma
 
-transformers has its own DiffusionGemma, so there is nothing to register: load transformers' class, wrap it, and use the wrapper as the model. The model is for inference only. This block builds a small one with random weights in the place of the published checkpoint.
+DLMKit's `DiffusionGemmaForBlockDiffusion` extends transformers' class of the same name. Import it from `dlmkit.models` and read the checkpoint with its `from_pretrained`: the Auto classes give transformers' class, which DLMKit's samplers refuse. The model is for inference only. This block builds a small one with random weights in the place of the published checkpoint.
 
 ```python
-from transformers import DiffusionGemmaConfig, DiffusionGemmaForBlockDiffusion
+from transformers import DiffusionGemmaConfig
 
 from dlmkit.methods import diffusion_gemma_method
-from dlmkit.models import DiffusionGemmaWrapper
+from dlmkit.models import DiffusionGemmaForBlockDiffusion
 from dlmkit.samplers import DiffusionGemmaSampler
 
 heads = {"num_attention_heads": 2, "num_key_value_heads": 2, "head_dim": 8}
@@ -380,17 +380,19 @@ small = DiffusionGemmaForBlockDiffusion(
 )
 with tempfile.TemporaryDirectory() as directory:
     small.save_pretrained(directory)
-    upstream, info = DiffusionGemmaForBlockDiffusion.from_pretrained(
+    model, info = DiffusionGemmaForBlockDiffusion.from_pretrained(
         directory, output_loading_info=True
     )
 # A missing layer_scalar would be left undefined: check a file you do not know.
 assert not info["missing_keys"]
 
-wrapper = DiffusionGemmaWrapper(upstream)
-method = diffusion_gemma_method(vocab_size=64)
+# transformers' own generation, with transformers' arguments and defaults.
+generated = model.generate(prompt, max_new_tokens=12, max_denoising_steps=4)
+assert generated.sequences.shape[0] == 1
+
+# DLMKit's sampler. The class declares its method, so ``method=`` can be left out.
 out = DiffusionGemmaSampler(4, canvas_length=6, eos_token_id=None).sample(
-    wrapper,
-    method=method,
+    model,
     prompt_ids=prompt,
     seq_len=prompt.shape[1] + 12,  # two canvases
     generator=torch.Generator().manual_seed(0),
@@ -398,20 +400,28 @@ out = DiffusionGemmaSampler(4, canvas_length=6, eos_token_id=None).sample(
 assert out.tokens.shape == (1, 16)
 
 try:
-    method.loss(wrapper, {"input_ids": clean})
+    diffusion_gemma_method(vocab_size=64).loss(model, {"input_ids": clean})
 except ValueError as error:
     print(error)  # the method is for inference only
 else:
     raise AssertionError("the loss should have been refused")
-
-# Save through transformers' model: the wrapper has no save of its own.
-assert wrapper.upstream is upstream and not hasattr(wrapper, "save_pretrained")
 ```
+
+The two ways to generate, on the same object:
+
+| | `model.generate(...)` | `DiffusionGemmaSampler(...).sample(model, ...)` |
+|---|---|---|
+| Whose routine | transformers' | DLMKit's, compared with transformers' ([What the tests compare](../validation/models-and-methods.md)) |
+| Settings | the checkpoint's generation configuration and keyword arguments | the sampler's arguments; `diffusion_gemma_sampler()` has the published values |
+| Randomness | torch's global generator | `generator=` |
+| Prompts of different lengths | transformers' call takes `attention_mask` | not taken |
+| Returns | transformers' generation output, with `sequences` | `SamplerOutput`, with `tokens`, `lengths` and `nfe` |
+| Evaluation and lm-evaluation-harness | not used | used |
 
 For the published model, `diffusion_gemma_method()` and `diffusion_gemma_sampler()` have its vocabulary and generation settings. Two things to know:
 
 - The vision tower is loaded with the text network, although DLMKit does not use it.
-- Pass the wrapper, not transformers' model: `bind` does not refuse the bare model ([why](../models/diffusiongemma.md#a-bare-transformers-model-is-not-refused-everywhere)).
+- Read it with DLMKit's class: `bind` does not refuse transformers' class of the same name ([why](../models/diffusiongemma.md#a-bare-transformers-model-is-not-refused-everywhere)).
 
 With `device_map`, put the token embeddings and `lm_head` on the device the model runs on, not on `"disk"`, nor on `"cpu"` when other modules are on a GPU: predictions with a self-conditioning estimate, which the sampler makes, are otherwise refused with an `IncompatibleComponentsError` ([Known limitations](../concepts/methods.md#known-limitations)). The other models can have their token embeddings offloaded: a sampler without `device=` then takes the device from Accelerate's hooks (checked on small models on the CPU, not on a GPU or on several devices; [the rule and its limits](../concepts/methods.md#known-limitations)).
 

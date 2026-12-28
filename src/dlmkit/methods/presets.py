@@ -422,14 +422,15 @@ def diffusion_gemma_method(
     ``SoftmaxParameterization()``. The objective is
     ``InferenceOnlyObjective()``, which refuses the loss.
 
-    Bind transformers' model inside
-    :class:`~dlmkit.models.DiffusionGemmaWrapper`. ``bind`` also accepts that
-    model bare, or a ``PeftModel`` around it: it compares what the components
-    require, and this objective requires nothing. Such a model declares no
+    :class:`dlmkit.models.DiffusionGemmaForBlockDiffusion` declares this method
+    as its default, so the samplers take that model without ``method=``.
+    ``bind`` also accepts transformers' class of the same name, or a
+    ``PeftModel`` around it: it compares what the components require, and this
+    objective requires nothing. transformers' class declares no
     capabilities, so ``predict`` refuses the network's one state (it has an
     attention structure and positions), and the sampler refuses the model at the
     start, both before the model runs. A state of tokens and times alone needs
-    no capability and is not refused: the bare model then runs its own
+    no capability and is not refused: that model then runs its own
     ``forward``, which is not this method's prediction.
 
     Args:

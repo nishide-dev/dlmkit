@@ -1,8 +1,7 @@
 """A model saved in shards reads back whole: DLMKit's Transformer and
 the publisher-named LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, FLUNG
 8B, Nemotron-Labs-Sigma, SEDD (in both layouts), UDLM and Duo, the
-``EmbeddingDiffusionModel``, ELF, and transformers' DiffusionGemma under DLMKit's
-wrapper (its own test, below).
+``EmbeddingDiffusionModel``, ELF, and DiffusionGemma (its own test, below).
 
 ``save_pretrained(d, max_shard_size=<less than the weights>)`` writes two or
 more safetensors files and their index; ``from_pretrained(d)`` reads them
@@ -22,7 +21,6 @@ from safetensors.torch import load_file
 from transformers import PreTrainedModel
 
 from dlmkit.methods.presets import diffusion_gemma_method
-from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
 from tests.methods import test_diffusion_gemma_method as gemma
 from tests.support import bound_families
 from tests.support import small_diffusion_gemma as small
@@ -105,19 +103,15 @@ def test_a_sharded_save_reads_back_whole(kind: str, tmp_path: Path) -> None:
             )
 
 
-def test_a_sharded_save_of_the_upstream_diffusion_gemma_reads_back_whole(
+def test_a_sharded_save_of_diffusion_gemma_reads_back_whole(
     tmp_path: Path,
 ) -> None:
-    """transformers' ``DiffusionGemmaForBlockDiffusion``, the object under
-    DLMKit's wrapper, is what saves (the wrapper has no save, and its
-    ``state_dict`` has other names). Each tied tensor is stored once, and is
-    one tensor again after the reading: the encoder's and the decoder's
-    weights, and the output layer's and the embedding's. The vision tower
+    """DLMKit's ``DiffusionGemmaForBlockDiffusion``. Each tied tensor is
+    stored once, and is one tensor again after the reading: the encoder's and
+    the decoder's weights, and the output layer's and the embedding's. The vision tower
     comes back too."""
-    upstream, bound = gemma.pair(torch.float32)
-    wrapper = gemma.wrapper_of(bound)
-    assert wrapper.upstream is upstream
-    model = wrapper.upstream
+    _, bound = gemma.pair(torch.float32)
+    model = gemma.network_of(bound)
     model.save_pretrained(tmp_path / "saved", max_shard_size=size_in_bytes(model) // 6)
 
     index = json.loads((tmp_path / "saved" / INDEX).read_text())
@@ -130,7 +124,7 @@ def test_a_sharded_save_of_the_upstream_diffusion_gemma_reads_back_whole(
     assert sorted(stored) == sorted(index["weight_map"])
     assert any(name.startswith("model.encoder.vision_tower.") for name in stored)
     expected = model.state_dict()
-    # Names of the upstream object, and one name for each tied tensor.
+    # The model's own names, and one name for each tied tensor.
     assert set(stored) < set(expected)
     groups = tied_groups(model)
     assert {"lm_head.weight", "model.decoder.embed_tokens.weight"} <= groups[
@@ -139,7 +133,9 @@ def test_a_sharded_save_of_the_upstream_diffusion_gemma_reads_back_whole(
     for name in expected:
         assert len(groups[name] & set(stored)) == 1, name
 
-    again, info = gemma.probe._load(tmp_path / "saved", experts_implementation="eager")
+    again, info = gemma.probe._load_own(
+        tmp_path / "saved", experts_implementation="eager"
+    )
     assert set(info) == set(LOADING_INFO)
     for what in LOADING_INFO:
         assert len(info[what]) == 0, (what, info[what])
@@ -150,9 +146,7 @@ def test_a_sharded_save_of_the_upstream_diffusion_gemma_reads_back_whole(
         assert_same_bits(value, expected[name], name)
     assert tied_groups(again) == groups
 
-    reloaded = diffusion_gemma_method(vocab_size=small.V).bind(
-        DiffusionGemmaWrapper(again)
-    )
+    reloaded = diffusion_gemma_method(vocab_size=small.V).bind(again)
     for prompt in (5, 13):  # inside the window and beyond it
         tokens = small.tokens(2, prompt + small.C, seed=81)
         state = small.state(tokens, prompt)

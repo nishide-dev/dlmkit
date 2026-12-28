@@ -24,7 +24,7 @@ from dlmkit.models import (
     EmbeddingRepresentationConfig,
     TransformerConfig,
 )
-from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
+from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
 from tests.models import small_models
 from tests.support.bits import assert_same_bits
 
@@ -285,7 +285,7 @@ def test_the_default_state_inputs_cannot_be_changed() -> None:
     for network in (
         DiffusionPreTrainedModel,
         *map(small_models.model_class, ("llada", "dream", "nemotron", "sigma")),
-        DiffusionGemmaWrapper,
+        OwnDiffusionGemma,
     ):
         assert network.state_inputs == {}
         with pytest.raises(TypeError):

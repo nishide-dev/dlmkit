@@ -18,21 +18,18 @@ the repository root, after the reference, on the same visible GPUs::
         tests/models/ports/compare_diffusion_gemma.py smoke \\
         --output outputs/diffusion-gemma/smoke
 
-``compare`` loads the port: transformers' own class through
-``from_pretrained`` (the pinned revision, the local Hub cache) in bfloat16,
-placed by transformers' ``device_map`` exactly as the reference placed the
-publisher's model (the same rule, the same layers per device; the maps must
-agree), inside ``DiffusionGemmaWrapper``, bound to
-``diffusion_gemma_method()``. The experts implementation is asked for as the
-reference asked for it: nothing when the reference ran transformers' default
-(what a user gets), and otherwise the same value; the implementations the
-port's text layers then run, read from their modules, must be the
-reference's. Before loading it refuses to go on unless:
-``HF_HUB_OFFLINE=1``; the working tree is clean under the code paths and that
-code is the reference's (``--allow-dirty`` skips both and records it); the
-pinned safetensors files; the reference's library versions, GPU models and
-number of devices; and a new or empty output directory that git does not
-track.
+``compare`` loads the port: DLMKit's ``DiffusionGemmaForBlockDiffusion`` through
+``from_pretrained`` (the pinned revision, the local Hub cache) in bfloat16, placed by
+transformers' ``device_map`` exactly as the reference placed the publisher's model
+(the same rule, the same layers per device; the maps must agree), bound to
+``diffusion_gemma_method()``. The experts implementation is asked for as the reference
+asked for it: nothing when the reference ran transformers' default (what a user gets),
+and otherwise the same value; the implementations the port's text layers then run,
+read from their modules, must be the reference's. Before loading it refuses to go on
+unless: ``HF_HUB_OFFLINE=1``; the working tree is clean under the code paths and that
+code is the reference's (``--allow-dirty`` skips both and records it); the pinned
+safetensors files; the reference's library versions, GPU models and number of devices;
+and a new or empty output directory that git does not track.
 
 For each logits case the port computes every call of the reference through
 ``model.predict`` in two forms: ``cached`` (the network's own cache,
@@ -102,11 +99,10 @@ import torch
 from safetensors import safe_open
 from torch import Tensor
 from transformers import DynamicCache
-from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
 
 from dlmkit.methods import diffusion_gemma_method
 from dlmkit.methods.method import BoundMethod
-from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
+from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
 from dlmkit.samplers import DiffusionGemmaSampler
 from dlmkit.types import DiffusionState
 
@@ -140,35 +136,34 @@ def load_port(
     and its placement by device label (checked tensor by tensor after
     loading). A checkpoint that is not complete is refused."""
     info: dict[str, Any] = {}
-    upstream, placement = ref.load_publisher(
-        name, revision, placed, first_layers, experts, info
+    network, placement = ref.load_publisher(
+        name, revision, placed, first_layers, experts, info, OwnDiffusionGemma
     )
     try:
         check_complete(info)
     except IncompleteCheckpoint as incomplete:
         raise SystemExit(f"refused: {incomplete}") from None
-    return bind(upstream).eval(), placement
+    return bind(network).eval(), placement
 
 
-def bind(upstream: DiffusionGemmaForBlockDiffusion) -> BoundMethod:
-    """The method bound to ``upstream`` in DLMKit's wrapper, its own state on
-    the device of the embeddings."""
-    wrapper = DiffusionGemmaWrapper(upstream)
-    vocab = int(upstream.config.get_text_config(decoder=True).vocab_size)
-    model = diffusion_gemma_method(vocab_size=vocab).bind(wrapper)
+def bind(network: Any) -> BoundMethod:
+    """The method bound to DLMKit's ``network``, its own state on the device
+    of the embeddings."""
+    vocab = int(network.config.get_text_config(decoder=True).vocab_size)
+    model = diffusion_gemma_method(vocab_size=vocab).bind(network)
     model.method.to(input_device(model))
     return model
 
 
-def network(model: BoundMethod) -> DiffusionGemmaWrapper:
+def network(model: BoundMethod) -> OwnDiffusionGemma:
     found = model.network
-    if not isinstance(found, DiffusionGemmaWrapper):
+    if not isinstance(found, OwnDiffusionGemma):
         raise SystemExit(f"the checkpoint was read as {type(found).__name__}")
     return found
 
 
 def input_device(model: BoundMethod) -> torch.device:
-    return network(model).decoder.embed_tokens.weight.device
+    return network(model).model.decoder.embed_tokens.weight.device
 
 
 def output_device(model: BoundMethod) -> torch.device:
@@ -465,7 +460,7 @@ def compare_generation(
     for form in v.FORMS:
         sampler = sampler_for(record, run["canvases"], form == "cached")
         generator = torch.Generator(device=device).manual_seed(run["seed"])
-        with torch.no_grad(), ref.decoder_calls(network(model).decoder) as hashes:
+        with torch.no_grad(), ref.decoder_calls(network(model).model.decoder) as hashes:
             out = sampler.sample_bound(
                 model, prompt_ids=prompt, seq_len=width, generator=generator
             )

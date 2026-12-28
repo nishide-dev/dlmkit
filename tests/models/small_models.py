@@ -1,6 +1,7 @@
-"""The class and a tiny configuration of every publisher-named model that is a
-``PreTrainedModel``, for the tests that hold for each of them. DiffusionGemma
-is not among them: its model is transformers' own class behind a wrapper.
+"""The class and a tiny configuration of every publisher-named model that DLMKit
+registers with transformers, for the tests that hold for each of them.
+DiffusionGemma is not among them: it extends transformers' own class, which
+transformers' own registration names.
 
 And the checks that a method makes, at its construction and when it is bound,
 on parts given one by one (:func:`check_assembly`)."""

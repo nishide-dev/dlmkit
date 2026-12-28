@@ -281,9 +281,9 @@ def test_the_sigma_network_refuses_it_too(prefix: int) -> None:
 
 
 def _gemma() -> tuple[Any, Any]:
-    """transformers' model, on which checkpointing is enabled, and the bound
-    model."""
-    return gemma.pair()
+    """The model, on which checkpointing is enabled, and the bound model."""
+    _, bound = gemma.pair()
+    return bound.network, bound
 
 
 def _gemma_state(clean: int = 5) -> Any:
@@ -329,7 +329,7 @@ def test_diffusion_gemma_refuses_a_cache_its_layers_would_read_again(
         if prefix:
             model.predict(_gemma_state(prefix), cache=cache, commit_until=prefix)
     model.train()
-    calls = _record_layer_calls(model.network.decoder)
+    calls = _record_layer_calls(model.network.model.decoder)
     with pytest.raises(IncompatibleComponentsError, match="backward pass"):
         model.predict(_gemma_state(), cache=cache, commit_until=commit_until)
     assert calls == []

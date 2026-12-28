@@ -8,7 +8,7 @@ JSON Lines file written to ``tmp_path`` (no dataset or model is downloaded).
 
 The same is then checked for each family of :data:`FAMILIES`: the
 publisher-named LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM and SEDD
-(absorbing), and transformers' DiffusionGemma in the private wrapper. The
+(absorbing), and DiffusionGemma. The
 last two only generate: the adapter's likelihood bound needs the
 log-probabilities of masked diffusion, SEDD predicts a log-score, and
 DiffusionGemma is no masked diffusion and has no loss. The model's identity in

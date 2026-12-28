@@ -11,7 +11,7 @@ import torch
 from safetensors.torch import load_file, save_file
 from torch import Tensor
 
-from dlmkit.models import DiffusionGemmaWrapper
+from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
 from dlmkit.models.ddit.modeling_published_ddit import SEDD
 from dlmkit.models.elf.modeling_elf import ELF
 from tests.models import small_models
@@ -76,12 +76,10 @@ def test_a_checkpoint_read_by_automodel(
 
 
 @pytest.mark.parametrize("change", CHANGES)
-def test_the_checkpoint_read_by_transformers_own_class(
-    change: str, tmp_path: Path
-) -> None:
+def test_the_checkpoint_read_by_its_own_class(change: str, tmp_path: Path) -> None:
     name = "diffusiongemma-26b-a4b-it"
     small_diffusion_gemma.upstream(torch.float32).save_pretrained(tmp_path)
-    assert type(read_complete(name, tmp_path)) is DiffusionGemmaWrapper
+    assert type(read_complete(name, tmp_path)) is OwnDiffusionGemma
     changed = _change_file(tmp_path, change)
     _refused(name, tmp_path, change, changed)
 
