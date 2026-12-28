@@ -17,6 +17,7 @@ import sys
 import tomllib
 from pathlib import Path
 from types import ModuleType
+from xml.etree import ElementTree
 
 import pytest
 
@@ -405,6 +406,40 @@ def test_the_drawing_script_writes_the_same_bytes_each_time(tmp_path: Path) -> N
             }
         )
     assert written[0] == written[1] == art.files()
+
+
+def test_the_logo_of_the_readmes_holds_both_schemes() -> None:
+    # With its style left out, it is the word for a light ground; with the
+    # colours of the style, it is the word for a dark one.
+    drawn = art.files()
+    text = drawn["logo/wordmark.svg"].decode()
+    style = re.search(
+        r"<style>@media \(prefers-color-scheme:dark\)\{(.+)\}</style>", text
+    )
+    assert style is not None
+    rules = dict(re.findall(r"\.(dlm-\w+)\{fill:(#\w{6})\}", style.group(1)))
+    path = re.compile(r'<path(?: class="([\w-]+)")? fill="(#\w{6})" d="([^"]+)"/>')
+    paths = path.findall(text)
+    assert len(paths) == text.count("<path") == 4
+    assert {name for name, _, _ in paths if name} == rules.keys()
+    light = {(fill, shape) for _, fill, shape in paths}
+    dark = {(rules.get(name, fill), shape) for name, fill, shape in paths}
+    for ground, shapes in (("light", light), ("dark", dark)):
+        expected = path.findall(drawn[f"logo/wordmark-{ground}.svg"].decode())
+        assert shapes == {(fill, shape) for _, fill, shape in expected}
+
+
+def test_the_pictures_stand_alone() -> None:
+    # A picture shown by an <img> loads nothing and runs nothing.
+    for name, content in art.files().items():
+        if name.endswith(".svg"):
+            elements = list(ElementTree.fromstring(content).iter())
+            tags = {element.tag.rpartition("}")[2] for element in elements}
+            assert tags <= {"svg", "title", "style", "path"}, name
+            attributes = {key for element in elements for key in element.attrib}
+            assert not {key for key in attributes if "href" in key}, name
+            assert b"url(" not in content, name
+            assert b"@import" not in content, name
 
 
 def test_the_patterns_repeat_without_a_seam() -> None:
