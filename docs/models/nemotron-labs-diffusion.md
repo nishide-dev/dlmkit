@@ -2,7 +2,7 @@
 
 This page covers the port of Nemotron-Labs-Diffusion's network in its diffusion and autoregressive modes, how the port differs from the publisher's code, and the sampler that follows the publisher's generation routine.
 
-Status: implemented (since 0.1.1; the class `NemotronLabsDiffusionModel` since 0.4.0): the network, loading, the autoregressive mode (since 0.3.0: the port under a causal attention structure), and logits that match the publisher's network for 8B Instruct. The comparisons in this paragraph and under [Generation](#generation) were made with the `DiffusionLanguageModel` of the time; what was repeated with `NemotronLabsDiffusionModel` is in [The published weights](../validation/models-and-methods.md#the-published-weights) and under [`generate`](#generate). Implemented since 0.3.0: `NemotronDiffusionSampler`, which follows the publisher's generation routine, with an optional cache of the clean prefix. GPU, confirmation set: fail. Under the GPU criterion fixed after the exploratory set, 3 of the 18 forms of its 9 primary runs (11 single-row runs of 8B Instruct in bfloat16 on one GPU model) were not accepted: `countdown-card-256` in both forms and `countdown-count-256` uncached, each with a decision that differs under teacher forcing at a top-k order respect outside the near-tie bounds. An investigation after the verdict, which leaves it unchanged, showed for the replayed calls that the cached form's differences come from the attention kernel, a bfloat16 rounding of equivalent computations; in the uncached form the cause was not isolated, and the differences are consistent with bfloat16 rounding ([Validation](../validation/published-ports.md)). Tokens were equal in 10 cached and 9 uncached of its 11 runs, and no teacher-forced or paired call's logits were bit for bit equal. GPU, second confirmation set (fixed after the port was changed to pass its attention structure through transformers' own mechanisms): pass in the cached form. In its 12 fixed primary runs (single-row runs of 8B Instruct in bfloat16 on one GPU model, on three prompts not run before), every paired call of the cached form was bit for bit equal to the routine's, and the tokens and corrected call counts were equal. The uncached form was not judged: its tokens were equal, but 4 of its 12 primary runs are not classed as matching, and the earlier two-sided GPU criterion, applied to this set, does not accept the uncached form of one run ([Validation](../validation/published-ports.md)). Two fixed CPU sets, each of 16 single-row runs of the 8B Instruct checkpoint on CPU in float32. CPU, first set: fail: tokens and corrected call counts matched the publisher's routine in both sampler forms, but the strict bitwise criterion set before the runs was not met in two runs. CPU, second set (fixed after the port's change for one-position cached calls): pass: every paired call of the cached form was bit for bit equal to the routine's, and tokens and corrected call counts matched in both sampler forms. Two of the 16 runs had been replayed in development before the set was fixed and are not independent evidence; the other 14 runs use four prompts not previously run. GPU, exploratory set (run before the criterion, no verdict): in 11 single-row runs, behaviour matched in 7 cached and 9 uncached runs; one cached run was numerically explained, 3 cached and 2 uncached runs were unexplained, tokens differed in one run, and no teacher-forced or paired call's logits were bit for bit equal ([below](#generation)).
+Status: implemented (since 0.1.1; the class `NemotronLabsDiffusionModel` since 0.4.0): the network, loading, the autoregressive mode (since 0.3.0: the port under a causal attention structure), and logits that match the publisher's network for 8B Instruct. The comparisons in this paragraph and under [Generation](#generation) were made with the `DiffusionLanguageModel` of the time; what was repeated with `NemotronLabsDiffusionModel` is in [The published weights](../validation/models-and-methods.md#the-published-weights) and under [`generate`](#generate), whose form with the publisher's arguments, up to 0.4.0, is the one that was compared on the published weights. Implemented since 0.3.0: `NemotronDiffusionSampler`, which follows the publisher's generation routine, with an optional cache of the clean prefix. GPU, confirmation set: fail. Under the GPU criterion fixed after the exploratory set, 3 of the 18 forms of its 9 primary runs (11 single-row runs of 8B Instruct in bfloat16 on one GPU model) were not accepted: `countdown-card-256` in both forms and `countdown-count-256` uncached, each with a decision that differs under teacher forcing at a top-k order respect outside the near-tie bounds. An investigation after the verdict, which leaves it unchanged, showed for the replayed calls that the cached form's differences come from the attention kernel, a bfloat16 rounding of equivalent computations; in the uncached form the cause was not isolated, and the differences are consistent with bfloat16 rounding ([Validation](../validation/published-ports.md)). Tokens were equal in 10 cached and 9 uncached of its 11 runs, and no teacher-forced or paired call's logits were bit for bit equal. GPU, second confirmation set (fixed after the port was changed to pass its attention structure through transformers' own mechanisms): pass in the cached form. In its 12 fixed primary runs (single-row runs of 8B Instruct in bfloat16 on one GPU model, on three prompts not run before), every paired call of the cached form was bit for bit equal to the routine's, and the tokens and corrected call counts were equal. The uncached form was not judged: its tokens were equal, but 4 of its 12 primary runs are not classed as matching, and the earlier two-sided GPU criterion, applied to this set, does not accept the uncached form of one run ([Validation](../validation/published-ports.md)). Two fixed CPU sets, each of 16 single-row runs of the 8B Instruct checkpoint on CPU in float32. CPU, first set: fail: tokens and corrected call counts matched the publisher's routine in both sampler forms, but the strict bitwise criterion set before the runs was not met in two runs. CPU, second set (fixed after the port's change for one-position cached calls): pass: every paired call of the cached form was bit for bit equal to the routine's, and tokens and corrected call counts matched in both sampler forms. Two of the 16 runs had been replayed in development before the set was fixed and are not independent evidence; the other 14 runs use four prompts not previously run. GPU, exploratory set (run before the criterion, no verdict): in 11 single-row runs, behaviour matched in 7 cached and 9 uncached runs; one cached run was numerically explained, 3 cached and 2 uncached runs were unexplained, tokens differed in one run, and no teacher-forced or paired call's logits were bit for bit equal ([below](#generation)).
 
 Nemotron-Labs-Diffusion (NVIDIA, 2026; technical report "Nemotron-Labs-Diffusion: A Tri-Mode Language Model Unifying Autoregressive, Diffusion, and Self-Speculation Decoding") is a Ministral 3 network trained further with an autoregressive (AR) loss and a blockwise diffusion loss. The same weights run both as AR (causal attention) and as diffusion (bidirectional attention), only by changing the direction of attention. The publisher's code switches the direction with an attribute of each attention layer.
 
@@ -30,18 +30,76 @@ sampler = nemotron_diffusion_sampler(
 assert sampler.eos_token_id == sampler.pad_token_id == 2
 ```
 
-`pad_token_id` is written after each row's end; the publisher's routine has no such id. Read the sampler output's `lengths` for the ends. `generate` below takes the id from the model's configuration and is not affected.
+`pad_token_id` is written after each row's end; the publisher's routine has no such id. Read the sampler output's `lengths` for the ends. [`generate`](#generate) and the class's own `default_sampler()` take the id from the model's configuration and are not affected.
 
 ### `generate`
 
-`NemotronLabsDiffusionModel.generate(prompt_ids, max_new_tokens, block_length, threshold=None, causal_context=True, temperature=0.0, eos_token_id=None, max_thinking_tokens=None, end_think_token_id=None)` has the arguments and the return value of the publisher's method, `(ids, nfe)`: the prompt with the generated tokens, and the publisher's count of calls. The output is cut one past the first *generated* end-of-sequence token; one in the prompt does not count, and without a generated one the full output is returned. No other family has one from DLMKit: sample with a sampler. The method runs `NemotronDiffusionSampler` with the cache on `nemotron_diffusion_method` bound to the model, and contains none of the publisher's code.
+`NemotronLabsDiffusionModel.generate` runs `nemotron_diffusion_sampler()` with `nemotron_diffusion_method()`, the defaults that the class declares with the mask token and the end-of-sequence id of the model's configuration. It returns the tokens of `sampler.sample(model, ...)` with the same generator state, cut where the longest row ends:
 
-- **Defaults.** They are the publisher's method's, not the model card's example: no threshold, temperature 0, the end-of-sequence id of the model's configuration. Random draws come from torch's default generator.
-- **Refused.** More than one row, `causal_context=False`, `max_thinking_tokens` and `end_think_token_id` raise `NotImplementedError`; a `max_new_tokens` that is not a positive multiple of `block_length` raises `ValueError`. For batches, use the sampler.
-- **What was compared.** On small random models, one row against a reference written from a description of the routine. On the published 8B Instruct weights, the ids and `nfe` against the publisher's recorded outputs, one row each: 16 runs on the CPU in float32 (64 new tokens at most; 15 at temperature 0 and one at 0.5) and 12 on a GPU in bfloat16 (at most 128 or 256 new tokens, all at temperature 0), with block lengths 1, 2, 8 and 32. All were equal.
-- **Not judged.** Batches, `causal_context=False`, the thinking budget, a positive temperature beyond that one run (block length 1), longer outputs and the other checkpoints, the Base models included.
-- **The count is tied to the sampler.** The sampler counts its calls differently from the publisher's routine, so `generate` records the tokens given to each block call while the sampler runs and derives `nfe` from them. This relies on how `NemotronDiffusionSampler` makes its calls. When a mask token is left before the end-of-sequence token, the sampler goes on to the full length, so more calls are made than `nfe` says.
-- **`GenerationMixin`.** Like the publisher's class, the model inherits transformers' `GenerationMixin`. So `can_generate()` is `True`, the model has a `generation_config`, and `save_pretrained` also writes `generation_config.json`, in `Trainer`'s checkpoints too. `generate` reads nothing of it. The mixin's other, autoregressive entry points (`generate_batch`, for example) are inherited but not a supported interface; calling them is not refused.
+```python
+import torch
+
+from dlmkit.models import NemotronLabsDiffusionConfig, NemotronLabsDiffusionModel
+from dlmkit.samplers import NemotronDiffusionSampler
+
+torch.manual_seed(0)
+model = NemotronLabsDiffusionModel(
+    NemotronLabsDiffusionConfig(
+        vocab_size=128,
+        hidden_size=32,
+        intermediate_size=64,
+        num_hidden_layers=2,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        head_dim=8,
+        eos_token_id=2,
+    )
+).eval()
+prompt = torch.tensor([[5, 6, 7], [8, 9, 10]])  # prompts of one length
+
+output = model.generate(
+    prompt, max_new_tokens=8, block_length=4, return_dict_in_generate=True
+)
+assert output.sequences.shape[1] == output.lengths.max() <= 3 + 8
+answers = [row[3:end] for row, end in zip(output.sequences, output.lengths)]
+
+# The same with the sampler, whose method can be left out too.
+sampler = NemotronDiffusionSampler(
+    4, threshold=0.9, eos_token_id=2, pad_token_id=2, use_cache=True
+)
+sampled = sampler.sample(model, prompt_ids=prompt, seq_len=3 + 8)
+assert torch.equal(sampled.tokens[:, : output.lengths.max()], output.sequences)
+assert sampled.nfe == output.nfe
+```
+
+Without `return_dict_in_generate`, the tokens alone are returned.
+
+| `generate` | `NemotronDiffusionSampler` and `sample` | The publisher's `generate` | Default (the publisher's method's) |
+|---|---|---|---|
+| `input_ids` | `prompt_ids` | `prompt_ids` | required |
+| `attention_mask` | `attention_mask` | none | none; one that marks padding is refused |
+| `max_new_tokens` | `seq_len` − prompt length | `max_new_tokens` | required (required) |
+| `block_length` | `block_length` | `block_length` | 32 (required) |
+| `threshold` | `threshold` | `threshold` | 0.9 (no threshold) |
+| `threshold=False` | `threshold=None` | `threshold=None` | |
+| `temperature` | `temperature` | `temperature` | 0 (0) |
+| `eos_token_id` | `eos_token_id` | `eos_token_id` | the configuration's: 2 in the Base models, 11 in the Instruct ones |
+| `pad_token_id` | `pad_token_id` | none | the end-of-sequence id, or the first of several |
+| `use_cache` | `use_cache` | none (it always caches) | `True` |
+| `generator` | `generator` | none (torch's global generator) | torch's default generator |
+
+- **Defaults.** Blocks of 32 and a threshold of 0.9 are the values of the example call on the 8B model's card, as in `nemotron_diffusion_sampler()`, and not the defaults of the publisher's method, which requires a block length and has no threshold. `None` means the default for every setting, so revealing by count, `None` for the sampler and the publisher, is `threshold=False` here.
+- **The length.** `max_new_tokens` is required, as in the publisher's method, and is a whole number of blocks: with the default block length, a multiple of 32. (The publisher's two other routines, autoregressive and self-speculative, have a default of 128, and the card's example asks for 512.)
+- **What it returns.** The prompts and the generated tokens. With `return_dict_in_generate=True`, a `dlmkit.models.DiffusionGenerateOutput` (a `ModelOutput`) with `sequences`, `lengths` (where each row ends, the prompt included), `nfe` and `num_masked` (per row, the generated positions that still hold the mask token).
+- **The end of a row.** A row ends one past its first generated end-of-sequence token; one in the prompt does not count. The positions of a row that ended before the longest one hold `pad_token_id`. A mask token left before the end-of-sequence token keeps the row from ending: it has the full length, and `num_masked` is not 0. The publisher's method stops there. If the configuration has no end-of-sequence id and none is given, no row ends early and `lengths` is `None`. To run without the rule although the configuration has an id, use a sampler.
+- **The count.** `nfe` is the number of calls the model received, the one on the prompt included, as from the sampler. For one row whose choices are the publisher's, it is the publisher's count, or one fewer when the end-of-sequence token is the first position of a block of more than one, drawn from the call before the block: the publisher's method still makes a call on that block. With a mask token left before the end-of-sequence token there is no such relation, because `generate` goes on.
+- **Not taken.** `causal_context`, `max_thinking_tokens` and `end_think_token_id`, the publisher's other arguments, raise `TypeError`, whatever their value. Prompts of different lengths are not supported: neither `generate` nor the sampler takes padding (`IncompatibleComponentsError`).
+- **It is not transformers' `generate`.** The model does not derive from `GenerationMixin`, which the publisher's class does: `can_generate()` is false, and no `generation_config` is read, attached or saved. A `generation_config.json` beside the weights, as in the published repositories, is ignored. Arguments of transformers' that are not in the table (`generation_config`, `max_length`, `do_sample`, `logits_processor`, `streamer`, ...) raise `TypeError`. The `generation_config.json` of the six published checkpoints was read once, from local copies: it holds token ids, a version and `use_cache: false`, none of the values above but the end-of-sequence id, which is the configuration's.
+- **Another method or sampler.** `generate` takes neither: call `sampler.sample(model, method=method, ...)`. Whether the weights were trained with the default method is not checked.
+- **Subclasses.** A subclass that overrides `forward` does not generate until it declares `default_method` and `default_sampler` again (`TypeError`).
+- **Wrapped models.** A PEFT `PeftModel` with LoRA adapters, made without a `task_type`, hands `generate` to the model inside, which has the adapters in its layers. With `task_type="CAUSAL_LM"`, PEFT expects a `prepare_inputs_for_generation`, which this model does not have, and fails when it wraps the model. To read an adapter that was saved with that task type, clear it: `config = PeftConfig.from_pretrained(directory)`, `config.task_type = None`, `PeftModel.from_pretrained(model, directory, config=config)`. `DataParallel` and `DistributedDataParallel` have no `generate`: call `sampler.sample(wrapper, ...)`, which goes through the wrapper; `generate` of the model inside bypasses it.
+- **Checked** on small random models on the CPU (`tests/models/test_nemotron_generate.py`): the tokens up to the cut, `nfe`, `lengths`, `num_masked` and the generator's state are those of the sampler, bit for bit, for one row and for two that end at different places. One row was also compared with a reference written from a description of the publisher's routine.
+- **Not verified:** this `generate` on published weights, on a GPU or in bfloat16. Up to 0.4.0 the class had another `generate`, with the publisher's arguments, return value and count, over the same sampler. That one returned the publisher's recorded ids and count on the published 8B Instruct weights, one row each, in 16 runs on the CPU in float32 (64 new tokens at most; 15 at temperature 0 and one at 0.5) and 12 on a GPU in bfloat16 (at most 128 or 256 new tokens, all at temperature 0), with block lengths 1, 2, 8 and 32. The runs were not repeated with this one.
 
 ## The network
 

@@ -304,7 +304,7 @@ assert len(shared.layer_types) == 1
 
 ## 10. Nemotron-Labs-Diffusion
 
-`nemotron_diffusion_sampler()` has the values of the model card's example for the 8B Instruct model: blocks of 32, a threshold of 0.9 and the end-of-sequence id 11. The published **Base** models end at 2, and nothing warns about the wrong id, so pass the id of the model's configuration, as here. The output is padded after each row's end; `lengths` has the ends.
+`nemotron_diffusion_sampler()` has the values of the model card's example for the 8B Instruct model: blocks of 32, a threshold of 0.9 and the end-of-sequence id 11. The published **Base** models end at 2, and nothing warns about the wrong id, so pass the id of the model's configuration, as here, or leave it to `generate` below. The output is padded after each row's end; `lengths` has the ends.
 
 ```python
 from dlmkit.methods import nemotron_diffusion_method, nemotron_diffusion_sampler
@@ -323,21 +323,14 @@ out = sampler.sample(
 )
 ```
 
-This model also has a `generate`, with the publisher's arguments and return value. It takes one row, reads the end-of-sequence id from the configuration, and cuts the output one past the first generated one (one in the prompt does not count; without a generated one, the full output is returned). At temperature 0, with the same settings, it gives the sampler's tokens:
+The model's `generate` does the same with the defaults of its class: it reads the end-of-sequence id from the configuration, and cuts the tokens where the longest row ends:
 
 ```python
-ids, nfe = nemotron.generate(prompt, max_new_tokens=8, block_length=4, threshold=0.9)
-assert torch.equal(ids[0], out.tokens[0, : ids.shape[1]])
-
-try:
-    nemotron.generate(prompt.repeat(2, 1), max_new_tokens=8, block_length=4)
-except NotImplementedError as error:
-    print(error)  # for a batch, use the sampler
-else:
-    raise AssertionError("two rows should have been refused")
+ids = nemotron.generate(prompt, max_new_tokens=8, block_length=4)
+assert torch.equal(ids, out.tokens[:, : out.lengths.max()])
 ```
 
-No other model has a `generate` from DLMKit. [`generate`](../models/nemotron-labs-diffusion.md#generate) says what was compared and what was not. The published tokenizer is read with `AutoTokenizer`.
+It takes several prompts of one length, and with `return_dict_in_generate=True` returns the lengths and the counts too. Its settings and defaults, and what was compared and what was not, are in [`generate`](../models/nemotron-labs-diffusion.md#generate). The published tokenizer is read with `AutoTokenizer`.
 
 ## 11. DiffusionGemma
 
