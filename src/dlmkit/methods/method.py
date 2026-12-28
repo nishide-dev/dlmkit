@@ -22,7 +22,7 @@ and nothing chooses a method for a checkpoint.
 import copy
 import sys
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, cast
 
 import torch
 from torch import Tensor, nn
@@ -126,9 +126,18 @@ def unwrapped(model: nn.Module) -> nn.Module:
 
 def holds_bound_method(model: nn.Module) -> bool:
     """Whether ``model`` is a :class:`BoundMethod`, also inside the wrappers
-    that :func:`unwrapped` removes and a ``torch.compile`` wrapper."""
-    network = unwrapped(model)
-    return isinstance(getattr(network, "_orig_mod", network), BoundMethod)
+    that :func:`unwrapped` removes and those of ``torch.compile``.
+
+    The latter are recognised by their type, and only when the module that
+    defines it has been imported (``torch.compile`` imports it): a module of
+    the user's own may have a child under the same name.
+    """
+    while True:
+        model = unwrapped(model)
+        dynamo = sys.modules.get("torch._dynamo.eval_frame")
+        if dynamo is None or not isinstance(model, dynamo.OptimizedModule):
+            return isinstance(model, BoundMethod)
+        model = cast(nn.Module, model._orig_mod)
 
 
 class DiffusionMethod(nn.Module):

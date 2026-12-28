@@ -36,6 +36,7 @@ from dlmkit.samplers.base import (
     check_length,
     check_padding,
     check_prompt,
+    check_sampling_model,
     make_canvas,
     predicted,
     representation_dim,
@@ -121,10 +122,10 @@ class StepScheduler(Protocol):
       bound to the model and the method that ``sampler.scheduler(model,
       method=method)`` built them for and refuse any other with
       ``ValueError``.
-    - ``diffusion_method``: the method that ``StepSampler.sample(model)`` uses
-      when it is given none. ``sampler.scheduler(model, method=method)`` sets
-      it on the step form it returns; without it, the loop uses the default
-      of the model's class.
+    - ``diffusion_method``: the method the scheduler was built with, which
+      ``StepSampler.sample(model)`` uses when it is given none; without it (or
+      with ``None``) that call needs ``method=``. It is only read. The built-in
+      step forms of ``sampler.scheduler(model, method=method)`` have it.
     - ``check_canvas(model, canvas)``: refuse a canvas the scheduler cannot
       fill, before any draw or model call (the generic loop passes its
       ``num_inference_steps`` when the method takes that keyword). The
@@ -368,9 +369,10 @@ class StepSampler:
         :meth:`dlmkit.samplers.Sampler.sample`.
 
         When ``method`` is left out, it is the one the scheduler was built with
-        (its ``diffusion_method``, which ``sampler.scheduler(model,
-        method=...)`` sets), and only for a scheduler without one the default
-        of the model's class.
+        (its ``diffusion_method``, which the built-in step forms of
+        ``sampler.scheduler(model, method=...)`` have). A scheduler without one
+        needs ``method=``: the default of the model's class is not used for
+        it, since it may have been built with another method.
 
         A prompt needs a scheduler that declares ``supports_prompt`` and a
         process of absorbing diffusion; the loop puts its tokens back after
@@ -394,7 +396,9 @@ class StepSampler:
         each row's end on; the running state is never padded.
 
         Raises:
-            TypeError: As :meth:`dlmkit.samplers.Sampler.sample`.
+            TypeError: As :meth:`dlmkit.samplers.Sampler.sample`, or if
+                ``method`` is left out and the scheduler has no
+                ``diffusion_method``.
             ValueError: If the scheduler was built for another model or
                 method. Besides that and the checks of
                 :meth:`dlmkit.samplers.Sampler.sample`, an incomplete
@@ -403,10 +407,18 @@ class StepSampler:
                 ``row_ends`` result that is not one bool and one integer
                 per row within the canvas.
         """
-        from dlmkit.methods._entry import bind_for
+        from dlmkit.methods._entry import bind_for, check_model
 
+        check_model(model, entry="sample")
         if method is None:
             method = getattr(self.scheduler, "diffusion_method", None)
+        if method is None:
+            raise TypeError(
+                "sample needs method=...: the scheduler, a "
+                f"{type(self.scheduler).__name__}, has no diffusion_method, the "
+                "method it was built with. Pass the method: sample(model, "
+                "method=method)"
+            )
         return self.sample_bound(
             bind_for(model, method, entry="sample"),
             batch_size=batch_size,
@@ -437,6 +449,7 @@ class StepSampler:
         for the same object, or of ``sampler.scheduler(model, method=method)``
         for the model and the method that are bound in it.
         """
+        check_sampling_model(bound)
         device = sampling_device(bound, device)
         canvas = make_canvas(
             batch_size=batch_size,

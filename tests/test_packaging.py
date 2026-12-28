@@ -253,7 +253,6 @@ NOT_CHOSEN_FOR_THE_LOWER_BOUNDS = {
     "tests/samplers/test_llada_eos_confidence.py",
     "tests/samplers/test_llada_recorded.py",
     "tests/samplers/test_masked_ancestral_top_p.py",
-    "tests/samplers/test_model_entries.py",
     "tests/samplers/test_nemotron_diffusion_cache.py",
     "tests/samplers/test_nemotron_diffusion_routine.py",
     "tests/samplers/test_nemotron_diffusion_sampler.py",
@@ -321,6 +320,7 @@ def test_every_test_file_is_decided_on_for_the_lower_bounds() -> None:
         *LISTED_WHOLE,
         "tests/evaluation/test_evaluation.py",
         "tests/evaluation/test_task_registry_isolation.py",
+        "tests/samplers/test_model_entries.py",
         "tests/samplers/test_sampler_contracts.py",
         # BD3LM's time_range() reads its stored scalars with it.
         "tests/test_shortest_decimal.py",

@@ -189,17 +189,26 @@ def test_the_step_form_of_the_pair_gives_what_the_bound_one_gives(
     mine, theirs = FAMILIES[family].build(3), FAMILIES[family].build(3)
     canvas = _canvas(family, name)
     network, method = mine.model, mine.method
+    counters = (Counter(network), Counter(theirs.model))
+
+    def run(call: Callable[..., SamplerOutput], *given: Any, **options: Any) -> Any:
+        """The sample, and how often the model was called for it."""
+        before = sum(counter.calls for counter in counters)
+        drawn = _drawn(call, *given, **copy.deepcopy(canvas), **options)
+        return drawn, sum(counter.calls for counter in counters) - before
 
     loop = StepSampler(sampler.scheduler(network, method=method))
-    actual = _drawn(loop.sample, network, method=method, **copy.deepcopy(canvas))
-    without = _drawn(loop.sample, network, **copy.deepcopy(canvas))
+    actual = run(loop.sample, network, method=method)
+    without = run(loop.sample, network)
     bound = StepSampler(sampler.scheduler_bound(theirs))
-    expected = _drawn(bound.sample_bound, theirs, **copy.deepcopy(canvas))
-    own_loop = _drawn(sampler.sample_bound, theirs, **copy.deepcopy(canvas))
+    expected, calls = run(bound.sample_bound, theirs)
+    own_loop = run(sampler.sample_bound, theirs)
 
-    for found in (actual, without, own_loop):
+    assert calls == expected[0].nfe
+    for found, found_calls in (actual, without, own_loop):
         assert_same_samples(found, expected)
         assert_same(found[0].final_state, expected[0].final_state, "final_state")
+        assert found_calls == calls
 
 
 @pytest.mark.parametrize("family", NO_STEP_FORM)
@@ -303,6 +312,11 @@ ENTRIES: dict[str, Callable[..., Any]] = {
 }
 
 
+READS_A_DEFAULT = ["sample", "scheduler"]
+"""The entries that read the default of the class; the loop does not (it uses
+the method that its step form was built with)."""
+
+
 class FromScratch:
     """A scheduler with the required members only, built for no model."""
 
@@ -328,7 +342,7 @@ class FromScratch:
         return dlmkit.samplers.StepOutput(prev_sample=model_output.argmax(-1))
 
 
-@pytest.mark.parametrize("entry", list(ENTRIES))
+@pytest.mark.parametrize("entry", READS_A_DEFAULT)
 @pytest.mark.parametrize(
     ("cls", "why"),
     [
@@ -351,10 +365,17 @@ def test_a_class_without_a_default_is_refused_before_the_model_is_called(
     )
     assert counted.calls == 0
     assert torch.equal(torch.random.get_rng_state(), generator)
-    ENTRIES[entry](model, method=_method())
+    # With a method, from the same state of the default generator.
+    found = ENTRIES[entry](model, method=_method())
+    if entry == "scheduler":
+        assert found.model.model is model
+        return
+    torch.random.set_rng_state(generator)
+    expected = _sampler().sample_bound(_method().bind(model), **CANVAS)
+    assert_same(found.tokens, expected.tokens, "tokens")
 
 
-@pytest.mark.parametrize("entry", list(ENTRIES))
+@pytest.mark.parametrize("entry", READS_A_DEFAULT)
 def test_a_default_on_the_instance_declares_nothing(entry: str) -> None:
     model = _small(TransformerModel)
     model.__dict__["default_method"] = _method
@@ -362,7 +383,7 @@ def test_a_default_on_the_instance_declares_nothing(entry: str) -> None:
         ENTRIES[entry](model)
 
 
-@pytest.mark.parametrize("entry", list(ENTRIES))
+@pytest.mark.parametrize("entry", READS_A_DEFAULT)
 def test_a_compiled_wrapper_has_no_default(entry: str) -> None:
     """The wrapper is not removed."""
     compiled = cast(nn.Module, torch.compile(_small(Declaring), backend="eager"))
@@ -415,7 +436,7 @@ def test_a_compiled_model_samples_with_a_method() -> None:
     assert run.returncode == 0, run.stderr
 
 
-@pytest.mark.parametrize("entry", list(ENTRIES))
+@pytest.mark.parametrize("entry", READS_A_DEFAULT)
 def test_a_default_that_is_not_a_method_is_refused(entry: str) -> None:
     with pytest.raises(TypeError, match=r"default_method\(\) must return a Diffusion"):
         ENTRIES[entry](_small(Misdeclaring))
@@ -453,11 +474,11 @@ class HandMadeModule(nn.Module):
         lambda bound: bound,
         DataParallel,
         lambda bound: torch.compile(bound, backend="eager"),
+        lambda bound: torch.compile(DataParallel(bound), backend="eager"),
         HandMade,
-        HandMadeModule,
         lambda bound: "llada",
     ],
-    ids=["bound", "wrapped bound", "compiled bound", "hand-made", "module", "name"],
+    ids=["bound", "wrapped", "compiled", "both", "hand-made", "name"],
 )
 def test_what_is_not_a_model_is_sent_to_the_bound_entry(
     entry: str, given: bool, make: Callable[[BoundMethod], Any]
@@ -467,6 +488,102 @@ def test_what_is_not_a_model_is_sent_to_the_bound_entry(
     options = {"method": _method()} if given else {}
     with pytest.raises(TypeError, match=name):
         ENTRIES[entry](make(bound), **options)
+
+
+@pytest.mark.parametrize("entry", READS_A_DEFAULT)
+def test_a_hand_made_module_without_a_method_is_sent_to_the_bound_entry(
+    entry: str,
+) -> None:
+    made = HandMadeModule(_method().bind(_small(Declaring)))
+    with pytest.raises(TypeError, match=f"needs method=.*{entry}_bound"):
+        ENTRIES[entry](made)
+
+
+class Coinciding(TransformerModel):
+    """A model that happens to have the names of ``SamplingModel``'s members."""
+
+    process = parameterization = representation = None
+
+    def predict(self, state: Any) -> Any:
+        raise AssertionError("the method predicts, not the model")
+
+
+class CoincidingAndDeclaring(Coinciding):
+    def default_method(self) -> DiffusionMethod:
+        return _method()
+
+
+def test_a_model_with_a_sampling_models_names_is_bound_to_the_method_given() -> None:
+    """The names alone do not make it a hand-made sampling model: a method
+    given for it, or declared by its class, says that it is a network."""
+    expected = _drawn(
+        _sampler().sample, _small(TransformerModel), method=_method(), **CANVAS
+    )
+    model = _small(Coinciding)
+    found = _drawn(_sampler().sample, model, method=_method(), **CANVAS)
+    assert_same_samples(found, expected)
+    loop = StepSampler(_sampler().scheduler(model, method=_method()))
+    assert_same_samples(_drawn(loop.sample, model, **CANVAS), expected)
+    declaring = _small(CoincidingAndDeclaring)
+    assert_same_samples(_drawn(_sampler().sample, declaring, **CANVAS), expected)
+
+
+class Holding(TransformerModel):
+    """A user's module with a child under the name that ``torch.compile``
+    gives to the module inside its wrapper."""
+
+    def __init__(self, config: Any) -> None:
+        super().__init__(config)
+        self._orig_mod = _method().bind(_small(TransformerModel))
+
+
+def test_a_child_named_as_in_a_compiled_wrapper_does_not_make_a_model_bound() -> None:
+    model = _small(Holding)
+    assert _method().bind(model).model is model
+    expected = _drawn(_sampler().sample_bound, _method().bind(model), **CANVAS)
+    found = _drawn(_sampler().sample, model, method=_method(), **CANVAS)
+    assert_same_samples(found, expected)
+
+
+RAW = r"call .*sample\(model, method=method\).*scheduler\(model, method=method\)"
+
+
+@pytest.mark.parametrize(
+    ("family", "name"),
+    [(f, next(iter(SAMPLERS[f]()))) for f in SAMPLERS],
+    ids=list(SAMPLERS),
+)
+def test_a_raw_model_is_sent_from_the_bound_entries_to_the_others(
+    family: str, name: str
+) -> None:
+    bound, sampler = FAMILIES[family].build(3), SAMPLERS[family]()[name]
+    counted = Counter(bound.model)
+    canvas = _canvas(family, name)
+    with pytest.raises(TypeError, match=RAW):
+        sampler.sample_bound(cast(Any, bound.model), **canvas)
+    with pytest.raises(TypeError, match=RAW):
+        sampler.check(cast(Any, bound.model))
+    if _has_a_step_form(family, name):
+        with pytest.raises(TypeError, match=RAW):
+            sampler.scheduler_bound(cast(Any, bound.model))
+        loop = StepSampler(sampler.scheduler(bound.model, method=bound.method))
+        with pytest.raises(TypeError, match=RAW):
+            loop.sample_bound(cast(Any, bound.model), **canvas)
+    assert counted.calls == 0
+
+
+def test_a_sampler_that_defines_sample_is_refused_when_its_class_is_made() -> None:
+    """The evaluation calls ``sample_bound`` and would pass by the override."""
+
+    def sample(self: Any, model: Any, **options: Any) -> Any:
+        raise AssertionError("not called")
+
+    with pytest.raises(TypeError, match=r"Old defines sample.*sample_bound"):
+        type("Old", (MaskedAncestralSampler,), {"sample": sample})
+    mixin = type("Mixin", (), {"sample": sample})
+    with pytest.raises(TypeError, match=r"Mixed defines sample.*sample_bound"):
+        type("Mixed", (mixin, MaskedAncestralSampler), {})
+    assert type("New", (MaskedAncestralSampler,), {"sample_bound": sample})
 
 
 @pytest.mark.parametrize("wrap", [lambda bound: bound, DataParallel])
@@ -485,6 +602,8 @@ def test_the_method_is_a_method_given_by_keyword(entry: str) -> None:
         cast(Any, _sampler().sample)(model, _method(), **CANVAS)
     with pytest.raises(TypeError, match="positional argument"):
         cast(Any, _sampler().scheduler)(model, _method())
+    with pytest.raises(TypeError, match="positional argument"):
+        cast(Any, StepSampler(FromScratch()).sample)(model, _method(), **CANVAS)
 
 
 @pytest.mark.parametrize("entry", list(ENTRIES))
@@ -531,11 +650,12 @@ def test_a_hand_made_model_passes_the_bound_entries(family: str) -> None:
 
 
 @pytest.mark.parametrize("steps", [2, 9])
-def test_the_model_is_bound_once_per_call_and_not_per_step(
+def test_the_loop_form_binds_once_and_the_step_form_twice_for_any_steps(
     steps: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Once by ``sample``; by the step form's ``sample`` once more, when its run
-    starts."""
+    """``Sampler.sample`` binds in the call. ``StepSampler.sample`` binds in the
+    call, and its step form once more when the run starts. Neither binds in a
+    step."""
     model, method = _small(TransformerModel), _method()
     sampler = MaskedAncestralSampler(LinearTimeGrid(steps))
     loop = StepSampler(sampler.scheduler(model, method=method))
@@ -590,14 +710,17 @@ def test_the_step_form_refuses_another_model_or_method() -> None:
         loop.sample(model, method=method.swap(), **CANVAS)
     assert counted.calls == counted_other.calls == 0
     # The same pair, bound by the caller, is the same pair.
-    loop.sample_bound(method.bind(model), **CANVAS)
+    expected = _drawn(_sampler().sample, model, method=method, **CANVAS)
+    found = _drawn(loop.sample_bound, method.bind(model), **CANVAS)
+    assert_same_samples(found, expected)
 
 
 def test_the_step_form_of_a_bound_object_needs_that_object() -> None:
     model, method = _small(Declaring), _method()
     bound = method.bind(model)
     loop = StepSampler(_sampler().scheduler_bound(bound))
-    loop.sample_bound(bound, **CANVAS)
+    expected = _drawn(_sampler().sample_bound, bound, **CANVAS)
+    assert_same_samples(_drawn(loop.sample_bound, bound, **CANVAS), expected)
     with pytest.raises(ValueError, match="built for another model"):
         loop.sample_bound(method.bind(model), **CANVAS)
     with pytest.raises(ValueError, match=r"scheduler_bound\(bound\)"):
@@ -667,20 +790,62 @@ def test_a_model_that_stops_fitting_is_refused_at_the_next_run() -> None:
         scheduler.set_timesteps()
 
 
+class Slotted(FromScratch):
+    """An extension's step form that takes no new attribute."""
+
+    __slots__ = ()
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name != "timesteps":
+            raise AttributeError(name)
+        super().__setattr__(name, value)
+
+
+class Carrying(FromScratch):
+    def __init__(self, method: DiffusionMethod) -> None:
+        super().__init__()
+        self.diffusion_method = method
+
+
 class OwnStepForm(MaskedAncestralSampler):
     """A sampler of one's own whose step form is not a ``BoundScheduler``."""
 
+    carries = False
+
     def scheduler_bound(self, bound: Any) -> Any:
         self.check(bound)
-        return FromScratch()
+        return Carrying(bound.method) if self.carries else Slotted()
 
 
-def test_a_step_form_of_ones_own_carries_its_method() -> None:
-    """So that the loop does not fall back on the default of the class."""
+class CarryingStepForm(OwnStepForm):
+    carries = True
+
+
+def test_a_step_form_of_ones_own_is_returned_as_it_is_and_needs_the_method() -> None:
+    """Nothing is written to it, and the loop does not use the default of the
+    class in its place: the form may have been built with another method."""
     model, method = _small(Declaring), mdlm_method(mask_token_id=3)
-    loop = StepSampler(OwnStepForm(LinearTimeGrid(2)).scheduler(model, method=method))
+    form = OwnStepForm(LinearTimeGrid(2)).scheduler(model, method=method)
+    assert type(form) is Slotted
+    assert not hasattr(form, "diffusion_method")
     before = Declaring.built
-    found = _drawn(loop.sample, model, **CANVAS)
+    counted = Counter(model)
+    with pytest.raises(TypeError, match=r"needs method=.*Slotted.*diffusion_method"):
+        StepSampler(form).sample(model, **CANVAS)
+    assert counted.calls == 0
+    found = _drawn(StepSampler(form).sample, model, method=method, **CANVAS)
     assert Declaring.built == before
-    expected = _drawn(StepSampler(FromScratch()).sample, model, method=method, **CANVAS)
+    expected = _drawn(
+        StepSampler(FromScratch()).sample_bound, method.bind(model), **CANVAS
+    )
+    assert_same_samples(found, expected)
+
+
+def test_a_step_form_of_ones_own_may_carry_its_method() -> None:
+    model, method = _small(Declaring), mdlm_method(mask_token_id=3)
+    form = CarryingStepForm(LinearTimeGrid(2)).scheduler(model, method=method)
+    before = Declaring.built
+    found = _drawn(StepSampler(form).sample, model, **CANVAS)
+    assert Declaring.built == before
+    expected = _drawn(StepSampler(form).sample, model, method=method, **CANVAS)
     assert_same_samples(found, expected)
