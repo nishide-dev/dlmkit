@@ -1,8 +1,9 @@
 """transformers' own ``DiffusionGemmaForBlockDiffusion``, the class that
-``DiffusionGemmaWrapper`` holds, at a tiny size with random weights, on the
-CPU: what the class does when it is built and loaded.
+DLMKit's class of the same name extends, at a tiny size with random weights, on
+the CPU: what the class does when it is built and loaded.
 
-The wrapper's calls are compared with transformers' in
+DLMKit's class is tested in ``tests/models/test_diffusion_gemma_model.py``. Its
+calls are compared with transformers' in
 ``tests/methods/test_diffusion_gemma_method.py`` and
 ``tests/models/ports/test_diffusion_gemma.py``, and with the recorded baseline
 in ``tests/baseline/test_weighted_baseline.py``. The helpers that these tests
@@ -38,7 +39,7 @@ from transformers.models.diffusion_gemma.modeling_diffusion_gemma import (
     DiffusionGemmaPreTrainedModel,
 )
 
-from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
+from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
 from dlmkit.objectives import D3PMObjective
 from tests.models.ports.test_diffusion_gemma_published import PUBLISHED, VISION_PATTERN
 from tests.samplers import test_diffusion_gemma_sampler as port_sampler
@@ -71,9 +72,9 @@ def _own_global_generator() -> Iterator[None]:
 
 def _implementations(module: nn.Module) -> tuple[str | None, str | None]:
     """The attention and experts implementations that the encoder and the
-    decoder of the wrapper run."""
-    encoder = cast(Any, module).encoder.config
-    decoder = cast(Any, module).decoder.config
+    decoder of either class run."""
+    encoder = cast(Any, module).model.encoder.language_model.config
+    decoder = cast(Any, module).model.decoder.config
     pair = (encoder._attn_implementation, encoder._experts_implementation)
     assert pair == (decoder._attn_implementation, decoder._experts_implementation)
     return pair
@@ -122,6 +123,14 @@ def _load(
         path, output_loading_info=True, **options
     )
     return cast(tuple[DiffusionGemmaForBlockDiffusion, dict[str, Any]], result)
+
+
+def _load_own(path: Path, **options: Any) -> tuple[OwnDiffusionGemma, dict[str, Any]]:
+    """The same with DLMKit's class."""
+    result = OwnDiffusionGemma.from_pretrained(
+        path, output_loading_info=True, **options
+    )
+    return cast(tuple[OwnDiffusionGemma, dict[str, Any]], result)
 
 
 def _saved_upstream(path: Path) -> DiffusionGemmaForBlockDiffusion:
@@ -277,13 +286,14 @@ def test_upstream_initialisation_does_not_set_the_encoder_layer_scalar(
 
 def test_the_upstream_class_builds_a_bidirectional_encoder() -> None:
     """transformers' class takes a text configuration whose encoder is not
-    causal (``use_bidirectional_attention="all"``), which the wrapper refuses
-    (the cached prefix's keys must not depend on later positions)."""
+    causal (``use_bidirectional_attention="all"``), which DLMKit's
+    class refuses (the cached prefix's keys must not depend on later
+    positions)."""
     config = _upstream_config(use_bidirectional_attention="all")
     assert cast(Any, config.text_config).is_causal is False
-    upstream = DiffusionGemmaForBlockDiffusion(config)
+    DiffusionGemmaForBlockDiffusion(copy.deepcopy(config))
     with pytest.raises(ValueError, match=r"causal encoder"):
-        DiffusionGemmaWrapper(upstream)
+        OwnDiffusionGemma(config)
 
 
 @pytest.mark.parametrize("experts", ["eager", "grouped_mm"])
@@ -292,10 +302,10 @@ def test_the_upstream_class_takes_the_experts_implementations(experts: str) -> N
     and decoder."""
     upstream = DiffusionGemmaForBlockDiffusion(_upstream_config())
     upstream.set_experts_implementation(experts)
-    assert _implementations(DiffusionGemmaWrapper(upstream))[1] == experts
+    assert _implementations(upstream)[1] == experts
 
 
-# -- helpers for the tests of the wrapper --------------------------------------
+# -- helpers for the tests of DLMKit's class -----------------------------------
 
 
 def _assert_unchanged_pair(

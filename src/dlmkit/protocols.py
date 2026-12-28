@@ -47,6 +47,7 @@ a ``schedule``). ``isinstance`` on them raises ``TypeError``; use
 
 import dataclasses
 import inspect
+import sys
 import types
 import typing
 from typing import Any, Protocol, TypeGuard, TypeVar, get_type_hints
@@ -810,6 +811,21 @@ def _capability_names(
     return value
 
 
+def _subclass_of_the_same_name(klass: type) -> str:
+    """For an error message, where to find the declarations that ``klass`` does
+    not make: DLMKit's model class of the same name, when it is a subclass of
+    ``klass`` (transformers has a class of that name, which the Auto classes
+    give). Otherwise nothing."""
+    own = getattr(sys.modules.get("dlmkit.models"), klass.__name__, None)
+    if not isinstance(own, type) or own is klass or not issubclass(own, klass):
+        return ""
+    return (
+        f" This {klass.__name__} is the class of {klass.__module__}; load the model "
+        f"with its subclass of the same name, dlmkit.models.{own.__name__}."
+        "from_pretrained."
+    )
+
+
 def _effective_declaration(
     component: object, method: str, attribute: str
 ) -> tuple[object, str]:
@@ -849,6 +865,7 @@ def _effective_declaration(
         else ""
     )
     if declaring is None:
+        note += _subclass_of_the_same_name(klass)
         return (), f"{klass.__name__} declares no {attribute} on its class.{note}"
     if implementing is not None and implementing < declaring:
         return (), (

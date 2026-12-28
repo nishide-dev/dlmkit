@@ -32,7 +32,7 @@
 
 ::: dlmkit.models.NemotronLabsDiffusionConfig
 
-::: dlmkit.models.DiffusionGemmaWrapper
+::: dlmkit.models.DiffusionGemmaForBlockDiffusion
 
 ::: dlmkit.models.ELF
 

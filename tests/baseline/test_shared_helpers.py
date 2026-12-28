@@ -16,7 +16,7 @@ import pytest
 import torch
 from torch import Tensor, nn
 
-from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
+from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
 from dlmkit.objectives import ELFState
 from dlmkit.registry import to_config
 from dlmkit.samplers import NemotronDiffusionSampler
@@ -268,8 +268,8 @@ def test_diffusion_gemma_is_read_as_its_row_says(tmp_path: Path) -> None:
     upstream = small_diffusion_gemma.upstream(torch.float32)
     upstream.save_pretrained(tmp_path)
     model = published_checkpoints.read("diffusiongemma-26b-a4b-it", tmp_path)
-    assert isinstance(model, DiffusionGemmaWrapper)
-    assert same_values(model.upstream.state_dict(), upstream.state_dict())
+    assert isinstance(model, OwnDiffusionGemma)
+    assert same_values(model.state_dict(), upstream.state_dict())
 
 
 # --- the checks of the state's fields ----------------------------------------------

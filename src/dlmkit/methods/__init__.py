@@ -11,7 +11,8 @@ methods and samplers of the supported models.
   ``flung_objective`` returns the objective that trains ``flung_method``.
   Neither is saved with a model nor chosen from its checkpoint: the caller
   builds both. A model's class may declare a default method
-  (``default_method()``) for the samplers' entries; no class of DLMKit does.
+  (``default_method()``) for the entries of the samplers and the evaluation; of
+  DLMKit's classes, :class:`~dlmkit.models.DiffusionGemmaForBlockDiffusion` does.
 
 The public names are imported from this package; its modules are internal.
 """

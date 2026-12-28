@@ -1,11 +1,11 @@
-"""transformers' ``DiffusionGemmaForBlockDiffusion`` read with ``device_map``
-predicts and samples through DLMKit's private ``DiffusionGemmaWrapper`` as the
-same checkpoint read without one, bit for bit, at a tiny size with random
-weights on the CPU (float32, SDPA attention, eager experts, one thread).
+"""DLMKit's ``DiffusionGemmaForBlockDiffusion`` read with ``device_map``
+predicts and samples as the same checkpoint read without one, bit for bit, at a
+tiny size with random weights on the CPU (float32, SDPA attention, eager
+experts, one thread).
 
-The wrapper calls the text encoder, the decoder and the output layer, never
-the ``forward`` of the upstream object, its base model or its encoder with
-vision, so a hook that Accelerate puts there does not run. The hooks that load
+A prediction calls the model, whose call runs the text encoder, the decoder and
+the output layer, never the ``forward`` of its base model or of its encoder with
+vision, so a hook that Accelerate puts on those two does not run. The hooks that load
 an offloaded layer are on the layer and the modules inside it: the tests
 record what is loaded from the disk during a call. The vision tower, which the
 text call does not use, stays on the disk.
@@ -19,7 +19,7 @@ too, and the maps that put it on the disk put all of them there.
 The decoder embeds a self-conditioning estimate with the token embedding's
 weight, which it reads outside the embedding's own call, where no hook has
 loaded it: on the CPU the product with the placeholder is uninitialised memory,
-without an error. The last tests check that the wrapper
+without an error. The last tests check that the call
 refuses an estimate there before either stack runs or the cache is
 modified, that they predict without one, and that a placement whose hook loads
 the whole decoder is not refused.
@@ -43,12 +43,11 @@ from accelerate.hooks import ModelHook, SequentialHook, add_hook_to_module
 from accelerate.utils import OffloadedWeightsLoader
 from accelerate.utils.modeling import get_state_dict_offloaded_model
 from torch import Tensor
-from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import diffusion_gemma_method
-from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
+from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
 from dlmkit.samplers import DiffusionGemmaSampler
 from tests.support import small_diffusion_gemma as small
 from tests.support.bits import assert_same_bits
@@ -75,14 +74,17 @@ def _one_thread() -> Iterator[None]:
 def implementations(bound: BoundMethod) -> set[tuple[str | None, str | None]]:
     """The attention and experts implementations of the encoder and of the
     decoder."""
-    parts = (wrapper_of(bound).encoder, wrapper_of(bound).decoder)
+    parts = (
+        network_of(bound).model.encoder.language_model,
+        network_of(bound).model.decoder,
+    )
     configs = [cast(Any, part).config for part in parts]
     return {(c._attn_implementation, c._experts_implementation) for c in configs}
 
 
-def wrapper_of(bound: BoundMethod) -> DiffusionGemmaWrapper:
+def network_of(bound: BoundMethod) -> OwnDiffusionGemma:
     network = bound.network
-    assert isinstance(network, DiffusionGemmaWrapper)
+    assert isinstance(network, OwnDiffusionGemma)
     return network
 
 
@@ -116,7 +118,7 @@ def options(steps: int, **changes: Any) -> dict[str, Any]:
     }
 
 
-def disk_map(model: DiffusionGemmaForBlockDiffusion, layers: bool) -> dict[str, str]:
+def disk_map(model: OwnDiffusionGemma, layers: bool) -> dict[str, str]:
     """The vision tower on the disk and, with ``layers``, the second layer of
     the encoder and of the decoder; every other module on the CPU."""
     placed = dict.fromkeys(VISION, "disk") | {"lm_head": "cpu"}
@@ -131,24 +133,24 @@ def disk_map(model: DiffusionGemmaForBlockDiffusion, layers: bool) -> dict[str, 
     return placed
 
 
-MAPS: dict[str, Callable[[DiffusionGemmaForBlockDiffusion], Any]] = {
+MAPS: dict[str, Callable[[OwnDiffusionGemma], Any]] = {
     "cpu": lambda model: "cpu",
     "vision-on-disk": lambda model: disk_map(model, layers=False),
     "layers-on-disk": lambda model: disk_map(model, layers=True),
 }
 
 
-def bind(upstream: DiffusionGemmaForBlockDiffusion) -> BoundMethod:
-    bound = diffusion_gemma_method(vocab_size=V).bind(DiffusionGemmaWrapper(upstream))
+def bind(network: OwnDiffusionGemma) -> BoundMethod:
+    bound = diffusion_gemma_method(vocab_size=V).bind(network)
     assert implementations(bound) == {("sdpa", "eager")}
     return bound
 
 
-def read(path: Path, **options: Any) -> DiffusionGemmaForBlockDiffusion:
+def read(path: Path, **options: Any) -> OwnDiffusionGemma:
     """The checkpoint read with nothing missing, unexpected or mismatched."""
     model, info = cast(
-        tuple[DiffusionGemmaForBlockDiffusion, dict[str, Any]],
-        DiffusionGemmaForBlockDiffusion.from_pretrained(
+        tuple[OwnDiffusionGemma, dict[str, Any]],
+        OwnDiffusionGemma.from_pretrained(
             path, output_loading_info=True, experts_implementation="eager", **options
         ),
     )
@@ -162,10 +164,10 @@ def mapped(
     request: pytest.FixtureRequest, tmp_path: Path
 ) -> tuple[str, BoundMethod, BoundMethod]:
     """The name of the map, and the checkpoint read with it and read whole,
-    each in a bound wrapper."""
-    upstream = small.upstream(torch.float32)
-    upstream.save_pretrained(tmp_path / "model")
-    placed = MAPS[request.param](upstream)
+    each in a bound network."""
+    written = small.own(small.upstream(torch.float32))
+    written.save_pretrained(tmp_path / "model")
+    placed = MAPS[request.param](written)
     model = read(
         tmp_path / "model", device_map=placed, offload_folder=str(tmp_path / "offload")
     )
@@ -188,9 +190,9 @@ def loads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return names
 
 
-def on_disk(upstream: DiffusionGemmaForBlockDiffusion) -> set[str]:
+def on_disk(network: OwnDiffusionGemma) -> set[str]:
     """The parameters that are placeholders until a call loads them."""
-    return {n for n, p in upstream.named_parameters(remove_duplicate=False)
+    return {n for n, p in network.named_parameters(remove_duplicate=False)
             if p.device.type == "meta"}  # fmt: skip
 
 
@@ -213,11 +215,11 @@ def states() -> dict[str, Any]:
 
 
 def check_what_was_loaded(
-    name: str, upstream: DiffusionGemmaForBlockDiffusion, loads: list[str]
+    name: str, network: OwnDiffusionGemma, loads: list[str]
 ) -> None:
     """Each called layer that is on the disk was loaded whole, by the
-    wrapper's direct calls, and nothing of the vision tower was."""
-    offloaded = on_disk(upstream)
+    call's direct calls of the parts, and nothing of the vision tower was."""
+    offloaded = on_disk(network)
     assert vision_names(loads) == set()
     assert bool(vision_names(offloaded)) == (name != "cpu")
     text = offloaded - vision_names(offloaded)
@@ -231,17 +233,17 @@ def test_the_predictions_are_those_of_the_model_read_whole(
     mapped: tuple[str, BoundMethod, BoundMethod], loads: list[str]
 ) -> None:
     name, bound, whole = mapped
-    upstream = wrapper_of(bound).upstream
-    before = on_disk(upstream)
+    network = network_of(bound)
+    before = on_disk(network)
     for what, state in states().items():
         loads.clear()
         with torch.no_grad():
             assert_same_prediction(bound.predict(state), whole.predict(state), what)
-        check_what_was_loaded(name, upstream, loads)
+        check_what_was_loaded(name, network, loads)
         # What a call loaded is a placeholder again after it.
-        assert on_disk(upstream) == before
-    weights = cast(dict[str, Tensor], get_state_dict_offloaded_model(upstream))
-    expected = wrapper_of(whole).upstream.state_dict()
+        assert on_disk(network) == before
+    weights = cast(dict[str, Tensor], get_state_dict_offloaded_model(network))
+    expected = network_of(whole).state_dict()
     assert sorted(weights) == sorted(expected)
     for key, value in expected.items():
         assert_same_bits(weights[key], value, key)
@@ -251,7 +253,7 @@ def test_the_predictions_are_those_of_the_model_read_whole(
 def test_the_samples_are_those_of_the_model_read_whole(
     mapped: tuple[str, BoundMethod, BoundMethod], use_cache: bool, loads: list[str]
 ) -> None:
-    """Without a ``device``, the sampler runs where the wrapper's first
+    """Without a ``device``, the sampler runs where the model's first
     parameter, the token embedding, is."""
     name, bound, whole = mapped
     assert bound.device == torch.device("cpu")
@@ -269,7 +271,7 @@ def test_the_samples_are_those_of_the_model_read_whole(
     assert torch.equal(mine.tokens, expected.tokens)
     assert mine.nfe == expected.nfe
     assert torch.equal(state, expected_state)
-    check_what_was_loaded(name, wrapper_of(bound).upstream, loads)
+    check_what_was_loaded(name, network_of(bound), loads)
 
 
 # --- the token embeddings offloaded -----------------------------------------------
@@ -292,19 +294,19 @@ def estimate_states() -> dict[str, Any]:
     }
 
 
-def wrapper_on_disk(path: Path) -> tuple[BoundMethod, BoundMethod]:
-    upstream = small.upstream(torch.float32)
-    upstream.save_pretrained(path / "model")
-    placed = disk_map(upstream, layers=False) | dict.fromkeys(EMBEDDINGS, "disk")
+def model_on_disk(path: Path) -> tuple[BoundMethod, BoundMethod]:
+    written = small.own(small.upstream(torch.float32))
+    written.save_pretrained(path / "model")
+    placed = disk_map(written, layers=False) | dict.fromkeys(EMBEDDINGS, "disk")
     model = read(path / "model", device_map=placed, offload_folder=str(path / "off"))
     return bind(model), bind(read(path / "model"))
 
 
 def chained(path: Path, times: int) -> tuple[BoundMethod, BoundMethod]:
-    """``wrapper_on_disk`` with ``times`` hooks that do nothing chained after
+    """``model_on_disk`` with ``times`` hooks that do nothing chained after
     the hook that offloads the embedding: Accelerate nests the chains."""
-    bound, whole = wrapper_on_disk(path)
-    embedding = wrapper_of(bound).decoder.embed_tokens
+    bound, whole = model_on_disk(path)
+    embedding = network_of(bound).model.decoder.embed_tokens
     for _ in range(times):
         add_hook_to_module(embedding, ModelHook(), append=True)
     assert isinstance(cast(Any, embedding)._hf_hook, SequentialHook)
@@ -312,20 +314,20 @@ def chained(path: Path, times: int) -> tuple[BoundMethod, BoundMethod]:
     return bound, whole
 
 
-def wrapper_with_a_chained_hook(path: Path) -> tuple[BoundMethod, BoundMethod]:
+def model_with_a_chained_hook(path: Path) -> tuple[BoundMethod, BoundMethod]:
     return chained(path, times=1)
 
 
-def wrapper_with_nested_chains(path: Path) -> tuple[BoundMethod, BoundMethod]:
+def model_with_nested_chains(path: Path) -> tuple[BoundMethod, BoundMethod]:
     return chained(path, times=2)
 
 
-def wrapper_in_cpu_memory(path: Path) -> tuple[BoundMethod, BoundMethod]:
+def model_in_cpu_memory(path: Path) -> tuple[BoundMethod, BoundMethod]:
     """Every weight kept in the CPU's memory and loaded for each call, with
     the CPU as the device the calls run on. It simulates the hooks Accelerate
     puts on the modules a map leaves on the CPU when others are on a GPU; no
     GPU is used."""
-    model, whole = (small.upstream(torch.float32) for _ in range(2))
+    model, whole = (small.own(small.upstream(torch.float32)) for _ in range(2))
     cpu_offload(model, execution_device=torch.device("cpu"))
     return bind(model), bind(whole)
 
@@ -333,10 +335,10 @@ def wrapper_in_cpu_memory(path: Path) -> tuple[BoundMethod, BoundMethod]:
 @pytest.mark.parametrize(
     "place",
     [
-        wrapper_on_disk,
-        wrapper_with_a_chained_hook,
-        wrapper_with_nested_chains,
-        wrapper_in_cpu_memory,
+        model_on_disk,
+        model_with_a_chained_hook,
+        model_with_nested_chains,
+        model_in_cpu_memory,
     ],
 )
 def test_an_estimate_is_refused_while_the_embedding_is_offloaded(
@@ -346,7 +348,7 @@ def test_an_estimate_is_refused_while_the_embedding_is_offloaded(
     found = estimate_states()
     runs: list[object] = []
     network = offloaded.network
-    for module in (network.encoder, network.decoder):
+    for module in (network.model.encoder.language_model, network.model.decoder):
         module.register_forward_pre_hook(lambda *_: runs.append(None))
     with torch.no_grad():
         for what in ("every row", "one row"):
@@ -367,11 +369,11 @@ def test_a_refused_estimate_leaves_the_cache_unchanged(
     """A call that would only read the cache, and one that would write and
     commit more clean positions; inside the window and beyond it, where a
     write could not be cut back."""
-    offloaded, _ = wrapper_on_disk(tmp_path)
+    offloaded, _ = model_on_disk(tmp_path)
     end = prompt + 2 + C
     tokens = small.tokens(2, end, seed=67)
     estimate = torch.randn(2, end, V, generator=torch.Generator().manual_seed(68))
-    cache = wrapper_of(offloaded).new_cache()
+    cache = network_of(offloaded).new_cache()
     with torch.no_grad():
         state = small.state(tokens[:, : prompt + C], prompt)
         offloaded.predict(state, cache=cache, commit_until=prompt)
@@ -392,7 +394,7 @@ def test_the_sampler_is_refused_when_it_feeds_back_an_estimate(
 ) -> None:
     """A canvas's first step has no estimate, so one step per canvas runs and
     the second is refused."""
-    offloaded, whole = wrapper_on_disk(tmp_path)
+    offloaded, whole = model_on_disk(tmp_path)
 
     def sample(model: BoundMethod, steps: int) -> Tensor:
         sampler = DiffusionGemmaSampler(**options(steps))
@@ -418,7 +420,7 @@ def sample_without_a_device(model: Any, steps: int) -> tuple[Tensor, Tensor]:
     return output.tokens, generator.get_state()
 
 
-@pytest.mark.parametrize("place", [wrapper_on_disk, wrapper_in_cpu_memory])
+@pytest.mark.parametrize("place", [model_on_disk, model_in_cpu_memory])
 def test_a_sampler_without_a_device_runs_until_it_feeds_back_an_estimate(
     place: Callable[[Path], tuple[Any, Any]], tmp_path: Path
 ) -> None:
@@ -437,10 +439,10 @@ def test_a_sampler_without_a_device_runs_until_it_feeds_back_an_estimate(
         sample_without_a_device(offloaded, 4)
 
 
-def wrapper_with_a_preloaded_decoder(path: Path) -> tuple[BoundMethod, BoundMethod]:
+def model_with_a_preloaded_decoder(path: Path) -> tuple[BoundMethod, BoundMethod]:
     """The embeddings and the whole decoder on the disk, the decoder's weights
     all loaded before its call by Accelerate's ``preload_module_classes``."""
-    model, whole = (small.upstream(torch.float32) for _ in range(2))
+    model, whole = (small.own(small.upstream(torch.float32)) for _ in range(2))
     model.tie_weights()
     placed = {
         name: device
@@ -465,7 +467,7 @@ def test_a_decoder_loaded_whole_for_its_call_takes_an_estimate(
     """Accelerate's ``preload_module_classes`` loads every weight of the
     decoder before its call: the embedding's weight is a placeholder outside
     the call, and there when the decoder reads it."""
-    bound, whole = wrapper_with_a_preloaded_decoder(tmp_path)
+    bound, whole = model_with_a_preloaded_decoder(tmp_path)
     with torch.no_grad():
         for what, state in estimate_states().items():
             assert_same_prediction(bound.predict(state), whole.predict(state), what)
@@ -475,7 +477,7 @@ def test_a_sampler_without_a_device_runs_with_a_preloaded_decoder(
     tmp_path: Path,
 ) -> None:
     """Several steps per canvas: estimates are taken on this placement."""
-    bound, whole = wrapper_with_a_preloaded_decoder(tmp_path)
+    bound, whole = model_with_a_preloaded_decoder(tmp_path)
     assert next(bound.parameters()).device.type == "meta"
     for mine, expected in zip(
         sample_without_a_device(bound, 4),

@@ -41,7 +41,7 @@ from transformers.models.diffusion_gemma.generation_diffusion_gemma import (
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods import BoundMethod, DiffusionMethod
-from dlmkit.models import DiffusionGemmaWrapper
+from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
 from dlmkit.objectives import D3PMObjective, MDLMObjective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import MaskedDiffusion, UniformDiffusion
@@ -80,8 +80,8 @@ def _model(dtype: torch.dtype = torch.float64) -> BoundMethod:
 def _routines_model(model: BoundMethod) -> DiffusionGemmaForBlockDiffusion:
     """transformers' model that ``model`` runs, apart from it."""
     network = model.network
-    assert isinstance(network, DiffusionGemmaWrapper)
-    return copy.deepcopy(network.upstream)
+    assert isinstance(network, OwnDiffusionGemma)
+    return copy.deepcopy(network)
 
 
 def _options(steps: int, **options: Any) -> dict[str, Any]:
@@ -168,8 +168,8 @@ def _compare(
     of calls are the routine's, both running the experts implementation
     ``experts``; also the routine's tokens per decoder call of each row."""
     publisher = _routines_model(model)
-    network = cast(DiffusionGemmaWrapper, model.network)
-    for each in (network.upstream, publisher):
+    network = cast(OwnDiffusionGemma, model.network)
+    for each in (network, publisher):
         each.set_experts_implementation(experts)
     expected, calls, per_call = _routine(publisher, prompt, canvases, seed, options)
     output = _sample(model, prompt, canvases, seed, options)

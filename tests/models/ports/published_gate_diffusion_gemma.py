@@ -1,6 +1,7 @@
-"""The real-checkpoint entrance of the wrapped DiffusionGemma, on two GPUs
-in bfloat16: transformers' ``DiffusionGemmaForBlockDiffusion``, loaded once,
-against the same object inside DLMKit's ``DiffusionGemmaWrapper``, bound to
+"""The real-checkpoint entrance of DiffusionGemma, on two GPUs in bfloat16:
+DLMKit's ``DiffusionGemmaForBlockDiffusion``, loaded once, called as
+transformers' generation calls the class it extends (without ``timestep``, a
+call is that class's own ``forward``), against the same object bound to
 ``diffusion_gemma_method()``, in the same process.
 
 Not run by the test suite (``test_gate_diffusion_gemma.py`` proves it
@@ -80,7 +81,7 @@ import torch
 from transformers import AutoTokenizer, GemmaTokenizer
 
 from dlmkit.methods.presets import diffusion_gemma_method, diffusion_gemma_sampler
-from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
+from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
@@ -267,7 +268,7 @@ def _by_role(value: Any) -> Any:
 
 
 def _loading_item(
-    model: Any, wrapper: Any, placed: Sequence[Any], report: dict[str, Any]
+    model: Any, network: Any, placed: Sequence[Any], report: dict[str, Any]
 ) -> dict[str, Any]:
     problems = placement_problems(model, placed)
     keys = {name: sorted(map(str, report.get(name) or ())) for name in KEYS}
@@ -278,7 +279,7 @@ def _loading_item(
             if p.is_floating_point()
         }
     )
-    own = {id(p) for p in wrapper.parameters()} == {id(p) for p in model.parameters()}
+    own = {id(p) for p in network.parameters()} == {id(p) for p in model.parameters()}
     ok = not problems and not any(keys.values()) and dtypes == ["bfloat16"] and own
     return gate._item(
         (ENTRANCE, "loading", "checkpoint", None),
@@ -383,7 +384,7 @@ def _compare(
     result: dict[str, Any],
     run: _Run,
 ) -> None:
-    """Load transformers' model, wrap it, and make every comparison."""
+    """Load the model, bind it, and make every comparison."""
     memory = v.PeakMemory(placed)
     layers = first_layers
     if layers is None:
@@ -396,15 +397,14 @@ def _compare(
         return
     report: dict[str, Any] = {}
     upstream, placement = ref.load_publisher(
-        str(weights), None, placed, layers, None, report
+        str(weights), None, placed, layers, None, report, OwnDiffusionGemma
     )
-    wrapper = DiffusionGemmaWrapper(upstream)
     text = upstream.config.get_text_config(decoder=True)
     vocab, window = int(text.vocab_size), int(text.sliding_window)
-    model = diffusion_gemma_method(vocab_size=vocab).bind(wrapper).eval()
+    model = diffusion_gemma_method(vocab_size=vocab).bind(upstream).eval()
     device = compare.input_device(model)
     model.method.to(device)
-    loading = _loading_item(upstream, wrapper, placed, report)
+    loading = _loading_item(upstream, model.network, placed, report)
     run.items.append(loading)
     labels = v.device_labels(len(placed))
     result["placement"] = {

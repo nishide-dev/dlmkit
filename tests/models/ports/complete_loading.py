@@ -37,8 +37,8 @@ def read_complete(name: str, path: str | os.PathLike[str], **options: Any) -> An
     """The model of a local copy of the checkpoint ``name``, read by the entry
     that its row of ``docs/models/loading.md`` names, to which ``options`` go.
 
-    ``from_pretrained`` (of ``AutoModel``, or of transformers' own class inside
-    ``DiffusionGemmaWrapper``) is asked for its loading information, which is
+    ``from_pretrained`` (of ``AutoModel``, or of DLMKit's
+    ``DiffusionGemmaForBlockDiffusion``) is asked for its loading information, which is
     checked. ``convert_checkpoint`` gives none: it compares the names and the
     shapes itself and refuses a file that does not fit.
 
@@ -49,9 +49,9 @@ def read_complete(name: str, path: str | os.PathLike[str], **options: Any) -> An
             its row names another entry.
     """
     # Here, so that a script of this directory can use the check alone.
-    from transformers import AutoModel, DiffusionGemmaForBlockDiffusion
+    from transformers import AutoModel
 
-    from dlmkit.models import DiffusionGemmaWrapper, convert_checkpoint
+    from dlmkit.models import DiffusionGemmaForBlockDiffusion, convert_checkpoint
     from tests.support.published_checkpoints import CHECKPOINTS
 
     entries = {row["name"]: row["loaded_with"] for row in CHECKPOINTS}
@@ -60,10 +60,14 @@ def read_complete(name: str, path: str | os.PathLike[str], **options: Any) -> An
     entry = entries[name]
     if entry == "convert_checkpoint":
         return convert_checkpoint(name, path, **options)
-    if entry not in ("AutoModel", "DiffusionGemmaWrapper"):
+    loaders: dict[str, Any] = {
+        "AutoModel": AutoModel,
+        "DiffusionGemmaForBlockDiffusion": DiffusionGemmaForBlockDiffusion,
+    }
+    if entry not in loaders:
         raise ValueError(f"{name!r} is read with {entry!r}, which is not checked here")
-    wrapped = entry == "DiffusionGemmaWrapper"
-    loader: Any = DiffusionGemmaForBlockDiffusion if wrapped else AutoModel
-    model, info = loader.from_pretrained(path, output_loading_info=True, **options)
+    model, info = loaders[entry].from_pretrained(
+        path, output_loading_info=True, **options
+    )
     check_complete(info)
-    return DiffusionGemmaWrapper(model) if wrapped else model
+    return model

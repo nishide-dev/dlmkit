@@ -1,25 +1,26 @@
-"""PEFT on transformers' ``DiffusionGemmaForBlockDiffusion``, for inference
-through DLMKit's private ``DiffusionGemmaWrapper``, at a tiny size with random
-weights on the CPU (float32, SDPA attention, eager experts, one thread).
+"""PEFT on DiffusionGemma, for inference, at a tiny size with random weights on
+the CPU (float32, SDPA attention, eager experts, one thread).
 
-- A ``PeftModel`` around the upstream object is refused by the wrapper's
-  constructor; bound without the wrapper, it is refused by ``predict`` and by
-  the sampler before the model runs.
+- A ``PeftModel`` around DLMKit's ``DiffusionGemmaForBlockDiffusion`` is bound
+  as it is: the method sees the model inside it. Its predictions are those of
+  transformers' own generation calls on an object of transformers' own class
+  with the same weights and adapters, bit for bit, and differ from the
+  predictions without the adapters; with the adapters disabled they are the
+  latter's bits. The same holds after the adapters are merged, and after they
+  are saved and read again.
+- Around transformers' own class, which has no call of DLMKit's, it is refused
+  by ``predict`` and by the sampler before the model runs.
 - Target modules named ``q_proj`` alone also match the vision tower's
   attention, whose layers PEFT does not adapt: it raises. ``TEXT_TARGETS``
   names the text encoder's and the decoder's layers only.
-- PEFT injects the adapters into the model it is given, so the wrapper is
-  built on ``get_base_model()``, the upstream object itself. Its predictions
-  are then those of transformers' own generation calls on the adapted object,
-  bit for bit, and differ from the predictions without the adapters; with the
-  adapters disabled they are the latter's bits.
 
 The adapters here hold seeded random values: nothing is trained, and the
 method's objective refuses the loss.
 """
 
 from collections.abc import Iterator
-from typing import Any, cast
+from pathlib import Path
+from typing import Any, TypeVar, cast
 
 import pytest
 import torch
@@ -30,7 +31,7 @@ from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.presets import diffusion_gemma_method
-from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
+from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
 from dlmkit.samplers import DiffusionGemmaSampler
 from tests.models.ports import test_diffusion_gemma as port
 from tests.samplers import test_diffusion_gemma_sampler as port_sampler
@@ -65,8 +66,13 @@ def lora(targets: str | list[str]) -> LoraConfig:
 
 
 def upstream() -> DiffusionGemmaForBlockDiffusion:
-    """The same weights at every call."""
+    """transformers' own class; the same weights at every call."""
     return small.upstream(torch.float32)
+
+
+def own() -> OwnDiffusionGemma:
+    """DLMKit's class with those weights."""
+    return small.own(upstream())
 
 
 def assert_same_prediction(actual: Any, expected: Any, what: str) -> None:
@@ -78,10 +84,12 @@ def assert_same_prediction(actual: Any, expected: Any, what: str) -> None:
         assert not bool(theirs.isnan().any()), f"{what}: {field}"
 
 
-def adapted() -> tuple[DiffusionGemmaForBlockDiffusion, PeftModel]:
-    """The upstream object with adapters of seeded random values on the text
-    layers, in eval mode, and the ``PeftModel`` around it."""
-    model = upstream()
+Model = TypeVar("Model", bound=DiffusionGemmaForBlockDiffusion)
+
+
+def adapted(model: Model) -> tuple[Model, PeftModel]:
+    """``model`` with adapters of seeded random values on the text layers, in
+    eval mode, and the ``PeftModel`` around it."""
     peft_model = get_peft_model(model, lora(TEXT_TARGETS))
     assert isinstance(peft_model, PeftModel)
     generator = torch.Generator().manual_seed(8)
@@ -92,28 +100,24 @@ def adapted() -> tuple[DiffusionGemmaForBlockDiffusion, PeftModel]:
     return model, peft_model.eval()
 
 
-def test_a_peft_model_is_refused_by_the_wrapper() -> None:
-    _, peft_model = adapted()
-    with pytest.raises(TypeError, match=r"DiffusionGemmaForBlockDiffusion.*PeftModel"):
-        DiffusionGemmaWrapper(cast(Any, peft_model))
+SAME_NAME = (
+    r"DiffusionGemmaForBlockDiffusion.*load the model with its subclass of the "
+    r"same name, dlmkit\.models\.DiffusionGemmaForBlockDiffusion\.from_pretrained"
+)
 
 
-def test_a_peft_model_bound_without_the_wrapper_is_refused_before_it_runs() -> None:
-    model, peft_model = adapted()
+def test_adapters_on_transformers_own_class_are_refused_before_it_runs() -> None:
+    model, peft_model = adapted(upstream())
     calls: list[str] = []
     for part in (model, model.model.encoder, model.model.decoder):
         part.register_forward_pre_hook(lambda *_: calls.append("forward"))
     bound = diffusion_gemma_method(vocab_size=V).bind(peft_model)
     assert bound.network is model
-    with pytest.raises(
-        IncompatibleComponentsError, match=r"DiffusionGemmaForBlockDiffusion"
-    ):
+    with pytest.raises(IncompatibleComponentsError, match=SAME_NAME):
         bound.predict(small.state(small.tokens(2, 5 + C, seed=62), 5))
     generator = torch.Generator().manual_seed(0)
     before = generator.get_state()
-    with pytest.raises(
-        IncompatibleComponentsError, match=r"DiffusionGemmaForBlockDiffusion"
-    ):
+    with pytest.raises(IncompatibleComponentsError, match=SAME_NAME):
         DiffusionGemmaSampler(**port_sampler._options(3)).sample_bound(
             bound,
             prompt_ids=small.tokens(2, 5, seed=62),
@@ -125,7 +129,7 @@ def test_a_peft_model_bound_without_the_wrapper_is_refused_before_it_runs() -> N
 
 
 def test_a_target_that_matches_the_vision_tower_is_refused_by_peft() -> None:
-    model = upstream()
+    model = own()
     matched = [name for name, _ in model.named_modules() if name.endswith(".q_proj")]
     assert any(name.startswith("model.encoder.vision_tower.") for name in matched)
     with pytest.raises(ValueError, match=r"not supported"):
@@ -133,7 +137,7 @@ def test_a_target_that_matches_the_vision_tower_is_refused_by_peft() -> None:
 
 
 def test_the_text_targets_adapt_the_text_layers_only() -> None:
-    model, peft_model = adapted()
+    model, peft_model = adapted(own())
     # PEFT puts the adapters into the object it is given.
     assert peft_model.get_base_model() is model
     layers = [n for n, m in model.named_modules() if isinstance(m, LoraLinear)]
@@ -148,24 +152,29 @@ def test_the_text_targets_adapt_the_text_layers_only() -> None:
 
 
 @pytest.mark.parametrize("prompt", [5, 13], ids=["inside", "beyond"])
-def test_the_wrapper_on_the_adapted_model_predicts_with_the_adapters(
+def test_the_adapted_model_predicts_with_the_adapters(
     prompt: int,
 ) -> None:
     method = diffusion_gemma_method(vocab_size=V)
     tokens = small.tokens(2, prompt + C, seed=63)
     state = small.state(tokens, prompt)
     with torch.no_grad():
-        base = method.bind(DiffusionGemmaWrapper(upstream())).predict(state)
-    model, peft_model = adapted()
-    bound = method.bind(DiffusionGemmaWrapper(cast(Any, peft_model.get_base_model())))
+        base = method.bind(own()).predict(state)
+    model, peft_model = adapted(own())
+    bound = method.bind(peft_model)
+    assert bound.network is model
     with torch.no_grad():
         mine = bound.predict(state)
         with peft_model.disable_adapter():
             assert_same_prediction(bound.predict(state), base, "disabled")
         assert_same_prediction(bound.predict(state), mine, "enabled again")
-    # transformers' generation calls on the adapted object.
+    # transformers' generation calls on its own class with the same adapters.
+    reference, _ = adapted(upstream())
     encoder, canvas = port._publisher_call(
-        model, port._publisher_cache(model), tokens[:, :prompt], tokens[:, prompt:]
+        reference,
+        port._publisher_cache(reference),
+        tokens[:, :prompt],
+        tokens[:, prompt:],
     )
     logits, without = cast(Tensor, mine.logits), cast(Tensor, base.logits)
     assert_same_bits(logits[:, :prompt], encoder, "clean positions")
@@ -177,10 +186,12 @@ def test_the_wrapper_on_the_adapted_model_predicts_with_the_adapters(
 
 @pytest.mark.parametrize("use_cache", [True, False], ids=["cache", "no-cache"])
 def test_the_sampler_runs_the_adapted_model(use_cache: bool) -> None:
-    """The tokens and the number of calls of transformers' ``generate`` on the
-    adapted object, which are not those without the adapters."""
-    model, _ = adapted()
-    bound = diffusion_gemma_method(vocab_size=V).bind(DiffusionGemmaWrapper(model))
+    """The tokens and the number of calls of transformers' ``generate`` on its
+    own class with the same adapters, which are not those without the
+    adapters. The same from the ``PeftModel`` alone, whose method is the one
+    the class inside it declares."""
+    _, peft_model = adapted(own())
+    bound = diffusion_gemma_method(vocab_size=V).bind(peft_model)
     prompt = small.tokens(2, 5, seed=75)
     options = port_sampler._options(6, use_cache=use_cache)
     sampled = DiffusionGemmaSampler(**options).sample_bound(
@@ -189,15 +200,69 @@ def test_the_sampler_runs_the_adapted_model(use_cache: bool) -> None:
         seq_len=5 + 2 * C,
         generator=torch.Generator().manual_seed(76),
     )
-    expected, calls, _ = port_sampler._routine(model, prompt, 2, 76, options)
+    reference, _ = adapted(upstream())
+    expected, calls, _ = port_sampler._routine(reference, prompt, 2, 76, options)
     assert torch.equal(sampled.tokens, expected)
     assert sampled.nfe == calls
+    alone = DiffusionGemmaSampler(**options).sample(
+        peft_model,
+        prompt_ids=prompt,
+        seq_len=5 + 2 * C,
+        generator=torch.Generator().manual_seed(76),
+    )
+    assert torch.equal(alone.tokens, expected) and alone.nfe == calls
     without, _, _ = port_sampler._routine(upstream(), prompt, 2, 76, options)
     assert not torch.equal(expected, without)
 
 
+def test_merged_adapters_predict_as_transformers_merged_ones() -> None:
+    """``merge_and_unload`` gives DLMKit's object back, without the adapters'
+    modules and with their product in its weights."""
+    model, peft_model = adapted(own())
+    merged = cast(Any, peft_model).merge_and_unload()
+    assert merged is model
+    assert not any(isinstance(module, LoraLinear) for module in model.modules())
+    _, reference_peft = adapted(upstream())
+    reference = cast(Any, reference_peft).merge_and_unload()
+    tokens = small.tokens(2, 5 + C, seed=63)
+    bound = diffusion_gemma_method(vocab_size=V).bind(merged)
+    plain = diffusion_gemma_method(vocab_size=V).bind(own())
+    state = small.state(tokens, 5)
+    with torch.no_grad():
+        logits = cast(Tensor, bound.predict(state).logits)
+        without = cast(Tensor, plain.predict(state).logits)
+    encoder, canvas = port._publisher_call(
+        reference, port._publisher_cache(reference), tokens[:, :5], tokens[:, 5:]
+    )
+    assert_same_bits(logits[:, :5], encoder, "clean positions")
+    assert_same_bits(logits[:, 5:], canvas, "canvas")
+    assert not torch.equal(logits, without)
+
+
+def test_saved_adapters_are_read_onto_either_class(tmp_path: Path) -> None:
+    """Adapters saved from DLMKit's class, read onto a new object of DLMKit's
+    class and onto one of transformers', and the other way round."""
+    state = small.state(small.tokens(2, 5 + C, seed=63), 5)
+    method = diffusion_gemma_method(vocab_size=V)
+    model, peft_model = adapted(own())
+    peft_model.save_pretrained(str(tmp_path / "own"))
+    _, theirs = adapted(upstream())
+    theirs.save_pretrained(str(tmp_path / "upstream"))
+    with torch.no_grad():
+        expected = method.bind(peft_model).predict(state)
+    for source in ("own", "upstream"):
+        again = PeftModel.from_pretrained(own(), str(tmp_path / source)).eval()
+        with torch.no_grad():
+            assert_same_prediction(method.bind(again).predict(state), expected, source)
+    onto = PeftModel.from_pretrained(upstream(), str(tmp_path / "own")).eval()
+    values = onto.get_base_model().state_dict()
+    assert values.keys() == model.state_dict().keys()
+    for name, value in model.state_dict().items():
+        assert_same_bits(values[name], value, name)
+
+
 def test_the_loss_of_the_adapted_model_is_refused() -> None:
-    model, _ = adapted()
-    bound = diffusion_gemma_method(vocab_size=V).bind(DiffusionGemmaWrapper(model))
+    _, peft_model = adapted(own())
+    bound = diffusion_gemma_method(vocab_size=V).bind(peft_model)
     with pytest.raises(ValueError, match=r"for inference only: its objective"):
         bound(input_ids=small.tokens(2, 5 + C, seed=61))

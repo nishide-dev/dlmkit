@@ -1,10 +1,10 @@
 """DiffusionGemma through ``diffusion_gemma_method`` and
-``diffusion_gemma_sampler`` bound to transformers' own
-``DiffusionGemmaForBlockDiffusion``, which the private
-``DiffusionGemmaWrapper`` holds, at a tiny size with random weights on the
+``diffusion_gemma_sampler`` bound to DLMKit's
+``DiffusionGemmaForBlockDiffusion``, at a tiny size with random weights on the
 CPU.
 
-The other side of the comparisons is transformers' own calls: the calls its
+The other side of the comparisons is another object, of transformers' own
+class with the same weights, and transformers' own calls: the calls its
 generation makes (``_publisher_call`` of the port's tests) and its
 ``generate``, which use none of DLMKit's code.
 ``tests/baseline/test_weighted_baseline.py`` compares the predictions, the caches
@@ -30,7 +30,6 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 from torch import Tensor, nn
-from transformers import PreTrainedModel
 from transformers.models.diffusion_gemma import DiffusionGemmaForBlockDiffusion
 
 from dlmkit.exceptions import IncompatibleComponentsError
@@ -41,9 +40,8 @@ from dlmkit.methods.presets import (
     diffusion_gemma_sampler,
     llada_method,
 )
+from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
 from dlmkit.models._prefix_cache import layer_lengths
-from dlmkit.models.diffusion_gemma._network_call import DiffusionGemmaNetworkCall
-from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
 from dlmkit.objectives import InferenceOnlyObjective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import UniformDiffusion
@@ -83,7 +81,7 @@ def _own_global_generator() -> Iterator[None]:
         yield
 
 
-# --- transformers' model and the bound wrapper around it --------------------------
+# --- transformers' model and DLMKit's with the same weights ------------------------
 
 
 def pair(
@@ -91,18 +89,19 @@ def pair(
     attention: str = "sdpa",
     experts: str = "eager",
 ) -> tuple[DiffusionGemmaForBlockDiffusion, BoundMethod]:
-    """transformers' model and the wrapper around it bound to the method."""
+    """transformers' model, and DLMKit's with the same weights bound to the
+    method."""
     upstream = small.upstream(dtype)
     upstream.set_attn_implementation(attention)
     upstream.set_experts_implementation(experts)
-    bound = diffusion_gemma_method(vocab_size=V).bind(DiffusionGemmaWrapper(upstream))
+    bound = diffusion_gemma_method(vocab_size=V).bind(small.own(upstream))
     assert probe._implementations(bound.network) == (attention, experts)
     return upstream, bound
 
 
-def wrapper_of(bound: BoundMethod) -> DiffusionGemmaWrapper:
+def network_of(bound: BoundMethod) -> OwnDiffusionGemma:
     network = bound.network
-    assert isinstance(network, DiffusionGemmaWrapper)
+    assert isinstance(network, OwnDiffusionGemma)
     return network
 
 
@@ -117,69 +116,35 @@ def assert_same_prediction(actual: Any, expected: Any, what: str) -> None:
         assert getattr(actual, field) is getattr(expected, field) is None
 
 
-# --- the wrapper -----------------------------------------------------------------
+# --- the class -------------------------------------------------------------------
 
 
-def test_the_wrappers_declarations() -> None:
+def test_the_declarations() -> None:
     upstream, bound = pair()
-    wrapper = wrapper_of(bound)
-    assert set(wrapper.capabilities) == {
+    network = network_of(bound)
+    assert set(network.capabilities) == {
         "attention_structure",
         "position_ids",
         "positionwise_time",
         "prefix_cache",
         "self_condition",
     }
-    assert wrapper.vocab_size == V
-    assert wrapper.reads_tokens is True and wrapper.reads_time is True
-    assert wrapper.state_type is DiffusionState
-    assert wrapper.dtype == torch.float64
-    assert dict(wrapper.state_inputs) == {}
-    assert wrapper.config is upstream.config
-    assert bound.config is upstream.config
-    embedding = upstream.model.decoder.embed_tokens
-    assert wrapper.get_input_embeddings() is embedding
+    assert network.vocab_size == V
+    assert network.reads_tokens is True and network.reads_time is True
+    assert network.state_type is DiffusionState
+    assert network.dtype == torch.float64
+    assert dict(network.state_inputs) == {}
+    assert bound.config is network.config
+    # transformers gives the encoder's module, with the decoder's (tied) weight.
+    embedding = cast(Any, network.model).encoder.language_model.embed_tokens
+    assert network.get_input_embeddings() is embedding
     assert bound.get_input_embeddings() is embedding
-    # transformers gives the encoder's module, with the same (tied) weight.
-    assert cast(Any, upstream.get_input_embeddings()).weight is embedding.weight
+    assert embedding.weight is network.model.decoder.embed_tokens.weight
     # transformers' generation builds the same cache.
-    built, theirs = wrapper.new_cache(), port._publisher_cache(upstream)
+    built, theirs = network.new_cache(), port._publisher_cache(upstream)
     assert [type(layer) for layer in built.layers] == [
         type(layer) for layer in theirs.layers
     ]
-
-
-def test_the_wrapper_is_a_module_that_holds_only_the_upstream_object() -> None:
-    """An ``nn.Module`` without parameters, buffers or a saving of its own:
-    its ``state_dict`` names the upstream object's tensors, the same ones,
-    under ``upstream.``."""
-    upstream = small.upstream()
-    wrapper = DiffusionGemmaWrapper(upstream)
-    assert dict(wrapper.named_children()) == {"upstream": upstream}
-    assert not wrapper._parameters and not wrapper._buffers
-    mine = wrapper.state_dict(keep_vars=True)
-    theirs = upstream.state_dict(keep_vars=True)
-    assert mine.keys() == {f"upstream.{name}" for name in theirs}
-    assert all(mine[f"upstream.{name}"] is value for name, value in theirs.items())
-    assert not isinstance(wrapper, PreTrainedModel)
-    for name in ("save_pretrained", "from_pretrained", "generate"):
-        assert not hasattr(wrapper, name), name
-
-
-def test_the_call_is_the_shared_one() -> None:
-    for name in ("cache_layer_types", "capabilities", "new_cache", "forward"):
-        shared = vars(DiffusionGemmaNetworkCall)[name]
-        assert vars(DiffusionGemmaWrapper)[name] is shared, name
-
-
-@pytest.mark.parametrize("training", [False, True])
-def test_the_wrapper_takes_the_upstream_objects_mode(training: bool) -> None:
-    """So that the bound object's own mode is the model's."""
-    upstream = small.upstream().train(training)
-    wrapper = DiffusionGemmaWrapper(upstream)
-    assert wrapper.training is training
-    assert diffusion_gemma_method(vocab_size=V).bind(wrapper).training is training
-    assert all(module.training is training for module in upstream.modules())
 
 
 @pytest.mark.parametrize(
@@ -188,22 +153,13 @@ def test_the_wrapper_takes_the_upstream_objects_mode(training: bool) -> None:
     ids=["bidirectional-all", "not-causal"],
 )
 def test_an_encoder_that_is_not_causal_is_refused(text: dict[str, Any]) -> None:
-    """transformers builds the model; the wrapper refuses it."""
-    upstream = DiffusionGemmaForBlockDiffusion(probe._upstream_config(**text))
+    """transformers builds the model; DLMKit's class refuses its configuration."""
+    config = probe._upstream_config(**text)
+    DiffusionGemmaForBlockDiffusion(copy.deepcopy(config))
     with pytest.raises(ValueError, match=r"causal encoder") as raised:
-        DiffusionGemmaWrapper(upstream)
+        OwnDiffusionGemma(config)
     message = str(raised.value)
-    assert message.startswith("DiffusionGemmaWrapper needs a causal")
-
-
-def test_another_object_is_refused() -> None:
-    upstream = small.upstream()
-    holder = nn.Module()
-    holder.model = upstream
-    for other in (upstream.model, DiffusionGemmaWrapper(upstream), holder):
-        with pytest.raises(TypeError, match=r"DiffusionGemmaForBlockDiffusion") as e:
-            DiffusionGemmaWrapper(cast(Any, other))
-        assert type(other).__name__ in str(e.value)
+    assert message.startswith("DiffusionGemmaForBlockDiffusion needs a causal")
 
 
 # --- layer_scalar ----------------------------------------------------------------
@@ -215,21 +171,20 @@ def _scalars(module: Any) -> list[float]:
 
 def test_the_layer_scalars_are_the_loaded_ones(tmp_path: Path) -> None:
     """The encoder's ``layer_scalar`` buffers, stored apart from the
-    decoder's, are the checkpoint's under the wrapper."""
+    decoder's, are the checkpoint's under the network."""
     probe._saved_upstream(tmp_path)
-    loaded, info = probe._load(tmp_path)
+    network, info = probe._load_own(tmp_path)
     assert info["missing_keys"] == set()
-    wrapper = DiffusionGemmaWrapper(loaded)
-    assert _scalars(wrapper.encoder) == [0.25, 1.25, 2.25, 3.25]
-    assert _scalars(wrapper.decoder) == [0.75, 1.75, 2.75, 3.75]
+    assert _scalars(network.model.encoder.language_model) == [0.25, 1.25, 2.25, 3.25]
+    assert _scalars(network.model.decoder) == [0.75, 1.75, 2.75, 3.75]
 
 
 def test_a_checkpoint_without_the_encoders_layer_scalars_is_reported_not_repaired(
     tmp_path: Path,
 ) -> None:
     """transformers reports the encoder's absent ``layer_scalar`` buffers as
-    missing keys, and its rule initialises only the decoder's. The wrapper
-    writes nothing: whatever the buffers hold stays (here a value set by the
+    missing keys, and its rule initialises only the decoder's. DLMKit's
+    class writes nothing: whatever the buffers hold stays (here a value set by the
     test, since what the load left there is not defined)."""
     probe._saved_upstream(tmp_path)
     file = tmp_path / "model.safetensors"
@@ -243,17 +198,17 @@ def test_a_checkpoint_without_the_encoders_layer_scalars_is_reported_not_repaire
     assert len(absent) == LAYERS
     kept = {name: value for name, value in stored.items() if name not in absent}
     save_file(kept, file, metadata={"format": "pt"})
-    loaded, info = probe._load(tmp_path, experts_implementation="eager")
+    loaded, info = probe._load_own(tmp_path, experts_implementation="eager")
     assert info["missing_keys"] == absent
     assert info["unexpected_keys"] == set() and info["mismatched_keys"] == set()
     with torch.no_grad():
         for layer in loaded.model.encoder.language_model.layers:
             cast(Tensor, layer.layer_scalar).fill_(7.0)
-    bound = diffusion_gemma_method(vocab_size=V).bind(DiffusionGemmaWrapper(loaded))
+    bound = diffusion_gemma_method(vocab_size=V).bind(loaded)
     with torch.no_grad():
         bound.predict(port._state(port._tokens(2, 5 + C, seed=60), 5))
-    assert _scalars(wrapper_of(bound).encoder) == [7.0] * LAYERS
-    assert "layer_scalar" in (DiffusionGemmaWrapper.__doc__ or "")
+    assert _scalars(network_of(bound).model.encoder.language_model) == [7.0] * LAYERS
+    assert "layer_scalar" in (OwnDiffusionGemma.__doc__ or "")
 
 
 # --- the method and the sampler --------------------------------------------------
@@ -303,14 +258,17 @@ def test_the_sampler_is_the_routine_with_its_published_settings() -> None:
 
 @pytest.fixture
 def watched() -> Iterator[tuple[BoundMethod, list[str]]]:
-    """A bound wrapper whose upstream encoder and decoder record their
-    calls."""
+    """A bound model whose encoder and decoder record their calls."""
     _, bound = pair()
-    wrapper = wrapper_of(bound)
+    network = network_of(bound)
     calls: list[str] = []
     handles = [
-        wrapper.encoder.register_forward_pre_hook(lambda *_: calls.append("encoder")),
-        wrapper.decoder.register_forward_pre_hook(lambda *_: calls.append("decoder")),
+        network.model.encoder.language_model.register_forward_pre_hook(
+            lambda *_: calls.append("encoder")
+        ),
+        network.model.decoder.register_forward_pre_hook(
+            lambda *_: calls.append("decoder")
+        ),
     ]
     yield bound, calls
     for handle in handles:
@@ -332,6 +290,12 @@ def test_the_loss_is_refused_by_the_objective(
     assert calls == []
 
 
+SAME_NAME = (
+    r"load the model with its subclass of the same name, "
+    r"dlmkit\.models\.DiffusionGemmaForBlockDiffusion\.from_pretrained"
+)
+
+
 class _PeftModel(nn.Module):
     """A stand-in for PEFT's ``PeftModel`` (its ``get_base_model``)."""
 
@@ -344,10 +308,10 @@ class _PeftModel(nn.Module):
 
 
 @pytest.mark.parametrize("adapted", [False, True], ids=["bare", "peft"])
-def test_the_upstream_model_without_the_wrapper_is_refused_before_it_runs(
+def test_transformers_own_class_is_refused_before_it_runs(
     adapted: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """transformers' model declares none of DLMKit's capabilities, and a
+    """transformers' own class declares none of DLMKit's capabilities, and a
     ``PeftModel`` is seen as the model inside it. ``bind`` accepts both (the
     objective computes nothing and requires nothing); the prediction of the
     network's one state, with and without a cache, and the sampler refuse
@@ -365,15 +329,14 @@ def test_the_upstream_model_without_the_wrapper_is_refused_before_it_runs(
     bound = diffusion_gemma_method(vocab_size=V).bind(model)
     state = port._state(port._tokens(2, 5 + C, seed=62), 5)
     for options in ({}, {"cache": port._publisher_cache(upstream), "commit_until": 5}):
-        with pytest.raises(
-            IncompatibleComponentsError, match=r"DiffusionGemmaForBlockDiffusion"
-        ):
+        with pytest.raises(IncompatibleComponentsError, match=SAME_NAME):
             bound.predict(state, **cast(Any, options))
     generator = torch.Generator().manual_seed(0)
     before = generator.get_state()
     with pytest.raises(
         IncompatibleComponentsError,
-        match=r"DiffusionGemmaForBlockDiffusion declares none in its capabilities",
+        match=r"DiffusionGemmaForBlockDiffusion declares none in its capabilities"
+        rf".*{SAME_NAME}",
     ):
         diffusion_gemma_sampler().sample_bound(
             bound,
@@ -386,11 +349,11 @@ def test_the_upstream_model_without_the_wrapper_is_refused_before_it_runs(
 
 
 def test_a_vocabulary_or_a_method_that_does_not_fit_is_refused_at_bind() -> None:
-    wrapper = DiffusionGemmaWrapper(small.upstream())
+    network = small.own(small.upstream())
     with pytest.raises(IncompatibleComponentsError, match=r"vocab_size 97"):
-        diffusion_gemma_method().bind(wrapper)
+        diffusion_gemma_method().bind(network)
     with pytest.raises(IncompatibleComponentsError, match=r"outside \[0, 97\)"):
-        llada_method().bind(wrapper)
+        llada_method().bind(network)
 
 
 # --- predictions -----------------------------------------------------------------
@@ -433,12 +396,12 @@ def test_uncached_predictions(
 def test_cached_canvases(
     prompt: int, canvas: int, dtype: torch.dtype, experts: str, attention: str
 ) -> None:
-    """Three canvases on the wrapper's cache, each committing its clean
+    """Three canvases on the network's cache, each committing its clean
     prefix, the second with an estimate: the predictions and what the caches
     hold are those of transformers' generation calls."""
     upstream, bound = pair(dtype, attention, experts)
     tokens = port._tokens(2, prompt + 3 * canvas, seed=64)
-    ours = wrapper_of(bound).new_cache()
+    ours = network_of(bound).new_cache()
     reference = port._publisher_cache(upstream)
     for index in range(3):
         clean = prompt + index * canvas
@@ -504,7 +467,7 @@ def test_calls_that_write_nothing_leave_the_cache_unchanged(prompt: int) -> None
     estimate = torch.randn(
         2, prompt + C, V, generator=torch.Generator().manual_seed(68)
     ).to(torch.float64)
-    ours = wrapper_of(bound).new_cache()
+    ours = network_of(bound).new_cache()
     with torch.no_grad():
         bound.predict(port._state(tokens, prompt), cache=ours, commit_until=prompt)
         before = probe._snapshot(ours)
@@ -528,7 +491,7 @@ def test_calls_that_write_nothing_leave_the_cache_unchanged(prompt: int) -> None
 def test_a_state_of_another_form_is_refused(
     watched: tuple[BoundMethod, list[str]], name: str
 ) -> None:
-    """Before the upstream encoder or decoder runs."""
+    """Before the encoder or the decoder runs."""
     bound, calls = watched
     match, inputs = port.REFUSALS[name]
     arguments: dict[str, Any] = {
@@ -539,7 +502,7 @@ def test_a_state_of_another_form_is_refused(
         **inputs(),
     }
     with torch.no_grad(), pytest.raises(ValueError, match=match):
-        wrapper_of(bound)(**arguments)
+        network_of(bound)(**arguments)
     assert calls == []
 
 
@@ -555,7 +518,7 @@ def test_a_cache_of_another_form_is_refused_before_any_write(
     state = port._state(port._tokens(2, 5 + C, seed=70), 5)
     with torch.no_grad(), pytest.raises(ValueError, match=r"new_cache") as raised:
         bound.predict(state, cache=cache, commit_until=5)
-    assert "DiffusionGemmaWrapper.new_cache()" in str(raised.value)
+    assert "DiffusionGemmaForBlockDiffusion.new_cache()" in str(raised.value)
     assert calls == []
     assert layer_lengths(cache) == [0] * len(cache.layers)
 
@@ -568,14 +531,14 @@ def test_a_time_per_row_and_a_cache_under_another_rotary_embedding_are_refused()
     with torch.no_grad(), pytest.raises(ValueError, match=r"one time per position"):
         bound.predict(DiffusionState(x=tokens, t=torch.full((2,), 0.5)))
     upstream = small.upstream(rope_parameters=port.OTHER_ROPE)
-    other = diffusion_gemma_method(vocab_size=V).bind(DiffusionGemmaWrapper(upstream))
-    wrapper = wrapper_of(other)
-    assert "prefix_cache" not in wrapper.capabilities
+    other = diffusion_gemma_method(vocab_size=V).bind(small.own(upstream))
+    network = network_of(other)
+    assert "prefix_cache" not in network.capabilities
     state = port._state(tokens, 5)
     with torch.no_grad():
         other.predict(state)
         with pytest.raises(IncompatibleComponentsError, match=r"prefix_cache"):
-            other.predict(state, cache=wrapper.new_cache())
+            other.predict(state, cache=network.new_cache())
     with pytest.raises(IncompatibleComponentsError, match=r"prefix_cache"):
         diffusion_gemma_sampler().check(cast(Any, other))
     DiffusionGemmaSampler(use_cache=False).check(cast(Any, other))
@@ -590,7 +553,7 @@ def test_writes_that_are_not_committed(clean: int, commit: int | None) -> None:
     """Below the window the rest is cut back; past it transformers' ``crop``
     refuses, and the error carries the note to discard the cache."""
     _, bound = pair()
-    cache = wrapper_of(bound).new_cache()
+    cache = network_of(bound).new_cache()
     state = port._state(port._tokens(2, clean + C, seed=72), clean)
     with torch.no_grad():
         if clean < W:
@@ -608,9 +571,9 @@ def test_a_failure_after_the_write(clean: int, monkeypatch: pytest.MonkeyPatch) 
     """Below the window the cache is back bit for bit; past it the error
     carries the note."""
     _, bound = pair()
-    wrapper = wrapper_of(bound)
+    network = network_of(bound)
     tokens = port._tokens(2, clean + C, seed=73)
-    cache = wrapper.new_cache()
+    cache = network.new_cache()
 
     def fail(*_: Any, **__: Any) -> Any:
         raise RuntimeError("the decoder failed")
@@ -619,7 +582,7 @@ def test_a_failure_after_the_write(clean: int, monkeypatch: pytest.MonkeyPatch) 
         first = port._state(tokens[:, : 3 + C], 3)
         bound.predict(first, cache=cache, commit_until=3)
         before = probe._snapshot(cache)
-        monkeypatch.setattr(wrapper.decoder, "forward", fail)
+        monkeypatch.setattr(network.model.decoder, "forward", fail)
         with pytest.raises(RuntimeError, match=r"the decoder failed") as raised:
             bound.predict(port._state(tokens, clean), cache=cache, commit_until=clean)
     if clean < W:
@@ -634,13 +597,13 @@ def test_a_write_of_the_wrong_length_is_refused_and_undone(
 ) -> None:
     """An encoder that writes into another cache than the one it is given."""
     _, bound = pair()
-    wrapper = wrapper_of(bound)
+    network = network_of(bound)
     tokens = port._tokens(2, 13 + C, seed=74)
-    cache = wrapper.new_cache()
-    original = wrapper.encoder.forward
+    cache = network.new_cache()
+    original = network.model.encoder.language_model.forward
 
     def forgetful(*args: Any, **kwargs: Any) -> Any:
-        kwargs["cache"] = wrapper.new_cache()
+        kwargs["cache"] = network.new_cache()
         kwargs["attention_mask"] = None
         return original(*args, **kwargs)
 
@@ -648,7 +611,7 @@ def test_a_write_of_the_wrong_length_is_refused_and_undone(
         first = port._state(tokens[:, : 6 + C], 6)
         bound.predict(first, cache=cache, commit_until=6)
         before = probe._snapshot(cache)
-        monkeypatch.setattr(wrapper.encoder, "forward", forgetful)
+        monkeypatch.setattr(network.model.encoder.language_model, "forward", forgetful)
         with pytest.raises(ValueError, match=r"after writing, the cache must report"):
             bound.predict(port._state(tokens, 13), cache=cache, commit_until=13)
     probe._assert_unchanged(cache, before)
@@ -739,18 +702,19 @@ def test_the_samples_in_bfloat16(experts: str) -> None:
     assert mine.nfe == calls
 
 
-# --- the upstream object under the wrapper ---------------------------------------
+# --- transformers' uses of the same object -----------------------------------------
 
 
-def test_upstream_is_untouched_by_wrapping_binding_predicting_and_sampling() -> None:
-    """After each of the four steps, ``generate`` gives the tokens it gave
+def test_the_model_is_untouched_by_binding_predicting_and_sampling() -> None:
+    """After each of the three steps, ``generate`` gives the tokens it gave
     before; after all of them (the sampler with and without the EOS rule and
     the cache, a refused loss and a failed write among them) every submodule
     has the same attributes, hooks, parameters and buffers as the same
     objects, the same mode and bits, and the configurations the same values."""
-    upstream = small.upstream()
+    reference = small.upstream()
+    upstream = network = small.own(reference)
     prompt = port._tokens(2, 5, seed=78)
-    expected = probe._generate(upstream, prompt)
+    expected = probe._generate(reference, prompt)
     attributes = probe._attributes(upstream)
     tensors = {
         name: tensor.detach().clone()
@@ -767,14 +731,13 @@ def test_upstream_is_untouched_by_wrapping_binding_predicting_and_sampling() -> 
     def unchanged(step: str) -> None:
         assert torch.equal(probe._generate(upstream, prompt), expected), step
 
-    wrapper = DiffusionGemmaWrapper(upstream)
-    unchanged("wrapped")
-    bound = diffusion_gemma_method(vocab_size=V).bind(wrapper)
+    unchanged("built")
+    bound = diffusion_gemma_method(vocab_size=V).bind(network)
     unchanged("bound")
     tokens = port._tokens(2, 13 + C, seed=79)
     with torch.no_grad():
         bound.predict(port._state(tokens, 13))
-        cache = wrapper.new_cache()
+        cache = network.new_cache()
         bound.predict(port._state(tokens[:, : 5 + C], 5), cache=cache, commit_until=5)
         bound.predict(port._state(tokens[:, : 5 + C], 5), cache=cache)
         with pytest.raises(RuntimeError, match=r"crop"):
@@ -788,7 +751,7 @@ def test_upstream_is_untouched_by_wrapping_binding_predicting_and_sampling() -> 
             _sample(bound, prompt, 3, 80 + index, options)
             unchanged(f"sampled, use_cache={use_cache}, eos={eos}")
 
-    assert type(upstream).forward is DiffusionGemmaForBlockDiffusion.forward
+    assert type(upstream).forward is OwnDiffusionGemma.forward
     assert "forward" not in vars(upstream)
     assert inspect.signature(upstream.forward) == signature
     assert probe._same_objects(probe._attributes(upstream), attributes)
@@ -800,16 +763,16 @@ def test_upstream_is_untouched_by_wrapping_binding_predicting_and_sampling() -> 
     assert settings() == configured
 
 
-def test_the_upstream_object_saves_and_reloads_after_the_wrapper_was_used(
+def test_the_model_saves_and_reloads_after_it_was_used(
     tmp_path: Path,
 ) -> None:
-    """Saved through the upstream object after predicting and sampling: the
-    tensors of a save from before the wrapping, read back with nothing
-    missing, unexpected or mismatched, on which a new wrapper predicts the
-    same bits. Float32, SDPA attention, eager experts."""
-    upstream, _ = pair(torch.float32)
-    upstream.save_pretrained(tmp_path / "before")
-    bound = diffusion_gemma_method(vocab_size=V).bind(DiffusionGemmaWrapper(upstream))
+    """Saved after predicting and sampling: the tensors that transformers' own
+    class saved, read back with nothing missing, unexpected or mismatched into
+    a model that predicts the same bits. Float32, SDPA attention, eager
+    experts."""
+    reference, bound = pair(torch.float32)
+    reference.save_pretrained(tmp_path / "before")
+    upstream = network_of(bound)
     state = port._state(port._tokens(2, 13 + C, seed=81), 13)
     with torch.no_grad():
         expected = bound.predict(state)
@@ -820,7 +783,7 @@ def test_the_upstream_object_saves_and_reloads_after_the_wrapper_was_used(
     assert after.keys() == before.keys()
     for name, tensor in before.items():
         assert_same_bits(after[name], tensor, name)
-    loaded, info = probe._load(tmp_path / "after", experts_implementation="eager")
+    loaded, info = probe._load_own(tmp_path / "after", experts_implementation="eager")
     assert info == {
         "missing_keys": set(),
         "unexpected_keys": set(),
@@ -830,7 +793,7 @@ def test_the_upstream_object_saves_and_reloads_after_the_wrapper_was_used(
     theirs = upstream.state_dict()
     for name, tensor in loaded.state_dict().items():
         assert_same_bits(tensor, theirs[name], name)
-    again = diffusion_gemma_method(vocab_size=V).bind(DiffusionGemmaWrapper(loaded))
+    again = diffusion_gemma_method(vocab_size=V).bind(loaded)
     for one in (again, bound):
         assert probe._implementations(one.network) == ("sdpa", "eager")
     with torch.no_grad():

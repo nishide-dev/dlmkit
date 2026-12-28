@@ -22,7 +22,7 @@ PUBLISHER_NAMED = {
     "BD3LMConfig",
     "DUO",
     "DUOConfig",
-    "DiffusionGemmaWrapper",
+    "DiffusionGemmaForBlockDiffusion",
     "DreamConfig",
     "DreamModel",
     "ELF",
@@ -45,7 +45,7 @@ PUBLISHER_NAMED = {
     "UDLMConfig",
 }
 """The models with the publishers' names, DLMKit's model of an embedding table
-with a network over continuous states and the wrapper of DiffusionGemma."""
+with a network over continuous states."""
 
 PUBLIC = {
     "dlmkit.exceptions": {
@@ -490,10 +490,13 @@ def test_a_public_name_is_reached_through_the_lazy_subpackage() -> None:
 def test_the_publisher_named_models_are_public() -> None:
     from dlmkit import models
     from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import (
-        DiffusionGemmaWrapper,
+        DiffusionGemmaForBlockDiffusion,
     )
 
-    classes: dict[str, type] = {"DiffusionGemmaWrapper": DiffusionGemmaWrapper}
+    # The one that is not registered.
+    classes: dict[str, type] = {
+        "DiffusionGemmaForBlockDiffusion": DiffusionGemmaForBlockDiffusion
+    }
     for pair in REGISTERED.values():
         for path in pair:
             module, name = path.rsplit(".", 1)
