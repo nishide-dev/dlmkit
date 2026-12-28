@@ -26,7 +26,6 @@ from dlmkit.models.flung.configuration_flung import FlungConfig
 from dlmkit.models.flung.modeling_flung import (
     FLUNG_IGNORED_KEYS,
     FlungModel,
-    FLUNGNetworkCall,
 )
 from dlmkit.types import DiffusionState
 from tests.models.ports import flung_cases as cases
@@ -248,12 +247,12 @@ def test_the_names_are_those_the_published_file_points_to() -> None:
 
 
 def test_the_declarations_of_the_network() -> None:
-    assert FlungModel.__bases__ == (FLUNGNetworkCall, SDPAAttention, DiffusionNetwork)
+    assert FlungModel.__bases__ == (SDPAAttention, DiffusionNetwork)
     assert FlungModel._no_split_modules == ["FlungBlock"]
     assert FlungModel.supports_gradient_checkpointing is False
     for name in ("capabilities", "forward"):
-        # Stated on the class for its own forward.
-        assert vars(FlungModel)[name] is vars(FLUNGNetworkCall)[name]
+        # Declared by the class for its own forward.
+        assert name in vars(FlungModel), name
     assert FlungModel.state_type is DiffusionState
     assert FlungModel.state_inputs == {}
     assert FlungModel.cache_layer_types == (DynamicLayer,)

@@ -12,6 +12,9 @@ The small file says ``torch_dtype: bfloat16``, as the published ones do, and
 holds float32 tensors, so the tests that compare values ask for float32.
 """
 
+import pickle
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, cast
 
@@ -25,12 +28,16 @@ from transformers.models.qwen2.modeling_qwen2 import Qwen2Model, Qwen2PreTrained
 
 from dlmkit.models._network import DiffusionNetwork
 from dlmkit.models.dream.configuration_dream import DreamConfig
-from dlmkit.models.dream.modeling_dream import DreamModel, DreamNetworkCall
+from dlmkit.models.dream.modeling_dream import DreamModel
 from dlmkit.protocols import _effective_capabilities
 from dlmkit.types import DiffusionState
 from tests.models.ports.test_ports import _tokens
 from tests.support.bits import assert_same_bits
-from tests.support.published_layouts import tiny_dream_published, write_published
+from tests.support.published_layouts import (
+    layer_keys,
+    tiny_dream_published,
+    write_published,
+)
 
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
 
@@ -235,13 +242,9 @@ def _tiny() -> DreamConfig:
 
 
 def test_the_bases_of_the_network() -> None:
-    assert DreamModel.__bases__ == (
-        DreamNetworkCall,
-        DiffusionNetwork,
-        Qwen2PreTrainedModel,
-    )
+    assert DreamModel.__bases__ == (DiffusionNetwork, Qwen2PreTrainedModel)
     for name in ("capabilities", "forward"):
-        assert vars(DreamModel)[name] is vars(DreamNetworkCall)[name], name
+        assert name in vars(DreamModel), name
 
 
 def test_the_declarations_of_the_network() -> None:
@@ -286,3 +289,69 @@ def test_the_embeddings_are_the_published_modules() -> None:
     assert model.get_output_embeddings() is model.lm_head
     assert model.vocab_size == 64
     assert model.lm_head.weight is not model.model.embed_tokens.weight
+
+
+# --- the class's own call ------------------------------------------------------
+
+
+def _published_configuration() -> DreamConfig:
+    return DreamConfig(**tiny_dream_published())
+
+
+def test_the_state_dict_keys_and_the_tied_keys() -> None:
+    torch.manual_seed(0)
+    model = DreamModel(_published_configuration())
+    assert set(model.state_dict()) == {"lm_head.weight"} | layer_keys(
+        "model", 2, biases=True
+    )
+    head, embedding = "lm_head.weight", "model.embed_tokens.weight"
+    assert DreamModel._tied_weights_keys == {head: embedding}
+    state = model.state_dict(keep_vars=True)
+    assert state[head] is not state[embedding]
+
+
+def test_the_saved_network_and_its_pickle_are_those_of_the_class(
+    tmp_path: Path,
+) -> None:
+    torch.manual_seed(0)
+    model = DreamModel(_published_configuration()).eval()
+    model.save_pretrained(tmp_path)
+    saved = DreamConfig.from_pretrained(tmp_path)
+    assert saved.architectures == [DreamModel.__name__]
+    assert saved.model_type == DreamConfig.model_type
+    loaded = DreamModel.from_pretrained(tmp_path)
+    assert type(loaded) is DreamModel
+    assert loaded.state_dict().keys() == model.state_dict().keys()
+    copied = pickle.loads(pickle.dumps(model))
+    assert type(copied) is DreamModel
+    tokens = torch.randint(0, 60, (2, 7), generator=torch.Generator().manual_seed(1))
+    with torch.no_grad():
+        expected = model(input_ids=tokens).logits
+        assert torch.equal(loaded.eval()(input_ids=tokens).logits, expected)
+        assert torch.equal(copied(input_ids=tokens).logits, expected)
+
+
+def test_a_subclass_that_overrides_forward_is_told_the_declaring_class() -> None:
+    class Overriding(DreamModel):
+        def forward(self, *args: Any, **kwargs: Any) -> Any:
+            return super().forward(*args, **kwargs)
+
+    torch.manual_seed(0)
+    declaration, why = _effective_capabilities(
+        Overriding(_published_configuration()), "forward"
+    )
+    assert declaration == ()
+    assert why == (
+        "Overriding overrides forward after DreamModel declared "
+        "capabilities, so they do not hold for Overriding; declare capabilities "
+        "on the overriding class to opt in."
+    )
+
+
+def test_the_module_imports_first_without_a_cycle() -> None:
+    code = (
+        "import dlmkit.models.dream.modeling_dream as first\n"
+        "import dlmkit.models as models\n"
+        "assert models.DreamModel is first.DreamModel\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)

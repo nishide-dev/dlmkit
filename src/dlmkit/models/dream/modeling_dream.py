@@ -1,10 +1,6 @@
 """The Dream network under the publishers' configuration (private).
 
-The network call (the capabilities, ``forward`` and the cached call) is
-:class:`DreamNetworkCall`. The class that takes it holds transformers'
-``Qwen2Model`` as ``model`` and the output layer as
-``lm_head``, and a configuration with Dream's fields (``shift_logits`` among
-them). The call reads the backbone's output by name, so it asks for one
+The network call reads the backbone's output by name, so it asks for one
 (``return_dict=True``) whatever the configuration's ``return_dict`` says.
 
 Dream keeps the architecture of Qwen2.5 and attends bidirectionally, so the
@@ -89,7 +85,7 @@ from typing import Any
 
 import torch
 from torch import Tensor, nn
-from transformers import Cache, PreTrainedModel
+from transformers import Cache
 from transformers.models.qwen2.modeling_qwen2 import Qwen2Model, Qwen2PreTrainedModel
 
 from dlmkit.models._layers import (
@@ -120,19 +116,48 @@ class DreamBackbone(Qwen2Model):
         return super().forward(*args, use_cache=use_cache, **kwargs)
 
 
-class DreamNetworkCall(PreTrainedModel):
-    """The network call of a Dream network (a mixin of the network class,
-    before :class:`~dlmkit.models.DiffusionNetwork` in its bases).
+class DreamModel(DiffusionNetwork, Qwen2PreTrainedModel):
+    """The Dream network with the publishers' parameter names and
+    configuration (:class:`DreamConfig`, ``model_type`` ``"Dream"``).
 
-    The network class also states ``capabilities`` and ``forward`` on itself
-    (``capabilities = DreamNetworkCall.capabilities``, and the same for
-    ``forward``): the capabilities are read from the class that declares them
-    for its own ``forward``, and a subclass that overrides ``forward`` is told
-    which class declared them.
+    The published checkpoint is read with ``from_pretrained`` as it is, and
+    ``save_pretrained`` writes the same names. The network is not
+    conditioned on time (``timestep`` is accepted and not read); with
+    ``config.shift_logits`` (the default) the output at a position is the
+    prediction for that position; without it, the network takes a structured
+    attention mask, position ids and the cache of a clean prefix. A causal
+    structure sets the configuration's ``is_causal`` for the duration of the
+    call, so the network and its configuration object must not be used by
+    another call meanwhile.
+
+    The network refuses, when it is built, a configuration that
+    :meth:`DreamConfig.check` refuses (one changed after it was built). The
+    model does not generate (it has no ``generate``): sampling is a
+    sampler's.
     """
 
-    model: Qwen2Model
-    lm_head: nn.Linear
+    config_class = DreamConfig
+    # Tied only with config.tie_word_embeddings, which the configuration
+    # refuses (False in every published checkpoint).
+    _tied_weights_keys = {"lm_head.weight": "model.embed_tokens.weight"}  # noqa: RUF012 - transformers reads and replaces it
+
+    # The initialisation of the published network's family, not
+    # DiffusionNetwork's rule of the layers' reset_parameters.
+    _init_weights = Qwen2PreTrainedModel._init_weights
+
+    reads_time = False
+
+    def __init__(self, config: DreamConfig) -> None:
+        # The configuration may have been changed since it was built (by
+        # from_pretrained's keyword arguments, among others): refuse a state
+        # its arguments would be refused in.
+        config.check()
+        config._restore_derived()
+        super().__init__(config)
+        self.vocab_size = config.vocab_size
+        self.model = DreamBackbone(config)
+        self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
+        self.post_init()
 
     @property
     def capabilities(self) -> tuple[str, ...]:
@@ -308,52 +333,3 @@ class DreamNetworkCall(PreTrainedModel):
             **arguments,
         ).last_hidden_state
         return NetworkOutput(logits=self.lm_head(hidden))
-
-
-class DreamModel(DreamNetworkCall, DiffusionNetwork, Qwen2PreTrainedModel):
-    """The Dream network with the publishers' parameter names and
-    configuration (:class:`DreamConfig`, ``model_type`` ``"Dream"``).
-
-    The published checkpoint is read with ``from_pretrained`` as it is, and
-    ``save_pretrained`` writes the same names. The network is not
-    conditioned on time (``timestep`` is accepted and not read); with
-    ``config.shift_logits`` (the default) the output at a position is the
-    prediction for that position; without it, the network takes a structured
-    attention mask, position ids and the cache of a clean prefix. A causal
-    structure sets the configuration's ``is_causal`` for the duration of the
-    call, so the network and its configuration object must not be used by
-    another call meanwhile.
-
-    The network refuses, when it is built, a configuration that
-    :meth:`DreamConfig.check` refuses (one changed after it was built). The
-    model does not generate (it has no ``generate``): sampling is a
-    sampler's.
-    """
-
-    config_class = DreamConfig
-    # Tied only with config.tie_word_embeddings, which the configuration
-    # refuses (False in every published checkpoint).
-    _tied_weights_keys = {"lm_head.weight": "model.embed_tokens.weight"}  # noqa: RUF012 - transformers reads and replaces it
-
-    # The initialisation of the published network's family, not
-    # DiffusionNetwork's rule of the layers' reset_parameters.
-    _init_weights = Qwen2PreTrainedModel._init_weights
-
-    reads_time = False
-
-    def __init__(self, config: DreamConfig) -> None:
-        # The configuration may have been changed since it was built (by
-        # from_pretrained's keyword arguments, among others): refuse a state
-        # its arguments would be refused in.
-        config.check()
-        config._restore_derived()
-        super().__init__(config)
-        self.vocab_size = config.vocab_size
-        self.model = DreamBackbone(config)
-        self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
-        self.post_init()
-
-    # The call is shared with the other Dream network class; it is stated on
-    # this class, which declares the capabilities for its own forward.
-    capabilities = DreamNetworkCall.capabilities
-    forward = DreamNetworkCall.forward
