@@ -33,12 +33,13 @@ from typing import Any, cast
 
 import pytest
 import torch
-from accelerate import cpu_offload
+from accelerate import cpu_offload, disk_offload
 from accelerate.hooks import ModelHook, SequentialHook, add_hook_to_module
 from accelerate.utils.modeling import get_state_dict_offloaded_model
 from torch import Tensor, nn
 from transformers import PreTrainedModel
 
+from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods import DiffusionMethod, elf_method
 from dlmkit.models import TransformerModel
 from dlmkit.models.ddit.modeling_published_ddit import BD3LM, MDLM, SEDD
@@ -544,8 +545,7 @@ def test_elf_with_a_referenced_encoder_kept_in_memory(
     place: str, tmp_path: Path
 ) -> None:
     """The save holds none of the encoder's weights; reading with a map reads
-    them from their source. A map that puts such an encoder on the disk is a
-    known limitation, not run here."""
+    them from their source."""
     layout.save_encoder(tmp_path / "t5")
     whole = layout.model(layout.random_tensors(0), tmp_path / "t5")
     whole.save_pretrained(tmp_path / "model")
@@ -562,3 +562,64 @@ def test_elf_with_a_referenced_encoder_kept_in_memory(
     assert model.encoder_loaded
     layout.assert_same_predictions(model, whole)
     assert_same_losses(elf_method().bind(model), elf_method().bind(whole))
+
+
+@pytest.mark.parametrize("place", ["everything", "encoder", "one_block"])
+def test_elf_refuses_to_read_a_referenced_encoder_onto_the_disk(
+    place: str, tmp_path: Path
+) -> None:
+    layout.save_encoder(tmp_path / "t5")
+    whole = layout.model(layout.random_tensors(0), tmp_path / "t5")
+    whole.save_pretrained(tmp_path / "model")
+    in_memory = dict.fromkeys(DISK_MAPS["elf"], "cpu")
+    with pytest.raises(IncompatibleComponentsError, match=r"encoder.*meta device"):
+        if place == "everything":
+            ELF.from_pretrained(
+                tmp_path / "model",
+                device_map={"": "disk"},
+                offload_folder=str(tmp_path / "offload"),
+            )
+        elif place == "encoder":
+            placed = in_memory | {"encoder": "disk"}
+            read_with_map(ELF, tmp_path / "model", placed, tmp_path / "offload")
+        else:
+            del in_memory["encoder"]
+            placed = in_memory | {
+                "encoder.shared": "cpu",
+                "encoder.encoder.embed_tokens": "cpu",
+                "encoder.encoder.block": "disk",
+                "encoder.encoder.final_layer_norm": "cpu",
+            }
+            read_with_map(ELF, tmp_path / "model", placed, tmp_path / "offload")
+
+
+def test_elf_refuses_to_read_a_referenced_encoder_offloaded_to_the_cpu(
+    tmp_path: Path,
+) -> None:
+    """As a map with the encoder on the CPU and other modules on a GPU leaves
+    it, simulated on the CPU: the hooks hold the values from before the
+    reading, and ``encode`` would run on those without an error."""
+    layout.save_encoder(tmp_path / "t5")
+    whole = layout.model(layout.random_tensors(0), tmp_path / "t5")
+    model = ELF(whole.config)
+    cpu_offload(model, execution_device=torch.device("cpu"))
+    with pytest.raises(IncompatibleComponentsError, match=r"encoder.*meta device"):
+        model.load_referenced_weights()
+    assert not model.encoder_loaded
+
+
+def test_elf_encodes_with_a_referenced_encoder_offloaded_after_the_reading(
+    tmp_path: Path,
+) -> None:
+    layout.save_encoder(tmp_path / "t5")
+    whole = layout.model(layout.random_tensors(0), tmp_path / "t5")
+    whole.save_pretrained(tmp_path / "model")
+    model = ELF.from_pretrained(tmp_path / "model")
+    disk_offload(
+        model.encoder,
+        str(tmp_path / "offload"),
+        execution_device=torch.device("cpu"),
+    )
+    assert all(weight.is_meta for weight in model.encoder.parameters())
+    ids = torch.arange(6)[None]
+    assert_same(model.encode(ids), whole.encode(ids), "encoder states")
