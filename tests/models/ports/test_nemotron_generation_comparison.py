@@ -4,7 +4,7 @@ synthetic data and on a small random Nemotron-Labs-Diffusion port, and the
 consistency of the fixed cases (``nemotron_generation_cases.py``).
 
 No weights and no publisher code: the "routine" of the end-to-end tests is
-the specification written in ``tests/support/nemotron_routine.py`` from a
+the specification written in ``tests/support/nemotron_reference.py`` from a
 description of the routine, run on the small port, and its logits are the
 sampler's own teacher-forced predictions. So these tests check the
 bookkeeping (calls, pairing, the correction of ``nfe``, teacher forcing,
@@ -27,16 +27,19 @@ from safetensors.torch import save_file
 from torch import Tensor
 
 from tests.models.ports import compare_nemotron_generation as compare
-from tests.support.nemotron_routine import (
+from tests.support.nemotron_reference import (
     BIG,
     EOS,
     MASK,
+    VOCAB,
     Bias,
     Rule,
     install,
-    model,
     network_of,
     reference,
+)
+from tests.support.nemotron_reference import (
+    bound as small_model,
 )
 
 # The module the comparison itself reads.
@@ -895,13 +898,13 @@ def _record(found: Any, prompt: Tensor, block_length: int) -> dict[str, Any]:
 def test_a_run_against_the_specification_matches_and_pairs(
     block_length: int, threshold: float | None, rules: tuple[Rule, ...], end: str
 ) -> None:
-    composed = model(torch.float64)
+    model = small_model(torch.float64)
     prompt = torch.randint(3, MASK, (1, 5), generator=torch.Generator().manual_seed(0))
     max_new = block_length * 3
     setting = cases.Setting(block_length, threshold)
     bias = Bias(rules)
     found = reference(
-        network_of(composed),
+        network_of(model),
         prompt,
         max_new,
         block_length,
@@ -911,15 +914,13 @@ def test_a_run_against_the_specification_matches_and_pairs(
     )
     record = _record(found, prompt, block_length)
     calls = compare.publisher_calls(record)
-    handle = install(network_of(composed), bias)
+    handle = install(network_of(model), bias)
     try:
         # The "routine's" logits: the cached form's teacher-forced
         # predictions on its states.
-        tensors = compare.teacher_forced(
-            composed, calls, 5, max_new, block_length, True
-        )
+        tensors = compare.teacher_forced(model, calls, 5, max_new, block_length, True)
         result = compare.compare_run(
-            composed,
+            model,
             "run",
             setting,
             max_new,
@@ -964,11 +965,11 @@ def test_a_positive_temperature_run_of_one_position_blocks_matches_and_pairs() -
     setting = cases.SETTINGS["seed1_t05"]
     assert (setting.block_length, setting.threshold) == (1, None)
     assert setting.temperature > 0 and setting.seed is not None
-    composed = model(torch.float64)
+    model = small_model(torch.float64)
     prompt = torch.randint(3, MASK, (1, 5), generator=torch.Generator().manual_seed(0))
     max_new = 6
     found = reference(
-        network_of(composed),
+        network_of(model),
         prompt,
         max_new,
         1,
@@ -978,9 +979,9 @@ def test_a_positive_temperature_run_of_one_position_blocks_matches_and_pairs() -
     )
     record = _record(found, prompt, 1)
     calls = compare.publisher_calls(record)
-    tensors = compare.teacher_forced(composed, calls, 5, max_new, 1, True)
+    tensors = compare.teacher_forced(model, calls, 5, max_new, 1, True)
     result = compare.compare_run(
-        composed,
+        model,
         "run",
         setting,
         max_new,
@@ -1011,12 +1012,12 @@ def _judged_end_to_end(
     """A run of the specification (the stand-in for the publisher's
     routine) and of the sampler on the small random port, compared in both
     forms as the comparison script compares them."""
-    composed = model(dtype)
+    model = small_model(dtype)
     prompt = torch.randint(3, MASK, (1, P5), generator=torch.Generator().manual_seed(0))
     setting = cases.Setting(block_length, threshold)
     bias = Bias(rules)
     found = reference(
-        network_of(composed),
+        network_of(model),
         prompt,
         max_new,
         block_length,
@@ -1026,13 +1027,11 @@ def _judged_end_to_end(
     )
     record = _record(found, prompt, block_length)
     calls = compare.publisher_calls(record)
-    handle = install(network_of(composed), bias)
+    handle = install(network_of(model), bias)
     try:
-        tensors = compare.teacher_forced(
-            composed, calls, P5, max_new, block_length, True
-        )
+        tensors = compare.teacher_forced(model, calls, P5, max_new, block_length, True)
         result = compare.compare_run(
-            composed,
+            model,
             "run",
             setting,
             max_new,
@@ -1146,8 +1145,8 @@ def _perturbed(
 ) -> dict[str, Any]:
     """The routine's specification run under one bias and the sampler
     under another, compared in both forms; each form's judgement."""
-    composed = model(dtype)
-    network = network_of(composed)
+    model = small_model(dtype)
+    network = network_of(model)
     prompt = torch.randint(3, MASK, (1, P5), generator=torch.Generator().manual_seed(0))
     setting = cases.Setting(block_length, threshold)
     found = reference(
@@ -1163,15 +1162,13 @@ def _perturbed(
     calls = compare.publisher_calls(record)
     handle = install(network, publisher_bias)
     try:
-        tensors = compare.teacher_forced(
-            composed, calls, P5, max_new, block_length, True
-        )
+        tensors = compare.teacher_forced(model, calls, P5, max_new, block_length, True)
     finally:
         handle.remove()
     handle = install(network, sampler_bias)
     try:
         result = compare.compare_run(
-            composed,
+            model,
             "run",
             setting,
             max_new,
@@ -1333,7 +1330,7 @@ def test_a_top_k_order_is_accepted_only_as_a_near_tie(
     # small port's is not the published model's.
     monkeypatch.setattr(cases, "MASK_TOKEN_ID", MASK)
     k_routine, k_sampler, accepted = MARGINS[case]
-    found = _confidences(dtype, model(dtype).network.config.vocab_size)
+    found = _confidences(dtype, VOCAB)
     high_r, low_r = _pair(found, k_routine, dtype)
     high_s, low_s = _pair(found, k_sampler, dtype)
     # Blocks of three, one reveal per call: each side reveals the position it
@@ -1385,7 +1382,7 @@ def test_a_threshold_comparison_is_accepted_only_as_a_near_tie(
     k_routine, k_sampler, accepted = MARGINS[case]
     # A clear margin: ten spacings from the threshold.
     k_routine, k_sampler = (10 if k == 40 else k for k in (k_routine, k_sampler))
-    vocabulary = model(dtype).network.config.vocab_size
+    vocabulary = VOCAB
     # Blocks of three with a threshold: position P5 + 1 is certain on both
     # sides (revealed first); P5 + 2 is kept by one side only, its confidence
     # that side's margin above (or at) the threshold, or below it. A side
@@ -1413,14 +1410,14 @@ def test_a_threshold_comparison_is_accepted_only_as_a_near_tie(
 
 
 def test_a_changed_logit_breaks_the_strict_criterion_and_shows_in_decisions() -> None:
-    composed = model(torch.float64)
+    model = small_model(torch.float64)
     prompt = torch.randint(3, MASK, (1, 5), generator=torch.Generator().manual_seed(0))
-    found = reference(network_of(composed), prompt, 4, 2, eos_token_id=EOS, bias=Bias())
+    found = reference(network_of(model), prompt, 4, 2, eos_token_id=EOS, bias=Bias())
     record = _record(found, prompt, 2)
     calls = compare.publisher_calls(record)
-    handle = install(network_of(composed), Bias())
+    handle = install(network_of(model), Bias())
     try:
-        tensors = compare.teacher_forced(composed, calls, 5, 4, 2, True)
+        tensors = compare.teacher_forced(model, calls, 5, 4, 2, True)
         # The "routine" chose another first seed: its logits favour another
         # token by a hair, and its recorded calls follow that token.
         seed = record["calls"][1]["input_ids"][0]
@@ -1429,7 +1426,7 @@ def test_a_changed_logit_breaks_the_strict_criterion_and_shows_in_decisions() ->
         tensors[0] = tensors[0].clone()
         tensors[0][0, -1, other] = last[seed] + 1e-9
         result = compare.compare_run(
-            composed,
+            model,
             "run",
             cases.Setting(2, None),
             4,

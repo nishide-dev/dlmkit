@@ -21,29 +21,32 @@ import torch
 from torch import Tensor, nn
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import DiffusionLanguageModel, bd3lm_config
+from dlmkit.methods import BoundMethod, dream_method, nemotron_diffusion_method
+from dlmkit.models import NemotronLabsDiffusionConfig, NemotronLabsDiffusionModel
+from dlmkit.models.dream.configuration_dream import DreamConfig
+from dlmkit.models.dream.modeling_dream import DreamModel
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.registry import from_config, register, to_config
 from dlmkit.samplers import BlockDiffusionSampler, Sampler
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState, Prediction
+from tests.samplers.networks import bd3lm, swapped
 
 V = 16
 
 
 def _model(
     dtype: torch.dtype = torch.float32, *, layers: int = 2, block: int = 4
-) -> DiffusionLanguageModel:
-    config = bd3lm_config(
-        block_size=block,
-        vocab_size=V,
+) -> BoundMethod:
+    model = bd3lm(
+        V,
+        block,
         hidden_size=16,
         num_layers=layers,
         num_heads=2,
         cond_dim=8,
         dropout=0.0,
-    )
-    model = DiffusionLanguageModel(config).eval()
+    ).eval()
     g = torch.Generator().manual_seed(7)
     with torch.no_grad():
         for parameter in model.parameters():
@@ -56,7 +59,7 @@ class _Calls:
     length before the call, ``commit_until``, the prediction and the
     network's raw output."""
 
-    def __init__(self, model: DiffusionLanguageModel) -> None:
+    def __init__(self, model: Any) -> None:
         self.model = model
         self.original = model.predict
         self.calls: list[dict[str, Any]] = []
@@ -268,14 +271,57 @@ def test_use_cache_is_a_bool_kept_in_the_configuration() -> None:
     assert "prefix_cache" not in BlockDiffusionSampler(4).requires_network
 
 
+def _without_the_cache(name: str) -> BoundMethod:
+    """Dream or Nemotron-Labs-Diffusion under a rotary embedding that changes
+    with the call."""
+    sizes: dict[str, Any] = {
+        "vocab_size": 64,
+        "hidden_size": 32,
+        "intermediate_size": 48,
+        "num_hidden_layers": 2,
+        "num_attention_heads": 4,
+        "num_key_value_heads": 2,
+        "max_position_embeddings": 32,
+        "mask_token_id": 60,
+    }
+    rope = {"rope_type": "dynamic", "rope_theta": 10000.0, "factor": 2.0}
+    if name == "dream":
+        network = DreamModel(
+            DreamConfig(
+                **sizes,
+                shift_logits=False,
+                pad_token_id=0,
+                bos_token_id=0,
+                eos_token_id=0,
+            )
+        )
+        # Its configuration takes no such embedding as an argument; the network
+        # reads its configuration when it is asked for its capabilities.
+        network.config.rope_parameters = rope
+        return dream_method(mask_token_id=60).bind(network).eval()
+    nemotron = NemotronLabsDiffusionModel(
+        NemotronLabsDiffusionConfig(
+            **sizes,
+            head_dim=8,
+            rope_parameters={
+                **rope,
+                "llama_4_scaling_beta": 0.1,
+                "original_max_position_embeddings": 32,
+            },
+            bos_token_id=1,
+            eos_token_id=2,
+        )
+    )
+    return nemotron_diffusion_method(mask_token_id=60).bind(nemotron).eval()
+
+
 @pytest.mark.parametrize("name", ["dream", "nemotron"])
 def test_a_network_without_the_cache_is_refused_before_any_call(name: str) -> None:
     # Networks that declare every capability the uncached sampler requires
-    # of the network, but not the cache (the Dream and Nemotron-Labs-Diffusion
-    # ports under a rotary embedding that changes with the call).
-    from tests.models.test_prefix_cache_ports import _model as _cache_port
-
-    model = _cache_port(name, "dynamic")
+    # of the network, but not the cache.
+    model = _without_the_cache(name)
+    network = cast(Any, model.network)
+    assert set(BlockDiffusionSampler(4).requires_network) <= set(network.capabilities)
     calls = _Calls(model)
     with pytest.raises(IncompatibleComponentsError, match="prefix_cache"):
         BlockDiffusionSampler(4, use_cache=True).sample(
@@ -300,8 +346,7 @@ class _RegisteredMean(_Mean):
 
 
 def test_a_parameterization_that_is_not_positionwise_is_refused() -> None:
-    model = _model()
-    model.swap(parameterization=_RegisteredMean())
+    model = swapped(_model(), parameterization=_RegisteredMean())
     calls = _Calls(model)
     with pytest.raises(IncompatibleComponentsError, match="positionwise"):
         BlockDiffusionSampler(4, use_cache=True).sample(

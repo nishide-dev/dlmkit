@@ -4,7 +4,7 @@ counts, the judgement and what it reports, the determinism probe, the kernel
 diagnostics, the ordering of the pin, and the fixed set itself.
 
 The runs are produced end to end on a small random Nemotron-Labs-Diffusion
-port, with the routine's specification (``tests/support/nemotron_routine.py``)
+port, with the routine's specification (``tests/support/nemotron_reference.py``)
 standing in for the publisher's routine and the sampler's teacher-forced
 predictions for the routine's logits, as in
 ``test_nemotron_generation_comparison.py``; a judgement branch is reached by
@@ -24,13 +24,13 @@ import torch
 from torch import Tensor
 
 from tests.models.ports import compare_nemotron_generation as compare
-from tests.support.nemotron_routine import (
+from tests.support.nemotron_reference import (
     EOS,
     MASK,
     Bias,
     Rule,
+    bound,
     install,
-    model,
     network_of,
     reference,
 )
@@ -134,8 +134,8 @@ def _produce(
     sampler runs under the same bias unless ``sampler_bias`` is off;
     ``hook`` rewrites every network output on both sides."""
     block_length, threshold, rules, _ = RUNS[name]
-    composed = model(torch.float64)
-    network = network_of(composed)
+    model = bound(torch.float64)
+    network = network_of(model)
     handles = []
     if hook is not None:
 
@@ -179,7 +179,7 @@ def _produce(
     handle = install(network, bias)
     try:
         tensors = compare.teacher_forced(
-            composed,
+            model,
             compare.publisher_calls(recorded),
             PROMPT_LENGTH,
             max_new,
@@ -193,7 +193,7 @@ def _produce(
         if not sampler_bias:
             handle.remove()
         compared = compare.compare_run(
-            composed,
+            model,
             name,
             setting,
             max_new,

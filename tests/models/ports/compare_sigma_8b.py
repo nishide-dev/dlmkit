@@ -17,14 +17,15 @@ once)::
 For each checkpoint in turn (the first freed before the second is loaded),
 ``compare`` hashes every weight shard of the pinned revision in the local Hub
 cache whole, and the configuration and tokenizer files the port reads, and
-refuses any that is not the pinned file; then it loads the port as DLMKit
-documents it (``DiffusionLanguageModel.from_pretrained`` at the pinned
-revision, then ``.to(device).to(torch.bfloat16).eval()``) and the tokenizer
-(``PreTrainedTokenizerFast``, the format's ``tokenizer_class``, with
-``apply_chat_template``), and makes the registered material with the port:
+refuses any that is not the pinned file; then it loads the port
+(``NemotronLabsSigmaModel``, read with ``AutoModel.from_pretrained`` from
+that snapshot, bound to ``nemotron_sigma_method()``, then
+``.to(device).to(torch.bfloat16).eval()``) and the tokenizer
+(``PreTrainedTokenizerFast`` with ``apply_chat_template``), and makes the
+registered material with the port:
 the network case through the port's sampler's own write and step
 (``NemotronSigmaSampler``'s run), the generation runs with
-``model.generate``. Every ``model.predict`` call is recorded with the values
+the sampler's ``sample``. Every ``model.predict`` call is recorded with the values
 at the publisher's observation points in the port's own modules (the
 backbone's input and output, the output layer's output but at a write, the
 cache after a write), and every step with its state, noise level,
@@ -61,13 +62,12 @@ import contextlib
 import functools
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from unittest import mock
 
 import torch
@@ -80,17 +80,23 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from dlmkit.models import DiffusionLanguageModel  # noqa: E402
-from dlmkit.models._published import NETWORK_PREFIX  # noqa: E402
-from dlmkit.models.nemotron_sigma.published import (  # noqa: E402
-    NEMOTRON_SIGMA_IGNORED_KEYS,
-    NEMOTRON_SIGMA_KEY_MAPPING,
+from dlmkit.methods import (  # noqa: E402
+    nemotron_sigma_distilled_sampler,
+    nemotron_sigma_method,
+    nemotron_sigma_sampler,
 )
-from dlmkit.samplers import NemotronSigmaSampler, default_sampler  # noqa: E402
+from dlmkit.methods.method import BoundMethod  # noqa: E402
+from dlmkit.models import NemotronLabsSigmaModel  # noqa: E402
+from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import (  # noqa: E402
+    NEMOTRON_SIGMA_IGNORED_KEYS,
+)
+from dlmkit.registry import to_config  # noqa: E402
+from dlmkit.samplers import NemotronSigmaSampler  # noqa: E402
 from dlmkit.samplers import nemotron_sigma as sigma_sampler  # noqa: E402
 from dlmkit.samplers.base import Canvas  # noqa: E402
 from dlmkit.types import DiffusionState  # noqa: E402
 from tests.models.ports import sigma_validation as v  # noqa: E402
+from tests.models.ports.compare_flung_8b import read_network  # noqa: E402
 
 TINY_REFERENCE = (
     Path(__file__).parent / "references" / "nemotron-labs-sigma-8b-validation.tiny.json"
@@ -121,47 +127,27 @@ def cached(checkpoint: v.Checkpoint, name: str) -> Path:
 
 def load_port(
     checkpoint: v.Checkpoint, source: str | Path, device: torch.device
-) -> DiffusionLanguageModel:
-    """The port, read as DLMKit documents it: ``from_pretrained``, then
-    ``.to(device).to(torch.bfloat16)``."""
+) -> BoundMethod:
+    """The port, whose files the caller has hashed, read from their snapshot
+    and bound to its method, then ``.to(device).to(torch.bfloat16)``."""
     if isinstance(source, Path):
-        model = DiffusionLanguageModel.from_pretrained(source)
+        files = [source / v.TINY_WEIGHT_FILE]
     else:
-        model = DiffusionLanguageModel.from_pretrained(
-            source, revision=checkpoint.revision
-        )
-        origin = model.checkpoint_origin
-        # Not ``verified``: that also requires the checkpoint to be
-        # output-validated, which this comparison decides.
-        if (
-            origin is None
-            or origin.checkpoint != checkpoint.name
-            or origin.commit != checkpoint.revision
-        ):
-            raise SystemExit(
-                f"the loaded files are not those of the known checkpoint "
-                f"{checkpoint.name}"
-            )
+        files = [cached(checkpoint, name) for name in checkpoint.shards]
+    network = read_network(files, NemotronLabsSigmaModel)
+    model = nemotron_sigma_method().bind(network)
     model = model.to(device).to(torch.bfloat16).eval()
     v.check_placed(v.placement(model, device))
     return model
 
 
 def port_name(published: str) -> str | None:
-    """The name of a published tensor in the composed model (the format's
-    ``key_mapping``, then the network's prefix, as transformers applies
-    them; None for an ignored tensor)."""
-    if published in NEMOTRON_SIGMA_IGNORED_KEYS:
-        return None
-    name = published
-    for pattern, target in {**NEMOTRON_SIGMA_KEY_MAPPING, **NETWORK_PREFIX}.items():
-        name = re.sub(pattern, target, name)
-    return name
+    """The name of a published tensor in the bound model (None for an ignored
+    one): its own, under the bound object's child ``model``."""
+    return None if published in NEMOTRON_SIGMA_IGNORED_KEYS else f"model.{published}"
 
 
-def tensor_hashes(
-    model: DiffusionLanguageModel, names: Iterable[str]
-) -> dict[str, str]:
+def tensor_hashes(model: BoundMethod, names: Iterable[str]) -> dict[str, str]:
     """The SHA-256 of every tensor the port loaded, by its published name
     (``names``, the ignored ones left out).
 
@@ -192,8 +178,10 @@ def published_names(checkpoint: v.Checkpoint, tiny: bool, directory: Path) -> li
 # --- recording ----------------------------------------------------------------------
 
 
-def _network(model: DiffusionLanguageModel) -> Any:
-    return model.network
+def _network(model: BoundMethod) -> NemotronLabsSigmaModel:
+    network = model.network
+    assert isinstance(network, NemotronLabsSigmaModel)
+    return network
 
 
 def _layers(cache: DynamicCache) -> list[tuple[Tensor, Tensor]]:
@@ -214,7 +202,7 @@ class Recorder:
     calls inside the context, in order: every ``model.predict`` call (its
     kind from its arguments) and every step of the sampler's run."""
 
-    def __init__(self, model: DiffusionLanguageModel, attention: bool) -> None:
+    def __init__(self, model: BoundMethod, attention: bool) -> None:
         self.model = model
         self.attention = attention
         self.calls: list[dict[str, Any]] = []
@@ -284,9 +272,9 @@ class Recorder:
                 calls[-1]["head_output"] = v.describe(output)
 
         handles = [
-            network.model.register_forward_pre_hook(backbone_input, with_kwargs=True),
-            network.model.register_forward_hook(backbone_output),
-            network.lm_head.register_forward_hook(head_output),
+            network.encoder.register_forward_pre_hook(backbone_input, with_kwargs=True),
+            network.encoder.register_forward_hook(backbone_output),
+            network.diffusion_head.register_forward_hook(head_output),
         ]
         try:
             with (
@@ -314,7 +302,7 @@ def settings(sampler: NemotronSigmaSampler) -> dict[str, Any]:
 
 
 def network_case(
-    model: DiffusionLanguageModel,
+    model: BoundMethod,
     ids: list[int],
     answer: list[int],
     device: torch.device,
@@ -360,10 +348,19 @@ def network_case(
     return {"calls": recorder.calls, "steps": recorder.steps}
 
 
+def default_sampler(model: BoundMethod) -> NemotronSigmaSampler:
+    """The preset sampler of the checkpoint: a distilled one's for the steps
+    its configuration names."""
+    steps = _network(model).config.native_nfe
+    if steps is None:
+        return nemotron_sigma_sampler()
+    return nemotron_sigma_distilled_sampler(steps)
+
+
 def sampler_for(
-    model: DiffusionLanguageModel, run: v.Run, new_tokens: int
+    model: BoundMethod, run: v.Run, new_tokens: int
 ) -> NemotronSigmaSampler:
-    """The run's sampler: the set's settings for G1, the model's default
+    """The run's sampler: the set's settings for G1, the preset
     sampler with the run's number of new tokens otherwise (the publisher's
     ``generate`` is given no settings then)."""
     if run.set.arguments:
@@ -374,14 +371,12 @@ def sampler_for(
                 if name != "sampling_gamma_bounds"
             }
         )
-    config = model.config.sampler
-    if not isinstance(config, dict):
-        raise SystemExit("the model's configuration names no sampler")
+    config = to_config(default_sampler(model))
     return NemotronSigmaSampler.from_config({**config, "max_new_tokens": new_tokens})
 
 
 def generation_run(
-    model: DiffusionLanguageModel,
+    model: BoundMethod,
     run: v.Run,
     ids: list[int],
     device: torch.device,
@@ -394,8 +389,8 @@ def generation_run(
     prompt = torch.tensor([ids], dtype=torch.long, device=device)
     generator = torch.Generator(device=device).manual_seed(v.SEED)
     with recorder.observing():
-        output = model.generate(
-            sampler=sampler,
+        output = sampler.sample(
+            model,
             prompt_ids=prompt,
             seq_len=len(ids) + new_tokens,
             generator=generator,
@@ -451,7 +446,7 @@ def record_checkpoint(side: v.Side, checkpoint: v.Checkpoint, directory: Path) -
         network = _network(model)
         first, last = network.gamma_endpoints()
         names = published_names(checkpoint, side.tiny, directory)
-        default = cast(NemotronSigmaSampler, default_sampler(model))
+        default = default_sampler(model)
         entry.update(
             {
                 "placement": v.placement(model, device),

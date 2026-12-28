@@ -93,7 +93,7 @@ class HarnessLM(LM):
     generation arguments and the versions.
 
     Args:
-        model: A composed model.
+        model: A model bound to its method (``method.bind(model)``).
         tokenizer: A transformers tokenizer of the model's vocabulary.
         sampler: The sampler of ``generate_until`` requests (it must take a
             prompt); without one, such requests are refused.

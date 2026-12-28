@@ -1,12 +1,132 @@
-"""The network call of the DiffusionGemma networks (private).
+"""The network call of DiffusionGemma (text only) (private): the
+capabilities, the cache and ``forward``, with the checks of the state and of
+the cache.
 
-The capabilities, the cache and ``forward`` of
-:class:`~dlmkit.models.DiffusionGemmaModel`, with the checks of the state and
-of the cache, so that the classes that run transformers' DiffusionGemma
-encoder and decoder share one copy of the routing. The accepted state, the
-cache, the window, the self-conditioning input and the output are described
-in the module docstring of
-``dlmkit.models.diffusion_gemma.modeling_diffusion_gemma``.
+DiffusionGemma is an encoder and a decoder that share their weights: the
+encoder reads the clean tokens causally and leaves only their keys and values,
+in a cache, to the decoder, which reads that cache and the canvas (the tokens
+being denoised) bidirectionally. The call reads transformers' own
+``DiffusionGemmaEncoderTextModel`` (``encoder``) and
+``DiffusionGemmaDecoderModel`` (``decoder``) and the output layer (``lm_head``)
+from the class that takes it, and runs them as transformers' generation does,
+on transformers' own cache and with the masks of transformers' own builders. It
+adds only the routing of the positions and the checks of the state and of the
+cache; the numerical details are those of transformers' classes, unmodified.
+Images are not read.
+
+The one accepted state. A call computes only a state of this form, and
+raises ``ValueError`` before computing anything for any other (after ``p``
+cached positions, the checks apply to the new positions ``p .. L - 1``
+and the rows of the mask after the cache):
+
+1. one time per position, ``timestep`` ``[B, L]``;
+2. the positions with the time 0, the clean prefix, come first: they are
+   ``0 .. P - 1``, the same in every row, with ``P >= 1`` counting the
+   cached positions (the decoder reads keys from every layer);
+3. at least one position after them has a positive time: the canvas;
+4. the attention structure lets each clean row ``i < P`` attend to exactly
+   the keys ``0 .. i`` (causal per token) and each canvas row to every key
+   ``0 .. L - 1``;
+5. no padding (no mask, or a ``[B, L]`` mask that is all true), and the
+   positions are ``0 .. L - 1`` (``p .. L - 1`` after the cache).
+
+The checks enforce the form, not that the prefix is clean: the time 0 is
+this network's mark of a clean token, and a prefix of noise given the time
+0 with a structure to match is read as clean. What they catch is a time and
+a structure that disagree: a noisy position given the time 0 in the middle
+or at the end of the canvas breaks 2; at the canvas's start it breaks 4
+(its row sees the canvas) or, for a canvas of one position, 3; a clean
+position given a positive time breaks 4 (its row is causal).
+
+The cache. The network's cache is transformers' own, :meth:`new_cache`:
+the ``DynamicCache`` built from the text configuration, as transformers'
+generation builds it, with a ``DynamicSlidingWindowLayer`` per sliding
+layer (it keeps the last ``W - 1`` positions, ``W`` being
+``sliding_window``, and reports every position written) and a
+``DynamicLayer`` per full layer. A cache of another form (a plain
+``DynamicCache()``, which has no layers until it is written and then plain
+ones; another order or number of layers; another window; a layer that
+records its past) would make transformers' classes compute along another
+path than its generation, so it is refused with ``ValueError`` before
+anything is computed. The class declares both layer classes in
+``cache_layer_types``, which ``predict`` of a method bound to the network
+(:meth:`BoundMethod.predict <dlmkit.methods.BoundMethod.predict>`) checks
+each layer against; the order is checked here.
+
+The call. The new clean positions go through the encoder, which appends
+their keys and values to the cache; the canvas goes through the decoder,
+which reads the cache and appends nothing. Both get the masks of
+transformers' own builders over an all-true padding mask, and int32
+positions, as in transformers' generation; for a cache without padding the
+decoder gets no mask. So, unlike the other networks that take the cache of
+a clean prefix, this one appends only the clean positions it is given, not
+every new position: the bound method's ``predict`` checks that the positions it
+commits were written, so committing the canvas raises ``ValueError``.
+After writing, the network checks that the cache has one layer per
+attention layer, that each reports the length of the clean prefix, and that
+each holds the keys and values of the positions it keeps (the last ``W - 1``
+in a sliding layer, all in a full one); when only the last fails, the error
+notes that the cache must be discarded. Without a cache, the same two calls
+run on a new cache of the call's own.
+
+Every check of the state, the self-conditioning input, the rotary
+embeddings and the cache comes before the encoder writes. What can still
+fail after the write: the check of what was written, the decoder and the
+output layer. As with the other networks that take the cache, a direct
+call does not restore the cache when it fails. ``predict`` cuts it back,
+as far as transformers' layers allow: a sliding layer that reports ``W``
+positions or more has dropped the earlier ones, and its ``crop`` raises
+``RuntimeError``; ``predict`` then raises with the note that the cache must
+be discarded.
+
+The window. In the sliding layers every canvas row sees the last ``W - 1``
+clean positions, the ones the sliding layer keeps, and the whole canvas;
+in the full layers every position. The clean rows get their window from
+the encoder itself. So in the sliding layers the canvas rows do not use
+every key the structure allows: this network's definition, which the
+accepted form makes the only case. A clean position's keys and values
+depend only on the clean positions before it. The uncached call writes the
+clean prefix in one encoder call and the cached calls in chunks, as
+transformers' generation does; in exact arithmetic they agree, in floating
+point they may differ by rounding once the prefix is beyond the window.
+
+The attention implementation is transformers' own choice of the
+configuration, with no restriction of the network's; the tests compare
+SDPA and eager attention with transformers' model, and no other.
+
+Self-conditioning. ``self_condition`` holds logits ``[B, L, V]``, the
+previous estimate as transformers' generation feeds it back to the decoder
+(divided by the temperature). A canvas position whose values are all
+``-inf`` has no estimate; in each row every canvas position has one or none
+(``ValueError`` otherwise). The decoder gets what transformers' generation
+gives it: when no row has an estimate, no logits and no mask (it then uses
+zero embeddings, as at a canvas's first step); when every row has one, the
+canvas's logits and no mask. A batch that mixes rows with and without an
+estimate, which generation never makes, is this network's own form: the
+logits with the rows without an estimate set to 0 (the softmax of ``-inf``
+would be NaN, which the mask's zero does not remove), and transformers'
+per-row ``self_conditioning_mask`` false for them; it is compared with
+transformers' model called with the same mask. The clean positions'
+values are not read.
+transformers' decoder reads the token embedding's weight outside the
+embedding's own call to embed an estimate, so an estimate is refused
+(``IncompatibleComponentsError``) while Accelerate keeps that embedding
+offloaded.
+
+The output. Logits ``[B, L, V]`` (``[B, L - p, V]`` after the cache) at
+every position, through transformers' output path: the final norm, the
+output layer, float32 and the soft cap ``final_logit_softcapping``. At a
+canvas position they are transformers' logits; at a clean position, which
+transformers' model does not output, the encoder's last hidden state
+through the same path (the prediction of the next token).
+
+The cache is taken only when the rotary embedding of every layer type is
+``"default"`` or ``"proportional"`` (the published ones), whose frequencies
+the call does not change; the configuration sets one rotary embedding per
+layer type, which this network checks itself.
+
+No code of the publisher is copied (``docs/licensing.md``): the classes are
+transformers' (Apache-2.0), called as they are.
 """
 
 from collections.abc import Mapping
@@ -44,6 +164,20 @@ configuration fixes, tested with the cache on this network."""
 
 def _text(config: object) -> DiffusionGemmaTextConfig:
     return cast(Any, config).text_config
+
+
+def _refuse_a_non_causal_encoder(text: object, name: str) -> None:
+    """Raise ``ValueError`` when the text configuration ``text`` makes the
+    encoder bidirectional (``DiffusionGemmaConfig``)."""
+    bidirectional = getattr(text, "use_bidirectional_attention", None)
+    if bidirectional == "all" or not getattr(text, "is_causal", True):
+        raise ValueError(
+            f"{name} needs a causal encoder: the clean prefix is read causally "
+            "per token, and its cached keys and values must not depend on later "
+            "positions; use_bidirectional_attention='all' and is_causal=False in "
+            "text_config are not supported (got use_bidirectional_attention="
+            f"{bidirectional!r}, is_causal={getattr(text, 'is_causal', True)!r})"
+        )
 
 
 def _rope_types(config: object) -> dict[str, object]:
@@ -338,7 +472,7 @@ def _clean_length(timestep: Tensor | None, batch: int, length: int, past: int) -
     if timestep is None or tuple(timestep.shape) != (batch, length):
         shape = None if timestep is None else tuple(timestep.shape)
         raise ValueError(
-            f"DiffusionGemmaModel needs one time per position, [B, L] = [{batch}, "
+            f"the DiffusionGemma call needs one time per position, [B, L] = [{batch}, "
             f"{length}] (0 on the clean prefix, positive on the canvas); got {shape}"
         )
     zero = timestep == 0
@@ -379,8 +513,8 @@ def _check_structure(mask: Tensor | None, length: int, past: int, clean: int) ->
     if mask is not None and mask.dim() == 2:
         if not bool(mask.all()):
             raise ValueError(
-                "DiffusionGemmaModel takes no padding: a [B, L] attention_mask "
-                "must be all true"
+                "the DiffusionGemma call takes no padding: a [B, L] "
+                "attention_mask must be all true"
             )
         mask = None
     keys = past + length

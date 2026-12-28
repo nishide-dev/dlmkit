@@ -28,13 +28,17 @@ from transformers import DynamicCache
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.block import block_causal_structure
-from dlmkit.models import DDiTModel, DiffusionLanguageModel
-from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model import (
-    check_assembly,
+from dlmkit.methods import BoundMethod, bd3lm_method, flung_method, sedd_method
+from dlmkit.models import (
+    DDiTConfig,
+    DDiTModel,
+    EmbeddingDiffusionConfig,
+    EmbeddingDiffusionModel,
+    EmbeddingRepresentationConfig,
 )
-from dlmkit.models.presets import bd3lm_config, flung_config, sedd_config
 from dlmkit.protocols import NETWORK_CAPABILITIES
 from dlmkit.types import DiffusionState
+from tests.models.small_models import check_assembly
 from tests.models.test_prefix_cache import FLOAT64_ATOL
 from tests.support.state_fields import check_clean_tokens_rule, check_log_snr_rule
 
@@ -166,16 +170,18 @@ def _model(
     *,
     declare: bool = True,
     caching: bool = True,
-) -> DiffusionLanguageModel:
+) -> BoundMethod:
     """The DDiT network without time conditioning (blocks of 4), in float64
     with nonzero random weights; ``declare=False`` keeps the class that
     declares neither capability, ``caching=False`` leaves ``"prefix_cache"``
     out of the declaration (the computation is the same)."""
-    config = bd3lm_config(block_size=BLOCK, vocab_size=V, **SIZES)
     # The initialisation draws from the global generator before the weights
     # are replaced.
     torch.manual_seed(0)
-    model = DiffusionLanguageModel(config)
+    network = DDiTModel(DDiTConfig(vocab_size=V, time_conditioning=False, **SIZES))
+    model = bd3lm_method(mask_token_id=MASK, block_size=BLOCK, time_range=None).bind(
+        network
+    )
     generator = torch.Generator().manual_seed(0)
     scale = 0.2 * math.sqrt(32 / SIZES["hidden_size"])
     with torch.no_grad():
@@ -201,7 +207,7 @@ def _model(
     return model
 
 
-def _network(model: DiffusionLanguageModel) -> _FieldsDDiT:
+def _network(model: BoundMethod) -> _FieldsDDiT:
     return cast(_FieldsDDiT, model.network)
 
 
@@ -254,16 +260,14 @@ def _clean_tokens(seed: int = 2) -> Tensor:
     return torch.randint(0, V, (B, L), generator=torch.Generator().manual_seed(seed))
 
 
-def _log_probs(
-    model: DiffusionLanguageModel, state: DiffusionState, **options: Any
-) -> Tensor:
+def _log_probs(model: BoundMethod, state: DiffusionState, **options: Any) -> Tensor:
     with torch.no_grad():
         log_probs = model.predict(state, **options).log_probs
     assert log_probs is not None
     return log_probs
 
 
-def _raw(model: DiffusionLanguageModel, state: DiffusionState) -> Tensor:
+def _raw(model: BoundMethod, state: DiffusionState) -> Tensor:
     """The network's raw output in ``model.predict(state)``: SUBS copies an
     unmasked token, so its log-probabilities do not show the clean
     positions' output."""
@@ -491,22 +495,6 @@ def test_predict_refuses_a_field_for_a_network_that_does_not_declare_it(
     assert calls == []
 
 
-def test_forward_with_timestep_takes_the_fields() -> None:
-    model = _model()
-    state = _state(clean_tokens=_clean_tokens(), log_snr=_log_snr())
-    with torch.no_grad():
-        out = model(
-            input_ids=state.x,
-            timestep=state.t,
-            attention_structure=state.attention_structure,
-            position_ids=state.position_ids,
-            clean_tokens=state.clean_tokens,
-            log_snr=state.log_snr,
-        )
-    assert out.log_probs is not None
-    assert torch.equal(out.log_probs, _log_probs(model, state))
-
-
 @pytest.mark.parametrize("field", FIELDS)
 def test_state_inputs_may_not_fill_a_field(field: str) -> None:
     model = _model(declare=False)
@@ -557,18 +545,26 @@ class _LatentDDiT(DDiTModel):
 
 
 def test_float64_latents_and_log_snr_reach_the_network_unchanged() -> None:
-    config = flung_config(
-        vocab_size=V,
-        embedding_dim=EMBEDDING,
-        time_mean=0.0,
-        time_conditioning=False,
-        **SIZES,
+    config = EmbeddingDiffusionConfig(
+        network=DDiTConfig(
+            vocab_size=V,
+            embedding_dim=EMBEDDING,
+            output="logits",
+            self_condition=True,
+            time_conditioning=False,
+            **SIZES,
+        ),
+        representation=EmbeddingRepresentationConfig(V, EMBEDDING, row_norm=1.2),
     )
     torch.manual_seed(0)
-    model = DiffusionLanguageModel(config).eval()
-    assert model.network.in_proj.weight.dtype == torch.float32
-    model.network.__class__ = _LatentDDiT
-    network = cast(_LatentDDiT, model.network)
+    method = flung_method(
+        vocab_size=V, embedding_dim=EMBEDDING, row_norm=1.2, time_mean=0.0
+    )
+    embedded = EmbeddingDiffusionModel(config)
+    model = method.bind(embedded).eval()
+    embedded.network.__class__ = _LatentDDiT
+    network = cast(_LatentDDiT, embedded.network)
+    assert network.in_proj.weight.dtype == torch.float32
     network.received = []
     generator = torch.Generator().manual_seed(3)
     x = torch.randn(B, L, EMBEDDING, generator=generator, dtype=torch.float64)
@@ -907,11 +903,13 @@ def test_the_fields_are_refused_with_the_total_noise_as_the_time_input(
     which the total noise rounded to float32 need not keep; the network is
     not called and the cache is left as it was."""
     torch.manual_seed(0)
-    model = DiffusionLanguageModel(sedd_config(vocab_size=V, **SIZES)).eval()
-    assert model.config.time_input == "total_noise"
+    network = DDiTModel(DDiTConfig(vocab_size=V, time_conditioning=True, **SIZES))
+    method = sedd_method(mask_token_id=MASK, time_range=None)
+    model = method.bind(network).eval()
+    assert model.time_input == "total_noise"
     model.network.__class__ = _TotalNoiseFieldsDDiT
-    network = cast(_TotalNoiseFieldsDDiT, model.network)
-    network.calls = 0
+    counted = cast(_TotalNoiseFieldsDDiT, model.network)
+    counted.calls = 0
     values = {
         "clean_tokens": _clean_tokens(),
         "log_snr": torch.full((B,), -1.5, dtype=torch.float64),
@@ -928,10 +926,10 @@ def test_the_fields_are_refused_with_the_total_noise_as_the_time_input(
         pytest.raises(IncompatibleComponentsError, match="total_noise"),
     ):
         model.predict(state, **options)
-    assert network.calls == 0
+    assert counted.calls == 0
     if cached:
         assert len(options["cache"].layers) == 0
     # Without the field the model predicts as before (SEDD's log-score).
     with torch.no_grad():
         model.predict(dataclasses.replace(state, **{field: None}))
-    assert network.calls == 1
+    assert counted.calls == 1

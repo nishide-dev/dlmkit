@@ -7,7 +7,7 @@ times and the rejection resampling are tested in their own files)."""
 
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import torch
@@ -19,27 +19,31 @@ from dlmkit.functional.block import (
     block_diffusion_structure,
     two_stream_position_ids,
 )
-from dlmkit.models import (
-    DDiTConfig,
-    DiffusionLanguageModel,
-    bd3lm_config,
-    dream_config,
-    llada_config,
+from dlmkit.methods import (
+    BoundMethod,
+    DiffusionMethod,
+    bd3lm_method,
+    bd3lm_sampler,
+    dream_method,
+    llada_method,
 )
+from dlmkit.models import BD3LMConfig, DDiTConfig, DDiTModel
 from dlmkit.objectives import (
     BlockDiffusionObjective,
     MDLMObjective,
+    Objective,
     clipped_range_variance,
 )
 from dlmkit.processes import MaskedDiffusion
-from dlmkit.registry import register, to_config
+from dlmkit.registry import from_config, register, to_config
 from dlmkit.schedules import (
     ClippedUniformTimeSampler,
     LogLinearInterpolatingSchedule,
+    TimeSampler,
     UniformTimeSampler,
 )
 from dlmkit.types import DiffusionState, Prediction
-from tests.models.ports.test_ports import _dream, _llada
+from tests.support import published_layouts
 
 V, MASK, B, L = 32, 31, 4, 16
 
@@ -50,10 +54,9 @@ def _model(
     *,
     time_conditioning: bool = False,
     seed: int = 0,
-    **objective: Any,
-) -> DiffusionLanguageModel:
-    config = bd3lm_config(
-        block_size=block_size,
+    time_sampler: TimeSampler | None = None,
+) -> BoundMethod:
+    config = DDiTConfig(
         vocab_size=V,
         hidden_size=32,
         num_layers=2,
@@ -61,11 +64,10 @@ def _model(
         cond_dim=16,
         dropout=0.0,
         time_conditioning=time_conditioning,
-        **objective,
     )
     torch.set_default_dtype(dtype)
     try:
-        model = DiffusionLanguageModel(config).eval()
+        model = DDiTModel(config).eval()
     finally:
         torch.set_default_dtype(torch.float32)
     g = torch.Generator().manual_seed(seed)
@@ -74,7 +76,19 @@ def _model(
             parameter.copy_(
                 torch.randn(parameter.shape, generator=g, dtype=parameter.dtype) * 0.3
             )
-    return model
+    return _method(block_size, time_sampler).bind(model)
+
+
+def _method(
+    block_size: int, time_sampler: TimeSampler | None = None
+) -> DiffusionMethod:
+    method = bd3lm_method(mask_token_id=MASK, block_size=block_size, time_range=None)
+    return method.swap(objective=BlockDiffusionObjective(block_size, time_sampler))
+
+
+def _swapped(model: BoundMethod, **components: Any) -> BoundMethod:
+    """The same model bound to its method with components replaced."""
+    return model.method.swap(**components).bind(model.model)
 
 
 def _tokens(batch: int = B, length: int = L, seed: int = 1) -> Tensor:
@@ -83,9 +97,7 @@ def _tokens(batch: int = B, length: int = L, seed: int = 1) -> Tensor:
     )
 
 
-def _loss(
-    model: DiffusionLanguageModel, ids: Tensor, seed: int, **inputs: Any
-) -> Tensor:
+def _loss(model: BoundMethod, ids: Tensor, seed: int, **inputs: Any) -> Tensor:
     out = model(input_ids=ids, generator=torch.Generator().manual_seed(seed), **inputs)
     assert out.loss is not None
     return out.loss
@@ -102,8 +114,7 @@ def test_one_block_is_the_mdlm_loss_bit_for_bit(dtype: torch.dtype, seed: int) -
     ids = _tokens()
     with torch.no_grad():
         block = _loss(model, ids, seed)
-        model.swap(objective=MDLMObjective(sampler))
-        mdlm = _loss(model, ids, seed)
+        mdlm = _loss(_swapped(model, objective=MDLMObjective(sampler)), ids, seed)
     assert torch.equal(block, mdlm)
 
 
@@ -118,7 +129,7 @@ def test_one_block_is_the_mdlm_loss_with_padding_and_context() -> None:
     labels[mask == 0] = -100
     with torch.no_grad():
         block = _loss(model, ids, 2, attention_mask=mask, labels=labels)
-        model.swap(objective=MDLMObjective(sampler))
+        model = _swapped(model, objective=MDLMObjective(sampler))
         mdlm = _loss(model, ids, 2, attention_mask=mask, labels=labels)
     assert torch.equal(block, mdlm)
 
@@ -126,7 +137,7 @@ def test_one_block_is_the_mdlm_loss_with_padding_and_context() -> None:
 # --- E2, E2b: block size 1 is the autoregressive loss --------------------------------
 
 
-def _autoregressive_nll(model: DiffusionLanguageModel, ids: Tensor) -> Tensor:
+def _autoregressive_nll(model: BoundMethod, ids: Tensor) -> Tensor:
     """``-log p(x^i | m, x^{<i})`` for each position i (eq. 21), by one call
     per position on the clean prefix followed by a mask, attending
     block-causally (blocks of one)."""
@@ -262,25 +273,28 @@ def test_a_time_conditioned_ddit_is_refused() -> None:
 
 def test_a_network_without_structured_attention_is_refused() -> None:
     # Dream with its published shift of the output declares no structure.
-    model = DiffusionLanguageModel(dream_config(network=_dream()))
+    method = dream_method(
+        mask_token_id=published_layouts.MASK, objective=BlockDiffusionObjective(4)
+    )
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
-        model.swap(objective=BlockDiffusionObjective(4))
+        method.bind(published_layouts.tiny_model("dream"))
 
 
 @pytest.mark.parametrize(
-    "config",
+    ("family", "method", "options"),
     [
-        lambda: llada_config(network=_llada()),
-        lambda: dream_config(network=_dream(shift_logits=False)),
+        ("llada", llada_method, {}),
+        ("dream", dream_method, {"shift_logits": False}),
     ],
     ids=["llada", "dream_unshifted"],
 )
 def test_the_llada_and_unshifted_dream_ports_train_with_block_diffusion(
-    config: Any,
+    family: str, method: Any, options: dict[str, Any]
 ) -> None:
-    torch.manual_seed(0)
-    model = DiffusionLanguageModel(config())
-    model.swap(objective=BlockDiffusionObjective(4))
+    network = published_layouts.tiny_model(family, seed=0, **options)
+    model = method(
+        mask_token_id=published_layouts.MASK, objective=BlockDiffusionObjective(4)
+    ).bind(network)
     model.train()
     ids = torch.randint(0, 63, (2, 8), generator=torch.Generator().manual_seed(0))
     mask = torch.ones(2, 8, dtype=torch.long)
@@ -305,7 +319,9 @@ class _OldProcess(MaskedDiffusion):
 def test_a_process_without_a_time_per_position_is_refused() -> None:
     model = _model()
     with pytest.raises(IncompatibleComponentsError, match="positionwise_time"):
-        model.swap(process=_OldProcess(LogLinearInterpolatingSchedule(eps=0.0), MASK))
+        _swapped(
+            model, process=_OldProcess(LogLinearInterpolatingSchedule(eps=0.0), MASK)
+        )
 
 
 def test_a_length_that_is_not_a_whole_number_of_blocks_is_refused() -> None:
@@ -377,33 +393,37 @@ def test_the_gradient_reaches_only_the_scored_masked_noisy_positions() -> None:
 
 
 def test_the_objective_is_saved_and_read_back(tmp_path: Path) -> None:
+    # A model is saved without its method: the objective goes through its
+    # configuration, the model through its files.
     model = _model(time_sampler=ClippedUniformTimeSampler(0.3, 0.8))
-    assert model.config.objective == {
+    config = to_config(model.objective)
+    assert config == {
         "type": "block_diffusion",
         "block_size": 4,
         "time_sampler": to_config(ClippedUniformTimeSampler(0.3, 0.8)),
         "resample": False,
     }
-    model.save_pretrained(tmp_path)
-    reloaded = DiffusionLanguageModel.from_pretrained(tmp_path)
+    cast(DDiTModel, model.network).save_pretrained(tmp_path)
+    reloaded = model.method.swap(objective=from_config(config, kind=Objective)).bind(
+        DDiTModel.from_pretrained(tmp_path)
+    )
     ids = _tokens()
     with torch.no_grad():
         assert torch.equal(_loss(reloaded, ids, 5), _loss(model, ids, 5))
 
 
 def test_the_preset_is_the_released_layout() -> None:
-    config = bd3lm_config()
-    network, objective = config.network, config.objective
-    assert isinstance(network, DDiTConfig) and objective is not None
+    network = BD3LMConfig()
+    method = bd3lm_method(mask_token_id=50257, block_size=4, time_range=None)
     assert network.time_conditioning is False
-    assert (network.hidden_size, network.num_layers) == (768, 12)
-    assert config.process == {
+    assert (network.hidden_dim, network.n_blocks) == (768, 12)
+    assert to_config(method.process) == {
         "type": "masked",
         "mask_token_id": 50257,
         "schedule": {"type": "log_linear", "eps": 0.0},
     }
-    assert objective["block_size"] == 4
-    assert config.sampler == {
+    assert to_config(method.objective)["block_size"] == 4
+    assert to_config(bd3lm_sampler(block_size=4)) == {
         "type": "block_diffusion",
         "block_size": 4,
         "reveal": "first_hitting",

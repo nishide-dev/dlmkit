@@ -20,6 +20,7 @@ import torch
 from tests.models.ports import compare_sigma_8b as compare
 from tests.models.ports import sigma_cases as cases
 from tests.models.ports import sigma_validation as v
+from tests.support.published_checkpoints import CHECKPOINTS
 
 FIXTURE = compare.TINY_REFERENCE
 
@@ -484,7 +485,12 @@ def test_the_ports_names_cover_the_published_tensors() -> None:
     published[cases.AR_HEAD] = cases.ar_head(setting)
     names = {compare.port_name(name) for name in published}
     assert None in names
-    expected = {f"network.{name}" for name in cases.weights(torch.float32, setting)}
+    expected = {
+        f"model.{name}"
+        for name in published
+        if name not in compare.NEMOTRON_SIGMA_IGNORED_KEYS
+    }
+    assert len(expected) == len(cases.weights(torch.float32, setting))
     assert names - {None} == expected
 
 
@@ -1150,22 +1156,15 @@ def test_the_records_manifest_lists_the_kept_records() -> None:
     assert overall["judged"] == overall["registered"] == v.registered_total(tiny=False)
 
 
-def test_exactly_the_compared_checkpoints_are_validated_by_the_kept_comparison() -> (
-    None
-):
-    from dlmkit.models.nemotron_sigma.published import FORMAT
-
-    passed = _manifest()["summary"]["overall"]["verdict"] == "pass"
-    compared = {checkpoint.name for checkpoint in v.CHECKPOINTS}
-    assert compared == {
+def test_the_compared_files_are_the_ones_the_table_pins() -> None:
+    revisions = {checkpoint.name: checkpoint.revision for checkpoint in v.CHECKPOINTS}
+    assert set(revisions) == {
         "nemotron-labs-sigma-8b-instruct",
         "nemotron-labs-sigma-distill-8b-nfe4",
     }
-    revisions = {checkpoint.name: checkpoint.revision for checkpoint in v.CHECKPOINTS}
-    for checkpoint in FORMAT.checkpoints:
-        assert checkpoint.validated is (passed and checkpoint.name in compared)
-        if checkpoint.name in compared:
-            assert checkpoint.revision == revisions[checkpoint.name]
+    rows = {row["name"]: row["revision"] for row in CHECKPOINTS}
+    for name, revision in revisions.items():
+        assert rows[name] == revision
 
 
 @pytest.mark.experiment_records
@@ -1205,7 +1204,7 @@ def test_the_kept_records_give_the_manifest() -> None:
 
 @pytest.mark.experiment_records
 def test_the_kept_reference_gives_the_ignored_tensors_digests() -> None:
-    """Those that ``compare_plain_8b.py`` pins."""
+    """Those that ``compare_8b.py`` pins."""
     from tests.experiment_records import VARIABLE, mismatches
 
     (entry,) = (e for e in _manifest()["files"] if e["role"] == "reference")
@@ -1213,7 +1212,7 @@ def test_the_kept_reference_gives_the_ignored_tensors_digests() -> None:
     assert mismatches(base, [entry]) == []
     reference = json.loads((base / entry["path"]).read_text())
     held = {key: record["tensors"] for key, record in reference["checkpoints"].items()}
-    file = Path(__file__).parent / "references" / "plain-8b.ignored-tensors.json"
+    file = Path(__file__).parent / "references" / "8b.ignored-tensors.json"
     kept = json.loads(file.read_text())["families"]["sigma"]
     assert kept["source"]["sha256"] == entry["sha256"]
     assert set(kept["checkpoints"]) == set(held)

@@ -15,7 +15,7 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run
 
 The tests that need an extra live in `tests/extras/<name>` and are skipped when
 its libraries are missing; with
-`DLMKIT_TEST_EXTRAS=accelerate,datasets,diffusers,lightning,lm-eval,mauve,peft` (as in
+`DLMKIT_TEST_EXTRAS=accelerate,datasets,lightning,lm-eval,mauve,peft` (as in
 CI) such a skip fails the run. The torchao tests run with
 `DLMKIT_TEST_EXTRAS=torchao uv run --group torchao pytest tests/extras/torchao`.
 The DDP test starts two processes; `-m "not ddp"` deselects it.
@@ -36,16 +36,27 @@ for the lower bounds of the required dependencies).
 `accelerate`, `datasets`, `lightning`, `lm-eval` and `peft` instead, every requirement at
 its lowest declared bound (the transitive dependencies are the resolver's
 choice; pytest and pytest-xdist at their locked versions), checks that each
-pinned version is the installed one, and runs the tests of the plain models
-against it from the repository's root: `tests/plain`, their evaluation and
-extras tests (`test_plain_*.py`, the DDP tests and the plain-model pages'
-blocks of the extras included), the examples of the two plain-model pages,
+pinned version is the installed one, and runs the tests of the models and
+methods against it from the repository's root: `tests/baseline`, `tests/methods`,
+the files of `tests/models` that the script lists, the samplers' contracts
+(`tests/samplers/test_sampler_contracts.py`), their evaluation and
+extras tests (the DDP tests and the blocks of the extras
+on the pages `concepts/methods.md` and `guides/train-and-sample.md` included), the
+examples of these two pages and of the model pages that show a small model,
 `tests/test_shortest_decimal.py` (the reading of a stored float32 scalar that
-the plain BD3-LM model uses), `tests/test_copies.py` (the helper that gives each
+`BD3LM` uses), `tests/test_copies.py` (the helper that gives each
 side of a comparison its own inputs), `tests/models/test_elf_configuration.py`
-(checks that the composed ELF's configuration shares with the plain one's), and
+(the order of `ELFConfig`'s checks),
+`tests/models/test_published_checkpoints.py` (the class, the method and the
+sampler of every published checkpoint of the documented table), and
 the tests of the training collator (`tests/data/test_collator.py` and, with rows
 of a `datasets.Dataset`, `tests/extras/datasets/test_collator_datasets.py`).
+It also runs the files that use a dependency in a way none of these does:
+the GPT-2 scorer and its text features, also with accelerate's hooks; packing in
+`Dataset.map`; the initialisation of missing weights; a user's own network; the
+sharing of custom code; the setting of the attention implementation; an
+adapter's directory given to `from_pretrained`; and the evaluation callbacks of
+`Trainer` and Lightning and the resumed runs of `Trainer`.
 `tests/test_installed_package.py` checks that `dlmkit` is imported from that
 environment, not from `src/`, in the test process and in a process it starts
 (the run removes `PYTHONPATH` and the like from the environment). A skipped
@@ -53,38 +64,45 @@ test, none selected, or a listed test file or directory none of whose tests
 ran fails the check (read from pytest's JUnit report). CI runs it after the
 import checks.
 
-The marker `recorded_environment` is carried by the plain models' comparisons
-with the baseline of `tests/plain/baseline`: those the baseline's manifest
-lists, and the comparison of the current classes with it. They are bit for
-bit, and they run only when every item of the record's environment (library
+The marker `recorded_environment` is carried by the models' comparisons
+with the baseline of `tests/baseline`: the comparison of the models with
+its records (`weighted.json`), whose initial weights are drawn from a recorded
+recipe, and the comparisons of the whole evaluation records, conditions
+included, with two older records there. In any other environment, only the
+integrity of the records is checked, and none of their computations. Three more
+tests compare with the records what gives the same outputs by another path: the
+samplers' step forms, the losses with gradient checkpointing, and SEDD's weights
+in the layout of `sedd-noeos-owt`; and one compares the batches that
+`DiffusionTrainer` passes on. `WEIGHTED_COMPARISONS` in the root `conftest.py`
+names these and the two of the evaluation records, so that the strict run
+requires them.
+They are bit for bit, and they run only when every item of the record's environment (library
 versions, torch's build, the BLAS and parallel libraries, the CPU capability)
 is the one here, and skip otherwise; bitwise equality is not expected across
 torch versions. The lower-bound check deselects them. The comparisons
 of the publisher-named FLUNG 8B and Nemotron-Labs-Sigma networks with the
 outputs recorded from their publishers' code
-(`tests/plain/test_flung_network.py`, `tests/plain/test_sigma_network.py`) carry
+(`tests/models/test_flung_network.py`, `tests/models/test_sigma_network.py`) carry
 the marker for the same reason: the hashes were not reproduced under the lowest
 declared torch. Each skips unless every item its references record (the library
 versions and the number of threads among them; the CPU capability for FLUNG
 only) is the one here. So do the tiny runs of the tool that compares the two
 models with their publishers' code on the published weights
-(`tests/models/ports/test_plain_8b_validation.py`; the library versions, the
+(`tests/models/ports/test_8b_validation.py`; the library versions, the
 CPU capability and the default dtype), which were not tried under other
-versions. The comparisons with the composed ports in the same
-process run in the lower-bound check.
+versions.
 
-The lower-bound check runs the plain models' other comparisons with records:
+The lower-bound check runs the models' other comparisons with records:
 those with the goldens of `tests/golden` (bit for bit under the recorded torch
 release, and within the tolerance measured across torch releases under
 another, see `tests/golden/README.md`) and with the recorded LLaDA samples
 (integer tokens, numbers of model calls and generator draws, compared
 exactly). They pass at the declared lower bounds and at the locked versions;
 that is not a promise for the versions in between. Other comparisons with
-goldens in the repository carry no marker and are not among the tests of the
-plain models. `tests/plain/test_recorded_environment.py` checks explicit
-lists: the manifest's comparisons, the current-class comparison and the FLUNG
-and Nemotron-Labs-Sigma comparisons carry the marker, and the twenty-two functions of
-the goldens and the LLaDA samples do not. It does not discover a new comparison with records.
+goldens in the repository carry no marker and are not among these tests. `tests/baseline/test_recorded_environment.py` checks explicit
+lists: the comparisons with the baseline and the FLUNG and Nemotron-Labs-Sigma comparisons carry
+the marker, and the twenty-two functions of the goldens and the LLaDA samples do
+not. It does not discover a new comparison with records.
 
 If raising a lower bound changes an exact LLaDA sample or moves a golden past
 its tolerance, the lower-bound check fails with an ordinary assertion failure.
@@ -93,25 +111,36 @@ not reproduce the recorded tokens, and marking the comparison
 `recorded_environment` again (and moving it out of the list of the guard) is
 such a decision, to be stated in the pull request, not a silent fix.
 
-Measured at commit `58e9aa3` on the CPU with Python 3.11: 4566 tests passed,
+Measured at commit `9a3112e` on the CPU with Python 3.11: 4691 tests passed,
 none failed and none was skipped, with torch 2.7.0, transformers 5.24.0,
 safetensors 0.8.0, huggingface-hub 1.31.0, PyYAML 6.0.1, accelerate 1.15.0,
 datasets 5.1.0, lightning 2.5.0, lm-eval 0.4.13 and peft 0.22.0. Not run at the lower bounds:
 
-- The comparisons marked `recorded_environment`: 196 tests of the listed files,
+- The comparisons marked `recorded_environment`: 129 tests of the listed files,
   deselected by the marker, so they appear in the report neither as passed nor
   as skipped.
-- The plain-model test files that `NOT_AT_THE_LOWER_BOUNDS` in
+- The test files that `NOT_AT_THE_LOWER_BOUNDS` in
   `tests/test_packaging.py` names, with the reasons: the torchao tests, the
-  tests of the `plain_gate*.py` harnesses, and
-  `tests/models/ports/test_plain_published_ddit.py`,
-  `test_plain_published_score_ddit.py` and `test_plain_published_elf.py`, which
-  need the published weights.
+  tests of the `published_gate*.py` harnesses, the files that need published
+  weights or records that are not in the repository, the MAUVE tests (the extra
+  is not installed), the files that compare bit for bit with outputs recorded
+  from the publishers' code under another torch release, and
+  `tests/models/test_backbone_attention_arguments.py` and
+  `tests/models/test_structured_attention.py`, eight of whose bit-for-bit
+  comparisons fail with torch 2.7.0 by the rounding described in
+  [Validation](validation/training.md).
 - The two tests named `test_the_kept_reference_gives_the_ignored_tensors_digests`,
   in `tests/models/ports/test_flung_8b_validation.py` and
   `tests/models/ports/test_sigma_8b_validation.py`. They check the digests that
-  `compare_plain_8b.py` pins against records that are not in the repository,
+  `compare_8b.py` pins against records that are not in the repository,
   and are skipped without them; the check does not list these two files.
+- The other test files of `tests/evaluation`, `tests/extras`, `tests/models` and
+  `tests/samplers`, which `NOT_CHOSEN_FOR_THE_LOWER_BOUNDS` in
+  `tests/test_packaging.py` lists by the reason they were left out: they pass at
+  the lower bounds (4,616 tests, run once by hand at commit `cc60083`), and
+  what they use of the dependencies is also used by a file that is run, or is
+  only torch's arithmetic. A new test file of these directories fails
+  that test until the script or one of the two lists names it.
 - `tests/test_packaging.py`: checks of the repository and of the built
   distributions, among them the guard of the lower-bound check's list of tests.
   The check does not list it.

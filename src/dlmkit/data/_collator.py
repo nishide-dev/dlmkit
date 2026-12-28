@@ -1,4 +1,4 @@
-"""Padding examples into a training batch of the composed model."""
+"""Padding examples into a training batch."""
 
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -27,9 +27,9 @@ def _ids(example: Mapping[str, Any], name: str, index: int) -> list[int]:
         ) from error
 
 
-class DiffusionLanguageModelCollator:
-    """Pad examples into a batch of
-    :class:`~dlmkit.models.DiffusionLanguageModel`'s training inputs.
+class DiffusionCollator:
+    """Pad examples into a training batch, the input of
+    :meth:`DiffusionMethod.loss <dlmkit.methods.DiffusionMethod.loss>`.
 
     An example is a mapping with either
 

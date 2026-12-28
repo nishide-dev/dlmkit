@@ -20,7 +20,8 @@ from dlmkit.samplers import (
 )
 from dlmkit.schedules import LinearTimeGrid
 from tests.golden import golden
-from tests.support.golden_models import golden_model
+from tests.samplers.networks import mdlm
+from tests.support.golden_methods import golden_method
 from tests.support.golden_samplers import SAMPLERS, recording_predict, run
 
 # One case per family, and the samplers each accepts.
@@ -67,7 +68,7 @@ def _same(first: Any, second: Any) -> None:
 def test_step_form_equals_the_sampler(
     golden_case, name: str, label: str, seed: int
 ) -> None:
-    model = golden_model(golden_case(name))
+    model = golden_method(golden_case(name))
     sampler = SAMPLERS[label]()
     loop = StepSampler(sampler.scheduler(model))
     _same(run(sampler.sample, model, seed=seed), run(loop.sample, model, seed=seed))
@@ -88,7 +89,7 @@ def _prompt() -> dict[str, Any]:
 def test_step_form_equals_the_sampler_with_a_prompt(
     golden_case, name: str, label: str, prompt: dict[str, Any]
 ) -> None:
-    model = golden_model(golden_case(name))
+    model = golden_method(golden_case(name))
     sampler = SAMPLERS[label]()
     seq_len = 6 if "prompt_mask" in prompt else 10
     loop = StepSampler(sampler.scheduler(model))
@@ -106,7 +107,7 @@ def test_step_form_equals_the_sampler_with_a_prompt(
 def test_the_margin_rule_step_form_equals_the_sampler(
     golden_case, seed: int, prompt: dict[str, Any]
 ) -> None:
-    model = golden_model(golden_case("mdlm_transformer"))
+    model = golden_method(golden_case("mdlm_transformer"))
     sampler = ConfidenceUnmaskingSampler(4, confidence="margin")
     seq_len = 6 if "prompt_mask" in prompt else 10
     loop = StepSampler(sampler.scheduler(model))
@@ -130,7 +131,7 @@ def test_the_margin_rule_step_form_equals_the_sampler(
 def test_num_inference_steps_gives_the_sampler_with_that_many_steps(
     golden_case, name: str, label: str, steps: int
 ) -> None:
-    model = golden_model(golden_case(name))
+    model = golden_method(golden_case(name))
     config: dict[str, Any] = SAMPLERS[label]().to_config()
     if "time_grid" in config:
         config["time_grid"]["num_steps"] = steps
@@ -184,7 +185,7 @@ class PlainMaskedScheduler:
 
 def test_a_scheduler_written_from_scratch_runs_in_the_loop(golden_case) -> None:
     case = golden_case("mdlm_ddit")
-    model = golden_model(case)
+    model = golden_method(case)
     scheduler: StepScheduler = PlainMaskedScheduler(mask_token_id=63, num_steps=8)
     result = run(StepSampler(scheduler).sample, model)
     # The same method as the built-in sampler, so the recorded sample.
@@ -195,7 +196,7 @@ def test_a_scheduler_written_from_scratch_runs_in_the_loop(golden_case) -> None:
 
 
 def test_step_returns_a_tuple_without_return_dict(golden_case) -> None:
-    model = golden_model(golden_case("mdlm_ddit"))
+    model = golden_method(golden_case("mdlm_ddit"))
     scheduler = MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(model)
     scheduler.set_timesteps()
     sample = model.process.sample_prior((1, 4), device=torch.device("cpu"))
@@ -209,7 +210,7 @@ def test_step_returns_a_tuple_without_return_dict(golden_case) -> None:
 def test_a_scheduler_is_rejected_on_an_incompatible_model(golden_case) -> None:
     from dlmkit.exceptions import IncompatibleComponentsError
 
-    model = golden_model(golden_case("gaussian_transformer"))
+    model = golden_method(golden_case("gaussian_transformer"))
     with pytest.raises(IncompatibleComponentsError):
         MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(model)
 
@@ -219,7 +220,7 @@ def test_the_loop_rejects_a_model_without_the_schedulers_prediction(
 ) -> None:
     from dlmkit.exceptions import IncompatibleComponentsError
 
-    model = golden_model(golden_case("sedd_absorbing_ddit"))  # provides log_score only
+    model = golden_method(golden_case("sedd_absorbing_ddit"))  # provides log_score only
     scheduler = PlainMaskedScheduler(mask_token_id=63, num_steps=2)
     with pytest.raises(IncompatibleComponentsError, match="log_probs"):
         StepSampler(scheduler).sample(model, batch_size=1, seq_len=4)
@@ -238,8 +239,8 @@ def test_the_loop_rejects_a_model_without_the_schedulers_prediction(
 def test_a_step_form_refuses_a_model_it_was_not_built_for(
     golden_case, built_for: str, used_with: str, label: str
 ) -> None:
-    first = golden_model(golden_case(built_for))
-    second = golden_model(golden_case(used_with))
+    first = golden_method(golden_case(built_for))
+    second = golden_method(golden_case(used_with))
     loop = StepSampler(SAMPLERS[label]().scheduler(first))
     with (
         recording_predict(second) as states,
@@ -267,7 +268,7 @@ class DeclaredOverwritingScheduler(OverwritingScheduler):
 def test_the_loop_keeps_the_prompt_against_a_scheduler_that_overwrites_it(
     golden_case,
 ) -> None:
-    model = golden_model(golden_case("mdlm_ddit"))
+    model = golden_method(golden_case("mdlm_ddit"))
     prompt = torch.tensor([[3, 4], [5, 6]])
     with recording_predict(model) as states:
         out = StepSampler(DeclaredOverwritingScheduler(63, 4)).sample(
@@ -283,7 +284,7 @@ def test_the_loop_refuses_a_prompt_for_a_scheduler_that_does_not_declare_it(
 ) -> None:
     from dlmkit.exceptions import IncompatibleComponentsError
 
-    model = golden_model(golden_case("mdlm_ddit"))
+    model = golden_method(golden_case("mdlm_ddit"))
     with pytest.raises(IncompatibleComponentsError, match="does not take a prompt"):
         StepSampler(OverwritingScheduler(63, 4)).sample(
             model, prompt_ids=torch.tensor([[3]]), seq_len=6
@@ -308,7 +309,7 @@ class Interrupted(Exception):
 def test_set_timesteps_resets_the_state_after_an_interrupted_run(
     golden_case, name: str, label: str
 ) -> None:
-    model = golden_model(golden_case(name))
+    model = golden_method(golden_case(name))
     sampler = SAMPLERS[label]()
     loop = StepSampler(sampler.scheduler(model))
     original = model.predict
@@ -334,11 +335,13 @@ def test_a_bound_step_form_reads_the_models_current_process(golden_case) -> None
     from dlmkit.processes import MaskedDiffusion
     from dlmkit.schedules import LogLinearInterpolatingSchedule
 
-    model = golden_model(golden_case("mdlm_ddit"))
+    model = golden_method(golden_case("mdlm_ddit"))
     sampler = SAMPLERS["masked_reveal"]()
     loop = StepSampler(sampler.scheduler(model))
     before = run(loop.sample, model)
-    model.swap(process=MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.2), 62))
+    model.method = model.method.swap(
+        process=MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.2), 62)
+    )
     after = run(loop.sample, model)
     fresh = run(StepSampler(sampler.scheduler(model)).sample, model)
     _same(after, fresh)
@@ -354,9 +357,9 @@ def test_a_bound_confidence_step_form_rechecks_the_parameterization(
     from dlmkit.exceptions import IncompatibleComponentsError
     from dlmkit.parameterizations import SoftmaxParameterization
 
-    model = golden_model(golden_case("mdlm_ddit"))
+    model = golden_method(golden_case("mdlm_ddit"))
     loop = StepSampler(SAMPLERS["confidence"]().scheduler(model))
-    model.swap(parameterization=SoftmaxParameterization())
+    model.method = model.method.swap(parameterization=SoftmaxParameterization())
     with (
         recording_predict(model) as states,
         pytest.raises(IncompatibleComponentsError, match="zero_mask_probability"),
@@ -371,12 +374,13 @@ def test_a_bound_step_form_decodes_with_the_models_current_representation(
 ) -> None:
     from dlmkit.models import EmbeddingRepresentation, EmbeddingRepresentationConfig
 
-    model = golden_model(golden_case("gaussian_transformer"))
+    model = golden_method(golden_case("gaussian_transformer"))
     sampler = SAMPLERS[label]()
     loop = StepSampler(sampler.scheduler(model))
     torch.manual_seed(1)
     representation = EmbeddingRepresentation(EmbeddingRepresentationConfig(64, 8))
-    model.representation = representation
+    model.network.representation = representation
+    assert model.representation is representation
     result = run(loop.sample, model)
     assert result.output.final_state is not None
     with torch.no_grad():
@@ -386,11 +390,7 @@ def test_a_bound_step_form_decodes_with_the_models_current_representation(
 
 
 def _small_model() -> Any:
-    from dlmkit.models import DiffusionLanguageModel, mdlm_config
-
-    return DiffusionLanguageModel(
-        mdlm_config(vocab_size=8, hidden_size=8, num_layers=1, num_heads=1, cond_dim=8)
-    )
+    return mdlm(8, hidden_size=8, num_layers=1, num_heads=1, cond_dim=8)
 
 
 def test_a_step_form_does_not_keep_its_model_alive() -> None:
@@ -428,15 +428,13 @@ def test_a_copied_step_form_stays_bound_to_the_same_model() -> None:
 def test_the_generic_loop_exposes_its_schedulers_declarations() -> None:
     # The loop can be inspected like a sampler that owns its loop: prompt
     # support and the model check come from its scheduler.
-    from dlmkit.models import DiffusionLanguageModel, mdlm_config
     from dlmkit.samplers import MaskedAncestralSampler, StepSampler
     from dlmkit.schedules import LinearTimeGrid
 
     torch.manual_seed(0)
-    config = mdlm_config(
-        vocab_size=9, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
+    model, other = (
+        mdlm(9, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8) for _ in range(2)
     )
-    model, other = DiffusionLanguageModel(config), DiffusionLanguageModel(config)
     loop = StepSampler(MaskedAncestralSampler(LinearTimeGrid(2)).scheduler(model))
     assert loop.supports_prompt is True
     loop.check(model)

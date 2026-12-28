@@ -11,8 +11,11 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+import huggingface_hub
 import pytest
 import torch
+
+from tests.support.ddit_layouts import sedd
 
 SCRIPT = (
     Path(__file__).resolve().parents[1] / "experiments" / "sedd_zero_shot" / "run.py"
@@ -510,3 +513,34 @@ def test_a_failed_precision_pair_makes_the_main_quantity_unavailable(
     conditioned = summary["conditioned"]
     assert conditioned["available"] is False
     assert conditioned["failures"][0]["plan"] == "pair-bf16"
+
+
+# --- the checkpoint -------------------------------------------------------------------
+
+
+def test_the_network_has_the_files_weights_and_the_records_frequencies(
+    run: ModuleType, tmp_path: Path
+) -> None:
+    _, written = sedd.write_small(tmp_path)
+    network = run._network(tmp_path)
+    assert network.config.rotary_frequencies == "negative_power"
+    assert network.reads_time
+    read, expected = network.state_dict(), written.state_dict()
+    assert read.keys() == expected.keys()
+    assert all(torch.equal(read[name], expected[name]) for name in expected)
+
+
+def test_another_config_is_refused(
+    run: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sedd.write_small(tmp_path)
+    digest = run._sha256_file(tmp_path / "pytorch_model.bin")
+    entry = run.CONFIG["checkpoint"] | {"model_sha256": digest}
+    monkeypatch.setitem(run.CONFIG, "checkpoint", entry)
+    monkeypatch.setattr(
+        huggingface_hub,
+        "hf_hub_download",
+        lambda repository, file, revision: str(tmp_path / file),
+    )
+    with pytest.raises(ValueError, match=r"another config\.json"):
+        run._model()

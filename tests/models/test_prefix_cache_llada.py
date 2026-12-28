@@ -35,19 +35,17 @@ from transformers import DynamicCache
 from transformers.cache_utils import DynamicLayer
 
 from dlmkit.functional.block import block_causal_structure
+from dlmkit.methods import BoundMethod, llada_method
 from dlmkit.models import (
-    DiffusionLanguageModel,
-    LLaDAConfig,
-    LLaDAModel,
-    llada_config,
+    LLaDAModelLM,
 )
-from dlmkit.models.llada.published import llada_config_from_published
+from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.objectives import BlockDiffusionObjective
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.samplers import BlockDiffusionSampler
 from dlmkit.types import DiffusionState, Prediction
-from tests.models.ports.test_ports import _tiny_llada_published
 from tests.samplers.test_block_diffusion_cache import _Calls
+from tests.support.published_layouts import tiny_llada_published
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -62,7 +60,7 @@ MAX_POSITIONS = 32
 SIZES: dict[str, Any] = {
     "vocab_size": V,
     "hidden_size": 32,
-    "intermediate_size": 48,
+    "mlp_hidden_size": 48,
     "num_attention_heads": 4,
     "num_key_value_heads": 2,
     "max_position_embeddings": MAX_POSITIONS,
@@ -101,23 +99,22 @@ def _randomize(module: nn.Module, seed: int = 0, scale: float = 0.3) -> None:
 
 def _network(
     *, layers: int = 2, dtype: torch.dtype = torch.float32, seed: int = 0, **options
-) -> LLaDAModel:
+) -> LLaDAModelLM:
     """A fresh network; the same arguments give the same weights."""
-    network = LLaDAModel(_config(layers, **options))
+    network = LLaDAModelLM(_config(layers, **options))
     _randomize(network, seed)
     return network.to(dtype).eval()
 
 
-def _model(
+def _bound(
     *, layers: int = 2, dtype: torch.dtype = torch.float32, seed: int = 0, **options
-) -> DiffusionLanguageModel:
-    model = DiffusionLanguageModel(llada_config(network=_config(layers, **options)))
-    _randomize(model.network, seed)
-    return model.to(dtype).eval()
+) -> BoundMethod:
+    network = _network(layers=layers, dtype=dtype, seed=seed, **options)
+    return llada_method(mask_token_id=MASK).bind(network)
 
 
-def _network_of(model: DiffusionLanguageModel) -> LLaDAModel:
-    return cast(LLaDAModel, model.network)
+def _network_of(model: BoundMethod) -> LLaDAModelLM:
+    return cast(LLaDAModelLM, model.network)
 
 
 def _layer(cache: DynamicCache, index: int) -> DynamicLayer:
@@ -208,7 +205,7 @@ def test_cached_predictions_agree_with_the_uncached_ones_on_the_same_state(
     the rotary table (except with the long table); then the keys and values
     written block by block against those of one call."""
     block, length, layers = 8, 40, 2
-    model = _model(dtype=dtype, **OPTIONS[option])
+    model = _bound(dtype=dtype, **OPTIONS[option])
     assert "prefix_cache" in _network_of(model).capabilities
     raw = _RawOutputs(model.network)
     x = _tokens(2, length)
@@ -254,7 +251,7 @@ def test_a_causal_prefill_block_calls_and_causal_commits(dtype: torch.dtype) -> 
     and to itself, and a decided block kept as computed causally; each call
     against one uncached pass under the corresponding structure."""
     prompt, block, blocks = 6, 4, 3
-    model = _model(dtype=dtype)
+    model = _bound(dtype=dtype)
     x = _tokens(2, prompt + block * blocks, seed=5)
     cache = DynamicCache()
     p = 0
@@ -286,7 +283,7 @@ def test_padding_positions_per_row_and_a_causal_boundary_inside_a_block(
     """Rectangular masks with padding (a left-padded row, a padded key inside
     another row's prefix) and positions of each row's own, some beyond the
     rotary table."""
-    model = _model(dtype=dtype)
+    model = _bound(dtype=dtype)
     length = 14
     x = _tokens(2, length, seed=3)
     x[:, 10:] = MASK
@@ -324,7 +321,7 @@ def test_negative_positions_and_positions_past_the_table(dtype: torch.dtype) -> 
     """Positions below 0 and beyond the table make each call compute a table
     of its own, from the lowest position; the cached call's table starts
     elsewhere than the uncached one's, and the rows still agree."""
-    model = _model(dtype=dtype)
+    model = _bound(dtype=dtype)
     length = 12
     x = _tokens(2, length, seed=8)
     x[:, 8:] = MASK
@@ -356,7 +353,7 @@ def test_padding_without_a_structure_agrees_with_the_uncached_call(
     """Without a structure every position sees every other, so the cache can
     only start empty; the uncached call then takes the padding mask itself
     (a key bias), which must hide the same keys as the rectangular mask."""
-    model = _model(dtype=dtype)
+    model = _bound(dtype=dtype)
     length = 10
     x = _tokens(2, length, seed=7)
     x[:, 6:] = MASK
@@ -448,12 +445,12 @@ def test_a_square_mask_after_cached_positions_is_refused() -> None:
 
 @pytest.mark.parametrize("option", list(OPTIONS))
 def test_every_configuration_declares_the_cache(option: str) -> None:
-    assert "prefix_cache" in LLaDAModel(_config(**OPTIONS[option])).capabilities
+    assert "prefix_cache" in LLaDAModelLM(_config(**OPTIONS[option])).capabilities
 
 
 def test_the_published_configuration_declares_the_cache() -> None:
-    config = llada_config_from_published(_tiny_llada_published())
-    assert "prefix_cache" in LLaDAModel(config).capabilities
+    config = LLaDAConfig(**tiny_llada_published())
+    assert "prefix_cache" in LLaDAModelLM(config).capabilities
 
 
 def _bidirectional_state(length: int = 8) -> DiffusionState:
@@ -473,8 +470,9 @@ def test_a_bidirectional_call_on_a_non_empty_cache_is_refused_by_the_structure()
     the structure that every cached call makes refuses a non-empty cache (the
     cached positions would see later ones) and a commit short of the whole
     state; an empty cache, read or filled with all positions, is taken."""
-    config = llada_config_from_published(_tiny_llada_published())
-    model = DiffusionLanguageModel(llada_config(network=config)).eval()
+    config = LLaDAConfig(**tiny_llada_published())
+    network = LLaDAModelLM(config).eval()
+    model = llada_method(mask_token_id=config.mask_token_id).bind(network)
     state = _bidirectional_state()
     cache = DynamicCache()
     with torch.no_grad():
@@ -511,8 +509,8 @@ def test_a_cache_of_another_number_of_layers_is_refused(layers: int) -> None:
 
 @pytest.mark.parametrize("layers", [1, 3])
 def test_predict_refuses_a_cache_of_another_number_of_layers(layers: int) -> None:
-    other = _model(layers=layers)
-    model = _model()
+    other = _bound(layers=layers)
+    model = _bound()
     x = _tokens(2, 8)
     cache = DynamicCache()
     with torch.no_grad():
@@ -544,15 +542,15 @@ def _raise(*_: Any) -> None:
     raise _Boom
 
 
-def _fail_in_middle_layer(model: DiffusionLanguageModel) -> Any:
-    return _network_of(model).model.layers[1].register_forward_hook(_raise)
+def _fail_in_middle_layer(model: BoundMethod) -> Any:
+    return _network_of(model).model.transformer.blocks[1].register_forward_hook(_raise)
 
 
-def _fail_in_parameterization(model: DiffusionLanguageModel) -> Any:
+def _fail_in_parameterization(model: BoundMethod) -> Any:
     return model.parameterization.register_forward_pre_hook(_raise)
 
 
-FAILURES: dict[str, Callable[[DiffusionLanguageModel], Any]] = {
+FAILURES: dict[str, Callable[[BoundMethod], Any]] = {
     "middle_layer": _fail_in_middle_layer,
     "parameterization": _fail_in_parameterization,
 }
@@ -563,7 +561,7 @@ FAILURES: dict[str, Callable[[DiffusionLanguageModel], Any]] = {
 def test_a_failed_call_restores_the_cache_and_it_can_be_used_again(
     name: str, prefix: int
 ) -> None:
-    model = _model(layers=3, dtype=torch.float64)
+    model = _bound(layers=3, dtype=torch.float64)
     x = _tokens(2, 12)
     state = _block_state(x, 8, 12, 4, 0)
     cache = DynamicCache()
@@ -590,7 +588,7 @@ def test_a_failed_call_restores_the_cache_and_it_can_be_used_again(
 
 
 def test_read_only_calls_leave_the_cache_unchanged() -> None:
-    model = _model(dtype=torch.float64)
+    model = _bound(dtype=torch.float64)
     x = _tokens(2, 12)
     state = _block_state(x, 8, 12, 4, 0)
     cache = DynamicCache()
@@ -606,12 +604,12 @@ def test_read_only_calls_leave_the_cache_unchanged() -> None:
 # --- the block sampler -------------------------------------------------------------
 
 
-def _block_sampler_model(dtype: torch.dtype) -> DiffusionLanguageModel:
-    model = _model(dtype=dtype)
-    model.swap(
+def _block_sampler_model(dtype: torch.dtype) -> BoundMethod:
+    model = _bound(dtype=dtype)
+    method = model.method.swap(
         objective=BlockDiffusionObjective(4), parameterization=SUBSParameterization()
     )
-    return model.to(dtype).eval()
+    return method.bind(model.network)
 
 
 PROMPTS: dict[str, dict[str, Any]] = {
@@ -683,7 +681,7 @@ def _rms(x: Tensor, weight: Tensor, eps: float) -> Tensor:
     return x * torch.rsqrt(x.pow(2).mean(-1, keepdim=True) + eps) * weight
 
 
-def _reference(network: LLaDAModel, ids: Tensor, allowed: Tensor) -> Tensor:
+def _reference(network: LLaDAModelLM, ids: Tensor, allowed: Tensor) -> Tensor:
     """The network's logits written out in float64, with the keys a query
     may not attend to excluded from its softmax (``-inf``), positions ``0 ..
     L - 1``."""
@@ -691,7 +689,7 @@ def _reference(network: LLaDAModel, ids: Tensor, allowed: Tensor) -> Tensor:
     heads, kv_heads = config.num_attention_heads, config.num_key_value_heads
     width = config.hidden_size // heads
     weights = {name: p.double() for name, p in network.named_parameters()}
-    h = weights["model.embed_tokens.weight"][ids]
+    h = weights["model.transformer.wte.weight"][ids]
     batch, length, _ = h.shape
     exponents = torch.arange(0, width, 2, dtype=torch.float64) / width
     angles = torch.arange(length, dtype=torch.float64)[:, None] / (
@@ -704,11 +702,11 @@ def _reference(network: LLaDAModel, ids: Tensor, allowed: Tensor) -> Tensor:
         return x * angles.cos() + torch.cat((-second, first), dim=-1) * angles.sin()
 
     for i in range(config.num_hidden_layers):
-        name = f"model.layers.{i}."
-        x = _rms(h, weights[name + "input_layernorm.weight"], config.rms_norm_eps)
+        name = f"model.transformer.blocks.{i}."
+        x = _rms(h, weights[name + "attn_norm.weight"], config.rms_norm_eps)
 
         def project(part: str, count: int, x: Tensor = x, name: str = name) -> Tensor:
-            out = x @ weights[f"{name}self_attn.{part}.weight"].T
+            out = x @ weights[f"{name}{part}.weight"].T
             return out.view(batch, length, count, width).transpose(1, 2)
 
         q = rotate(project("q_proj", heads))
@@ -720,19 +718,16 @@ def _reference(network: LLaDAModel, ids: Tensor, allowed: Tensor) -> Tensor:
             ~allowed, float("-inf")
         )
         out = (scores.softmax(-1) @ v).transpose(1, 2).reshape(batch, length, -1)
-        h = h + out @ weights[name + "self_attn.o_proj.weight"].T
-        x = _rms(
-            h, weights[name + "post_attention_layernorm.weight"], config.rms_norm_eps
-        )
-        gate = x @ weights[name + "mlp.gate_proj.weight"].T
-        up = x @ weights[name + "mlp.up_proj.weight"].T
+        h = h + out @ weights[name + "attn_out.weight"].T
+        x = _rms(h, weights[name + "ff_norm.weight"], config.rms_norm_eps)
+        gate = x @ weights[name + "ff_proj.weight"].T
+        up = x @ weights[name + "up_proj.weight"].T
         h = (
             h
-            + (torch.nn.functional.silu(gate) * up)
-            @ weights[name + "mlp.down_proj.weight"].T
+            + (torch.nn.functional.silu(gate) * up) @ weights[name + "ff_out.weight"].T
         )
-    h = _rms(h, weights["model.norm.weight"], config.rms_norm_eps)
-    return h @ weights["lm_head.weight"].T
+    h = _rms(h, weights["model.transformer.ln_f.weight"], config.rms_norm_eps)
+    return h @ weights["model.transformer.ff_out.weight"].T
 
 
 # The port normalises (transformers' RMSNorm) and builds its rotary table in
@@ -752,7 +747,7 @@ def test_padding_agrees_with_an_independent_computation(
     it, against the network written out with the hidden keys excluded from
     the softmax: the valid positions agree, also in float64 (no bias turns
     into ``-inf`` or into a value that does not hide the key)."""
-    model = _model(dtype=dtype)
+    model = _bound(dtype=dtype)
     network = _network_of(model)
     length = 12
     ids = _tokens(3, length, seed=9)

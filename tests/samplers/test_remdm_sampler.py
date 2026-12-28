@@ -21,7 +21,7 @@ import torch
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.masked import argmax_unmask, remask_probability
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import BoundMethod
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.processes import MaskedDiffusion
 from dlmkit.registry import from_config, to_config
@@ -35,7 +35,8 @@ from dlmkit.samplers import (
 from dlmkit.samplers.remdm import _plan
 from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState, Prediction
-from tests.support.golden_models import golden_model
+from tests.samplers.networks import mdlm
+from tests.support.golden_methods import golden_method
 from tests.support.golden_samplers import recording_predict
 
 F64 = torch.float64
@@ -48,13 +49,11 @@ def _z(tests: int) -> float:
     return float(torch.special.ndtri(quantile))
 
 
-def _tiny_model() -> DiffusionLanguageModel:
-    config = mdlm_config(
-        vocab_size=16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8,
-        dropout=0.0,
-    )  # fmt: skip
+def _tiny_model() -> BoundMethod:
     torch.manual_seed(3)
-    return DiffusionLanguageModel(config).eval()
+    return mdlm(
+        16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8, dropout=0.0
+    ).eval()
 
 
 class Marginals:
@@ -429,7 +428,7 @@ def test_a_schedule_whose_alpha_falls_along_the_grid_is_refused_before_any_call(
 
 
 def test_an_incompatible_model_is_refused_before_any_call(golden_case) -> None:
-    model = golden_model(golden_case("uniform_transformer"))
+    model = golden_method(golden_case("uniform_transformer"))
     with recording_predict(model) as states, pytest.raises(IncompatibleComponentsError):
         ReMDMSampler(LinearTimeGrid(4), eta=0.1).sample(model, batch_size=1, seq_len=4)
     assert not states
@@ -666,17 +665,3 @@ def test_padded_fixed_positions_are_never_remasked() -> None:
             assert torch.equal(state.x[:, :3], prompt)
         assert torch.equal(out.tokens[:, :3], prompt)
         assert not bool((out.tokens == model.mask).any())
-
-
-def test_the_step_form_declares_whether_it_edits_decoded_positions() -> None:
-    model = _tiny_model()
-    assert (
-        ReMDMSampler(LinearTimeGrid(4), eta=0.5)
-        .scheduler(model)
-        .edits_decoded_positions
-    )
-    assert (
-        not ReMDMSampler(LinearTimeGrid(4), eta=0.0)
-        .scheduler(model)
-        .edits_decoded_positions
-    )

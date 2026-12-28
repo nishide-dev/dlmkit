@@ -31,7 +31,7 @@ from dlmkit.training._evaluation import (
 from dlmkit.training._seeds import derive_seed
 
 if TYPE_CHECKING:
-    from dlmkit._methods.method import DiffusionMethod
+    from dlmkit.methods.method import DiffusionMethod
 
 
 class StepSeedCallback(TrainerCallback):
@@ -49,7 +49,7 @@ class StepSeedCallback(TrainerCallback):
     state. ``Trainer`` itself needs no subclass::
 
         Trainer(model=model, args=args, train_dataset=dataset,
-                data_collator=DiffusionLanguageModelCollator(pad_token_id),
+                data_collator=DiffusionCollator(pad_token_id),
                 callbacks=[StepSeedCallback()])
 
     The generators are seeded with :func:`~dlmkit.training.derive_seed` of
@@ -286,11 +286,11 @@ class EvaluationTrainerCallback(TrainerCallback):
     ``evaluate`` afterwards.
 
     The trained model is evaluated as ``Trainer`` hands it to the callback.
-    A trainer that trains a plain model with a diffusion method sets the
+    A trainer that trains a model with a diffusion method sets the
     callback's private attribute ``_method`` to that method, on every
     evaluation callback it is given, when it is built and when a callback
     is added; the tasks then evaluate the model bound to the method. Without
-    it, the model is evaluated as given, which a plain model cannot do.
+    it, the model is evaluated as given, which a model without its method cannot do.
 
     **Weights and precision.** With ``ema``, the
     :class:`~dlmkit.training.EMATrainerCallback` (listed before this
@@ -451,7 +451,7 @@ class EvaluationTrainerCallback(TrainerCallback):
             weights_sha256=weights_sha256,
         )
         self.ema = ema
-        # The diffusion method that the trained plain model is trained with
+        # The diffusion method that the trained model is trained with
         # (see the class): set by the trainer on every evaluation callback it
         # is given, at construction and when callbacks are added.
         self._method: DiffusionMethod | None = None

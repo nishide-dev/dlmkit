@@ -8,6 +8,7 @@ from typing import Any
 
 import torch
 
+from dlmkit.evaluation._runner import _bound_parts
 from dlmkit.evaluation._tasks import ModelScoringTask, TaskScores, register_task
 from dlmkit.exceptions import IncompatibleComponentsError
 
@@ -334,16 +335,21 @@ class HeldOutBatchOneLoss(ModelScoringTask):
         if getattr(model, "objective", None) is None:
             raise IncompatibleComponentsError(
                 f"{type(model).__name__} has no objective: HeldOutBatchOneLoss "
-                "evaluates the objective of a composed model"
+                "evaluates the objective of a model bound to a method"
             )
         from dlmkit.training import derive_seed
 
         device = generator.device
         modules = list(model.modules()) if isinstance(model, torch.nn.Module) else []
         modes = [(module, module.training) for module in modules]
-        # A model configured for tuples is asked for its output object.
+        # A model configured for tuples is asked for its output object. A model
+        # bound to a diffusion method is not: its config is that of the model
+        # inside, while its own forward always returns the objective's output
+        # object and would pass the keyword on to the objective.
+        _, method = _bound_parts(model)
         config = getattr(model, "config", None)
-        extra = {} if getattr(config, "return_dict", True) else {"return_dict": True}
+        tuples = method is None and not getattr(config, "return_dict", True)
+        extra = {"return_dict": True} if tuples else {}
         rows = []
         try:
             for module, _ in modes:

@@ -85,6 +85,9 @@ import torch
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = json.loads(Path(__file__).with_name("config.json").read_text())
+# The SHA-256 of the checkpoint's config.json at the pinned revision, from which
+# the network's size is read.
+MODEL_CONFIG_SHA256 = "0dd2ade4935414ac3190fcf8e7ac6d38d4451c3ca83030a3410b33401439cfcb"
 OUT = ROOT / "outputs" / "sedd_zero_shot"
 RECORDS = OUT / "records"
 EVALUATION_PLANS = ("control-gpt2", "pair-fp32", "pair-bf16", "primary", "objective")
@@ -421,10 +424,47 @@ def _load_rows(out: Path) -> tuple[torch.Tensor, dict[str, Any]]:
 # --- evaluation ---------------------------------------------------------------------
 
 
+def _network(directory: Path) -> Any:
+    """The published network, with the rotary frequencies ``10000^(-2j / d)``
+    in float32, the expression this experiment's records were computed with:
+    ``SEDD`` computes ``1 / 10000^(2j / d)``, which rounds differently, so its
+    weights are moved into DLMKit's own DDiT."""
+    from dlmkit.models import DDiTConfig, DDiTModel, convert_checkpoint
+
+    published = convert_checkpoint("sedd-small", directory)
+    config = published.config
+    network = DDiTModel(
+        DDiTConfig(
+            vocab_size=config.vocab_size,
+            hidden_size=config.hidden_dim,
+            num_layers=config.n_blocks,
+            num_heads=config.n_heads,
+            cond_dim=config.cond_dim,
+            dropout=config.dropout,
+            time_conditioning=True,
+            rotary_frequencies="negative_power",
+        )
+    )
+    weights = dict(published.named_parameters())
+    names = {
+        "embedding.weight": "vocab_embed.embedding",
+        "head.weight": "output_layer.linear.weight",
+        "head.bias": "output_layer.linear.bias",
+    }
+    network.load_state_dict(
+        {
+            name: weights.pop(names.get(name, name.removeprefix("backbone.")))
+            for name in network.state_dict()
+        }
+    )
+    assert not weights, sorted(weights)
+    return network
+
+
 def _model() -> tuple[Any, dict[str, Any]]:
     from huggingface_hub import hf_hub_download
 
-    from dlmkit.models import convert_checkpoint
+    from dlmkit.methods import sedd_method
     from dlmkit.processes import MaskedDiffusion
     from dlmkit.schedules import LogLinearInterpolatingSchedule
 
@@ -434,14 +474,20 @@ def _model() -> tuple[Any, dict[str, Any]]:
     )
     digest = _sha256_file(path)
     assert digest == entry["model_sha256"], "another checkpoint file"
-    model = convert_checkpoint(entry["name"], path)
+    # The network's size comes from the config.json beside the file just checked.
+    hf_hub_download(entry["repository"], "config.json", revision=entry["revision"])
+    found = _sha256_file(path.with_name("config.json"))
+    if found != MODEL_CONFIG_SHA256:
+        raise ValueError(f"another config.json: SHA-256 {found}")
+    network = _network(path.parent)
+    model = sedd_method(mask_token_id=50257, time_range=None).bind(network).eval()
     process = model.process
     assert isinstance(process, MaskedDiffusion), type(process)
     schedule = process.schedule
     assert isinstance(schedule, LogLinearInterpolatingSchedule), type(schedule)
     one = torch.ones((), dtype=torch.float64)
     checks = {
-        "network_time_conditioning": bool(model.network.config.time_conditioning),
+        "network_time_conditioning": bool(network.config.time_conditioning),
         "process": type(process).__qualname__,
         "schedule": type(schedule).__qualname__,
         "schedule_eps": float(schedule.eps),
@@ -575,7 +621,7 @@ def _gpt2_rows(rows: torch.Tensor, batch_size: int) -> list[float]:
 
 
 def _objective_run(rows: torch.Tensor) -> dict[str, Any]:
-    """The model's own training objective (the preset's
+    """The model's own training objective (its method's
     ``ScoreEntropyObjective``) on each row alone, through
     ``HeldOutBatchOneLoss``, in float32 with autocast disabled: one
     generator seeded once for the whole run, from which the task draws one

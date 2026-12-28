@@ -634,8 +634,7 @@ class Sampler(Component, ABC):
             ``DiffusionGemmaSampler`` with ``eos_token_id`` set it.
 
     Samplers are registered components: :func:`dlmkit.registry.to_config`
-    writes one as ``{"type": name, **arguments}``, and a model's
-    configuration can name its default sampler (:func:`default_sampler`).
+    writes one as ``{"type": name, **arguments}``.
     Each built-in sampler but ``NemotronDiffusionSampler`` and
     ``DiffusionGemmaSampler`` also has a step form (:meth:`scheduler`) that the
     generic loop :class:`~dlmkit.samplers.StepSampler` drives to the same
@@ -800,27 +799,6 @@ class Sampler(Component, ABC):
                 refuse it with ``ValueError`` too).
         """
         raise NotImplementedError(f"{type(self).__name__} has no step form")
-
-
-def default_sampler(model: object) -> Sampler:
-    """The sampler that the model's configuration names (``config.sampler``).
-
-    A preset stores the sampler of the method it reproduces; set another with
-    ``model.config.sampler = dlmkit.registry.to_config(sampler)``, which
-    ``save_pretrained`` saves.
-
-    Raises:
-        ValueError: If the configuration names no sampler.
-        dlmkit.registry.ComponentConfigError: If it cannot be built, or does
-            not build a sampler.
-    """
-    config = getattr(getattr(model, "config", None), "sampler", None)
-    if config is None:
-        raise ValueError(
-            "the model's configuration names no sampler (config.sampler); "
-            "build one, or set config.sampler = dlmkit.registry.to_config(sampler)"
-        )
-    return Sampler.from_config(config)
 
 
 def predicted(prediction: Prediction, field: str) -> Tensor:

@@ -9,10 +9,10 @@ revision in ``sigma_cases.py``), run in a throwaway environment on the runs
 of ``sigma_cases.GENERATION_CASES``: the weights of ``sigma_cases.py`` in a
 checkpoint of the published layout, a prompt drawn there, the run's settings
 and seed, with float32 and with bf16 weights, one intra-op thread. The tests
-run the sampler on the composed model of ``nemotron_sigma_config`` with the
+run the sampler on the bound model of ``nemotron_sigma_method`` with the
 same weights (converted with ``.to(dtype)``), prompt, settings and a CPU
-generator of the same seed (a distilled run takes the sampler the published
-format's ``method_options`` gives its ``config.json``), and require, in
+generator of the same seed (a distilled run takes
+``nemotron_sigma_distilled_sampler``), and require, in
 dtype, shape and SHA-256 of the bytes:
 
 - the generated tokens (and the prompt before them);
@@ -51,15 +51,16 @@ from torch import Tensor
 from transformers import DynamicCache
 from transformers.cache_utils import DynamicLayer
 
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    NemotronSigmaModel,
-    nemotron_sigma_config,
+from dlmkit.methods import (
+    BoundMethod,
+    nemotron_sigma_distilled_sampler,
+    nemotron_sigma_method,
 )
-from dlmkit.models.nemotron_sigma.published import (
-    FORMAT,
-    nemotron_sigma_config_from_published,
+from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
+    NemotronLabsSigmaConfig,
 )
+from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import NemotronLabsSigmaModel
+from dlmkit.registry import to_config
 from dlmkit.samplers import NemotronSigmaSampler, SamplerOutput, nemotron_sigma
 from dlmkit.types import DiffusionState
 from tests.models.ports import sigma_cases as cases
@@ -98,34 +99,25 @@ def _described(tensor: Tensor) -> dict[str, Any]:
     }
 
 
-def _model(dtype: torch.dtype, case: cases.GenerationCase) -> DiffusionLanguageModel:
-    """The composed model of the case's ``config.json`` (its network
-    configuration and default sampler as the published format makes them)
-    and weights, converted with ``.to(dtype)`` as the publisher's network
-    was read."""
-    torch.manual_seed(0)
-    options = FORMAT.method_options
-    assert options is not None
-    published = cases.generation_config(case)
-    extra = options(published, {})
-    config = nemotron_sigma_config(
-        network=nemotron_sigma_config_from_published(published), **extra
+def _model(dtype: torch.dtype, case: cases.GenerationCase) -> BoundMethod:
+    """The bound model of the case's ``config.json`` and weights, converted
+    with ``.to(dtype)`` as the publisher's network was read."""
+    config = NemotronLabsSigmaConfig.from_dict(cases.generation_config(case))
+    network = NemotronLabsSigmaModel(config)
+    weights = cases.weights(torch.float32, case.setting)
+    network.load_state_dict(
+        {cases.published_name(name): value for name, value in weights.items()},
+        strict=True,
     )
-    model = DiffusionLanguageModel(config)
-    model.network.load_state_dict(
-        cases.weights(torch.float32, case.setting), strict=True
-    )
-    return model.to(dtype).eval()
+    return nemotron_sigma_method().bind(network).to(dtype).eval()
 
 
-def _sampler(
-    case: cases.GenerationCase, model: DiffusionLanguageModel
-) -> NemotronSigmaSampler:
-    """The case's sampler: for a distilled run, the model's default sampler
-    with the run's number of new tokens; otherwise the run's settings."""
+def _sampler(case: cases.GenerationCase) -> NemotronSigmaSampler:
+    """The case's sampler: for a distilled run, that of the distilled
+    checkpoints with the run's number of new tokens; otherwise the run's
+    settings."""
     if case.distilled:
-        config = model.config.sampler
-        assert isinstance(config, dict)
+        config = to_config(nemotron_sigma_distilled_sampler(case.steps))
         return NemotronSigmaSampler.from_config(
             {**config, "max_new_tokens": case.max_new_tokens}
         )
@@ -140,8 +132,8 @@ def _sampler(
     )
 
 
-def _network(model: DiffusionLanguageModel) -> NemotronSigmaModel:
-    return cast(NemotronSigmaModel, model.network)
+def _network(model: BoundMethod) -> NemotronLabsSigmaModel:
+    return cast(NemotronLabsSigmaModel, model.network)
 
 
 def _layers(cache: DynamicCache) -> list[tuple[Tensor, Tensor]]:
@@ -154,9 +146,9 @@ def _layers(cache: DynamicCache) -> list[tuple[Tensor, Tensor]]:
 
 
 @contextlib.contextmanager
-def _probes(model: DiffusionLanguageModel) -> Generator[dict[str, list[Any]]]:
+def _probes(model: BoundMethod) -> Generator[dict[str, list[Any]]]:
     """Record every ``model.predict`` call (its state, cache and commit),
-    the values at the publisher's observation points in the port's own
+    the values at the publisher's observation points in the network's own
     modules, each step's estimates and the cache after each write."""
     network = _network(model)
     record: dict[str, list[Any]] = {
@@ -167,18 +159,18 @@ def _probes(model: DiffusionLanguageModel) -> Generator[dict[str, list[Any]]]:
     }
     current: list[tuple[str, Tensor]] = []
     handles = [
-        network.model.register_forward_pre_hook(
+        network.encoder.register_forward_pre_hook(
             lambda module, args, kwargs: current.append(
                 ("backbone_input", kwargs["inputs_embeds"].clone())
             ),
             with_kwargs=True,
         ),
-        network.model.register_forward_hook(
+        network.encoder.register_forward_hook(
             lambda module, args, output: current.append(
                 ("backbone_output", output.last_hidden_state.clone())
             )
         ),
-        network.lm_head.register_forward_hook(
+        network.diffusion_head.register_forward_hook(
             lambda module, args, output: current.append(("head_output", output.clone()))
         ),
     ]
@@ -241,9 +233,9 @@ def _probes(model: DiffusionLanguageModel) -> Generator[dict[str, list[Any]]]:
 
 def _run(
     case: cases.GenerationCase, dtype: torch.dtype
-) -> tuple[SamplerOutput, dict[str, list[Any]], DiffusionLanguageModel]:
+) -> tuple[SamplerOutput, dict[str, list[Any]], BoundMethod]:
     model = _model(dtype, case)
-    sampler = _sampler(case, model)
+    sampler = _sampler(case)
     prompt = cases.generation_prompt(case)
     generator = torch.Generator().manual_seed(case.seed)
     with _probes(model) as probes:
@@ -500,7 +492,7 @@ def test_the_draws_are_the_documented_ones_in_order(
         mock.patch.object(nemotron_sigma._Run, "_draw", recorded),
         _probes(model) as probes,
     ):
-        _sampler(case, model).sample(
+        _sampler(case).sample(
             model,
             prompt_ids=cases.generation_prompt(case),
             seq_len=case.prompt_length + case.max_new_tokens,
@@ -521,7 +513,7 @@ def test_the_draws_are_the_documented_ones_in_order(
 # --- the cache against the uncached prediction -----------------------------------
 
 
-def _logits(model: DiffusionLanguageModel, state: DiffusionState, **options: Any):
+def _logits(model: BoundMethod, state: DiffusionState, **options: Any):
     with torch.no_grad():
         return model.predict(state, **options).logits
 
@@ -542,7 +534,7 @@ def _prefix(state: DiffusionState, end: int) -> DiffusionState:
 
 
 def _compare_cached_and_uncached(
-    model: DiffusionLanguageModel, state: DiffusionState, prefix: int
+    model: BoundMethod, state: DiffusionState, prefix: int
 ) -> None:
     """Write the prefix of ``state`` (the same values as the state's), then
     predict its rest with the cache, and compare with the uncached

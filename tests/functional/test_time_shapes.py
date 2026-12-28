@@ -572,7 +572,7 @@ def test_python_numbers_are_refused_where_only_tensors_are_taken(
 
 class _Unchecked(DiffusionState):
     """A state built without the check, to reach the parameterizations with
-    every shape (the composed model checks the state before they see it)."""
+    every shape (``predict`` checks the state before they see it)."""
 
     def __post_init__(self) -> None:
         pass

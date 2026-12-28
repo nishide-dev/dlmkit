@@ -9,8 +9,8 @@ method's definition, as pure functions.
 - :func:`packing_map`: :func:`pack_documents` as a batched
   ``datasets.Dataset.map`` function.
 - :func:`tokenize_documents`: token ids without special tokens.
-- :class:`DiffusionLanguageModelCollator`: pads examples into a training batch of the
-  composed model (also reachable as ``dlmkit.training.DiffusionLanguageModelCollator``).
+- :class:`DiffusionCollator`: pads examples into a training batch (also
+  reachable as ``dlmkit.training.DiffusionCollator``).
 - :class:`ShuffledBatches`: training batches in a seeded order per epoch,
   whose position is saved and restored (exact resumption with Lightning).
 - :func:`load_hub_dataset` (extra ``datasets``): a Hub dataset at a fixed
@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     # The redundant aliases mark the names as re-exported.
     from dlmkit.data._collator import (
-        DiffusionLanguageModelCollator as DiffusionLanguageModelCollator,
+        DiffusionCollator as DiffusionCollator,
     )
     from dlmkit.data._hub import load_hub_dataset as load_hub_dataset
     from dlmkit.data._packing import Packed as Packed
@@ -57,7 +57,7 @@ if TYPE_CHECKING:
     from dlmkit.data._text8 import text8_sequences as text8_sequences
 
 _DEFINED_IN = {
-    "DiffusionLanguageModelCollator": "dlmkit.data._collator",
+    "DiffusionCollator": "dlmkit.data._collator",
     "Packed": "dlmkit.data._packing",
     "ShuffledBatches": "dlmkit.data._shuffled",
     "SudokuCollator": "dlmkit.data._sudoku",

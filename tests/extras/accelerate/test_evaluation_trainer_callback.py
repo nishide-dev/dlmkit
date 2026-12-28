@@ -1,5 +1,5 @@
 """EvaluationTrainerCallback: evaluation on a schedule during a run of
-transformers' ``Trainer``.
+``DiffusionTrainer``.
 
 Its presence leaves the training as it is; its numbers are those of an
 offline ``evaluate`` on the same weights with the same seed; a resumed run
@@ -43,17 +43,17 @@ from dlmkit.evaluation import (
     TaskScores,
     evaluate,
 )
-from dlmkit.models import DiffusionLanguageModel
+from dlmkit.methods import BoundMethod
 from dlmkit.training import (
-    DiffusionLanguageModelCollator,
+    DiffusionCollator,
+    DiffusionTrainer,
     EMATrainerCallback,
     EvaluationTrainerCallback,
     StepSeedCallback,
     derive_seed,
 )
 from dlmkit.training._trainer import _RUNS
-from tests.support.sessions import run_sessions
-from tests.support.training_evaluation import (
+from tests.support.evaluated_training import (
     NonFiniteTask,
     all_tasks,
     builtin_tasks,
@@ -61,6 +61,7 @@ from tests.support.training_evaluation import (
     sequences,
     tiny_mdlm,
 )
+from tests.support.sessions import run_sessions
 
 State = dict[str, Tensor]
 SCRIPT = Path(__file__).with_name("evaluation_trainer_distributed_script.py")
@@ -143,11 +144,11 @@ def _same_optimizer(a: dict[str, Any], b: dict[str, Any]) -> bool:
 def _trainer(
     root: Path,
     callbacks: Sequence[TrainerCallback],
-    model: DiffusionLanguageModel | None = None,
+    bound: BoundMethod | None = None,
     *,
     count: int = 16,
     **options: Any,
-) -> Trainer:
+) -> DiffusionTrainer:
     values: dict[str, Any] = {
         "output_dir": str(root / "out"),
         "per_device_train_batch_size": 2,
@@ -162,11 +163,14 @@ def _trainer(
         "dataloader_num_workers": 0,
         **options,
     }
-    return Trainer(
-        model=tiny_mdlm(dropout=0.1) if model is None else model,
+    if bound is None:
+        bound = tiny_mdlm(dropout=0.1)
+    return DiffusionTrainer(
+        bound.network,
+        bound.method,
         args=TrainingArguments(**values),
         train_dataset=Sequences(count),
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=list(callbacks),
     )
 
@@ -280,7 +284,7 @@ def test_the_callback_leaves_the_training_as_it_is(
 
 def _offline(state: State, task: Task, label: str, seed: int) -> dict[str, Any]:
     model = tiny_mdlm(dropout=0.1)
-    model.load_state_dict(state)
+    model.network.load_state_dict(state)
     model.eval()
     generator = torch.Generator().manual_seed(derive_seed("evaluation", seed, label))
     result = evaluate(
@@ -807,13 +811,12 @@ def test_the_metrics_go_to_log_history_and_checkpoints_not_to_on_log(
 
 class Losses(TrainerCallback):
     """Keeps, for every training forward, the optimizer updates its weights
-    had and its loss (through a forward hook, which leaves forward's
-    signature as Trainer reads it)."""
+    had and its loss (through a forward hook of the objective)."""
 
-    def __init__(self, model: torch.nn.Module) -> None:
+    def __init__(self, objective: torch.nn.Module) -> None:
         self.updates = 0
         self.seen: list[tuple[int, float]] = []
-        model.register_forward_hook(self._hook)
+        objective.register_forward_hook(self._hook)
 
     def _hook(self, module: torch.nn.Module, inputs: Any, output: Any) -> None:
         # The evaluation's forwards run in eval mode.
@@ -835,7 +838,7 @@ def test_a_logged_step_refers_to_the_weights_after_that_many_updates(
     tmp_path: Path, accumulate: int
 ) -> None:
     model = tiny_mdlm(dropout=0.0)
-    losses = Losses(model)
+    losses = Losses(model.method.objective)
     snapshot = Snapshot(None)
     task = builtin_tasks()["bound"]
     evaluation = EvaluationTrainerCallback(
@@ -1013,8 +1016,8 @@ def test_accelerates_wrapper_is_restored_when_a_task_raises(tmp_path: Path) -> N
     with pytest.raises(RuntimeError, match="the task failed"):
         trainer.train()
     assert wrapper.forward is not None
-    assert model.__dict__["forward"] is wrapper.forward
-    assert "_original_forward" in model.__dict__
+    assert model.network.__dict__["forward"] is wrapper.forward
+    assert "_original_forward" in model.network.__dict__
 
 
 # --- 8. arguments and settings that are refused --------------------------------------

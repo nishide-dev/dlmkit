@@ -1,16 +1,20 @@
-"""The rotary table of the LLaDA networks (private).
+"""The rotary table of the LLaDA network (private).
 
-Both LLaDA network classes, the one with transformers' Llama names and the
-one with the publishers' names, compute the rotary embedding's sine and
-cosine table the same way: once in float32 on the CPU, for
-``max_position_embeddings`` positions, moved to the activations' device
-(CPU and CUDA give different last bits for sin and cos).
+The network computes the rotary embedding's sine and cosine table once in
+float32 on the CPU, for ``max_position_embeddings`` positions, moved to the
+activations' device (CPU and CUDA give different last bits for sin and cos).
 """
 
 from typing import Any
 
 import torch
 from torch import Tensor
+
+
+def _rotate_half(x: Tensor) -> Tensor:
+    """``(-x2, x1)`` for the halves ``x1, x2`` of the last dimension."""
+    first, second = x.chunk(2, dim=-1)
+    return torch.cat((-second, first), dim=-1)
 
 
 class LLaDARotary:

@@ -3,7 +3,7 @@
 This guide trains a model conditioned on an input besides the tokens, here a
 class label, using only DLMKit's public API. The same steps apply to any
 per-row input a method needs (a guidance signal, a task id). You write four
-parts, train with a plain loop, transformers' `Trainer` and Lightning,
+parts, train with a plain loop, transformers' `Trainer` (`DiffusionTrainer`) and Lightning,
 predict and sample with the label, and save and reload. The test suite runs
 the plain Python blocks in order. Each extra's tests run its blocks after the
 preceding plain Python blocks and preceding blocks of the same extra, in a
@@ -18,12 +18,12 @@ A label has to reach the network in every call. Four parts carry it:
 
 | Part | What it does |
 |---|---|
-| A subclass of `DiffusionState` with a `label` field | The state that `model.predict` receives |
+| A subclass of `DiffusionState` with a `label` field | The state that `predict` receives |
 | A network with `state_type` and `state_inputs` | Reads that state class; `state_inputs` maps a network argument to a state field, so `predict` passes `class_labels=state.label` |
-| An objective with a `label` parameter and the same `state_type` | Receives the batch's labels from the model's training `forward` and builds labelled states |
+| An objective with a `label` parameter and the same `state_type` | Receives the batch's labels from `method.loss` and builds labelled states |
 | A sampler that builds labelled states | Generation with a label of each row |
 
-The model checks at assembly that the network and the objective name the same
+Binding the method to the network checks that the network and the objective name the same
 `state_type`; the built-in objectives build plain `DiffusionState`s and are
 refused with this network.
 
@@ -124,8 +124,8 @@ AutoModel.register(LabelNetConfig, LabelNet, exist_ok=True)
 ```
 
 The objective is MDLM's loss on labelled states. Its `forward` names
-`label` after the parameters every objective has, so the model's training
-`forward` passes it a `label` keyword (the rule is in
+`label` after the parameters every objective has, so `method.loss` passes it
+the batch's `label` (the rule is in
 [Extra inputs in training](#extra-inputs-in-training)). It corrupts with
 the process, copies the noisy state into a `LabeledState` with the labels,
 and predicts.
@@ -196,28 +196,27 @@ and a valid position that holds the mask token.
 ## Assemble and train
 
 The built-in `MDLMObjective` builds `DiffusionState`s, which this network
-cannot read, so the model refuses the pair when it is built:
+cannot read, so the pair is refused when the method is bound to it:
 
 ```python
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import mdlm_method
 
+torch.manual_seed(0)  # the network's initial weights
+model = LabelNet(LabelNetConfig())
 try:
-    DiffusionLanguageModel(mdlm_config(network=LabelNetConfig()))
+    mdlm_method(mask_token_id=LETTERS).bind(model)
 except IncompatibleComponentsError as error:
     refusal = str(error)
 else:
     raise AssertionError("the built-in objective was accepted")
 assert "LabelNet reads LabeledState but MDLMObjective builds DiffusionState" in refusal
 
-torch.manual_seed(0)  # the network's initial weights
-model = DiffusionLanguageModel(
-    mdlm_config(network=LabelNetConfig(), objective=ClassConditionalMDLM())
-)
+method = mdlm_method(mask_token_id=LETTERS, objective=ClassConditionalMDLM())
 ```
 
-Training passes the labels to `forward` as the keyword `label`; the model
-hands it to the objective.
+The batch holds the labels under the key `label`; `method.loss` hands them to
+the objective.
 
 ```python
 data = torch.Generator().manual_seed(0)
@@ -225,30 +224,31 @@ draws = torch.Generator().manual_seed(1)
 optimizer = torch.optim.AdamW(model.parameters(), lr=1e-2)
 for step in range(150):
     labels = torch.randint(0, CLASSES, (32,), generator=data)
-    output = model(input_ids=letters(labels, data), label=labels, generator=draws)
+    batch = {"input_ids": letters(labels, data), "label": labels}
+    output = method.loss(model, batch, generator=draws)
     optimizer.zero_grad()
     output.loss.backward()
     optimizer.step()
 
-# A keyword the objective does not take is refused, not dropped.
+# A key the objective does not take is refused, not dropped.
 try:
-    model(input_ids=letters(labels, data), label=labels, guidance=labels)
+    method.loss(model, {**batch, "guidance": labels})
 except TypeError as error:
     refusal = str(error)
 else:
-    raise AssertionError("the keyword was accepted")
+    raise AssertionError("the key was accepted")
 assert "ClassConditionalMDLM.forward does not take 'guidance'" in refusal
 ```
 
 ## Predict with the label
 
-`model.predict` takes a `LabeledState`; the prediction call of `forward`
-(with `timestep`) takes the same field as a keyword. Given only the first
+The bound method's `predict` takes a `LabeledState`. Given only the first
 letter, the trained model predicts the second from the label, and the other
 label gives the other direction:
 
 ```python
 model.eval()
+bound = method.bind(model)
 labels = torch.arange(16) % CLASSES
 clean = letters(labels, torch.Generator().manual_seed(2))
 x = torch.full_like(clean, LETTERS)  # all masks ...
@@ -257,18 +257,16 @@ t = torch.full((16,), 0.99)
 
 
 def second_letter(label: Tensor) -> Tensor:
-    log_probs = model.predict(LabeledState(x=x, t=t, label=label)).log_probs
+    log_probs = bound.predict(LabeledState(x=x, t=t, label=label)).log_probs
     return log_probs[:, 1].argmax(-1)
 
 
 assert torch.equal(second_letter(labels), clean[:, 1])
 assert not bool((second_letter(1 - labels) == clean[:, 1]).any())
-same = model(input_ids=x, timestep=t, label=labels).log_probs
-assert torch.equal(same, model.predict(LabeledState(x=x, t=t, label=labels)).log_probs)
 ```
 
 The smoke test above holds for these seeds; the tests check the same
-property after training through `forward`, `Trainer` and Lightning.
+property after training with a plain loop, `DiffusionTrainer` and Lightning.
 
 ## Sample with the label
 
@@ -276,8 +274,7 @@ The built-in samplers build plain `DiffusionState`s, so `predict` refuses
 their states for this network (`TypeError: LabelNet reads LabeledState, got
 DiffusionState`). Write the loop: this sampler reveals the positions left to
 right, an equal share per step, each drawn from the prediction for its row's
-label. Its labels are a constructor argument, a JSON value, as a registered
-component's arguments must be.
+label. Its labels are a constructor argument.
 
 ```python
 from dlmkit.functional import sample_categorical
@@ -322,8 +319,8 @@ class ClassConditionalSampler(Sampler):
         return SamplerOutput(tokens=x, nfe=self.num_steps)
 
 
-out = model.generate(
-    sampler=ClassConditionalSampler(labels=[0, 1, 0, 1], num_steps=LENGTH),
+out = ClassConditionalSampler(labels=[0, 1, 0, 1], num_steps=LENGTH).sample(
+    bound,
     batch_size=4,
     seq_len=LENGTH,
     generator=torch.Generator().manual_seed(3),
@@ -333,10 +330,11 @@ assert out.tokens.shape == (4, LENGTH) and not bool((out.tokens == LETTERS).any(
 
 ## Save and reload
 
-The network and the objective are written to `config.json` as any user
-component is ([Save and reload](new-method.md#save-and-reload)): whoever
-loads the model imports the module that defines and registers them first,
-or the model is shared together with that module
+The network is saved with its configuration and weights, as any transformers
+model; the method is not. Whoever loads the model imports the module that
+defines and registers the network first and builds the method with its code
+([Save and reload](new-method.md#save-and-reload)), or the model is shared
+together with that module
 ([Share a model that holds your components](new-method.md#5-share-a-model-that-holds-your-components)).
 
 ```python
@@ -344,56 +342,48 @@ import tempfile
 
 with tempfile.TemporaryDirectory() as directory:
     model.save_pretrained(directory)
-    reloaded = DiffusionLanguageModel.from_pretrained(directory)
-assert isinstance(reloaded.network, LabelNet)
-assert isinstance(reloaded.objective, ClassConditionalMDLM)
+    reloaded = AutoModel.from_pretrained(directory)
+assert isinstance(reloaded, LabelNet)
 state = LabeledState(x=x, t=t, label=labels)
-assert torch.equal(reloaded.predict(state).log_probs, model.predict(state).log_probs)
+again = method.bind(reloaded).predict(state)
+assert torch.equal(again.log_probs, bound.predict(state).log_probs)
 ```
 
 ## Extra inputs in training
 
-The model's training `forward` (without `timestep`) treats a keyword it does
-not name itself as a model-specific input, as transformers models do: it
-passes the keyword to the objective's `forward`, which must name it as a
-parameter that can be passed by keyword (`label` above). The objective's
-first three positional parameters (the model, the tokens, the validity mask),
-`generator` and `target_mask` are filled by the model and do not count, nor
-does a `**kwargs` parameter. Any other keyword raises `TypeError`, naming the
-objective, the keyword and the keywords the objective takes. With
-`timestep`, `forward` predicts, and the same keywords are fields of the state
-the network reads (`state_type`), as before.
+`method.loss(model, batch)` treats a key of the batch that it does not name
+itself (it names `input_ids`, `attention_mask` and `labels`) as a
+method-specific input: it passes the key to the objective's `forward`, which
+must name it as a parameter that can be passed by keyword (`label` above). The
+objective's first three positional parameters (the model, the tokens, the
+validity mask), `generator` and `target_mask` are filled for it and do not
+count, nor does a `**kwargs` parameter. Any other key raises `TypeError`,
+naming the objective, the key and the keywords the objective takes.
 
 So a batch key reaches the objective when the training framework puts it in
 the call:
 
-- **Collator.** `DiffusionLanguageModelCollator` keeps only `input_ids`,
+- **Collator.** `DiffusionCollator` keeps only `input_ids`,
   `attention_mask` and `labels` (the target tokens, not the class) and drops
   other keys. Wrap it and add the key to the batch it returns, as below.
   (transformers' `default_data_collator` renames a `label` key to `labels`,
-  which `forward` reads as the target tokens; do not use it for this.)
-- **`Trainer`.** It calls `model(**batch)`. With the default
-  `remove_unused_columns=True` it drops the dataset columns that the model's
-  `forward` does not name, keeping `label`, `label_ids` and
-  `TrainingArguments.label_names`; the model's `forward` names its extra
-  inputs only as `**state_fields`. A column named `label` or `label_ids`, or
-  listed in `TrainingArguments.label_names`, is therefore kept. Other names
-  that `forward` does not name, such as `class_id` when it is not in
-  `label_names`, are dropped before the collator unless you pass
-  `TrainingArguments(remove_unused_columns=False)`. The tests run both cases
-  with a map-style PyTorch dataset. The `datasets.Dataset` column-removal
-  path uses the same signature-column list, as read from the transformers
-  source; it has not been run here.
-- **Lightning.** `DiffusionLanguageModule` calls `model(**batch,
-  generator=...)` with the whole batch, so a key in the batch reaches
-  `forward`.
+  which the loss reads as the target tokens; do not use it for this.)
+- **`DiffusionTrainer`.** It calls `method.loss(model, batch)`. With the
+  default `remove_unused_columns=True` it drops the dataset columns that the
+  loss does not read, and keeps those the objective's `forward` names, such as
+  `label` here. (`Trainer`'s own label columns, `label`, `label_ids` and
+  `TrainingArguments.label_names`, are kept too.) The example passes `False`,
+  which keeps every column.
+- **Lightning.** `DiffusionModule` calls `method.loss(model, batch,
+  generator=...)` with the whole batch, so a key in the batch reaches the
+  objective.
 
 ```python extra=accelerate
-from transformers import Trainer, TrainingArguments
+from transformers import TrainingArguments
 
-from dlmkit.training import DiffusionLanguageModelCollator, StepSeedCallback
+from dlmkit.training import DiffusionCollator, DiffusionTrainer, StepSeedCallback
 
-collate = DiffusionLanguageModelCollator(pad_token_id=0)
+collate = DiffusionCollator(pad_token_id=0)
 
 
 def collate_with_label(examples):
@@ -417,12 +407,13 @@ with tempfile.TemporaryDirectory() as directory:
         use_cpu=True,
         report_to=[],
         disable_tqdm=True,
-        # Not needed for label, label_ids, or names in label_names; needed for
-        # other columns that forward does not name.
+        # Not needed for label, which the objective names; needed for columns
+        # that only the collator reads.
         remove_unused_columns=False,
     )
-    trainer = Trainer(
-        model=model,
+    trainer = DiffusionTrainer(
+        model,
+        method,
         args=arguments,
         train_dataset=examples,
         data_collator=collate_with_label,
@@ -434,9 +425,9 @@ with tempfile.TemporaryDirectory() as directory:
 ```python extra=lightning
 import lightning as L
 
-from dlmkit.training import DiffusionLanguageModelCollator, DiffusionLanguageModule
+from dlmkit.training import DiffusionCollator, DiffusionModule
 
-collate = DiffusionLanguageModelCollator(pad_token_id=0)
+collate = DiffusionCollator(pad_token_id=0)
 generator = torch.Generator().manual_seed(5)
 batches = []
 for _ in range(4):
@@ -445,7 +436,7 @@ for _ in range(4):
     batch["label"] = classes  # the collator keeps only the token inputs
     batches.append(batch)
 
-module = DiffusionLanguageModule(model, seed=0, learning_rate=1e-2)
+module = DiffusionModule(model, method, seed=0, learning_rate=1e-2)
 with tempfile.TemporaryDirectory() as directory:
     trainer = L.Trainer(
         max_steps=4,
@@ -465,7 +456,7 @@ with tempfile.TemporaryDirectory() as directory:
 - The built-in samplers, and the evaluation tasks that sample or predict
   (`UnconditionalGeneration`, the likelihood bounds), build plain
   `DiffusionState`s, so they cannot drive this network; `predict` refuses
-  their states. `HeldOutBatchOneLoss` calls the model's `forward` with the
+  their states. `HeldOutBatchOneLoss` computes the method's loss on the
   tokens (and their `labels`) only, so the objective above computes its loss
   there without class labels. The sampler refusal is tested with a built-in
   sampler. The evaluation-task behaviour above is based on reading the code,

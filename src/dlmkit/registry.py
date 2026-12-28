@@ -87,22 +87,20 @@ on first use. A component defined elsewhere is known once the module that
 registers it has been imported.
 
 A new definition of a registered class (another class with the same
-``__module__`` and ``__qualname__``, as re-running a notebook cell,
-reloading a module with ``importlib.reload`` or calling again a function
-that defines a class makes) replaces the registration: the name then builds
-the new class, and the old class is no longer registered, so
-:func:`to_config` refuses its components (a configuration written from one
-would be read back as the new class, which may take other arguments). A
-model that holds such a component refuses ``save_pretrained`` and ``swap``
-with it; build the component again from the current class and pass it to
-``model.swap(...)``. A function that defines and registers a class makes a
-redefinition each time it is called, so a model holding an instance from an
-earlier call is refused in the same way. Any other class that claims a taken
-name is refused. Registration and resolution hold a lock; the lock protects
-the registry's tables, not a check followed by a save, so do not register
-components while another thread saves a model. The import of a built-in
-subpackage runs outside the lock, so that the registrations made by that
-import can take it.
+``__module__`` and ``__qualname__``, as re-running a notebook cell, reloading a
+module with ``importlib.reload`` or calling again a function that defines a
+class makes) replaces the registration: the name then builds the new class, and
+the old class is no longer registered, so :func:`to_config` refuses its
+components (a configuration written from one would be read back as the new
+class, which may take other arguments). Build the component again from the
+current class (and pass it to ``method.swap(...)`` if a method holds the old
+one). A function that defines and registers a class makes a redefinition each
+time it is called, so an instance from an earlier call is refused in the same
+way. Any other class that claims a taken name is refused. Registration and
+resolution hold a lock; the lock protects the registry's tables, not a check
+followed by a write, so do not register components while another thread writes a
+configuration. The import of a built-in subpackage runs outside the lock, so
+that the registrations made by that import can take it.
 
 This module imports neither torch nor any other dlmkit module at import time.
 """
@@ -405,7 +403,7 @@ def _replaced_error(cls: type, name: str, *, path: str) -> ComponentConfigError:
         "builds the new definition, so a component of the old class is not "
         "written to a configuration (it would be read back as the new class); "
         "build the component again from the current class and pass it to "
-        "model.swap(...), or rebuild the model"
+        "method.swap(...), or rebuild the method"
     )
 
 

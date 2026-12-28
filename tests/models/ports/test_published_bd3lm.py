@@ -1,5 +1,5 @@
 """A comparison of the published BD3-LM checkpoints, read with
-``DiffusionLanguageModel.from_pretrained``, with the publishers' own network
+``AutoModel.from_pretrained``, with the publishers' own network
 (the references in ``tests/models/ports/references``, recorded with
 ``generate_bd3lm_references.py`` from the publishers' code). The
 pre-registered criterion of that comparison is met on every case of the four
@@ -39,8 +39,8 @@ What is asserted:
    publishers' bit patterns (``-0.0`` and ``0.0`` differ), as measured.
 
 The measured differences are 0 in every case (the logits are equal bit for
-bit), so both regression bounds are 0. They are 0 because the DDiT read by
-the format computes its rotary frequencies with the publishers' float32
+bit), so both regression bounds are 0. They are 0 because ``BD3LM``
+computes its rotary frequencies with the publishers' float32
 expression, ``1 / 10000^(2j / d)``; with the library's ``10000^(-2j / d)``
 the largest difference over the full tensors was 6.95e-4.
 """
@@ -58,14 +58,15 @@ from dlmkit.functional.block import (
     block_diffusion_structure,
     two_stream_position_ids,
 )
-from dlmkit.models import DiffusionLanguageModel
+from dlmkit.methods import BoundMethod
 from dlmkit.objectives import BlockDiffusionObjective
+from tests.models.ports.complete_loading import read_complete
 from tests.models.ports.test_published_ports import (
     REFERENCES,
     _weights,
     one_thread,  # noqa: F401 (a fixture)
 )
-from tests.support.published import from_directory
+from tests.support.published_checkpoints import method_of
 
 pytestmark = pytest.mark.published_ports
 
@@ -86,7 +87,7 @@ RECORDED_SUBSET = {name: dict.fromkeys(CASES, 0.0) for name in MODELS}
 RECORDED_FULL = {name: dict.fromkeys(CASES, 0.0) for name in MODELS}
 
 
-def _logits(model: DiffusionLanguageModel, case: dict[str, Any]) -> torch.Tensor:
+def _logits(model: BoundMethod, case: dict[str, Any]) -> torch.Tensor:
     objective = model.objective
     assert isinstance(objective, BlockDiffusionObjective)
     block_size = objective.block_size
@@ -119,7 +120,8 @@ def _compare(name: str) -> dict[str, tuple[torch.Tensor, dict[str, Any]]]:
     weights = _weights(name)
     reference = json.loads((REFERENCES / f"{name}.cpu.json").read_text())
     assert list(reference["inputs"]) == list(CASES)
-    model = from_directory(name, weights, dtype=torch.float32)
+    network = read_complete(name, weights, dtype=torch.float32)
+    model = method_of(name, network).bind(network)
     out = {}
     with torch.no_grad():
         for case, inputs in reference["inputs"].items():

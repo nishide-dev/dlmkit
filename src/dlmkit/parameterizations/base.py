@@ -12,7 +12,7 @@ from dlmkit.types import DiffusionState, Prediction
 class Parameterization(Component, nn.Module, ABC):
     """Turn the raw output of a network into a ``Prediction``.
 
-    The model's ``predict`` calls it as ``parameterization(raw, state,
+    The bound method's ``predict`` calls it as ``parameterization(raw, state,
     process=model.process)``, through ``nn.Module.__call__``, so hooks run.
     Subclasses implement ``forward``; one that defines ``__init__`` calls
     ``super().__init__()`` first, as every ``nn.Module`` does. A
@@ -32,7 +32,7 @@ class Parameterization(Component, nn.Module, ABC):
         provides: The fields of ``Prediction`` that ``forward`` fills, as a
             tuple. Objectives and samplers list the fields they read in
             ``requires_prediction``, and the two are compared before training
-            or sampling starts; the model's ``predict`` rejects a prediction
+            or sampling starts; the bound method's ``predict`` rejects a prediction
             that lacks a field listed here.
         requires: Capability protocols the process must satisfy, as for
             objectives and samplers; :func:`dlmkit.protocols.check_components`

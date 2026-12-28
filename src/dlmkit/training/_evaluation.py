@@ -28,7 +28,7 @@ from dlmkit.exceptions import EvaluationContractError
 from dlmkit.training._seeds import derive_seed
 
 if TYPE_CHECKING:
-    from dlmkit._methods.method import DiffusionMethod
+    from dlmkit.methods.method import DiffusionMethod
     from dlmkit.samplers.base import SamplingModel
 
 logger = logging.getLogger("dlmkit.training")
@@ -385,13 +385,13 @@ class ScheduledEvaluation:
         ``eval/<label>/<metric>``. ``training`` goes to each record's
         ``conditions["training"]`` with what this evaluation adds.
 
-        With ``method`` (a plain model trained with a diffusion method), the
+        With ``method`` (for a model trained with a diffusion method), the
         tasks evaluate ``method.bind(model)``, checked once before any task
         runs; the restore and the tripwire then cover the method's modules
         too."""
         evaluated: nn.Module = model
         if method is not None:
-            from dlmkit._methods.method import DiffusionMethod
+            from dlmkit.methods.method import DiffusionMethod
 
             if not isinstance(method, DiffusionMethod):
                 raise TypeError(
@@ -399,7 +399,7 @@ class ScheduledEvaluation:
                 )
             evaluated = method.bind(model)
         device = evaluation_device(evaluated)
-        sampling_model: SamplingModel = evaluated  # ty: ignore[invalid-assignment]  # a composed or bound model is a SamplingModel; nn.Module is not typed as one
+        sampling_model: SamplingModel = evaluated  # ty: ignore[invalid-assignment]  # a bound method is a SamplingModel; nn.Module is not typed as one
         results: dict[str, tuple[EvaluationResult, int, float]] = {}
         with isolated(evaluated, optimizers):
             for label, task in self.tasks.items():

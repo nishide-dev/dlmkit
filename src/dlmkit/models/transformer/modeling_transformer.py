@@ -28,6 +28,7 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
+from dlmkit.models._backbone_ends import BackboneEnds
 from dlmkit.models._layers import (
     ZeroLinear,
     checked_position_ids,
@@ -36,7 +37,7 @@ from dlmkit.models._layers import (
     rotary_angles,
 )
 from dlmkit.models._network import (
-    BackboneNetwork,
+    DiffusionNetwork,
     NetworkOutput,
     SDPAAttention,
     check_inputs,
@@ -193,7 +194,7 @@ class TransformerBackbone(nn.Module):
         return _modulate(self.out_norm(h), shift, scale)
 
 
-class TransformerModel(SDPAAttention, BackboneNetwork):
+class TransformerModel(SDPAAttention, BackboneEnds, DiffusionNetwork):
     """The Transformer network as a standalone ``PreTrainedModel``.
 
     The same layers around the backbone as :class:`~dlmkit.models.DDiTModel`

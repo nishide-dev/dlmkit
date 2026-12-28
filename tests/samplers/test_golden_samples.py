@@ -13,7 +13,7 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.samplers import StepSampler
 from tests.golden import golden
 from tests.golden.golden import GoldenCase
-from tests.support.golden_models import WEIGHTS, golden_model
+from tests.support.golden_methods import WEIGHTS, golden_method
 from tests.support.golden_samplers import (
     CALL_OPTIONS,
     PUBLISHED_SAMPLERS,
@@ -78,7 +78,7 @@ def _check(case: GoldenCase, label: str, result) -> None:
 @pytest.mark.parametrize(("name", "label"), RECORDED)
 def test_samples_match(golden_case, name: str, label: str) -> None:
     case = golden_case(name)
-    model = golden_model(case)
+    model = golden_method(case)
     sampler = SAMPLERS[label]()
     options = CALL_OPTIONS.get(label, {})
     if "incompatible" in case.meta["samples"][label]:
@@ -91,7 +91,7 @@ def test_samples_match(golden_case, name: str, label: str) -> None:
 @pytest.mark.parametrize(("name", "label"), RECORDED)
 def test_step_forms_match(golden_case, name: str, label: str) -> None:
     case = golden_case(name)
-    model = golden_model(case)
+    model = golden_method(case)
     sampler = SAMPLERS[label]()
     if "incompatible" in case.meta["samples"][label]:
         with pytest.raises(IncompatibleComponentsError):
@@ -103,7 +103,7 @@ def test_step_forms_match(golden_case, name: str, label: str) -> None:
 
 def test_sampling_leaves_the_global_generator_alone(golden_case) -> None:
     case = golden_case("mdlm_ddit")
-    model = golden_model(case)
+    model = golden_method(case)
     torch.manual_seed(123)
     before = torch.random.get_rng_state()
     SAMPLERS["masked_reveal"]().sample(

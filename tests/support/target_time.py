@@ -18,11 +18,11 @@ the other fields of this kind (``tests/support/state_fields.py``).
 
 from collections.abc import Collection
 
-from dlmkit.models import DiffusionLanguageModel
 from dlmkit.types import DiffusionState
 from tests.support.state_fields import (
     FORMS,
     POSITIVE,
+    HasNetwork,
     check_field_rule,
     time_replacements,
 )
@@ -31,7 +31,7 @@ TARGET_FORMS = FORMS
 
 
 def check_target_time_rule(
-    model: DiffusionLanguageModel,
+    model: HasNetwork,
     state: DiffusionState,
     *,
     prefix: int,

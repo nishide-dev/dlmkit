@@ -4,19 +4,18 @@
 tables: the extra entries of ``CONFIG_MAPPING`` and of ``AutoModel``'s model
 mapping. A test that registers classes would leave them to every later test
 of its process (a pytest-xdist worker runs many). Tests register inside
-:func:`restored_auto_registry` (or through the fixture ``plain_auto`` of
-``tests/conftest.py``), which puts both tables back as they were.
+:func:`restored_auto_registry`, which puts both tables back as they were.
 
 Its scope is exactly these two tables, the ones that
 ``AutoConfig.register`` and ``AutoModel.register`` write. Registrations with
 other Auto classes (``AutoModelForCausalLM`` and the other ``AutoModelFor*``,
 ``AutoTokenizer``, processors) write into their own tables, which it does
-not restore; the registration of the publisher-named models registers only
-with ``AutoConfig`` and ``AutoModel``. It restores per process, the unit
+not restore; ``import dlmkit.models`` registers only with ``AutoConfig`` and
+``AutoModel``. It restores per process, the unit
 that pytest-xdist isolates; it does not isolate threads of one process.
 """
 
-from collections.abc import Callable, Generator
+from collections.abc import Generator
 from contextlib import contextmanager
 
 from transformers import AutoModel
@@ -38,9 +37,3 @@ def restored_auto_registry() -> Generator[None]:
         for table, copy in zip(tables, copies, strict=True):
             table.clear()
             table.update(copy)
-
-
-def call_registration(register: Callable[[], object]) -> None:
-    """Call a function that registers classes with the Auto classes (what
-    the fixture ``plain_auto`` gives a test, inside the restored tables)."""
-    register()

@@ -256,7 +256,8 @@ def _prompt_length(canvas: Canvas) -> int:
 class NemotronSigmaSampler(Sampler):
     """The generation of the published Nemotron-Labs-Sigma weights
     (``nvidia/Nemotron-Labs-Sigma-*``) on top of the cached ``model.predict``,
-    for :func:`~dlmkit.models.nemotron_sigma_config` (its default sampler).
+    for :func:`~dlmkit.methods.nemotron_sigma_method`
+    (:func:`~dlmkit.methods.nemotron_sigma_sampler` returns it).
 
     One row: a prompt of ``P >= 1`` tokens and ``N = max_new_tokens`` new
     ones, so ``seq_len`` must be ``P + N``. The new tokens are made in ``n =
@@ -269,7 +270,7 @@ class NemotronSigmaSampler(Sampler):
 
     Noise levels: with the clean end ``g0`` and the noisy end ``g1`` of
     ``gamma`` (the negative log signal-to-noise ratio), learned by the
-    network (:meth:`~dlmkit.models.NemotronSigmaModel.gamma_endpoints`) or
+    network (:meth:`~dlmkit.models.NemotronLabsSigmaModel.gamma_endpoints`) or
     given as ``sampling_gamma_bounds`` (the sampler's, else the network
     configuration's), the grid is ``linspace(g1, g0, steps
     + 1)`` in float64, the same for every block. The network takes the noise
@@ -293,7 +294,7 @@ class NemotronSigmaSampler(Sampler):
       ``-inf`` at every value); nothing is committed. The conditional
       estimate is ``softmax(logits) @ E_n``, ``E_n`` the network's
       normalised embedding table
-      (:meth:`~dlmkit.models.NemotronSigmaModel.normalized_embedding_matrix`,
+      (:meth:`~dlmkit.models.NemotronLabsSigmaModel.normalized_embedding_matrix`,
       read once per run). With ``guidance_scale`` other than 1, each
       conditional call is followed by an unconditional one: the block alone
       at the same positions, without the cache, the self-conditioning input
@@ -359,14 +360,14 @@ class NemotronSigmaSampler(Sampler):
     ``max_new_tokens`` must be at least 1.
 
     What it needs of the model, checked when sampling starts: a
-    :class:`~dlmkit.models.NemotronSigmaModel` network (which declares the
+    :class:`~dlmkit.models.NemotronLabsSigmaModel` network (which declares the
     capabilities the calls use), the nominal process
     ``GaussianDiffusion(CosineGaussianSchedule())``, a parameterization that
     fills ``logits`` (``SoftmaxParameterization`` keeps the network's) and
     guarantees ``"positionwise"``, finite noise-level ends with the clean end
     below the noisy one, and a grid whose times are all positive. As the
     publisher's routine does, it refuses by the network's configuration
-    (:class:`~dlmkit.models.NemotronSigmaConfig`, which a distilled
+    (:class:`~dlmkit.models.NemotronLabsSigmaConfig`, which a distilled
     checkpoint read with ``from_pretrained`` fills): for a distilled
     checkpoint (``native_family``), any ``steps`` other than its
     ``native_nfe``; for any other network, the method ``"fresh_x0"``. The
@@ -431,8 +432,7 @@ class NemotronSigmaSampler(Sampler):
 
     def check(self, model: SamplingModel) -> None:
         """The declarations (:meth:`Sampler.check`), then a
-        Nemotron-Labs-Sigma network (``NemotronSigmaModel``, or the class
-        with the publisher's parameter names), the process
+        Nemotron-Labs-Sigma network (``NemotronLabsSigmaModel``), the process
         ``GaussianDiffusion(CosineGaussianSchedule())``, a parameterization
         that guarantees ``"positionwise"``, and what the publisher's
         generation refuses by the network's configuration: for a distilled

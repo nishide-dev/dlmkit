@@ -1,14 +1,112 @@
-"""The network call of the Nemotron-Labs-Sigma networks (private).
+"""The network call of the Nemotron-Labs-Sigma network (NVIDIA, 2026, "Large
+Language Continuous Diffusion Models", arXiv:2610.02665;
+``nvidia/Nemotron-Labs-Sigma-*``) (private).
 
-The computation of :class:`~dlmkit.models.NemotronSigmaModel`, moved here
-unchanged but for how it reaches the backbone and the output layer, so that
-network classes that hold them under other names (``model`` and ``lm_head``,
-or the publisher's ``encoder`` and ``diffusion_head``) share one copy of it.
-Each class gives its own modules through ``_backbone_module`` and
-``_output_layer``, so that they stay real attributes under one name each. The
-other layers have the publisher's names in both. The module docstring of
-``dlmkit.models.nemotron_sigma.modeling_nemotron_sigma`` describes the
-computation.
+The class that takes the call gives its backbone and its output layer through
+``_backbone_module`` and ``_output_layer``, so that they stay real attributes
+under one name each.
+
+Nemotron-Labs-Sigma denoises, block by block, a Gaussian state in a
+low-dimensional continuous space of token embeddings (``E`` = 16 wide),
+with a Ministral 3 backbone that reads the clean tokens before the block
+through a cache of their keys and values. The port holds transformers' own
+``Ministral3Model`` (run with ``config.is_causal = False``) and
+writes the layers around it: the projections of the noisy state, of the
+self-conditioning input and of the noise level into the backbone, the
+output layer and the output prior, and the two tensors the
+publisher stores beside the network, the embedding table ``E``
+(``replaid_embedding_matrix.matrix``, ``[V, E]``) and the learned ends of
+the noise level (``gamma_bounds.endpoint_values``). No code of the
+publisher is copied (``docs/licensing.md``); the computation below is
+written from its description, with the publisher's order of operations and
+casts.
+
+Inputs. Each position is either clean (time 0) or noisy (a positive time):
+
+- a clean position reads its token, ``clean_tokens``, through the
+  backbone's token embedding; its state, log-SNR and self-conditioning
+  input are not read;
+- a noisy position reads its state ``z`` (``latents``, ``[B, L, E]``), its
+  log signal-to-noise ratio ``log_snr = -gamma`` and its self-conditioning
+  input; its token is not read.
+
+The network chooses per position: the values at the positions where a field
+has no meaning are first replaced (the token by 0, the noise level and the
+state by 0, the self-conditioning input by 0), so that nothing computed
+there depends on them (NaN, infinities and ids out of range included), and
+the result of each kind of position is then taken with ``torch.where``. A
+call whose positions are all of one kind (every call of the publisher's
+generation) computes exactly the publisher's values; the ``where`` returns
+them unchanged.
+
+The input of a noisy position, with ``gamma = -log_snr`` in float64 (a
+``log_snr`` of another dtype is made float64 first, which is exact):
+
+- ``alpha^2 = sigmoid(-gamma)``, ``sigma^2 = sigmoid(gamma)``,
+  ``alpha = sqrt(alpha^2)``, all float64;
+- ``x = z / sqrt(alpha^2 / E + sigma^2)``, divided in the dtype of ``z``
+  promoted with float64, then made float32;
+- ``h = x W_in^T``, with the float32 copy of ``replaid_input_linear``'s
+  weight;
+- with a self-conditioning estimate ``s`` at the position: ``h = h + (4 s)
+  W_sc^T``, ``s`` made float32 and multiplied by ``sqrt(E) = 4`` in
+  float32, the float32 copy of ``replaid_selfcond_linear``'s weight;
+- ``h = h + f(gamma) W_gamma^T``, with ``f(gamma)`` the 64 features
+  ``[sin(gamma w), cos(gamma w)]`` of the float32 ``gamma`` at the 32
+  frequencies ``w = exp(linspace(-5, 5, 32))`` (float32), and the float32
+  copy of ``replaid_gamma_linear``'s weight;
+- ``h`` is given the dtype of the output layer's weight.
+
+Self-conditioning. ``self_condition`` (``[B, L, E]``) holds the previous
+estimate of the clean embedding at each position. A position whose values
+are all ``-inf`` has no estimate, and the projection is not added there (as
+the publisher's first step of each block, which passes no estimate);
+``None`` is the same as no estimate anywhere. At a noisy position the
+values must be all ``-inf`` or all finite (``ValueError`` otherwise); at a
+clean position they are not read. The projection is computed only when some
+noisy position has an estimate, and added only there.
+
+Output. Logits ``[B, L, V]`` in float32 at every position: the output layer of
+the backbone's last hidden state, made float32; at a noisy position plus the
+output prior ``((alpha / sigma^2) z) E_n^T``, with ``alpha / sigma^2``
+divided in float64 and made float32, ``z`` made float32, and ``E_n`` the
+table normalised as :meth:`NemotronSigmaNetworkCall.normalized_embedding_matrix`
+gives it. A clean position's logits are the output layer's alone (the publisher
+does not compute them).
+
+Attention. The backbone's attention is a function registered with
+transformers (``ATTENTION_IMPLEMENTATION``), the one implementation the
+network takes. SDPA is called without grouped heads: each query head gets
+its own copy of its group's key and value head (``repeat_interleave``,
+which materialises a contiguous tensor),
+with ``scale = head_dim^-0.5``, the mask given, and no causal flag. On CUDA
+a masked call keeps away from cuDNN's SDPA kernel while that kernel is
+enabled: it may use the memory-efficient and the math kernels that torch
+has enabled, and the math kernel when neither is. That is what the
+publisher's network does when its override variable is not set; DLMKit does
+not read the variable. Masks: a call with a cache always passes a boolean
+mask ``[B, 1, q, p + q]`` (every key allowed when the call gives no mask),
+as the publisher's calls with its cache do; a call without a cache passes
+none when every key is allowed to every query, and the boolean mask
+otherwise. A padding mask ``[B, L]`` becomes the boolean mask of the valid
+keys for every query.
+
+Positions. The rotary embedding is transformers' YaRN with the scaling
+factor ``max_position_embeddings / original_max_position_embeddings``
+(16384 in the published networks), computed from the position ids as the
+publisher's is, with no table bounded by ``max_position_embeddings``. Ministral
+3 scales each query by
+``1 + beta log(1 + floor(position / original_max_position_embeddings))``
+of its position id, where the publisher's network takes the query's slot
+in its cache. Both are 1 below the original context, and can differ above
+it. So a call is refused (``ValueError``) when a position id lies outside
+``0 .. original_max_position_embeddings - 1`` or the cache and the call
+together hold more than ``original_max_position_embeddings`` positions.
+Positions between ``max_position_embeddings`` and the original context are
+taken: the publisher's generation denoises whole blocks and cuts the
+returned tokens, so its last block can run past ``max_position_embeddings``.
+The configuration refuses a ``max_position_embeddings`` above the original
+context.
 """
 
 import contextlib
@@ -40,8 +138,8 @@ from dlmkit.models._network import (
     refuse_resizing,
 )
 from dlmkit.models._prefix_cache import call_backbone, network_prefix_length
-from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
-    NemotronSigmaConfig,
+from dlmkit.models.nemotron_sigma._network_configuration import (
+    NemotronSigmaNetworkConfig,
 )
 
 ATTENTION_IMPLEMENTATION = "dlmkit_nemotron_sigma"
@@ -243,7 +341,7 @@ class NemotronSigmaNetworkCall(PreTrainedModel):
             f"{type(self).__name__} does not give its output layer"
         )
 
-    def _add_state_layers(self, config: NemotronSigmaConfig) -> None:
+    def _add_state_layers(self, config: NemotronSigmaNetworkConfig) -> None:
         """Add what the network has beside the backbone and the output layer:
         the projections, the embedding table and the ends of the noise
         level, for ``config`` (the configuration of the computation)."""
@@ -376,8 +474,7 @@ class NemotronSigmaNetworkCall(PreTrainedModel):
         log_snr: Tensor | None = None,
     ) -> NetworkOutput:
         """Logits ``[B, L, V]`` (float32) for the state (the module docstring
-        of ``dlmkit.models.nemotron_sigma.modeling_nemotron_sigma`` gives the
-        computation).
+        gives the computation).
 
         Args:
             input_ids: Not read (the network reads continuous states); must
@@ -399,8 +496,9 @@ class NemotronSigmaNetworkCall(PreTrainedModel):
                 values of ``p`` earlier positions in every layer (one per
                 layer when ``p > 0``; an empty one to start). Each layer
                 appends those of the ``L`` positions given and attends to
-                all ``p + L``. The cache keeps what was appended (the
-                model's ``predict`` cuts it back).
+                all ``p + L``. The cache keeps what was appended
+                (:meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` cuts it back).
             self_condition: The previous estimate of the clean embedding,
                 the shape of ``latents``; all ``-inf`` at a position for no
                 estimate there; ``None`` for none anywhere. Read at the noisy

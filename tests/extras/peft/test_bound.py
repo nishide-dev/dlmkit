@@ -1,0 +1,189 @@
+"""A PEFT ``PeftModel`` bound to a method: the declarations are read from the
+base model, every network call goes through the ``PeftModel``, and the
+gradients reach the adapters; a reloaded adapter gives the same losses and
+samples; ``all-linear`` leaves out the output layer. Nothing here needs
+Lightning or Accelerate's trainer."""
+
+from pathlib import Path
+
+import torch
+from peft import LoraConfig, PeftModel, get_peft_model
+from torch import Tensor, nn
+
+from dlmkit.methods import BoundMethod, mdlm_method
+from dlmkit.methods.method import unwrapped
+from dlmkit.models import ELF, MDLM, DDiTConfig, DDiTModel, MDLMConfig
+from dlmkit.objectives import ELFState
+from dlmkit.protocols import check_capabilities
+from dlmkit.samplers import ELFSampler, MaskedAncestralSampler
+from dlmkit.schedules import LinearTimeGrid
+from dlmkit.types import DiffusionState
+from tests.support import bound_families as families
+from tests.support.bound_methods import check_routing, network
+
+
+def test_a_peft_model_is_called_through_its_wrapper() -> None:
+    inner = network(dropout=0.0)
+    adapted = get_peft_model(
+        inner, LoraConfig(r=4, lora_alpha=8, target_modules=["qkv", "attn_out"])
+    )
+    # get_peft_model keeps the model and injects the adapters into it.
+    assert adapted.get_base_model() is inner
+    assert unwrapped(adapted) is inner
+    check_routing(adapted, inner)
+    # The adapters (zero in B at the start) are trained: their gradients flow.
+    assert all(
+        p.grad is not None for n, p in adapted.named_parameters() if "lora_" in n
+    )
+
+
+# --- a tiny MDLM --------------------------------------------------------------------
+
+MASK = 31
+
+
+def base(path: Path) -> MDLM:
+    """A tiny MDLM with random weights, saved to ``path`` and read back."""
+    torch.manual_seed(0)
+    model = MDLM(
+        MDLMConfig(
+            vocab_size=MASK + 1, hidden_dim=32, n_blocks=2, n_heads=2, cond_dim=16,
+            dropout=0.0,
+        )
+    )  # fmt: skip
+    generator = torch.Generator().manual_seed(1)
+    with torch.no_grad():
+        # A random output layer, so that the predictions are not uniform.
+        for parameter in model.parameters():
+            parameter.add_(0.1 * torch.randn(parameter.shape, generator=generator))
+    model.save_pretrained(path)
+    return MDLM.from_pretrained(path)
+
+
+def lora() -> LoraConfig:
+    return LoraConfig(r=4, lora_alpha=8, target_modules=["attn_qkv", "attn_out"])
+
+
+def bind(model: nn.Module) -> BoundMethod:
+    return mdlm_method(mask_token_id=MASK).bind(model)
+
+
+def batch() -> Tensor:
+    return torch.randint(0, MASK, (4, 10), generator=torch.Generator().manual_seed(2))
+
+
+def loss(model: BoundMethod) -> Tensor:
+    value = model(input_ids=batch(), generator=torch.Generator().manual_seed(3)).loss
+    assert value is not None
+    return value
+
+
+def sample(model: BoundMethod) -> Tensor:
+    """Masked ancestral sampling from all-masked sequences, fixed generator."""
+    sampler = MaskedAncestralSampler(LinearTimeGrid(num_steps=4))
+    generator = torch.Generator().manual_seed(4)
+    return sampler.sample(model, batch_size=32, seq_len=10, generator=generator).tokens
+
+
+def test_a_reloaded_adapter_gives_the_same_losses_and_samples(tmp_path: Path) -> None:
+    adapted = get_peft_model(base(tmp_path / "base"), lora())
+    assert isinstance(adapted, PeftModel)
+    trained = bind(adapted).train()
+    optimizer = torch.optim.AdamW(
+        [p for p in trained.parameters() if p.requires_grad], lr=1e-2
+    )
+    for _ in range(2):
+        optimizer.zero_grad()
+        loss(trained).backward()
+        optimizer.step()
+    trained.eval()
+    adapted.save_pretrained(str(tmp_path / "adapter"))
+    assert (tmp_path / "adapter" / "adapter_model.safetensors").is_file()
+    reloaded = bind(
+        PeftModel.from_pretrained(
+            MDLM.from_pretrained(tmp_path / "base"), tmp_path / "adapter"
+        )
+    ).eval()
+    without = bind(MDLM.from_pretrained(tmp_path / "base")).eval()
+    assert torch.equal(loss(reloaded), loss(trained))
+    assert not torch.equal(loss(trained), loss(without))
+    assert torch.equal(sample(reloaded), sample(trained))
+    assert not torch.equal(sample(reloaded), sample(without))
+
+
+def test_all_linear_leaves_out_a_token_networks_output_layer() -> None:
+    """PEFT's ``all-linear`` leaves out the layer ``get_output_embeddings``
+    names, as for transformers' language models."""
+    torch.manual_seed(0)
+    network = DDiTModel(
+        DDiTConfig(vocab_size=16, hidden_size=16, num_layers=1, num_heads=2,
+                   cond_dim=8)
+    )  # fmt: skip
+    peft_model = get_peft_model(network, LoraConfig(r=2, target_modules="all-linear"))
+    wrapped = {
+        name for name, module in peft_model.named_modules() if hasattr(module, "lora_A")
+    }
+    assert wrapped
+    assert not any(name.endswith(".head") for name in wrapped)
+
+
+def test_capabilities_are_read_from_the_network_peft_leaves_in_place(
+    tmp_path: Path,
+) -> None:
+    # PEFT replaces layers inside the network, not the network itself, so its
+    # class-level declaration holds.
+    class NeedsStructure:
+        requires_network = ("attention_structure", "position_ids")
+
+    bound = bind(get_peft_model(base(tmp_path), lora()))
+    assert isinstance(bound.network, MDLM)
+    check_capabilities(NeedsStructure(), network=bound.network, process=bound.process)
+    block = torch.arange(10) // 5
+    state = DiffusionState(
+        x=batch(),
+        t=torch.full((4,), 0.5),
+        attention_structure=(block[None, :] <= block[:, None])[None, None],
+        position_ids=torch.arange(10)[None],
+    )
+    with torch.no_grad():
+        assert bound.predict(state).log_probs is not None
+
+
+def test_an_elf_model_with_adapters_takes_its_self_conditioning_input() -> None:
+    # PEFT replaces layers inside the ELF network, not the network, so the
+    # network still declares self-conditioning, and the adapter on the layer
+    # that reads the input sees it.
+    plain = families.bound("elf").eval()
+    assert isinstance(plain.network, ELF)
+    generator = torch.Generator().manual_seed(5)
+    shape = (2, 6, plain.network.encoder.config.d_model)
+    state = ELFState(
+        x=torch.randn(shape, generator=generator),
+        t=torch.tensor([0.3, 0.6]),
+        decode=torch.tensor([False, False]),
+        self_condition=torch.randn(shape, generator=generator),
+        guidance_scale=torch.ones(2),
+    )
+    with torch.no_grad():
+        before = plain.predict(state).x0
+    assert before is not None
+    peft_model = get_peft_model(
+        plain.network, LoraConfig(r=2, target_modules=["attn.qkv", "self_cond_proj"])
+    )
+    bound = plain.method.bind(peft_model).eval()
+    with torch.no_grad():
+        # The adapters start at zero, so the prediction is unchanged.
+        adapted = bound.predict(state).x0
+        assert adapted is not None and torch.equal(adapted, before)
+        for name, parameter in peft_model.named_parameters():
+            if "self_cond_proj.lora_B" in name:
+                parameter.fill_(0.5)
+        changed = bound.predict(state).x0
+        assert changed is not None and not torch.equal(changed, before)
+        out = ELFSampler(2, gamma=1.0, guidance_scale=1.0).sample(
+            bound,
+            batch_size=2,
+            seq_len=6,
+            generator=torch.Generator().manual_seed(4),
+        )
+    assert out.tokens.shape == (2, 6)

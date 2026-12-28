@@ -40,7 +40,7 @@ import dlmkit.samplers.interpolating as interpolating_samplers
 from dlmkit.evaluation import discrete_time_nelbo, score_entropy_nelbo
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.uniform import plug_in_log_probs, plug_in_log_score
-from dlmkit.models import DiffusionLanguageModel, sedd_config
+from dlmkit.methods import sedd_method
 from dlmkit.objectives import (
     BlockDiffusionObjective,
     D3PMObjective,
@@ -507,15 +507,12 @@ def test_assigning_an_absorbing_process_is_refused_and_changes_nothing() -> None
     assert model.process is process
 
 
-def test_the_composed_model_refuses_an_absorbing_process() -> None:
-    config = sedd_config(
-        vocab_size=16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
-    )
-    model = DiffusionLanguageModel(config)
-    parameterization = model.parameterization
+def test_a_method_refuses_an_absorbing_process() -> None:
+    method = sedd_method(mask_token_id=15, time_range=None)
+    parameterization = method.parameterization
     with pytest.raises(IncompatibleComponentsError, match="PlugInParameterization"):
-        model.swap(parameterization=PlugInParameterization())
-    assert model.parameterization is parameterization
+        method.swap(parameterization=PlugInParameterization())
+    assert method.parameterization is parameterization
 
 
 SAMPLERS: dict[str, Callable[[], Sampler]] = {

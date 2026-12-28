@@ -1,12 +1,12 @@
 """Tied input and output embeddings (``tie_word_embeddings``).
 
-The ports (Dream, LLaDA, Nemotron-Labs-Diffusion) hold an embedding
-``model.embed_tokens`` and an output layer ``lm_head`` of the same shape, and
-tie them as transformers' causal language models do when the configuration
-asks for it. The other networks have no output layer that can share the
-embedding, and their configurations refuse the flag.
+Nemotron-Labs-Diffusion holds an embedding ``encoder.embed_tokens`` and an
+output layer ``diffusion_head`` of the same shape, and ties them as
+transformers' causal language models do when the configuration asks for it.
+The configurations of the other networks refuse the flag.
 """
 
+import functools
 import json
 import logging
 from collections.abc import Callable, Generator
@@ -18,23 +18,17 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 from torch import Tensor
-from transformers import PreTrainedConfig, PreTrainedModel
+from transformers import PreTrainedConfig
 
+from dlmkit.methods import nemotron_diffusion_method
 from dlmkit.models import (
     DDiTConfig,
-    DiffusionLanguageModel,
-    DreamConfig,
-    DreamModel,
-    ELFConfig,
-    ELFRepresentationConfig,
     EmbeddingRepresentationConfig,
-    LLaDAConfig,
-    LLaDAModel,
-    NemotronDiffusionConfig,
-    NemotronDiffusionModel,
+    NemotronLabsDiffusionConfig,
+    NemotronLabsDiffusionModel,
     TransformerConfig,
-    mdlm_config,
 )
+from tests.models import small_models
 
 VOCAB = 64
 MASK = 63
@@ -67,22 +61,13 @@ _NEMOTRON_ROPE: dict[str, Any] = {
     "original_max_position_embeddings": _SIZES["max_position_embeddings"] // 16,
 }
 
-PORTS: dict[str, tuple[type[PreTrainedModel], Callable[..., PreTrainedConfig]]] = {
-    "dream": (DreamModel, lambda **o: DreamConfig(**_SIZES, **o)),
-    "llada": (LLaDAModel, lambda **o: LLaDAConfig(**_SIZES, **o)),
-    "nemotron_diffusion": (
-        NemotronDiffusionModel,
-        lambda **o: NemotronDiffusionConfig(
-            **_SIZES, head_dim=8, rope_parameters=dict(_NEMOTRON_ROPE), **o
-        ),
-    ),
-}
 
-
-def _port(name: str, seed: int = 0, **options: Any) -> Any:
-    model_class, config = PORTS[name]
+def _network(seed: int = 0, **options: Any) -> NemotronLabsDiffusionModel:
     torch.manual_seed(seed)
-    return model_class(config(**options)).eval()
+    config = NemotronLabsDiffusionConfig(
+        **_SIZES, head_dim=8, rope_parameters=dict(_NEMOTRON_ROPE), **options
+    )
+    return NemotronLabsDiffusionModel(config).eval()
 
 
 def _tokens(batch: int = 2, length: int = 12) -> Tensor:
@@ -127,7 +112,7 @@ def _transformers_warnings(
 
 
 def _write_legacy(directory: Path, network: Any) -> None:
-    """A checkpoint of an untied port under a configuration that sets
+    """A checkpoint of an untied network under a configuration that sets
     tie_word_embeddings, as earlier versions saved it."""
     config = network.config.to_dict()
     config["tie_word_embeddings"] = True
@@ -138,58 +123,61 @@ def _write_legacy(directory: Path, network: Any) -> None:
     )
 
 
+def _read(directory: Path) -> tuple[NemotronLabsDiffusionModel, dict[str, Any]]:
+    loaded: Any = NemotronLabsDiffusionModel.from_pretrained(
+        directory, output_loading_info=True
+    )
+    return loaded
+
+
 def _is_tied(network: Any) -> bool:
-    return network.lm_head.weight is network.get_input_embeddings().weight
+    return network.diffusion_head.weight is network.get_input_embeddings().weight
 
 
-@pytest.mark.parametrize("name", list(PORTS))
-def test_a_port_is_untied_by_default(name: str) -> None:
-    network = _port(name)
+def test_the_network_is_untied_by_default() -> None:
+    network = _network()
     assert network.config.tie_word_embeddings is False
     assert not _is_tied(network)
-    assert not torch.equal(network.lm_head.weight, network.model.embed_tokens.weight)
+    assert not torch.equal(
+        network.diffusion_head.weight, network.encoder.embed_tokens.weight
+    )
 
 
-@pytest.mark.parametrize("name", list(PORTS))
-def test_a_port_ties_its_output_layer_when_configured(name: str) -> None:
-    network = _port(name, tie_word_embeddings=True)
+def test_the_network_ties_its_output_layer_when_configured() -> None:
+    network = _network(tie_word_embeddings=True)
     assert _is_tied(network)
     assert network.all_tied_weights_keys == {
-        "lm_head.weight": "model.embed_tokens.weight"
+        "diffusion_head.weight": "encoder.embed_tokens.weight"
     }
     # One parameter, so training updates both through the same tensor.
     names = [key for key, _ in network.named_parameters()]
-    assert "lm_head.weight" not in names
+    assert "diffusion_head.weight" not in names
 
 
-@pytest.mark.parametrize("name", list(PORTS))
-def test_a_tied_port_saves_one_tensor_and_reads_back_tied(
-    tmp_path: Path, name: str
+def test_a_tied_network_saves_one_tensor_and_reads_back_tied(
+    tmp_path: Path,
 ) -> None:
-    network = _port(name, tie_word_embeddings=True)
+    network = _network(tie_word_embeddings=True)
     network.save_pretrained(tmp_path)
     saved = load_file(tmp_path / "model.safetensors")
-    assert "lm_head.weight" not in saved
-    assert "model.embed_tokens.weight" in saved
-    reloaded, info = type(network).from_pretrained(tmp_path, output_loading_info=True)
+    assert "diffusion_head.weight" not in saved
+    assert "encoder.embed_tokens.weight" in saved
+    reloaded, info = _read(tmp_path)
     assert not info["missing_keys"] and not info["unexpected_keys"]
     assert _is_tied(reloaded)
     tokens = _tokens()
     assert torch.equal(_logits(reloaded.eval(), tokens), _logits(network, tokens))
 
 
-@pytest.mark.parametrize("name", list(PORTS))
-def test_resizing_a_tied_port_keeps_it_tied(name: str) -> None:
-    network = _port(name, tie_word_embeddings=True)
+def test_resizing_a_tied_network_keeps_it_tied() -> None:
+    network = _network(tie_word_embeddings=True)
     network.resize_token_embeddings(VOCAB + 16, mean_resizing=False)
     assert _is_tied(network)
-    assert network.lm_head.weight.shape == (VOCAB + 16, 32)
+    assert network.diffusion_head.weight.shape == (VOCAB + 16, 32)
 
 
-@pytest.mark.parametrize("name", list(PORTS))
 def test_an_untied_checkpoint_saved_with_the_flag_reads_back_identically(
     tmp_path: Path,
-    name: str,
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -198,15 +186,13 @@ def test_an_untied_checkpoint_saved_with_the_flag_reads_back_identically(
     # that asks for tying. transformers then keeps both and logs a warning
     # rather than discarding one: the outputs stay those of the saved
     # network.
-    untied = _port(name, seed=1)
+    untied = _network(seed=1)
     _write_legacy(tmp_path, untied)
     with _transformers_warnings(caplog, monkeypatch) as logged:
-        reloaded, info = type(untied).from_pretrained(
-            tmp_path, output_loading_info=True
-        )
+        reloaded, info = _read(tmp_path)
     (record,) = logged
     assert _NOT_TIED in record.getMessage()
-    assert "lm_head.weight" in record.getMessage()
+    assert "diffusion_head.weight" in record.getMessage()
     assert not info["missing_keys"] and not info["unexpected_keys"]
     assert reloaded.config.tie_word_embeddings is True
     assert not _is_tied(reloaded)
@@ -216,17 +202,15 @@ def test_an_untied_checkpoint_saved_with_the_flag_reads_back_identically(
     assert torch.equal(_logits(reloaded.eval(), tokens), _logits(untied, tokens))
 
 
-@pytest.mark.parametrize("name", list(PORTS))
 def test_clearing_the_flag_of_an_untied_checkpoint_keeps_it_untied_on_resizing(
     tmp_path: Path,
-    name: str,
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Loading keeps the two tensors, but the configuration still asks for
     # tying, so resizing (or tie_weights) would tie them and lose the output
     # layer. Setting the flag to False first keeps them apart.
-    untied = _port(name, seed=1)
+    untied = _network(seed=1)
     _write_legacy(tmp_path, untied)
     with _transformers_warnings(caplog, monkeypatch):
         reloaded = type(untied).from_pretrained(tmp_path).eval()
@@ -234,35 +218,32 @@ def test_clearing_the_flag_of_an_untied_checkpoint_keeps_it_untied_on_resizing(
     reloaded.resize_token_embeddings(VOCAB + 16, mean_resizing=False)
     reloaded.tie_weights()
     assert not _is_tied(reloaded)
-    assert torch.equal(reloaded.lm_head.weight[:VOCAB], untied.lm_head.weight)
+    assert torch.equal(
+        reloaded.diffusion_head.weight[:VOCAB], untied.diffusion_head.weight
+    )
     tokens = _tokens()
     assert torch.equal(_logits(reloaded, tokens)[..., :VOCAB], _logits(untied, tokens))
 
 
-@pytest.mark.parametrize("name", list(PORTS))
-def test_a_composed_model_with_a_tied_port_saves_and_reads_back(
-    tmp_path: Path, name: str
-) -> None:
-    _, config = PORTS[name]
-    torch.manual_seed(0)
-    model = DiffusionLanguageModel(
-        mdlm_config(network=config(tie_word_embeddings=True), mask_token_id=MASK)
-    )
-    assert _is_tied(model.network)
-    model.save_pretrained(tmp_path)
-    saved = load_file(tmp_path / "model.safetensors")
-    assert "network.lm_head.weight" not in saved
-    reloaded, info = DiffusionLanguageModel.from_pretrained(
-        tmp_path, output_loading_info=True
-    )
-    assert not info["missing_keys"] and not info["unexpected_keys"]
-    assert _is_tied(reloaded.network)
-    batch = _tokens(batch=4)
+def test_a_tied_network_read_back_gives_the_same_loss(tmp_path: Path) -> None:
+    network = _network(tie_word_embeddings=True)
+    network.save_pretrained(tmp_path)
+    reloaded = NemotronLabsDiffusionModel.from_pretrained(tmp_path)
+    assert _is_tied(reloaded)
+    method = nemotron_diffusion_method(mask_token_id=MASK)
+    batch = {"input_ids": _tokens(batch=4)}
     losses = [
-        m(input_ids=batch, generator=torch.Generator().manual_seed(3)).loss
-        for m in (model, reloaded)
+        method.loss(m, batch, generator=torch.Generator().manual_seed(3)).loss
+        for m in (network, reloaded)
     ]
     assert torch.equal(losses[0], losses[1])
+
+
+def _with_options(name: str, **options: Any) -> PreTrainedConfig:
+    """The class's configuration of the small model of ``name``, built again
+    with ``options``."""
+    config = small_models.config(name)
+    return type(config).from_dict({**config.to_dict(), **options})
 
 
 @pytest.mark.parametrize(
@@ -273,62 +254,25 @@ def test_a_composed_model_with_a_tied_port_saves_and_reads_back(
         lambda **o: TransformerConfig(
             vocab_size=VOCAB, hidden_size=32, num_heads=4, **o
         ),
-        lambda **o: ELFConfig(**o),
-        lambda **o: ELFRepresentationConfig(**o),
         lambda **o: EmbeddingRepresentationConfig(**o),
+        *(
+            functools.partial(_with_options, name)
+            for name in small_models.NAMES
+            if name != "nemotron"
+        ),
     ],
     ids=[
         "ddit",
         "ddit-continuous",
         "transformer",
-        "elf",
-        "elf-representation",
         "embedding",
+        *(name for name in small_models.NAMES if name != "nemotron"),
     ],
 )
-def test_a_network_without_a_tieable_output_layer_refuses_the_flag(
+def test_the_other_configurations_refuse_the_flag(
     config: Callable[..., PreTrainedConfig],
 ) -> None:
     assert config().tie_word_embeddings is False
     assert config(tie_word_embeddings=False).tie_word_embeddings is False
     with pytest.raises(ValueError, match="tie_word_embeddings"):
         config(tie_word_embeddings=True)
-
-
-@pytest.mark.parametrize("name", list(PORTS))
-def test_an_untied_composed_checkpoint_saved_with_the_flag_reads_back_identically(
-    tmp_path: Path,
-    name: str,
-    caplog: pytest.LogCaptureFixture,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # As above, for a composed model saved by an earlier version.
-    _, config = PORTS[name]
-    torch.manual_seed(1)
-    model = DiffusionLanguageModel(mdlm_config(network=config(), mask_token_id=MASK))
-    model.save_pretrained(tmp_path)
-    saved = json.loads((tmp_path / "config.json").read_text())
-    saved["network"]["tie_word_embeddings"] = True
-    (tmp_path / "config.json").write_text(json.dumps(saved))
-    with _transformers_warnings(caplog, monkeypatch) as logged:
-        reloaded, info = DiffusionLanguageModel.from_pretrained(
-            tmp_path, output_loading_info=True
-        )
-    (record,) = logged
-    assert _NOT_TIED in record.getMessage()
-    assert "network.lm_head.weight" in record.getMessage()
-    assert not info["missing_keys"] and not info["unexpected_keys"]
-    assert reloaded.network.config.tie_word_embeddings is True
-    assert not _is_tied(reloaded.network)
-    for key, value in model.state_dict().items():
-        assert torch.equal(reloaded.state_dict()[key], value), key
-    batch = _tokens(batch=4)
-    losses = [
-        m(input_ids=batch, generator=torch.Generator().manual_seed(3)).loss
-        for m in (model, reloaded)
-    ]
-    assert torch.equal(losses[0], losses[1])
-    # The flag of the nested network, cleared, keeps the two apart.
-    reloaded.network.config.tie_word_embeddings = False
-    reloaded.tie_weights()
-    assert not _is_tied(reloaded.network)

@@ -39,18 +39,21 @@ from transformers import DynamicCache
 from transformers.models.ministral3 import modeling_ministral3
 from transformers.models.qwen2 import modeling_qwen2
 
-from dlmkit.models import DreamModel, NemotronDiffusionModel
+from dlmkit.models import NemotronLabsDiffusionModel
 from dlmkit.models._layers import (
     structured_attention_bias,
     structured_backbone_arguments,
 )
+from dlmkit.models.dream.modeling_dream import DreamModel
 from dlmkit.types import DiffusionState
 from tests.models.test_prefix_cache_ports import (
     ATTENTION,
     MASK,
     PORTS,
     Network,
+    _backbone,
     _dream_config,
+    _head,
     _model,
     _nemotron_config,
     _ready,
@@ -77,7 +80,7 @@ def _network(
         nemotron = _nemotron_config()
         if not grouped:
             nemotron.num_key_value_heads = nemotron.num_attention_heads
-        network: Network = NemotronDiffusionModel(nemotron)
+        network: Network = NemotronLabsDiffusionModel(nemotron)
     else:
         dream = _dream_config()
         if not grouped:
@@ -295,7 +298,7 @@ def _prefilled(network: Network, ids: Tensor, prefix: int) -> DynamicCache:
     causal call with an explicit bias (the route before this rule)."""
     cache = DynamicCache()
     allowed = _causal(ids.shape[0], prefix)
-    network.model(
+    _backbone(network)(
         input_ids=ids[:, :prefix],
         attention_mask=structured_attention_bias(network, allowed),
         position_ids=_arange(ids.shape[0], 0, prefix),
@@ -334,13 +337,13 @@ def _call(network: Network, ids: Tensor, case: _Case, route: str) -> Tensor:
             position_ids=positions,
             cache=cache,
         ).logits
-    hidden = network.model(
+    hidden = _backbone(network)(
         input_ids=new,
         attention_mask=structured_attention_bias(network, case.allowed),
         position_ids=positions,
         cache=cache,
     ).last_hidden_state
-    return network.lm_head(hidden)
+    return _head(network)(hidden)
 
 
 @pytest.mark.parametrize("grouped", [True, False], ids=["grouped", "not_grouped"])
@@ -483,12 +486,12 @@ def test_the_bidirectional_fallback_ignores_non_consecutive_positions(
                 input_ids=ids, attention_mask=allowed, position_ids=positions
             ).logits
         assert calls and all(call.mask is None for call in calls)
-        hidden = network.model(
+        hidden = _backbone(network)(
             input_ids=ids,
             attention_mask=structured_attention_bias(network, allowed),
             position_ids=positions,
         ).last_hidden_state
-    assert torch.equal(port_logits, network.lm_head(hidden))
+    assert torch.equal(port_logits, _head(network)(hidden))
 
 
 # --- padding through predict --------------------------------------------------
@@ -553,7 +556,7 @@ def test_the_configuration_stays_bidirectional_after_a_causal_call(
     def fail(*_: Any, **__: Any) -> Any:
         raise RuntimeError("a failing layer")
 
-    monkeypatch.setattr(network.model.layers[1], "forward", fail)
+    monkeypatch.setattr(_backbone(network).layers[1], "forward", fail)
     with pytest.raises(RuntimeError, match="a failing layer"), torch.no_grad():
         network(input_ids=ids, attention_mask=_causal(2, 6))
     assert network.config.is_causal is False

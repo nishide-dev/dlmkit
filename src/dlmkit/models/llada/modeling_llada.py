@@ -1,9 +1,14 @@
-"""DLMKit's port of the LLaDA network.
+"""The LLaDA network under the publishers' parameter names (private).
 
 Written from the description of the published network's behaviour (Nie et
 al., 2025, and the published checkpoint's names and shapes), with
 transformers' building blocks for the normalisation and the feed-forward
-layer. No code of the publishers is copied (``docs/licensing.md``).
+layer. No code of the publishers is copied (``docs/licensing.md``). The
+modules are named as in the published checkpoint, so that the checkpoint is
+read and written without a renaming: ``model.transformer.wte``,
+``model.transformer.blocks.N.{attn_norm, q_proj, k_proj, v_proj, attn_out,
+ff_norm, ff_proj, up_proj, ff_out}``, ``model.transformer.ln_f`` and
+``model.transformer.ff_out``.
 
 What the port reproduces of the published network, because its logits depend
 on it bit for bit in bfloat16:
@@ -53,7 +58,9 @@ part of the computation is per position, and the rotary frequencies depend
 on ``rope_theta`` alone, so this gives the rows of the call on all ``p + q``
 positions in every configuration. The published weights were trained with
 bidirectional attention, under which the cached positions would see later
-ones: the model's ``predict`` refuses such a call on a non-empty cache.
+ones: :meth:`BoundMethod.predict <dlmkit.methods.BoundMethod.predict>`, the
+``predict`` of a method bound to the network, refuses such a call on a
+non-empty cache. A direct call of the network does not check this.
 Declaring the capability is a statement about the exactness of the cached
 call under a structure whose prefix does not look forward, not about what
 the published weights produce under such a structure.
@@ -66,8 +73,9 @@ import torch.nn.functional as F
 from torch import Tensor, nn
 from torch.nn.attention import SDPBackend, sdpa_kernel
 from transformers import Cache, PreTrainedModel
+from transformers.activations import ACT2FN
 from transformers.modeling_layers import GradientCheckpointingLayer
-from transformers.models.llama.modeling_llama import LlamaMLP, LlamaRMSNorm
+from transformers.models.llama.modeling_llama import LlamaRMSNorm
 
 from dlmkit.models._layers import checked_position_ids, network_mask
 from dlmkit.models._network import (
@@ -80,27 +88,23 @@ from dlmkit.models._prefix_cache import (
     network_prefix_length,
     refuse_checkpointed_cache,
 )
-from dlmkit.models.llada._rotary import LLaDARotary
+from dlmkit.models.llada._rotary import LLaDARotary, _rotate_half
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
 
 
-def _rotate_half(x: Tensor) -> Tensor:
-    """``(-x2, x1)`` for the halves ``x1, x2`` of the last dimension."""
-    first, second = x.chunk(2, dim=-1)
-    return torch.cat((-second, first), dim=-1)
-
-
-class LLaDAAttention(nn.Module):
-    """Bidirectional multi-head attention with rotary embeddings and
-    optional key/value head sharing; no biases."""
+class LLaDABlock(GradientCheckpointingLayer):
+    """A pre-norm block under the publishers' names: bidirectional attention
+    with rotary embeddings and a SwiGLU feed-forward layer, each after an RMS
+    normalisation and added to the residual stream; no biases."""
 
     def __init__(self, config: LLaDAConfig) -> None:
         super().__init__()
-        self.num_heads = config.num_attention_heads
-        self.num_key_value_heads = config.num_key_value_heads
-        self.head_dim = config.hidden_size // config.num_attention_heads
+        width = config.d_model
+        self.num_heads = config.n_heads
+        self.num_key_value_heads = config.n_kv_heads
+        self.head_dim = width // config.n_heads
         self.full_precision = config.rope_full_precision
-        width = config.hidden_size
+        self.attn_norm = LlamaRMSNorm(width, eps=config.rms_norm_eps)
         self.q_proj = nn.Linear(width, self.num_heads * self.head_dim, bias=False)
         self.k_proj = nn.Linear(
             width, self.num_key_value_heads * self.head_dim, bias=False
@@ -108,7 +112,12 @@ class LLaDAAttention(nn.Module):
         self.v_proj = nn.Linear(
             width, self.num_key_value_heads * self.head_dim, bias=False
         )
-        self.o_proj = nn.Linear(self.num_heads * self.head_dim, width, bias=False)
+        self.attn_out = nn.Linear(self.num_heads * self.head_dim, width, bias=False)
+        self.ff_norm = LlamaRMSNorm(width, eps=config.rms_norm_eps)
+        self.ff_proj = nn.Linear(width, config.intermediate_size, bias=False)
+        self.up_proj = nn.Linear(width, config.intermediate_size, bias=False)
+        self.ff_out = nn.Linear(config.intermediate_size, width, bias=False)
+        self.act_fn = ACT2FN["silu"]
         # Every backend but the memory-efficient one (and the ERROR value).
         self.backends: list[SDPBackend] | None = (
             [
@@ -131,16 +140,16 @@ class LLaDAAttention(nn.Module):
             )
         return rotated.to(x.dtype)
 
-    def forward(
+    def attention(
         self,
         hidden: Tensor,
         sin: Tensor,
         cos: Tensor,
         bias: Tensor | None,
-        *,
-        cache: Cache | None = None,
-        layer_index: int = 0,
+        cache: Cache | None,
+        layer_index: int,
     ) -> Tensor:
+        """The attention of the normalised ``hidden``, projected out."""
         batch, length, width = hidden.shape
         q = self.q_proj(hidden).view(batch, length, self.num_heads, self.head_dim)
         k = self.k_proj(hidden).view(
@@ -170,21 +179,7 @@ class LLaDAAttention(nn.Module):
             with sdpa_kernel(self.backends):
                 out = F.scaled_dot_product_attention(q, k, v, attn_mask=bias)
         out = out.transpose(1, 2).contiguous().view(batch, length, width)
-        return self.o_proj(out)
-
-
-class LLaDADecoderLayer(GradientCheckpointingLayer):
-    """A pre-norm block: attention and a SwiGLU feed-forward layer, each
-    after an RMS normalisation and added to the residual stream."""
-
-    def __init__(self, config: LLaDAConfig) -> None:
-        super().__init__()
-        self.input_layernorm = LlamaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
-        self.self_attn = LLaDAAttention(config)
-        self.post_attention_layernorm = LlamaRMSNorm(
-            config.hidden_size, eps=config.rms_norm_eps
-        )
-        self.mlp = LlamaMLP(config)
+        return self.attn_out(out)
 
     def forward(
         self,
@@ -196,83 +191,95 @@ class LLaDADecoderLayer(GradientCheckpointingLayer):
         cache: Cache | None = None,
         layer_index: int = 0,
     ) -> Tensor:
-        if cache is None:
-            hidden = hidden + self.self_attn(
-                self.input_layernorm(hidden), sin, cos, bias
-            )
-        else:
-            hidden = hidden + self.self_attn(
-                self.input_layernorm(hidden),
-                sin,
-                cos,
-                bias,
-                cache=cache,
-                layer_index=layer_index,
-            )
-        return hidden + self.mlp(self.post_attention_layernorm(hidden))
+        hidden = hidden + self.attention(
+            self.attn_norm(hidden), sin, cos, bias, cache, layer_index
+        )
+        x = self.ff_norm(hidden)
+        return hidden + self.ff_out(self.act_fn(self.ff_proj(x)) * self.up_proj(x))
 
 
-class LLaDABody(nn.Module):
-    """The token embedding, the blocks and the final normalisation (the
-    ``model`` of :class:`LLaDAModel`, a container without a forward of its
-    own)."""
+class LLaDATransformer(nn.Module):
+    """The embedding, the blocks, the final normalisation and the output
+    layer (a container without a forward of its own)."""
 
     def __init__(self, config: LLaDAConfig) -> None:
         super().__init__()
+        vocab = config.network_vocab_size
         # Typed as a module: resizing the vocabulary may replace it.
-        self.embed_tokens: nn.Module = nn.Embedding(
-            config.vocab_size, config.hidden_size
-        )
-        self.layers = nn.ModuleList(
-            LLaDADecoderLayer(config) for _ in range(config.num_hidden_layers)
-        )
-        self.norm = LlamaRMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.wte: nn.Module = nn.Embedding(vocab, config.d_model)
+        self.blocks = nn.ModuleList(LLaDABlock(config) for _ in range(config.n_layers))
+        self.ln_f = LlamaRMSNorm(config.d_model, eps=config.rms_norm_eps)
+        self.ff_out: nn.Module = nn.Linear(config.d_model, vocab, bias=False)
 
 
-class LLaDAModel(SDPAAttention, LLaDARotary, DiffusionNetwork):
-    """DLMKit's port of the LLaDA network, a ``PreTrainedModel`` with the
-    network call of :class:`~dlmkit.models.DiffusionNetwork`.
+class LLaDAContainer(nn.Module):
+    """The ``model`` of :class:`LLaDAModelLM`, holding ``transformer``."""
 
-    The modules have transformers' Llama names (``model.embed_tokens``,
-    ``model.layers.N.self_attn.q_proj``, ``model.layers.N.mlp.gate_proj``,
-    ``model.norm``, ``lm_head``); reading a published checkpoint
-    (``DiffusionLanguageModel.from_pretrained``) maps its names onto them, and
-    ``save_pretrained`` writes these names, so a saved port is read back
-    without a mapping. The module
-    docstring lists the numerical details reproduced from the published
-    network.
+    def __init__(self, config: LLaDAConfig) -> None:
+        super().__init__()
+        self.transformer = LLaDATransformer(config)
 
-    The network is not conditioned on time: ``timestep`` is accepted, as by
-    every network, and not read. Gradient checkpointing is supported
-    (``supports_gradient_checkpointing``): enable it with transformers'
-    ``activation_checkpointing_enable`` (transformers deprecates the older
-    name ``gradient_checkpointing_enable``). Attention is computed with
-    ``torch.nn.functional.scaled_dot_product_attention``: the configuration's
-    ``_attn_implementation`` is ``"sdpa"``, and another ``attn_implementation``
-    is refused. The keys and values of a clean prefix can be cached between
-    calls (``cache``, the module docstring).
+
+def _attention_bias(mask: Tensor | None) -> Tensor | None:
+    """The float32 attention bias of a checked mask: 0 where attention is
+    allowed and float32's lowest value elsewhere, for a structure
+    ``[B, 1, L, K]`` as given or a key mask ``[B, K]`` as ``[B, 1, 1, K]``;
+    ``None`` without a mask or when every key is valid."""
+    if mask is None or not (mask.dim() == 4 or not bool(mask.all())):
+        return None
+    allowed = mask if mask.dim() == 4 else mask[:, None, None, :]
+    lowest = torch.finfo(torch.float32).min
+    return torch.where(
+        allowed,
+        torch.zeros((), dtype=torch.float32, device=mask.device),
+        torch.full((), lowest, dtype=torch.float32, device=mask.device),
+    )
+
+
+class LLaDAModelLM(SDPAAttention, LLaDARotary, DiffusionNetwork):
+    """The LLaDA network with the publishers' parameter names and
+    configuration (:class:`LLaDAConfig`, ``model_type`` ``"llada"``).
+
+    The published checkpoint is read with ``from_pretrained`` as it is, and
+    ``save_pretrained`` writes the same names. The network is not
+    conditioned on time (``timestep`` is accepted and not read); it takes a
+    structured attention mask, position ids and the cache of a clean prefix;
+    attention is computed with ``scaled_dot_product_attention`` only.
+    Gradient checkpointing is supported.
+
+    With ``exact_attention_kernel`` (the default), each attention call
+    excludes torch's memory-efficient backend, as the published network
+    does: it sets torch's process-wide backend flags with
+    ``torch.nn.attention.sdpa_kernel`` for the duration of the call and
+    restores them afterwards. Other threads of the process see the
+    restricted setting during the call, so with the option on the model must
+    not run concurrently with other attention calls in the same process.
+
+    The network refuses, when it is built, a configuration that
+    :meth:`LLaDAConfig.check` refuses (one changed after it was built). The
+    model does not generate (it has no ``generate``): sampling is a
+    sampler's.
     """
 
     config_class = LLaDAConfig
     config: LLaDAConfig
     base_model_prefix = "model"
-    _no_split_modules = ["LLaDADecoderLayer"]  # noqa: RUF012 - transformers reads and replaces it
-    # Tied when config.tie_word_embeddings is set (False by default and in
-    # every published checkpoint), as in transformers' causal language models.
-    _tied_weights_keys = {"lm_head.weight": "model.embed_tokens.weight"}  # noqa: RUF012 - transformers reads and replaces it
+    _no_split_modules = ["LLaDABlock"]  # noqa: RUF012 - transformers reads and replaces it
+    # Tied only with config.tie_word_embeddings, which the configuration
+    # refuses (False in every published checkpoint).
+    _tied_weights_keys = {  # noqa: RUF012 - transformers reads and replaces it
+        "model.transformer.ff_out.weight": "model.transformer.wte.weight"
+    }
     supports_gradient_checkpointing = True
 
-    # The initialisation of the published network's family, not
-    # DiffusionNetwork's rule of the layers' reset_parameters.
+    # The initialisation of transformers' models, not DiffusionNetwork's rule
+    # of the layers' reset_parameters.
     _init_weights = PreTrainedModel._init_weights
 
     reads_time = False
-    # The time is not read, so a time per position is accepted (and ignored).
-    # Structured masks and position ids are taken, though the published
-    # network was not trained with them (the module docstring). The cache of
-    # a clean prefix in every configuration: no option makes a position's
-    # computation outside the attention depend on other positions or on the
-    # call (the rotary frequencies depend on rope_theta alone).
+    # The time is not read, so a time per position is accepted
+    # (and ignored); structured masks, position ids and the cache of a clean
+    # prefix are taken.
     capabilities: tuple[str, ...] = (
         "attention_structure",
         "position_ids",
@@ -281,14 +288,28 @@ class LLaDAModel(SDPAAttention, LLaDARotary, DiffusionNetwork):
     )
 
     def __init__(self, config: LLaDAConfig) -> None:
+        # The configuration may have been changed since it was built (by
+        # from_pretrained's keyword arguments, among others): refuse a state
+        # its arguments would be refused in.
+        config.check()
         super().__init__(config)
-        self.vocab_size = config.vocab_size
-        self.model = LLaDABody(config)
-        self.lm_head = nn.Linear(config.hidden_size, config.vocab_size, bias=False)
-        # The rotary table, built on first use (not a buffer: it is computed
-        # on the CPU, whatever device the model is built or loaded on).
+        self.vocab_size = config.network_vocab_size
+        self.model = LLaDAContainer(config)
+        # The rotary table, built on first use (LLaDARotary).
         self._rotary: dict[Any, tuple[Tensor, Tensor]] = {}
         self.post_init()
+
+    def get_input_embeddings(self) -> nn.Module:
+        return self.model.transformer.wte
+
+    def set_input_embeddings(self, value: nn.Module) -> None:
+        self.model.transformer.wte = value
+
+    def get_output_embeddings(self) -> nn.Module:
+        return self.model.transformer.ff_out
+
+    def set_output_embeddings(self, new_embeddings: nn.Module) -> None:
+        self.model.transformer.ff_out = new_embeddings
 
     def forward(
         self,
@@ -309,9 +330,10 @@ class LLaDAModel(SDPAAttention, LLaDARotary, DiffusionNetwork):
                 valid positions, whose padded keys are not attended to; or a
                 structured mask ``[B, 1, L, L]``, true (or 1) where the query
                 may attend to the key, applied as given. Every query must
-                allow at least one key: the model's ``predict`` builds the
-                mask from the state's structure and validity mask and adds
-                each query's own key; in a direct call, the output of a row
+                allow at least one key: :meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` builds the mask from
+                the state's structure and validity mask and adds each
+                query's own key; in a direct call, the output of a row
                 that allows none is unspecified (it is not refused). A
                 ``[B, L]`` mask is converted to booleans without a check of
                 its shape or values; a mask of another number of dimensions
@@ -330,8 +352,9 @@ class LLaDAModel(SDPAAttention, LLaDARotary, DiffusionNetwork):
                 layer when ``p > 0``; an empty one to start). Each layer
                 appends those of the ``L`` positions given and attends to all
                 ``p + L``; the mask is then ``[B, p + L]`` or ``[B, 1, L, p +
-                L]``, checked. The cache keeps what was appended (the
-                model's ``predict`` cuts it back).
+                L]``, checked. The cache keeps what was appended
+                (:meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` cuts it back).
 
         Raises:
             ValueError: If ``latents`` is given, ``input_ids`` is missing, or
@@ -349,63 +372,30 @@ class LLaDAModel(SDPAAttention, LLaDARotary, DiffusionNetwork):
         """
         del timestep
         tokens = check_inputs(self, input_ids, latents)
-        if cache is not None:
-            return self._run_cached(tokens, attention_mask, position_ids, cache)
-        mask = network_mask(attention_mask, tokens.shape)
-        positions = checked_position_ids(position_ids, tokens.shape)
-        hidden = self.model.embed_tokens(tokens)
+        transformer = self.model.transformer
         batch, length = tokens.shape
-        if positions is None:
-            sin, cos = self.rotary_table(length, hidden.device)
-        else:
-            sin, cos = self.rotary_at(positions, hidden.device)
-        bias = None
-        if mask is not None and (mask.dim() == 4 or not bool(mask.all())):
-            # 0 where attention is allowed, float32's lowest value elsewhere:
-            # the structure [B, 1, L, L], or a key bias [B, 1, 1, L] for
-            # padding, broadcast over the queries.
-            allowed = mask if mask.dim() == 4 else mask.view(batch, 1, 1, length)
-            lowest = torch.finfo(torch.float32).min
-            bias = torch.where(
-                allowed,
-                torch.zeros((), dtype=torch.float32, device=mask.device),
-                torch.full((), lowest, dtype=torch.float32, device=mask.device),
-            )
-        for layer in self.model.layers:
-            hidden = layer(hidden, sin, cos, bias)
-        return NetworkOutput(logits=self.lm_head(self.model.norm(hidden)))
-
-    def _run_cached(
-        self,
-        tokens: Tensor,
-        attention_mask: Tensor | None,
-        position_ids: Tensor | None,
-        cache: Cache,
-    ) -> NetworkOutput:
-        """The call after the positions ``cache`` holds (see ``forward``)."""
-        past = network_prefix_length(
-            cache, self.config.num_hidden_layers, type(self).__name__
-        )
+        if cache is None:
+            mask = network_mask(attention_mask, tokens.shape)
+            positions = checked_position_ids(position_ids, tokens.shape)
+            hidden = transformer.wte(tokens)
+            if positions is None:
+                sin, cos = self.rotary_table(length, hidden.device)
+            else:
+                sin, cos = self.rotary_at(positions, hidden.device)
+            bias = _attention_bias(mask)
+            for block in transformer.blocks:
+                hidden = block(hidden, sin, cos, bias)
+            return NetworkOutput(logits=transformer.ff_out(transformer.ln_f(hidden)))
+        past = network_prefix_length(cache, self.config.n_layers, type(self).__name__)
         refuse_checkpointed_cache(self)
-        batch, length = tokens.shape
         mask = network_mask(attention_mask, tokens.shape, past)
         positions = checked_position_ids(position_ids, tokens.shape)
         if positions is None:
             positions = torch.arange(past, past + length, device=tokens.device)
             positions = positions[None].expand(batch, length)
-        hidden = self.model.embed_tokens(tokens)
+        hidden = transformer.wte(tokens)
         sin, cos = self.rotary_at(positions, hidden.device)
-        bias = None
-        if mask is not None and (mask.dim() == 4 or not bool(mask.all())):
-            # As in the call without a cache: the rectangular structure
-            # [B, 1, L, p + L], or a key bias [B, 1, 1, p + L] for padding.
-            allowed = mask if mask.dim() == 4 else mask[:, None, None, :]
-            lowest = torch.finfo(torch.float32).min
-            bias = torch.where(
-                allowed,
-                torch.zeros((), dtype=torch.float32, device=mask.device),
-                torch.full((), lowest, dtype=torch.float32, device=mask.device),
-            )
-        for index, layer in enumerate(self.model.layers):
-            hidden = layer(hidden, sin, cos, bias, cache=cache, layer_index=index)
-        return NetworkOutput(logits=self.lm_head(self.model.norm(hidden)))
+        bias = _attention_bias(mask)
+        for index, block in enumerate(transformer.blocks):
+            hidden = block(hidden, sin, cos, bias, cache=cache, layer_index=index)
+        return NetworkOutput(logits=transformer.ff_out(transformer.ln_f(hidden)))

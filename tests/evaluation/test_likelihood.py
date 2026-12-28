@@ -22,7 +22,13 @@ from dlmkit.evaluation import (
 )
 from dlmkit.evaluation.metrics.likelihood import stratified_times
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import DiffusionLanguageModel, mdlm_config, sedd_config
+from dlmkit.methods import (
+    BoundMethod,
+    mdlm_method,
+    sedd_method,
+    sedd_uniform_method,
+)
+from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.parameterizations.base import Parameterization
 from dlmkit.processes import MaskedDiffusion, UniformDiffusion
 from dlmkit.processes.base import GenerativeProcess
@@ -213,17 +219,12 @@ def test_the_estimators_draws_are_the_enumerated_integrand() -> None:
 
 def test_the_draws_of_a_tiny_network_are_the_enumerated_integrand() -> None:
     torch.manual_seed(0)
-    model = DiffusionLanguageModel(
-        mdlm_config(
-            vocab_size=5,
-            mask_token_id=4,
-            schedule=LogLinearInterpolatingSchedule(eps=0.0),
-            hidden_size=16,
-            num_layers=1,
-            num_heads=2,
-            cond_dim=8,
-        )
+    network = DDiTModel(
+        DDiTConfig(vocab_size=5, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8)
     )
+    model = mdlm_method(
+        mask_token_id=4, schedule=LogLinearInterpolatingSchedule(eps=0.0)
+    ).bind(network)
     model.eval()
     mask = 4
     x0 = torch.tensor([[0, 1, 2, 3], [3, 3, 0, 1]])
@@ -412,20 +413,15 @@ def test_rows_without_a_target_are_refused() -> None:
 
 def _tiny(
     schedule: LogLinearInterpolatingSchedule | None = None,
-) -> DiffusionLanguageModel:
+) -> BoundMethod:
     torch.manual_seed(0)
-    config = mdlm_config(
-        vocab_size=9,
-        schedule=schedule,
-        hidden_size=16,
-        num_layers=1,
-        num_heads=2,
-        cond_dim=8,
+    network = DDiTModel(
+        DDiTConfig(vocab_size=9, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8)
     )
-    return DiffusionLanguageModel(config)
+    return mdlm_method(mask_token_id=8, schedule=schedule).bind(network)
 
 
-def test_a_composed_model_keeps_its_mode() -> None:
+def test_a_bound_model_keeps_its_mode() -> None:
     model = _tiny(LogLinearInterpolatingSchedule(eps=0.0))
     model.train()
     ids = torch.randint(0, 8, (3, 6), generator=torch.Generator().manual_seed(0))
@@ -433,7 +429,7 @@ def test_a_composed_model_keeps_its_mode() -> None:
         model, ids, num_time_samples=4, generator=torch.Generator().manual_seed(0)
     )
     assert math.isfinite(bound.nelbo) and bound.nelbo > 0
-    assert model.training
+    assert all(module.training for module in model.modules())
 
 
 class Scaled(InterpolatingSchedule):
@@ -567,11 +563,24 @@ def test_the_estimator_converges_under_another_schedule() -> None:
 
 @pytest.mark.parametrize("graph", ["absorbing", "uniform"])
 def test_sedd_is_refused(graph: Literal["absorbing", "uniform"]) -> None:
-    config = sedd_config(
-        graph=graph, vocab_size=9, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8
+    method = (
+        sedd_method(mask_token_id=8, time_range=None)
+        if graph == "absorbing"
+        else sedd_uniform_method(vocab_size=9)
     )
+    network = DDiTModel(
+        DDiTConfig(
+            vocab_size=9,
+            hidden_size=16,
+            num_layers=1,
+            num_heads=2,
+            cond_dim=8,
+            time_conditioning=True,
+        )
+    )
+    model = method.bind(network)
     with pytest.raises(IncompatibleComponentsError):
-        check_masked_bound(DiffusionLanguageModel(config))
+        check_masked_bound(model)
 
 
 def test_uniform_diffusion_is_refused() -> None:

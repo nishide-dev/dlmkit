@@ -12,15 +12,7 @@ from transformers import PreTrainedModel
 from transformers.cache_utils import DynamicLayer
 from transformers.utils import ModelOutput
 
-from dlmkit.models._backbone_ends import BackboneEnds
-from dlmkit.models._layers import (
-    SelfConditionProjection,
-    TokenEmbedding,
-    ZeroLinear,
-    input_dtype,
-    reset_module,
-)
-from dlmkit.models._saving import OwnNamesOnSave
+from dlmkit.models._layers import input_dtype, reset_module
 from dlmkit.types import DiffusionState
 
 
@@ -33,14 +25,14 @@ class NetworkOutput(ModelOutput):
             network that reads tokens, ``[B, L, D]`` for one that reads
             continuous states. It has no fixed meaning until a
             parameterization gives it one (a distribution over clean tokens, a
-            log-score, a clean state, a velocity), which is why the composed
-            model's ``predict`` is the way to a prediction.
+            log-score, a clean state, a velocity), which is why the bound
+            method's ``predict`` is the way to a prediction.
     """
 
     logits: Tensor | None = None
 
 
-class DiffusionNetwork(OwnNamesOnSave):
+class DiffusionNetwork(PreTrainedModel):
     """The base of the networks: a ``PreTrainedModel`` that maps a noisy state
     and its time to a raw output.
 
@@ -53,23 +45,23 @@ class DiffusionNetwork(OwnNamesOnSave):
       tokens; ``latents``: a continuous state ``[B, L, D]``, for one that
       reads continuous states. Exactly one is given, the one the network's
       configuration names.
-    - ``timestep``: ``[B]``, the time input of the network: the time
-      ``t in [0, 1]`` (``t = 0`` data, ``t = 1`` noise), or another function
-      of it that the composed model chooses (the total noise level of the
-      discrete family, for SEDD).
+    - ``timestep``: ``[B]``, the time input of the network: the time ``t in [0,
+      1]`` (``t = 0`` data, ``t = 1`` noise), or another function of it that the
+      method chooses with ``time_input`` (the total noise level of the discrete
+      family, for SEDD).
     - ``attention_mask``: ``[B, L]``, true (or 1) at valid positions.
     - Inputs of a particular network come after these as keyword arguments
       (ELF: ``self_condition``, ``guidance_scale``, ``decode``).
 
-    The attributes below tell the composed model how to call the network and
-    which settings to compare with the other components:
+    The attributes below tell the method how to call the network and which
+    settings to compare with the other components:
 
     - ``reads_tokens``: whether the network reads ``input_ids`` (else
       ``latents``).
     - ``reads_time``: whether the output depends on ``timestep``. A network
       that accepts and ignores them (LLaDA, Dream, the DDiT without time
-      conditioning) says False; a caller that has no time to give (a
-      Diffusers text pipeline) can drive only such a network.
+      conditioning) says False; a caller that has no time to give can drive
+      only such a network.
     - ``vocab_size`` (networks that return logits): the size of the
       vocabulary, compared with the process's ``vocab_size`` and
       ``mask_token_id`` and with the representation's ``vocab_size``.
@@ -81,38 +73,37 @@ class DiffusionNetwork(OwnNamesOnSave):
     - ``state_inputs``: the keyword arguments that come from fields of such a
       state, as ``{argument: field}``.
     - ``cache_layer_types`` (networks that declare ``"prefix_cache"``): the
-      classes of transformers cache layer the composed model's ``predict``
-      accepts in a ``cache`` for this network, each layer's class exactly;
-      ``(DynamicLayer,)``, the plain layer that keeps every position, unless
-      the network says otherwise (DiffusionGemma also takes transformers'
-      sliding layer, and checks the order of its layers itself).
+      classes of transformers cache layer ``predict`` accepts in a ``cache`` for
+      this network, each layer's class exactly; ``(DynamicLayer,)``, the plain
+      layer that keeps every position, unless the network says otherwise
+      (DiffusionGemma also takes transformers' sliding layer, and checks the
+      order of its layers itself).
     - ``capabilities``: what the call takes beyond the above, as names of
       :data:`dlmkit.protocols.NETWORK_CAPABILITIES`. ``"attention_structure"``:
       ``attention_mask`` may also be ``[B, 1, L, L]`` boolean (True where the
-      query may attend to the key), applied as given;
-      ``"position_ids"``: a keyword ``position_ids`` (``[B, L]`` integers),
-      the positions to encode; ``"positionwise_time"``: ``timestep`` may be
-      ``[B, L]``, one time per position; ``"prefix_cache"``: a keyword
-      ``cache``, a transformers ``DynamicCache`` holding the keys and values
-      of earlier positions, read and appended to by each attention layer
-      (:data:`dlmkit.protocols.NETWORK_CAPABILITIES` gives what it
-      promises); ``"self_condition"``: a keyword ``self_condition``, the
-      state's previous estimate of the clean data per position
-      (``[B, L, ...]``); ``"target_time"``: a keyword ``target_time``, the
-      state's target time (a single time, one per row or one per position),
-      on which nothing the network computes depends at the positions of
-      time 0; ``"clean_tokens"``: a keyword ``clean_tokens``, the state's
-      clean token ids (``[B, L]`` integers), on which nothing the network
-      computes depends at the positions of positive time; ``"log_snr"``: a
-      keyword ``log_snr``, the state's log signal-to-noise ratio (a single
-      value, one per row or one per position, in its own dtype), on which
-      nothing the network computes depends at the positions of time 0. An
-      objective or sampler that needs
-      one lists it in ``requires_network``, and the model refuses a network
-      that does not declare it when it is assembled (or sampling starts).
-      The model passes a structure, position ids, a self-conditioning
-      input, a target time, clean tokens and a log-SNR only to a network
-      that declares them, and only when the state has them.
+      query may attend to the key), applied as given; ``"position_ids"``: a
+      keyword ``position_ids`` (``[B, L]`` integers), the positions to encode;
+      ``"positionwise_time"``: ``timestep`` may be ``[B, L]``, one time per
+      position; ``"prefix_cache"``: a keyword ``cache``, a transformers
+      ``DynamicCache`` holding the keys and values of earlier positions, read
+      and appended to by each attention layer
+      (:data:`dlmkit.protocols.NETWORK_CAPABILITIES` gives what it promises);
+      ``"self_condition"``: a keyword ``self_condition``, the state's previous
+      estimate of the clean data per position (``[B, L, ...]``);
+      ``"target_time"``: a keyword ``target_time``, the state's target time (a
+      single time, one per row or one per position), on which nothing the
+      network computes depends at the positions of time 0; ``"clean_tokens"``: a
+      keyword ``clean_tokens``, the state's clean token ids (``[B, L]``
+      integers), on which nothing the network computes depends at the positions
+      of positive time; ``"log_snr"``: a keyword ``log_snr``, the state's log
+      signal-to-noise ratio (a single value, one per row or one per position, in
+      its own dtype), on which nothing the network computes depends at the
+      positions of time 0. An objective or sampler that needs one lists it in
+      ``requires_network``, and a network that does not declare it is refused
+      when the method is bound to it (or sampling starts). ``predict`` passes a
+      structure, position ids, a self-conditioning input, a target time, clean
+      tokens and a log-SNR only to a network that declares them, and only when
+      the state has them.
 
     Initialisation: ``_init_weights(module)`` calls the module's
     ``reset_parameters`` when it has a callable one, and does nothing else.
@@ -124,9 +115,9 @@ class DiffusionNetwork(OwnNamesOnSave):
     ELF and a network of your own that does not override it. Every network
     subclasses this class, the ports included: a port keeps the
     initialisation of the published network's transformers family by
-    setting ``_init_weights`` to that family's (``LLaDAModel``:
+    setting ``_init_weights`` to that family's (``LLaDAModelLM``:
     ``PreTrainedModel._init_weights``; ``DreamModel`` and
-    ``NemotronDiffusionModel``, which also subclass the family's
+    ``NemotronLabsDiffusionModel``, which also subclass the family's
     ``PreTrainedModel`` after this class, that class's).
 
     When transformers calls ``_init_weights`` is its behaviour: as of
@@ -161,14 +152,16 @@ class DiffusionNetwork(OwnNamesOnSave):
     such a module. When rules run, and what was checked, are in
     ``docs/concepts/model.md``, "Calling a network".
 
-    ``save_pretrained`` writes the network's own parameter names, also after
-    loading with ``key_mapping``, as the composed model does.
+    ``save_pretrained`` is transformers'. After ``from_pretrained(...,
+    key_mapping=...)`` it writes the tensors that the mapping renamed under
+    their source names, and reading them back needs the same ``key_mapping``;
+    pass ``save_original_format=False`` to save the network's own names.
 
     This class holds only what every network shares. The input and output
     layers, ``get_output_embeddings`` and the refusal of resizing are each
-    network's own: DDiT and Transformer take theirs from
-    :class:`BackboneNetwork`, the ports from their transformers family, and
-    ELF and FLUNG 8B define the ones they have.
+    network's own: DDiT and Transformer share theirs, Dream and
+    Nemotron-Labs-Diffusion take them from their transformers family, and the
+    others define the ones they have.
     """
 
     reads_tokens: bool = True
@@ -237,42 +230,10 @@ def check_inputs(
     return given
 
 
-class BackboneNetwork(BackboneEnds, DiffusionNetwork):
-    """A network around an ``H``-wide backbone (DDiT, Transformer): the ends
-    those networks share. A network whose input and output layers have
-    another form (ELF, the ports, FLUNG 8B) subclasses
-    :class:`DiffusionNetwork` directly.
-
-    The backbone maps hidden states ``[B, L, H]``, the time input ``[B]`` and
-    a bool validity mask to ``[B, L, H]``. Around it, the input is a token
-    embedding (``embedding``) for tokens or a linear projection
-    (``in_proj``) for continuous states, and the output a projection to
-    logits over the vocabulary (``head``, zero at initialisation) or, for
-    continuous states, a linear projection back to their width
-    (``out_proj``). A network that reads continuous states may also read a
-    self-conditioning input: ``[state, self_condition]`` goes through
-    ``self_condition_proj`` (``[I | 0]`` at initialisation) before
-    ``in_proj``.
-
-    The layers and methods of the ends (``build_ends``, ``run_ends``,
-    ``self_conditioned``, the embedding accessors and the refusals) are
-    defined on a private mixin that this class puts before
-    :class:`DiffusionNetwork`; a subclass reaches and overrides them as
-    before. The layers are also declared here, on the public class.
-    """
-
-    backbone: nn.Module
-    embedding: TokenEmbedding
-    head: ZeroLinear
-    in_proj: nn.Linear
-    out_proj: nn.Linear
-    self_condition_proj: SelfConditionProjection
-
-
 RESIZING_GUIDANCE = (
     "resize the network where it supports it (the ports), or build it from a "
     "configuration with the new vocabulary size and load the weights that "
-    "carry over; then rebuild the composed model, since the process's "
+    "carry over; then build the method anew, since the process's "
     "vocab_size and mask_token_id must change together with the network"
 )
 

@@ -6,8 +6,8 @@ read from an empty state dict, so that every weight is missing and comes
 from the rules called at loading, must equal the model built directly with
 the same draws; and a model built on the meta device and initialised with
 ``init_weights`` must have the buffers of one built directly. These tests
-apply the same two kinds of comparison to DLMKit's networks,
-representations and composed models with tiny configurations, with the
+apply the same two kinds of comparison to DLMKit's networks, its embedding
+table and the publisher-named models with tiny configurations, with the
 attention and feed-forward values of ELF's encoder excluded from the weight
 comparison as described below.
 """
@@ -16,6 +16,7 @@ import copy
 import math
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
+from functools import partial
 from typing import Any
 
 import pytest
@@ -28,92 +29,16 @@ from transformers.models.qwen2 import Qwen2Config, Qwen2ForCausalLM
 from dlmkit.models import (
     DDiTConfig,
     DDiTModel,
-    DiffusionGemmaConfig,
-    DiffusionGemmaModel,
-    DiffusionLanguageModel,
-    DreamConfig,
-    DreamModel,
-    ELFConfig,
-    ELFModel,
-    ELFRepresentation,
-    ELFRepresentationConfig,
     EmbeddingRepresentation,
     EmbeddingRepresentationConfig,
-    FLUNGConfig,
-    FLUNGModel,
-    LLaDAConfig,
-    LLaDAModel,
-    NemotronDiffusionConfig,
-    NemotronDiffusionModel,
-    NemotronSigmaConfig,
-    NemotronSigmaModel,
     TransformerConfig,
     TransformerModel,
-    bd3lm_config,
-    diffucoder_config,
-    dream_config,
-    flung_8b_config,
-    llada_config,
-    nemotron_diffusion_config,
-    nemotron_sigma_config,
 )
-from tests.support.golden_models import CASES, TINY_T5, VOCAB
+from dlmkit.models.elf.modeling_elf import ELF
+from tests.models import small_models
 
 SIZES: dict[str, Any] = {"hidden_size": 32, "num_layers": 2, "num_heads": 2}
-MASK = VOCAB - 1
-PORT_SIZES: dict[str, Any] = {
-    "vocab_size": VOCAB,
-    "hidden_size": 32,
-    "intermediate_size": 48,
-    "num_hidden_layers": 2,
-    "num_attention_heads": 4,
-    "mask_token_id": MASK,
-}
-
-
-def _llada() -> LLaDAConfig:
-    return LLaDAConfig(**PORT_SIZES)
-
-
-def _dream() -> DreamConfig:
-    return DreamConfig(
-        **PORT_SIZES,
-        num_key_value_heads=2,
-        bos_token_id=0,
-        eos_token_id=0,
-        pad_token_id=0,
-    )
-
-
-def _nemotron() -> NemotronDiffusionConfig:
-    return NemotronDiffusionConfig(**PORT_SIZES, num_key_value_heads=2, head_dim=8)
-
-
-def _nemotron_sigma() -> NemotronSigmaConfig:
-    sizes = {key: value for key, value in PORT_SIZES.items() if key != "mask_token_id"}
-    return NemotronSigmaConfig(**sizes, num_key_value_heads=2, head_dim=8)
-
-
-def _diffusion_gemma() -> DiffusionGemmaConfig:
-    return DiffusionGemmaConfig(
-        text_config={
-            "vocab_size": VOCAB,
-            "hidden_size": 32,
-            "intermediate_size": 48,
-            "num_hidden_layers": 2,
-            "num_attention_heads": 4,
-            "num_key_value_heads": 2,
-            "head_dim": 8,
-            "global_head_dim": 16,
-            "num_global_key_value_heads": 1,
-            "sliding_window": 8,
-            "layer_types": ["sliding_attention", "full_attention"],
-            "num_experts": 4,
-            "top_k_experts": 2,
-            "moe_intermediate_size": 16,
-            "max_position_embeddings": 64,
-        }
-    )
+VOCAB = 64
 
 
 # The ELF encoder is transformers' T5EncoderModel nested inside a DLMKit
@@ -125,7 +50,7 @@ def _diffusion_gemma() -> DiffusionGemmaConfig:
 # package, which skips a module without parameters or buffers of its own:
 # these missing weights are then written by the generic rule of their own
 # layers instead. The encoder is meant to hold weights read from
-# T5 (a random one is refused by ``encode`` unless ``allow_random_encoder``),
+# T5 (the class refuses to encode with one it has not read),
 # so exactly these values, named below for the tiny T5 of two blocks, are left
 # out of the comparison; the encoder's other values (the shared embedding,
 # the layer norms) and every key are still compared.
@@ -173,82 +98,19 @@ MODELS: dict[
         lambda: TransformerConfig(embedding_dim=8, **SIZES),
         (),
     ),
-    "elf_network": (
-        ELFModel,
-        lambda: ELFConfig(
-            embedding_dim=8, max_position_embeddings=16, bottleneck_dim=4, **SIZES
-        ),
-        (),
-    ),
-    "llada": (LLaDAModel, _llada, ()),
-    "dream": (DreamModel, _dream, ()),
-    "nemotron_diffusion": (NemotronDiffusionModel, _nemotron, ()),
-    "diffusion_gemma": (DiffusionGemmaModel, _diffusion_gemma, ()),
-    "nemotron_sigma": (NemotronSigmaModel, _nemotron_sigma, ()),
-    "flung": (
-        FLUNGModel,
-        lambda: FLUNGConfig(vocab_size=VOCAB, intermediate_size=48, **SIZES),
-        (),
-    ),
     "embedding_representation": (
         EmbeddingRepresentation,
         lambda: EmbeddingRepresentationConfig(VOCAB, 8),
         (),
     ),
-    "elf_representation": (
-        ELFRepresentation,
-        lambda: ELFRepresentationConfig(
-            encoder=TINY_T5, vocab_size=60, allow_random_encoder=True
-        ),
-        _T5_RULES_ON_PARENTS,
-    ),
     **{
-        f"model_{name}": (
-            DiffusionLanguageModel,
-            build,
-            tuple(f"representation.{key}" for key in _T5_RULES_ON_PARENTS)
-            if name == "elf"
-            else (),
+        name: (
+            small_models.model_class(name),
+            partial(small_models.config, name),
+            _T5_RULES_ON_PARENTS if name == "elf" else (),
         )
-        for name, build in CASES.items()
+        for name in small_models.NAMES
     },
-    "model_llada": (
-        DiffusionLanguageModel,
-        lambda: llada_config(network=_llada()),
-        (),
-    ),
-    "model_dream": (
-        DiffusionLanguageModel,
-        lambda: dream_config(network=_dream()),
-        (),
-    ),
-    "model_diffucoder": (
-        DiffusionLanguageModel,
-        lambda: diffucoder_config(network=_dream()),
-        (),
-    ),
-    "model_nemotron_diffusion": (
-        DiffusionLanguageModel,
-        lambda: nemotron_diffusion_config(network=_nemotron()),
-        (),
-    ),
-    "model_bd3lm": (
-        DiffusionLanguageModel,
-        lambda: bd3lm_config(vocab_size=VOCAB, cond_dim=16, **SIZES),
-        (),
-    ),
-    "model_nemotron_sigma": (
-        DiffusionLanguageModel,
-        lambda: nemotron_sigma_config(network=_nemotron_sigma()),
-        (),
-    ),
-    "model_flung_8b": (
-        DiffusionLanguageModel,
-        lambda: flung_8b_config(
-            network=FLUNGConfig(vocab_size=VOCAB, intermediate_size=48, **SIZES)
-        ),
-        (),
-    ),
 }
 
 
@@ -350,15 +212,11 @@ def test_an_empty_checkpoint_gives_the_elf_encoder_another_spread() -> None:
     # N(0, (d_model * d_kv)^-1), only when built; read from an empty state
     # dict it has the spread of the generic rule of linear layers, the T5
     # configuration's initializer_factor (1.0).
-    config = ELFRepresentationConfig(
-        encoder=TINY_T5, vocab_size=60, allow_random_encoder=True
-    )
+    config = small_models.config("elf")
     torch.manual_seed(0)
-    built = ELFRepresentation(copy.deepcopy(config))
+    built = ELF(copy.deepcopy(config))
     with _uninitialised_memory_as_nan():
-        loaded = ELFRepresentation.from_pretrained(
-            None, config=copy.deepcopy(config), state_dict={}
-        )
+        loaded = ELF.from_pretrained(None, config=copy.deepcopy(config), state_dict={})
     for name, value in loaded.state_dict().items():
         assert not (value.is_floating_point() and bool(value.isnan().any())), name
     query = "encoder.encoder.block.0.layer.0.SelfAttention.q.weight"
@@ -391,60 +249,54 @@ def _family_model(
     return model_class(config_class(**fields))
 
 
-FAMILIES: dict[
-    str, tuple[Callable[[], PreTrainedConfig], type[PreTrainedModel], Any]
-] = {
-    "dream": (_dream, Qwen2ForCausalLM, Qwen2Config),
-    "nemotron": (_nemotron, Ministral3ForCausalLM, Ministral3Config),
-}
-PRESETS: dict[str, Callable[..., Any]] = {
-    "dream": dream_config,
-    "nemotron": nemotron_diffusion_config,
-    "llada": llada_config,
-}
-PORTS: dict[str, type[PreTrainedModel]] = {
-    "dream": DreamModel,
-    "nemotron": NemotronDiffusionModel,
-    "llada": LLaDAModel,
+FAMILIES: dict[str, tuple[type[PreTrainedModel], Any]] = {
+    "dream": (Qwen2ForCausalLM, Qwen2Config),
+    "nemotron": (Ministral3ForCausalLM, Ministral3Config),
 }
 
 
-def _port(name: str, config: PreTrainedConfig, nested: bool) -> nn.Module:
+def _port(name: str) -> nn.Module:
     torch.manual_seed(0)
-    if nested:
-        return DiffusionLanguageModel(PRESETS[name](network=config)).network
-    return PORTS[name](config)
+    return small_models.model_class(name)(small_models.config(name))
 
 
-@pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize("name", sorted(FAMILIES))
 def test_a_port_on_a_family_initialises_as_the_familys_model(
-    name: str, nested: bool
+    name: str,
 ) -> None:
     """The same draws give the same weights as the family's causal language
     model, whose modules are built and initialised in the same order."""
-    make_config, model_class, config_class = FAMILIES[name]
-    port = _port(name, make_config(), nested)
+    model_class, config_class = FAMILIES[name]
+    port = _port(name)
     torch.manual_seed(0)
-    family = _family_model(make_config(), model_class, config_class)
+    family = _family_model(small_models.config(name), model_class, config_class)
     expected = family.state_dict()
-    actual = port.state_dict()
+    heads = {"encoder.": "model.", "diffusion_head.": "lm_head."}
+    actual = {
+        next(
+            (
+                new + key.removeprefix(old)
+                for old, new in heads.items()
+                if key.startswith(old)
+            ),
+            key,
+        ): value
+        for key, value in port.state_dict().items()
+    }
     assert set(actual) == set(expected)
     for key, value in expected.items():
         torch.testing.assert_close(actual[key], value, rtol=0, atol=0, msg=key)
 
 
-@pytest.mark.parametrize("nested", [False, True])
-def test_the_llada_port_initialises_by_transformers_default_rule(nested: bool) -> None:
+def test_the_llada_port_initialises_by_transformers_default_rule() -> None:
     """transformers' default rule draws every linear and embedding weight from
     N(0, initializer_range^2); the layers' own rules (Kaiming uniform for a
     linear layer, N(0, 1) for an embedding) have a standard deviation five
     times larger or more at these sizes. For n draws, the sample mean has a
     standard error of sigma / sqrt(n) and the sample standard deviation one of
     about sigma / sqrt(2 n); both are allowed six of them."""
-    config = _llada()
-    sigma = config.initializer_range
-    port = _port("llada", config, nested)
+    port = _port("llada")
+    sigma = small_models.config("llada").initializer_range
     checked = 0
     for name, module in port.named_modules():
         if not isinstance(module, nn.Linear | nn.Embedding):

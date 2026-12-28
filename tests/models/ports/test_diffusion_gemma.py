@@ -1,11 +1,11 @@
-"""The DiffusionGemma port (text only) at a tiny size with random weights.
+"""DLMKit's call of DiffusionGemma (text only) at a tiny size with random weights.
 
-The port wraps transformers' own encoder and decoder of DiffusionGemma, so
-the reference is transformers' ``DiffusionGemmaForBlockDiffusion`` with the
-same weights, called as its generation calls it: the encoder writes the
+``DiffusionGemmaWrapper`` runs the encoder and decoder of transformers' own
+model, so the reference is another ``DiffusionGemmaForBlockDiffusion`` with
+the same weights, called as its generation calls it: the encoder writes the
 clean tokens into a cache built from the configuration (whose sliding layers
 keep the last ``sliding_window - 1`` keys), and the decoder reads it for the
-canvas, with the masks of transformers' own builders. The port does the
+canvas, with the masks of transformers' own builders. The wrapper does the
 same on the cache of its ``new_cache()``, the one transformers' generation
 builds. The clean positions have no output in transformers'
 model; their reference is the encoder's last hidden state through the same
@@ -43,13 +43,11 @@ from typing import Any
 
 import pytest
 import torch
-from torch import Tensor, nn
-from transformers import AutoConfig, AutoModel, DynamicCache
+from torch import Tensor
+from transformers import DynamicCache
 from transformers.cache_utils import DynamicLayer, DynamicSlidingWindowLayer
 from transformers.models.diffusion_gemma import (
-    DiffusionGemmaConfig as TransformersDiffusionGemmaConfig,
-)
-from transformers.models.diffusion_gemma import (
+    DiffusionGemmaConfig,
     DiffusionGemmaEncoderTextModel,
     DiffusionGemmaForBlockDiffusion,
 )
@@ -58,61 +56,28 @@ from transformers.models.diffusion_gemma.configuration_diffusion_gemma import (
 )
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import (
-    DiffusionGemmaConfig,
-    DiffusionGemmaModel,
-    DiffusionLanguageModel,
-    DiffusionLanguageModelConfig,
-)
+from dlmkit.methods import BoundMethod
+from dlmkit.models import DiffusionGemmaWrapper
 from dlmkit.models._prefix_cache import layer_lengths
-from dlmkit.objectives import D3PMObjective
-from dlmkit.parameterizations import SoftmaxParameterization
-from dlmkit.processes import UniformDiffusion
-from dlmkit.schedules import LogLinearInterpolatingSchedule
+from dlmkit.models.diffusion_gemma._network_call import DiffusionGemmaNetworkCall
 from dlmkit.types import DiffusionState
+from tests.support import small_diffusion_gemma
+from tests.support.small_diffusion_gemma import (
+    LAYER_TYPES,
+    C,
+    V,
+    W,
+)
+from tests.support.small_diffusion_gemma import TEXT as TEXT
+from tests.support.small_diffusion_gemma import VISION as VISION
+from tests.support.small_diffusion_gemma import state as _state
+from tests.support.small_diffusion_gemma import structure as _structure
+from tests.support.small_diffusion_gemma import time as _time
+from tests.support.small_diffusion_gemma import tokens as _tokens
 
 # Every warning fails these tests.
 pytestmark = pytest.mark.filterwarnings("error")
 
-V = 97
-W = 8
-C = 6
-LAYER_TYPES = [
-    "sliding_attention",
-    "sliding_attention",
-    "sliding_attention",
-    "full_attention",
-]
-TEXT: dict[str, Any] = {
-    "vocab_size": V,
-    "hidden_size": 32,
-    "intermediate_size": 48,
-    "num_hidden_layers": 4,
-    "num_attention_heads": 4,
-    "num_key_value_heads": 2,
-    "head_dim": 8,
-    "global_head_dim": 16,
-    "num_global_key_value_heads": 1,
-    "sliding_window": W,
-    "layer_types": LAYER_TYPES,
-    "num_experts": 4,
-    "top_k_experts": 2,
-    "moe_intermediate_size": 16,
-    "use_bidirectional_attention": "vision",
-    "max_position_embeddings": 512,
-}
-# transformers' model holds a vision tower, which the port drops; its size
-# does not enter any text computation.
-VISION: dict[str, Any] = {
-    "model_type": "gemma4_vision",
-    "hidden_size": 16,
-    "intermediate_size": 32,
-    "num_hidden_layers": 1,
-    "num_attention_heads": 2,
-    "num_key_value_heads": 2,
-    "head_dim": 8,
-    "global_head_dim": 8,
-}
 SOFTCAP = 30.0
 
 
@@ -126,92 +91,35 @@ def _one_thread() -> Iterator[None]:
     torch.set_num_threads(threads)
 
 
-def _text(config: object) -> DiffusionGemmaTextConfig:
-    assert isinstance(config, DiffusionGemmaConfig)
+def _text(config: DiffusionGemmaConfig) -> DiffusionGemmaTextConfig:
     text = config.text_config
     assert isinstance(text, DiffusionGemmaTextConfig)
     return text
 
 
-def _config(**text: Any) -> DiffusionGemmaConfig:
-    return DiffusionGemmaConfig(text_config={**TEXT, **text}, canvas_length=C)
-
-
-def _perturb(module: nn.Module, seed: int) -> None:
-    generator = torch.Generator().manual_seed(seed)
-    with torch.no_grad():
-        for _, parameter in sorted(module.named_parameters()):
-            noise = torch.randn(parameter.shape, generator=generator)
-            parameter.add_(0.05 * noise.to(parameter.dtype))
-
-
-def _network(
+def _wrapper(
     dtype: torch.dtype = torch.float64, seed: int = 0, **text: Any
-) -> DiffusionGemmaModel:
-    torch.manual_seed(seed)
-    network = DiffusionGemmaModel._from_config(
-        _config(**text), attn_implementation="sdpa", experts_implementation="eager"
-    )
-    _perturb(network, seed)
-    return network.to(dtype).eval()
+) -> DiffusionGemmaWrapper:
+    return DiffusionGemmaWrapper(small_diffusion_gemma.upstream(dtype, seed, **text))
 
 
-def _publisher(network: DiffusionGemmaModel) -> DiffusionGemmaForBlockDiffusion:
-    """transformers' model with the network's weights (the vision tower keeps
-    its own random ones)."""
+def _publisher_of(network: DiffusionGemmaWrapper) -> DiffusionGemmaForBlockDiffusion:
+    """Another transformers' model with the network's weights and rotary
+    embedding, and the other settings at their values above."""
     rope = _text(network.config).rope_parameters
-    config = TransformersDiffusionGemmaConfig(
-        text_config={**TEXT, "rope_parameters": rope},
-        vision_config=dict(VISION),
-        canvas_length=C,
+    publisher = small_diffusion_gemma.upstream(
+        network.dtype, seed=1, rope_parameters=rope
     )
-    torch.manual_seed(0)
-    publisher = DiffusionGemmaForBlockDiffusion._from_config(
-        config, attn_implementation="sdpa", experts_implementation="eager"
-    )
-    state: dict[str, Tensor] = {}
-    for name, value in network.state_dict().items():
-        if name.startswith("encoder."):
-            state["model.encoder.language_model." + name[len("encoder.") :]] = value
-        elif name.startswith("decoder."):
-            state["model.decoder." + name[len("decoder.") :]] = value
-        else:
-            state[name] = value
-    publisher = publisher.to(next(network.parameters()).dtype)
-    missing, unexpected = publisher.load_state_dict(state, strict=False)
-    assert not unexpected
-    assert all(
-        name.startswith(("model.encoder.vision_tower.", "model.encoder.embed_vision."))
-        for name in missing
-    )
-    return publisher.eval()
+    publisher.load_state_dict(network.upstream.state_dict(), strict=True)
+    return publisher
 
 
 def _softcap(logits: Tensor) -> Tensor:
     return torch.tanh(logits.to(torch.float32) / SOFTCAP) * SOFTCAP
 
 
-def _structure(clean: int, length: int) -> Tensor:
-    """Causal over the clean prefix, every key for the canvas rows."""
-    rows = torch.arange(length)[:, None]
-    columns = torch.arange(length)[None, :]
-    return ((columns <= rows) | (rows >= clean))[None, None]
-
-
-def _time(clean: int, length: int, batch: int = 2, value: float = 0.5) -> Tensor:
-    t = torch.full((batch, length), value, dtype=torch.float64)
-    t[:, :clean] = 0.0
-    return t
-
-
-def _tokens(batch: int, length: int, seed: int) -> Tensor:
-    return torch.randint(
-        0, V, (batch, length), generator=torch.Generator().manual_seed(seed)
-    )
-
-
 def _call(
-    network: DiffusionGemmaModel,
+    network: DiffusionGemmaNetworkCall,
     tokens: Tensor,
     clean: int,
     *,
@@ -303,22 +211,7 @@ def _publisher_cache(publisher: DiffusionGemmaForBlockDiffusion) -> DynamicCache
     return DynamicCache(config=publisher.config.get_text_config(decoder=True))
 
 
-# -- configuration, registration, weights ---------------------------------
-
-
-def test_the_configuration_is_transformers_with_its_own_type_and_no_vision() -> None:
-    config = _config()
-    assert isinstance(config, TransformersDiffusionGemmaConfig)
-    assert config.model_type == "dlmkit_diffusion_gemma"
-    assert config.vision_config is None
-    rope = _text(config).rope_parameters
-    assert rope is not None
-    assert rope["sliding_attention"]["rope_type"] == "default"
-    assert rope["full_attention"]["rope_type"] == "proportional"
-    loaded = AutoConfig.for_model(**config.to_dict())
-    assert type(loaded) is DiffusionGemmaConfig
-    assert loaded.vision_config is None
-    assert _text(loaded).sliding_window == W
+# -- the model inside, its configuration and weights ---------------------------------
 
 
 @pytest.mark.parametrize(
@@ -332,38 +225,17 @@ def test_a_configuration_without_a_causal_encoder_is_refused(
     # The clean prefix is read causally and its cached keys must not depend
     # on later positions.
     with pytest.raises(ValueError, match=r"causal encoder"):
-        _config(**text)
+        _wrapper(**text)
 
 
-@pytest.mark.parametrize(
-    "text",
-    [{"use_bidirectional_attention": "all"}, {"is_causal": False}],
-    ids=["bidirectional-all", "not-causal"],
-)
-def test_a_non_causal_encoder_given_as_a_keyword_is_refused(
-    text: dict[str, Any],
-) -> None:
-    # transformers sets a keyword of from_dict (and from_pretrained) after
-    # the configuration is built, so the network refuses it when built.
-    config = DiffusionGemmaConfig.from_dict(
-        _config().to_dict(), text_config={**TEXT, **text}
-    )
-    with pytest.raises(ValueError, match=r"causal encoder"):
-        DiffusionGemmaModel(config)
-
-
-def test_the_network_is_registered_and_holds_the_publishers_text_classes() -> None:
-    network = AutoModel.from_config(_config())
-    assert type(network) is DiffusionGemmaModel
-    # transformers' encoder, subclassed only to initialise a buffer its
-    # family's rule leaves out.
-    assert isinstance(network.encoder, DiffusionGemmaEncoderTextModel)
+def test_the_network_runs_the_publishers_text_classes() -> None:
+    network = _wrapper()
+    assert type(network.encoder) is DiffusionGemmaEncoderTextModel
     assert type(network.decoder).__name__ == "DiffusionGemmaDecoderModel"
-    assert not any("vision" in name for name, _ in network.named_parameters())
 
 
 def test_the_weights_are_tied_as_the_publisher_ties_them() -> None:
-    network = _network()
+    network = _wrapper()
     decoder = dict(network.decoder.named_parameters())
     for name, parameter in network.encoder.named_parameters():
         assert parameter is decoder[name], name
@@ -372,17 +244,20 @@ def test_the_weights_are_tied_as_the_publisher_ties_them() -> None:
 
 
 def test_a_saved_network_reads_back_with_its_ties(tmp_path: Path) -> None:
-    network = _network(torch.float32)
-    network.save_pretrained(tmp_path)
-    loaded = AutoModel.from_pretrained(tmp_path, experts_implementation="eager")
-    assert type(loaded) is DiffusionGemmaModel
+    network = _wrapper(torch.float32)
+    network.upstream.save_pretrained(tmp_path)
+    loaded = DiffusionGemmaWrapper(
+        DiffusionGemmaForBlockDiffusion.from_pretrained(
+            tmp_path, experts_implementation="eager"
+        )
+    )
     assert loaded.lm_head.weight is loaded.decoder.embed_tokens.weight
     tokens = _tokens(2, 13 + C, seed=17)
     assert torch.equal(_call(loaded.eval(), tokens, 13), _call(network, tokens, 13))
 
 
 def test_the_capabilities() -> None:
-    assert set(_network().capabilities) == {
+    assert set(_wrapper().capabilities) == {
         "attention_structure",
         "position_ids",
         "positionwise_time",
@@ -402,8 +277,8 @@ DTYPES = [torch.float64, torch.bfloat16]
 def test_the_logits_are_the_publishers_bit_for_bit(
     clean: int, dtype: torch.dtype
 ) -> None:
-    network = _network(dtype)
-    publisher = _publisher(network)
+    network = _wrapper(dtype)
+    publisher = _publisher_of(network)
     tokens = _tokens(2, clean + C, seed=1)
     ours = _call(network, tokens, clean)
     encoder, canvas = _publisher_call(
@@ -422,8 +297,8 @@ def test_another_window_changes_the_canvas_logits(window: int) -> None:
     (so that its sliding layers keep one key fewer or more) gives other
     canvas logits, on the first canvas beyond the window and on a second
     canvas once the prefix has grown past it."""
-    network = _network(sliding_window=window)
-    publisher = _publisher(network)
+    network = _wrapper(sliding_window=window)
+    publisher = _publisher_of(network)
     tokens = _tokens(2, 20 + C, seed=1)
     _, canvas = _publisher_call(
         publisher, _publisher_cache(publisher), tokens[:, :20], tokens[:, 20:]
@@ -449,8 +324,8 @@ def test_a_second_canvas_is_the_publishers_bit_for_bit(
     first canvas after the prompt and the decoder reads it for the next.
     After the first canvas the clean prefix (11 or 26 positions) is beyond
     the window."""
-    network = _network(dtype)
-    publisher = _publisher(network)
+    network = _wrapper(dtype)
+    publisher = _publisher_of(network)
     tokens = _tokens(2, prompt + 2 * C, seed=2)
     reference_cache = _publisher_cache(publisher)
     _publisher_call(
@@ -475,7 +350,7 @@ def test_the_call_does_not_depend_on_return_dict(off: str) -> None:
     """transformers' encoder reads ``return_dict`` from the text configuration
     and its decoder from the whole one, and each returns a tuple under False
     unless it is asked for an output with names."""
-    network = _network()
+    network = _wrapper()
     prompt = 5
     tokens = _tokens(2, prompt + 2 * C, seed=2)
     outputs = []
@@ -494,8 +369,8 @@ def _no_estimate(batch: int, length: int, dtype: torch.dtype) -> Tensor:
 
 @pytest.mark.parametrize("dtype", DTYPES, ids=str)
 def test_no_estimate_is_the_publishers_call_without_logits(dtype: torch.dtype) -> None:
-    network = _network(dtype)
-    publisher = _publisher(network)
+    network = _wrapper(dtype)
+    publisher = _publisher_of(network)
     tokens = _tokens(2, 5 + C, seed=3)
     ours = _call(network, tokens, 5, self_condition=_no_estimate(2, 5 + C, dtype))
     _, canvas = _publisher_call(
@@ -508,8 +383,8 @@ def test_no_estimate_is_the_publishers_call_without_logits(dtype: torch.dtype) -
 def test_rows_with_and_without_an_estimate_are_each_the_publishers(
     dtype: torch.dtype,
 ) -> None:
-    network = _network(dtype)
-    publisher = _publisher(network)
+    network = _wrapper(dtype)
+    publisher = _publisher_of(network)
     tokens = _tokens(2, 5 + C, seed=4)
     estimate = torch.randn(2, 5 + C, V, generator=torch.Generator().manual_seed(5)).to(
         dtype
@@ -533,7 +408,7 @@ def test_rows_with_and_without_an_estimate_are_each_the_publishers(
     assert torch.equal(ours[1, 5:], with_logits[1])
 
 
-def _decoder_arguments(network: DiffusionGemmaModel) -> list[dict[str, Any]]:
+def _decoder_arguments(network: DiffusionGemmaNetworkCall) -> list[dict[str, Any]]:
     """The self-conditioning arguments of each decoder call, recorded."""
     calls: list[dict[str, Any]] = []
     forward = network.decoder.forward
@@ -573,7 +448,7 @@ def test_the_decoder_gets_the_self_conditioning_forms_of_generation(
     estimate. A batch that mixes them, which generation never makes, gets
     the logits with transformers' per-row mask, the rows without an
     estimate set to 0."""
-    network = _network(dtype)
+    network = _wrapper(dtype)
     calls = _decoder_arguments(network)
     tokens = _tokens(2, 5 + C, seed=3)
     _call(network, tokens, 5, self_condition=_no_estimate(2, 5 + C, dtype))
@@ -605,8 +480,8 @@ def test_the_decoder_gets_the_self_conditioning_forms_of_generation(
 def test_a_mixed_batch_is_the_publishers_call_with_the_same_mask(
     dtype: torch.dtype,
 ) -> None:
-    network = _network(dtype)
-    publisher = _publisher(network)
+    network = _wrapper(dtype)
+    publisher = _publisher_of(network)
     tokens = _tokens(2, 5 + C, seed=4)
     mixed = _with_estimates([False, True], dtype)
     ours = _call(network, tokens, 5, self_condition=mixed)
@@ -621,52 +496,28 @@ def test_a_mixed_batch_is_the_publishers_call_with_the_same_mask(
     assert torch.equal(ours[:, 5:], canvas)
 
 
-# -- the composed model, with and without the cache ------------------------
+# -- the bound model, with and without the cache ------------------------
 
 
-def _new_cache(model: DiffusionLanguageModel) -> DynamicCache:
+def _new_cache(model: BoundMethod) -> DynamicCache:
     network = model.network
-    assert isinstance(network, DiffusionGemmaModel)
+    assert isinstance(network, DiffusionGemmaWrapper)
     return network.new_cache()
 
 
-def _model(dtype: torch.dtype = torch.float64, **text: Any) -> DiffusionLanguageModel:
-    config = DiffusionLanguageModelConfig(
-        network=_config(**text),
-        process=UniformDiffusion(LogLinearInterpolatingSchedule(eps=0.0), V),
-        parameterization=SoftmaxParameterization(),
-        objective=D3PMObjective(),
-    )
-    torch.manual_seed(0)
-    model = DiffusionLanguageModel(config)
-    # transformers' default experts take no float64.
-    model.network.set_experts_implementation("eager")
-    _perturb(model.network, 0)
-    return model.to(dtype).eval()
+def _bound(dtype: torch.dtype = torch.float64, **text: Any) -> BoundMethod:
+    return small_diffusion_gemma.bound(dtype, **text)
 
 
-def test_the_composed_model_has_the_same_weights_in_every_test() -> None:
+def test_the_bound_model_has_the_same_weights_in_every_test() -> None:
     """The weights do not depend on what the tests before drew from torch's
     global generator."""
     torch.manual_seed(1)
-    first = _model().state_dict()
+    first = _bound().state_dict()
     torch.manual_seed(2)
-    second = _model().state_dict()
+    second = _bound().state_dict()
     assert first.keys() == second.keys()
     assert [name for name in first if not torch.equal(first[name], second[name])] == []
-
-
-def _state(
-    tokens: Tensor, clean: int, self_condition: Tensor | None = None
-) -> DiffusionState:
-    batch, length = tokens.shape
-    return DiffusionState(
-        x=tokens,
-        t=_time(clean, length, batch, value=0.4),
-        attention_structure=_structure(clean, length),
-        position_ids=torch.arange(length)[None],
-        self_condition=self_condition,
-    )
 
 
 DEFAULT_ROPE: dict[str, Any] = {
@@ -709,11 +560,11 @@ def test_canvases_past_the_window_are_the_publishers_through_predict(
     first canvas or grows past it; the canvas is shorter than the window,
     as long, or longer; the second canvas has a self-conditioning estimate.
     Both sides run the same attention and experts implementations."""
-    model = _model(dtype, **({} if rope is None else {"rope_parameters": rope}))
+    model = _bound(dtype, **({} if rope is None else {"rope_parameters": rope}))
     network = model.network
-    assert isinstance(network, DiffusionGemmaModel)
-    publisher = _publisher(network)
-    for module in (network, publisher):
+    assert isinstance(network, DiffusionGemmaWrapper)
+    publisher = _publisher_of(network)
+    for module in (network.upstream, publisher):
         module.set_experts_implementation(experts)
         module.set_attn_implementation(attention)
     for part in (network.encoder, network.decoder):
@@ -755,9 +606,9 @@ def test_the_cache_is_transformers_own() -> None:
     the configuration: a sliding layer per sliding-attention layer, which
     keeps the last ``sliding_window - 1`` keys and reports every position
     written, and a plain layer per full-attention layer."""
-    network = _network()
+    network = _wrapper()
     cache = network.new_cache()
-    expected = _publisher_cache(_publisher(network))
+    expected = _publisher_cache(_publisher_of(network))
     assert type(cache) is DynamicCache
     assert [type(layer) for layer in cache.layers] == [
         type(layer) for layer in expected.layers
@@ -778,14 +629,12 @@ def test_the_cache_is_transformers_own() -> None:
 def _other_caches() -> dict[str, DynamicCache]:
     """Caches of another form than the network's ``new_cache()``, each
     empty."""
-    other_window = DiffusionGemmaModel._from_config(
-        _config(sliding_window=W + 1), experts_implementation="eager"
-    ).new_cache()
-    reordered = _network().new_cache()
+    other_window = _wrapper(sliding_window=W + 1).new_cache()
+    reordered = _wrapper().new_cache()
     reordered.layers = reordered.layers[::-1]
-    shorter = _network().new_cache()
+    shorter = _wrapper().new_cache()
     shorter.layers = shorter.layers[:-1]
-    recording = _network().new_cache()
+    recording = _wrapper().new_cache()
     first = recording.layers[0]
     assert isinstance(first, DynamicSlidingWindowLayer)
     first.activate_past_recording()
@@ -814,7 +663,7 @@ OTHER_FORMS = [
 
 @pytest.mark.parametrize("form", OTHER_FORMS)
 def test_a_cache_of_another_form_is_refused(
-    form: str, watched: tuple[DiffusionGemmaModel, list[str]]
+    form: str, watched: tuple[DiffusionGemmaWrapper, list[str]]
 ) -> None:
     """A cache of another form than transformers' generation builds would
     make the encoder and the decoder compute along another path (or, with a
@@ -833,15 +682,15 @@ def test_a_cache_of_another_form_is_refused(
 
 def test_predict_refuses_a_cache_of_another_form() -> None:
     tokens = _tokens(2, 5 + C, seed=24)
-    model = _model()
+    model = _bound()
     with torch.no_grad(), pytest.raises(ValueError, match=r"new_cache"):
         model.predict(_state(tokens, 5), cache=DynamicCache(), commit_until=5)
 
 
 def test_predict_through_the_softmax_parameterization() -> None:
-    model = _model()
+    model = _bound()
     network = model.network
-    assert isinstance(network, DiffusionGemmaModel)
+    assert isinstance(network, DiffusionGemmaWrapper)
     tokens = _tokens(2, 13 + C, seed=6)
     with torch.no_grad():
         prediction = model.predict(_state(tokens, 13))
@@ -865,9 +714,9 @@ def test_cached_predictions_and_the_uncached_ones(
     logits were observed to be equal bit for bit (asserted as a regression
     target); in float32 they differ by rounding, compared with
     ``torch.testing.assert_close``'s defaults for float32."""
-    model = _model(dtype)
+    model = _bound(dtype)
     network = model.network
-    assert isinstance(network, DiffusionGemmaModel)
+    assert isinstance(network, DiffusionGemmaWrapper)
     rope = _text(network.config).rope_parameters
     assert rope is not None
     assert {rope[kind]["rope_type"] for kind in set(LAYER_TYPES)} == {
@@ -934,7 +783,7 @@ def test_a_call_appends_only_the_clean_positions() -> None:
     """The full layers keep every position and the sliding layers the last
     ``sliding_window - 1``; a call appends the new clean positions only,
     and one with no clean position after the cache writes nothing."""
-    network = _network()
+    network = _wrapper()
     tokens = _tokens(2, 13 + 2 * C, seed=9)
     cache = network.new_cache()
     _call(network, tokens[:, : 13 + C], 13, cache=cache)
@@ -961,7 +810,7 @@ def test_a_call_appends_only_the_clean_positions() -> None:
 
 
 def test_predict_commits_the_clean_positions_and_refuses_the_canvas() -> None:
-    model = _model()
+    model = _bound()
     tokens = _tokens(2, 13 + C, seed=10)
     state = _state(tokens, 13)
     cache = _new_cache(model)
@@ -977,7 +826,7 @@ def test_predict_commits_the_clean_positions_and_refuses_the_canvas() -> None:
     _unchanged(cache, before)
 
 
-def _failing_decoder(network: DiffusionGemmaModel) -> None:
+def _failing_decoder(network: DiffusionGemmaWrapper) -> None:
     def fail(*_: Any, **__: Any) -> Any:
         raise RuntimeError("the decoder failed")
 
@@ -985,9 +834,9 @@ def _failing_decoder(network: DiffusionGemmaModel) -> None:
 
 
 def test_a_write_of_the_wrong_length_is_refused_and_undone() -> None:
-    model = _model()
+    model = _bound()
     network = model.network
-    assert isinstance(network, DiffusionGemmaModel)
+    assert isinstance(network, DiffusionGemmaWrapper)
     tokens = _tokens(2, 13 + C, seed=11)
     cache = network.new_cache()
     with torch.no_grad():
@@ -1012,9 +861,9 @@ def test_a_write_of_the_wrong_length_is_refused_and_undone() -> None:
 def test_a_call_that_fails_below_the_window_is_undone() -> None:
     """While every layer reports fewer than ``sliding_window`` positions
     after the write, ``predict`` cuts the cache back as for every network."""
-    model = _model()
+    model = _bound()
     network = model.network
-    assert isinstance(network, DiffusionGemmaModel)
+    assert isinstance(network, DiffusionGemmaWrapper)
     tokens = _tokens(2, 7 + C, seed=25)
     cache = network.new_cache()
     with torch.no_grad():
@@ -1032,9 +881,9 @@ def test_a_call_that_fails_past_the_window_leaves_a_cache_to_discard() -> None:
     ``sliding_window`` positions or more (it has dropped the keys before the
     last ``sliding_window - 1``): a call that fails after writing that far
     raises its error with the note that the cache could not be cut back."""
-    model = _model()
+    model = _bound()
     network = model.network
-    assert isinstance(network, DiffusionGemmaModel)
+    assert isinstance(network, DiffusionGemmaWrapper)
     tokens = _tokens(2, 5 + 2 * C, seed=26)
     cache = network.new_cache()
     with torch.no_grad():
@@ -1061,7 +910,7 @@ def test_a_commit_below_what_was_written(clean: int, commit: int | None) -> None
     the cache could not be cut back, and the cache is left as the call
     wrote it (here, where the first layer is a sliding one, every layer
     reports the clean prefix)."""
-    model = _model()
+    model = _bound()
     tokens = _tokens(2, clean + C, seed=27)
     cache = _new_cache(model)
     state = _state(tokens, clean)
@@ -1086,14 +935,14 @@ OTHER_ROPE: dict[str, Any] = {
 
 
 def test_another_rotary_embedding_does_not_take_the_cache() -> None:
-    network = _network(rope_parameters=OTHER_ROPE)
+    network = _wrapper(rope_parameters=OTHER_ROPE)
     assert "prefix_cache" not in network.capabilities
     tokens = _tokens(2, 5 + C, seed=12)
     # Without a cache the call is the same.
     _call(network, tokens, 5)
     with pytest.raises(ValueError, match=r"does not take a cache"):
         _call(network, tokens, 5, cache=network.new_cache())
-    model = _model(rope_parameters=OTHER_ROPE)
+    model = _bound(rope_parameters=OTHER_ROPE)
     with torch.no_grad(), pytest.raises(IncompatibleComponentsError):
         model.predict(_state(tokens, 5), cache=_new_cache(model))
 
@@ -1102,9 +951,9 @@ def test_another_rotary_embedding_does_not_take_the_cache() -> None:
 
 
 @pytest.fixture
-def watched() -> Iterator[tuple[DiffusionGemmaModel, list[str]]]:
+def watched() -> Iterator[tuple[DiffusionGemmaWrapper, list[str]]]:
     """A network whose encoder and decoder record their calls."""
-    network = _network()
+    network = _wrapper()
     calls: list[str] = []
     handles = [
         network.encoder.register_forward_pre_hook(lambda *_: calls.append("encoder")),
@@ -1119,7 +968,7 @@ L = 5 + C
 
 
 def _refused(
-    network: DiffusionGemmaModel,
+    network: DiffusionGemmaWrapper,
     calls: list[str],
     match: str,
     tokens: Tensor | None = None,
@@ -1270,7 +1119,7 @@ REFUSALS: dict[str, tuple[str, Callable[[], dict[str, Any]]]] = {
 
 @pytest.mark.parametrize("name", list(REFUSALS))
 def test_a_state_of_another_form_is_refused_before_any_computation(
-    watched: tuple[DiffusionGemmaModel, list[str]], name: str
+    watched: tuple[DiffusionGemmaWrapper, list[str]], name: str
 ) -> None:
     network, calls = watched
     match, inputs = REFUSALS[name]
@@ -1278,7 +1127,7 @@ def test_a_state_of_another_form_is_refused_before_any_computation(
 
 
 def test_a_canvas_of_one_position_with_time_0_is_refused(
-    watched: tuple[DiffusionGemmaModel, list[str]],
+    watched: tuple[DiffusionGemmaWrapper, list[str]],
 ) -> None:
     network, calls = watched
     length = 6
@@ -1294,7 +1143,7 @@ def test_a_canvas_of_one_position_with_time_0_is_refused(
 
 
 def test_refusals_after_a_cache_leave_it_unchanged(
-    watched: tuple[DiffusionGemmaModel, list[str]],
+    watched: tuple[DiffusionGemmaWrapper, list[str]],
 ) -> None:
     network, calls = watched
     length = 13 + C
@@ -1333,7 +1182,7 @@ def test_refusals_after_a_cache_leave_it_unchanged(
 
 
 def test_predict_refuses_a_time_per_row() -> None:
-    model = _model()
+    model = _bound()
     tokens = _tokens(2, L, seed=16)
     state = DiffusionState(x=tokens, t=torch.full((2,), 0.5))
     with torch.no_grad(), pytest.raises(ValueError, match=r"one time per position"):

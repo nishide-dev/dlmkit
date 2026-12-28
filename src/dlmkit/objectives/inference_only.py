@@ -10,16 +10,12 @@ from dlmkit.types import LossOutput
 
 @register("inference_only")
 class InferenceOnlyObjective(Objective):
-    """The objective of a composed model built for inference only: it
-    computes no loss.
+    """The objective of a method for inference only: it computes no loss.
 
-    The composed model needs an objective. A model whose training is not
-    implemented (a port of published weights whose method has no DLMKit
-    objective, for instance one built without a representation) takes this
-    one, so that it can be built, saved and read back from its saved
-    configuration (``{"type": "inference_only"}``). It requires nothing of
-    the process, the representation (none is accepted) or the
-    parameterization, and has no arguments.
+    A method needs an objective. One whose training is not implemented (for a
+    port of published weights whose training has no DLMKit objective) takes this
+    one. It requires nothing of the process, the representation (none is
+    accepted) or the parameterization, and has no arguments.
 
     Computing the loss raises ``ValueError``, as the losses of the other
     inference-only models do.

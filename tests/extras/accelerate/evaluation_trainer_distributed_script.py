@@ -1,4 +1,4 @@
-"""Start a run of transformers' ``Trainer`` in each process that torch's
+"""Start a run of ``DiffusionTrainer`` in each process that torch's
 launcher started (CPU, two processes) with an EvaluationTrainerCallback,
 which every process must refuse when training begins.
 
@@ -13,20 +13,26 @@ from pathlib import Path
 
 import torch
 from torch.utils.data import Dataset
-from transformers import Trainer, TrainingArguments
+from transformers import TrainingArguments
 
 from dlmkit.evaluation import HeldOutBatchOneLoss
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
-from dlmkit.training import DiffusionLanguageModelCollator, EvaluationTrainerCallback
+from dlmkit.methods import BoundMethod, mdlm_method
+from dlmkit.models import MDLM, MDLMConfig
+from dlmkit.training import (
+    DiffusionCollator,
+    DiffusionTrainer,
+    EvaluationTrainerCallback,
+)
 
 
-def build() -> DiffusionLanguageModel:
+def build() -> BoundMethod:
     torch.manual_seed(0)
-    config = mdlm_config(
-        vocab_size=16, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8,
-        dropout=0.0,
-    )  # fmt: skip
-    return DiffusionLanguageModel(config)
+    model = MDLM(
+        MDLMConfig(
+            vocab_size=16, hidden_dim=16, n_blocks=1, n_heads=2, cond_dim=8, dropout=0.0
+        )
+    )
+    return mdlm_method(mask_token_id=15).bind(model)
 
 
 class Rows(Dataset[dict[str, list[int]]]):
@@ -49,11 +55,13 @@ def main(output: Path) -> None:
         disable_tqdm=True,
         dataloader_num_workers=0,
     )
-    trainer = Trainer(
-        model=build(),
+    bound = build()
+    trainer = DiffusionTrainer(
+        bound.network,
+        bound.method,
         args=arguments,
         train_dataset=Rows(),
-        data_collator=DiffusionLanguageModelCollator(pad_token_id=0),
+        data_collator=DiffusionCollator(pad_token_id=0),
         callbacks=[
             EvaluationTrainerCallback(
                 {"heldout": HeldOutBatchOneLoss([[1, 2, 3, 4]], num_replicates=1)},

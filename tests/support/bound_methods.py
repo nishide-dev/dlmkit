@@ -1,25 +1,25 @@
 """The small Transformer, the sampling call and the routing check that the
-tests of a bound method share (``tests/plain`` and the PEFT extra)."""
+tests of a bound method share (``tests/methods`` and the PEFT extra)."""
 
 from typing import Any
 
 import torch
 from torch import Tensor, nn
 
-from dlmkit._methods.method import DiffusionMethod
-from dlmkit._methods.presets import mdlm_method
+from dlmkit.methods.method import DiffusionMethod
+from dlmkit.methods.presets import mdlm_method
 from dlmkit.models import TransformerModel
 from dlmkit.samplers import MaskedAncestralSampler, StepSampler
 from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
-from tests.plain.baseline import cases
+from tests.baseline import inputs, weighted
 
 DROPOUT = 0.3
 
 
 def network(dropout: float = DROPOUT) -> TransformerModel:
     """The baseline's small Transformer with seeded random weights."""
-    model = TransformerModel(cases.transformer_network(dropout))
-    cases.randomize(model, seed=4)
+    model = weighted.transformer_mdlm(seed=4, dropout=dropout).network
+    assert isinstance(model, TransformerModel)
     return model
 
 
@@ -35,7 +35,7 @@ def sample(model: Any, *, step: bool = False) -> tuple[Tensor, int | None]:
 
 
 def batch() -> dict[str, Tensor]:
-    return cases.batches()[0]
+    return inputs.batches()[0]
 
 
 class Counter:
@@ -54,15 +54,15 @@ def check_routing(wrapper: nn.Module, inner: TransformerModel) -> None:
     ``inner``, every network call goes through ``wrapper.__call__``, the
     results are those of the bare model, and the gradients reach the inner
     parameters."""
-    bound = mdlm_method(mask_token_id=cases.MASK).bind(wrapper)
+    bound = mdlm_method(mask_token_id=inputs.MASK).bind(wrapper)
     assert bound.model is wrapper
     assert bound.network is inner
     assert bound.config is inner.config
     assert bound.device == inner.device
     assert bound.get_input_embeddings() is inner.get_input_embeddings()
-    bare = mdlm_method(mask_token_id=cases.MASK).bind(inner)
+    bare = mdlm_method(mask_token_id=inputs.MASK).bind(inner)
     expected_tokens, _ = sample(bare)
-    state = cases.masked_state(cases.tokens(2, 6, seed=1), seed=2)
+    state = inputs.masked_state(inputs.tokens(2, 6, seed=1), seed=2)
     with torch.no_grad():
         expected = bare.predict(state)
     outer, within = Counter(wrapper), Counter(inner)

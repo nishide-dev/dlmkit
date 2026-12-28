@@ -1,6 +1,6 @@
-"""The published Nemotron-Labs-Sigma format and the inference-only preset
-``nemotron_sigma_config``, at small sizes with DLMKit's seeded weights, on the
-CPU, offline.
+"""The published Nemotron-Labs-Sigma format, read by ``NemotronLabsSigmaModel``,
+and the inference-only method ``nemotron_sigma_method``, at small sizes with
+DLMKit's seeded weights, on the CPU, offline.
 
 The checkpoints in the publisher's layout are written here: the weights of
 ``sigma_cases.py`` under the published names (``sigma_cases.published_name``),
@@ -8,10 +8,9 @@ with the published tensors the network does not hold (the increments of the
 noise schedule, and the autoregressive head of the distilled checkpoints),
 saved as safetensors (one file, or shards behind an index as published) with
 a ``config.json`` in the publisher's form (``sigma_cases.published_config``,
-the published file with the setting's sizes). They are read through
-``DiffusionLanguageModel.from_pretrained`` (the published-format path), and
-the publisher's calls of ``test_nemotron_sigma.py`` through the loaded model
-give the recorded references of the publisher's network bit for bit.
+the published file with the setting's sizes). The publisher's calls of
+``test_nemotron_sigma.py`` through the model read from them give the recorded
+references of the publisher's network bit for bit.
 
 The tensor names of the real checkpoints are checked against the SHA-256 of
 the sorted names in the published ``model.safetensors.index.json`` at the
@@ -19,39 +18,37 @@ pinned revisions; no tensor of them is read.
 """
 
 import copy
+import hashlib
 import json
-import re
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import pytest
 import torch
 from safetensors.torch import save_file
 from torch import Tensor
+from transformers import AutoModel
 
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    NemotronSigmaConfig,
-    NemotronSigmaModel,
-    nemotron_sigma_config,
+from dlmkit.methods import (
+    nemotron_sigma_distilled_sampler,
+    nemotron_sigma_method,
+    nemotron_sigma_sampler,
 )
-from dlmkit.models._published import NETWORK_PREFIX, known_checkpoint
-from dlmkit.models.nemotron_sigma.published import (
-    FORMAT,
+from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
+    NemotronLabsSigmaConfig,
+)
+from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import (
     NEMOTRON_SIGMA_IGNORED_KEYS,
-    NEMOTRON_SIGMA_KEY_MAPPING,
-    nemotron_sigma_config_from_published,
-    nemotron_sigma_method_options,
+    NemotronLabsSigmaModel,
 )
-from dlmkit.objectives import InferenceOnlyObjective
-from dlmkit.parameterizations import SoftmaxParameterization
-from dlmkit.processes import GaussianDiffusion
 from dlmkit.registry import to_config
 from dlmkit.samplers import NemotronSigmaSampler
-from dlmkit.schedules import CosineGaussianSchedule
 from tests.models.ports import sigma_cases as cases
 from tests.models.ports import test_nemotron_sigma as port
+
+# Not used here: tests of another directory import this name from this module.
+from tests.support.published_checkpoints import CHECKPOINTS, made
 
 AR_HEAD = "ar_head.weight"
 DISTILLED: dict[str, Any] = {
@@ -127,27 +124,12 @@ def write_published(
     return state
 
 
-def reference_network(
-    dtype: torch.dtype = torch.float32, setting: cases.Setting = cases.BASE
-) -> NemotronSigmaModel:
-    """The network built directly with the weights of ``sigma_cases.py``."""
-    network = NemotronSigmaModel(port.network_config(setting))
-    network.load_state_dict(cases.weights(dtype, setting), strict=True)
-    return network.to(dtype).eval()
-
-
-def _load(directory: Path, **options: Any) -> tuple[DiffusionLanguageModel, Any]:
-    return DiffusionLanguageModel.from_pretrained(
+def _load(directory: Path, **options: Any) -> tuple[NemotronLabsSigmaModel, Any]:
+    model, info = AutoModel.from_pretrained(
         directory, output_loading_info=True, **options
     )
-
-
-def _renamed(name: str) -> str:
-    """A checkpoint name after the format's renaming, in turn, as
-    transformers applies it."""
-    for pattern, target in {**NEMOTRON_SIGMA_KEY_MAPPING, **NETWORK_PREFIX}.items():
-        name = re.sub(pattern, target, name)
-    return name
+    assert type(model) is NemotronLabsSigmaModel
+    return model, info
 
 
 # -- loading ------------------------------------------------------------------
@@ -162,25 +144,11 @@ def test_a_publishers_checkpoint_loads_with_every_tensor_accounted_for(
     assert not info["missing_keys"]
     assert not info["unexpected_keys"]
     assert not info["mismatched_keys"]
-    origin = model.checkpoint_origin
-    assert origin is not None
-    assert (origin.format, origin.method, origin.preset) == (
-        "nemotron_sigma",
-        "format_default",
-        "nemotron_sigma",
-    )
-    assert type(model.network) is NemotronSigmaModel
-    assert model.representation is None
-    assert isinstance(model.objective, InferenceOnlyObjective)
     assert not model.training
     loaded = model.state_dict()
-    for name, value in state.items():
-        if name in NEMOTRON_SIGMA_IGNORED_KEYS:
-            assert _renamed(name) not in loaded
-            continue
-        assert torch.equal(loaded[_renamed(name)], value), name
-    expected = cases.weights(torch.float32, cases.BASE)
-    assert sorted(loaded) == sorted(f"network.{name}" for name in expected)
+    assert sorted(loaded) == sorted(set(state) - set(NEMOTRON_SIGMA_IGNORED_KEYS))
+    for name, value in loaded.items():
+        assert torch.equal(value, state[name]), name
 
 
 @pytest.mark.parametrize("name", sorted(port.DTYPES))
@@ -189,7 +157,7 @@ def test_the_loaded_model_gives_the_publishers_bits(tmp_path: Path, name: str) -
     ``from_pretrained``, then ``.to(dtype)``."""
     dtype = port.DTYPES[name]
     write_published(tmp_path, dtype, cases.BASE, shards=2)
-    model = DiffusionLanguageModel.from_pretrained(tmp_path).to(dtype)
+    model = nemotron_sigma_method().bind(_load(tmp_path)[0]).to(dtype)
     for buffer in model.buffers():
         assert buffer.dtype == dtype
     recorded = port._reference(cases.BASE)["runs"][name]
@@ -208,7 +176,7 @@ def test_reading_in_bf16_keeps_the_rotary_frequencies_float32(tmp_path: Path) ->
     card's ``.to(torch.bfloat16)``; its outputs are not those of the
     references."""
     write_published(tmp_path, torch.bfloat16, cases.BASE)
-    model = DiffusionLanguageModel.from_pretrained(tmp_path, dtype=torch.bfloat16)
+    model, _ = _load(tmp_path, dtype=torch.bfloat16)
     assert {p.dtype for p in model.parameters()} == {torch.bfloat16}
     assert {b.dtype for b in model.buffers()} == {torch.float32}
     converted = model.to(torch.bfloat16)
@@ -218,46 +186,43 @@ def test_reading_in_bf16_keeps_the_rotary_frequencies_float32(tmp_path: Path) ->
 @pytest.mark.parametrize(
     "name", ["replaid_input_linear.weight", "gamma_bounds.endpoint_values"]
 )
-def test_a_missing_tensor_is_refused_and_named(tmp_path: Path, name: str) -> None:
+def test_a_missing_tensor_is_reported_and_named(tmp_path: Path, name: str) -> None:
     state = write_published(tmp_path)
     del state[name]
     save_file(state, tmp_path / "model.safetensors")
-    with pytest.raises(ValueError, match="missing_keys"):
-        DiffusionLanguageModel.from_pretrained(tmp_path)
+    _, info = _load(tmp_path)
+    assert set(info["missing_keys"]) == {name}
+    assert not info["unexpected_keys"]
 
 
-def test_an_unexpected_tensor_is_refused(tmp_path: Path) -> None:
+def test_an_unexpected_tensor_is_reported(tmp_path: Path) -> None:
     state = write_published(tmp_path)
     state["encoder.extra.weight"] = torch.zeros(2)
     save_file(state, tmp_path / "model.safetensors")
-    with pytest.raises(ValueError, match="unexpected_keys"):
-        DiffusionLanguageModel.from_pretrained(tmp_path)
+    _, info = _load(tmp_path)
+    assert set(info["unexpected_keys"]) == {"encoder.extra.weight"}
+    assert not info["missing_keys"]
 
 
-def test_a_saved_model_reads_back_bitwise_in_dlmkits_format(tmp_path: Path) -> None:
+def test_a_saved_model_reads_back_bitwise(tmp_path: Path) -> None:
     write_published(tmp_path / "published", distilled=True)
-    model = DiffusionLanguageModel.from_pretrained(tmp_path / "published")
+    model, _ = _load(tmp_path / "published")
     model.save_pretrained(tmp_path / "saved")
-    saved = json.loads((tmp_path / "saved" / "config.json").read_text())
-    assert saved["objective"] == {"type": "inference_only"}
-    assert saved["model_type"] == "dlmkit_diffusion_language_model"
-    reloaded = DiffusionLanguageModel.from_pretrained(tmp_path / "saved")
+    reloaded, info = _load(tmp_path / "saved")
+    assert not info["missing_keys"] and not info["unexpected_keys"]
     for key, value in model.state_dict().items():
         assert torch.equal(reloaded.state_dict()[key], value), key
     assert not [name for name in reloaded.state_dict() if "ar_head" in name]
 
 
-def test_the_test_side_names_are_the_formats_mapping() -> None:
+def test_the_test_side_names_are_the_models() -> None:
     """``sigma_cases.published_name`` (which the recording script reads, with
-    no import of DLMKit) and the format's ``key_mapping`` give the same
-    correspondence."""
+    no import of DLMKit) gives the model's names."""
+    config = NemotronLabsSigmaConfig.from_dict(cases.published_config(cases.HEAD_128))
     with torch.device("meta"):
-        network = NemotronSigmaModel(port.network_config(cases.HEAD_128))
-    for name in network.state_dict():
-        assert _renamed(cases.published_name(name)) == f"network.{name}", name
-    # The ignored names are untouched by the renaming, as the unexpected
-    # keys transformers reports them under.
-    assert all(_renamed(name) == name for name in NEMOTRON_SIGMA_IGNORED_KEYS)
+        network = NemotronLabsSigmaModel(config)
+    names = cases.weights(torch.float32, cases.HEAD_128)
+    assert {cases.published_name(name) for name in names} == set(network.state_dict())
 
 
 # The tensor names of the published checkpoints, as in their
@@ -298,8 +263,6 @@ _PUBLISHED_NAMES = {
 
 @pytest.mark.parametrize(("layers", "distilled"), sorted(_PUBLISHED_NAMES))
 def test_the_real_checkpoints_names_fit_the_model(layers: int, distilled: bool) -> None:
-    import hashlib
-
     names = [
         f"encoder.layers.{layer}.{name}"
         for layer in range(layers)
@@ -311,14 +274,16 @@ def test_the_real_checkpoints_names_fit_the_model(layers: int, distilled: bool) 
     joined = "\n".join(sorted(names)).encode()
     assert hashlib.sha256(joined).hexdigest() == _PUBLISHED_NAMES[(layers, distilled)]
     with torch.device("meta"):
-        model = DiffusionLanguageModel(
-            nemotron_sigma_config(network=port.network_config(layers=layers))
+        model = NemotronLabsSigmaModel(
+            NemotronLabsSigmaConfig.from_dict(
+                {**cases.published_config(cases.BASE), "num_hidden_layers": layers}
+            )
         )
-    read = {_renamed(name) for name in names if name not in NEMOTRON_SIGMA_IGNORED_KEYS}
+    read = set(names) - set(NEMOTRON_SIGMA_IGNORED_KEYS)
     assert read == set(model.state_dict())
 
 
-# -- the configuration, the format and the known checkpoints ------------------
+# -- the configuration and the method ----------------------------------------
 
 
 def _published(**changes: Any) -> dict[str, Any]:
@@ -339,87 +304,16 @@ def _published(**changes: Any) -> dict[str, Any]:
 
 
 def test_the_published_configuration_is_the_default_network() -> None:
-    config = nemotron_sigma_config_from_published(_published())
-    assert config.to_dict() == NemotronSigmaConfig().to_dict()
-    assert port.rope_factor(config) == 0.25
-    # Fields that do not concern the network are accepted with any value.
-    for key, value in (
-        ("torch_dtype", "float32"),
-        ("transformers_version", "4.57.6"),
-        ("replaid_clean_ar_embedding", False),
-        ("initializer_range", 0.5),
-    ):
-        changed = nemotron_sigma_config_from_published(_published(**{key: value}))
-        assert changed.to_dict() == config.to_dict(), key
+    config = NemotronLabsSigmaConfig.from_dict(_published()).network_config()
+    assert config.to_dict() == NemotronLabsSigmaConfig().network_config().to_dict()
+    assert port._factor(config) == 0.25
 
 
 def test_the_instruct_context_gives_the_ratio_factor() -> None:
-    config = nemotron_sigma_config_from_published(
-        _published(max_position_embeddings=8192)
-    )
+    published = _published(max_position_embeddings=8192)
+    config = NemotronLabsSigmaConfig.from_dict(published).network_config()
     assert config.max_position_embeddings == 8192
-    assert port.rope_factor(config) == 0.5
-
-
-def test_the_distilled_fields_are_kept_and_change_nothing_else() -> None:
-    """The generation settings are kept in the configuration; the rest of
-    it, and so the network, is that of the plain configuration."""
-    plain = nemotron_sigma_config_from_published(_published()).to_dict()
-    assert (plain["native_family"], plain["native_nfe"]) == (None, None)
-    assert plain["sampling_gamma_bounds"] is None
-    for nfe in (2, 4, 8, 16):
-        config = nemotron_sigma_config_from_published(
-            _published(**{**DISTILLED, "native_nfe": nfe})
-        ).to_dict()
-        kept = {
-            "native_family": "phased_dmd",
-            "native_nfe": nfe,
-            "sampling_gamma_bounds": [-3.0, 6.0],
-        }
-        assert config == {**plain, **kept}
-
-
-def test_the_sizes_are_read() -> None:
-    config = nemotron_sigma_config_from_published(
-        cases.published_config(cases.HEAD_128)
-    )
-    expected = port.network_config(cases.HEAD_128)
-    assert config.to_dict() == expected.to_dict()
-
-
-@pytest.mark.parametrize(
-    ("key", "value"),
-    [
-        ("hidden_act", "gelu"),
-        ("replaid_selfcond", False),
-        ("replaid_disable_output_prior", True),
-        ("replaid_disable_time_conditioning", True),
-        ("tie_word_embeddings", True),
-        ("rope_theta", 10000.0),
-        ("schedule_parameterization", "legacy"),
-        ("schedule_degree", 16),
-        ("block_size", 64),
-        ("native_family", "other"),
-        ("native_nfe", 3),
-        ("sampling_gamma_bounds", [-2.0, 5.0]),
-        ("phased_dmd_training_config", {"steps": 1}),
-        ("max_position_embeddings", 32768),
-        ("unknown_field", 1),
-    ],
-)
-def test_unsupported_published_options_are_refused(key: str, value: object) -> None:
-    with pytest.raises(ValueError, match=key):
-        nemotron_sigma_config_from_published(_published(**{key: value}))
-
-
-def test_another_rope_and_an_absent_parameterization_are_refused() -> None:
-    rope = {**_published()["rope_parameters"], "beta_fast": 16.0}
-    with pytest.raises(ValueError, match="rope_parameters"):
-        nemotron_sigma_config_from_published(_published(rope_parameters=rope))
-    config = _published()
-    del config["schedule_parameterization"]
-    with pytest.raises(ValueError, match="schedule_parameterization = None"):
-        nemotron_sigma_config_from_published(config)
+    assert port._factor(config) == 0.5
 
 
 def test_a_refused_option_is_refused_when_loading(tmp_path: Path) -> None:
@@ -428,156 +322,18 @@ def test_a_refused_option_is_refused_when_loading(tmp_path: Path) -> None:
     config["replaid_disable_output_prior"] = True
     (tmp_path / "config.json").write_text(json.dumps(config))
     with pytest.raises(ValueError, match="replaid_disable_output_prior = True"):
-        DiffusionLanguageModel.from_pretrained(tmp_path)
+        AutoModel.from_pretrained(tmp_path)
 
 
-_CHECKPOINTS = {
-    "nemotron-labs-sigma-8b": (
-        "nvidia/Nemotron-Labs-Sigma-8B",
-        "1ce07d33fb6af06b6d2bf8a60decd360f114caa8",
-    ),
-    "nemotron-labs-sigma-8b-instruct": (
-        "nvidia/Nemotron-Labs-Sigma-8B-instruct",
-        "cd032e1bb5e3890d285b0e30ea189ebd1f889f12",
-    ),
-    "nemotron-labs-sigma-3b": (
-        "nvidia/Nemotron-Labs-Sigma-3B",
-        "a1ce62ecb9fcc25e5cfba7eff81e3e6ee5173ebd",
-    ),
-    "nemotron-labs-sigma-3b-instruct": (
-        "nvidia/Nemotron-Labs-Sigma-3B-instruct",
-        "82ec3a7ae90ae4b9d50311ae9cc055202b7d0f30",
-    ),
-    "nemotron-labs-sigma-distill-8b-nfe2": (
-        "nvidia/Nemotron-Labs-Sigma-distill-8B-nfe2",
-        "22b79cc558b90af79c259b811a56f28ee52addb3",
-    ),
-    "nemotron-labs-sigma-distill-8b-nfe4": (
-        "nvidia/Nemotron-Labs-Sigma-distill-8B-nfe4",
-        "a0d7c889d6087e293857748b5a18c7ce37ed2f10",
-    ),
-    "nemotron-labs-sigma-distill-8b-nfe8": (
-        "nvidia/Nemotron-Labs-Sigma-distill-8B-nfe8",
-        "f97bbf6d2d333296241a5587cb03568f6a0e944a",
-    ),
-    "nemotron-labs-sigma-distill-8b-nfe16": (
-        "nvidia/Nemotron-Labs-Sigma-distill-8B-nfe16",
-        "46fc66b26da987151c54697630c33d3ff4b8b4f9",
-    ),
-    "nemotron-labs-sigma-distill-3b-nfe2": (
-        "nvidia/Nemotron-Labs-Sigma-distill-3B-nfe2",
-        "851fe8c57132f57efd2c90e9f0c787558cb47eeb",
-    ),
-    "nemotron-labs-sigma-distill-3b-nfe4": (
-        "nvidia/Nemotron-Labs-Sigma-distill-3B-nfe4",
-        "c57bed9b80e3630c8f11f7c6e0df80884e9279b3",
-    ),
-    "nemotron-labs-sigma-distill-3b-nfe8": (
-        "nvidia/Nemotron-Labs-Sigma-distill-3B-nfe8",
-        "7aba5fd3190b026e21ac7864d27010ac2b4590cd",
-    ),
-    "nemotron-labs-sigma-distill-3b-nfe16": (
-        "nvidia/Nemotron-Labs-Sigma-distill-3B-nfe16",
-        "82add3b03306c79a5c339a51a8534abd3c96ab37",
-    ),
-}
-
-
-def test_the_format_and_its_known_checkpoints() -> None:
-    assert FORMAT.name == "nemotron_sigma"
-    assert FORMAT.model_types == ("nemotron_labs_sigma",)
-    assert FORMAT.architectures == ("NemotronLabsSigmaModel",)
-    assert FORMAT.matches(_published())
-    assert FORMAT.ignored_keys == NEMOTRON_SIGMA_IGNORED_KEYS
-    assert FORMAT.checkpoint_tensors == () and FORMAT.check_checkpoint is None
-    assert FORMAT.method_options is nemotron_sigma_method_options
-    assert FORMAT.tokenizer_class == "PreTrainedTokenizerFast"
-    assert list(FORMAT.presets) == ["nemotron_sigma"]
-    assert FORMAT.presets["nemotron_sigma"] is nemotron_sigma_config
-    assert {
-        checkpoint.name: (checkpoint.repository, checkpoint.revision)
-        for checkpoint in FORMAT.checkpoints
-    } == _CHECKPOINTS
-    for name in _CHECKPOINTS:
-        fmt, checkpoint = known_checkpoint(name)
-        assert fmt is FORMAT
-        assert checkpoint.preset == "nemotron_sigma"
-        # Exactly the two checkpoints compared with the publisher's code on
-        # the published weights are output-validated.
-        assert checkpoint.validated is (name in _OUTPUT_VALIDATED)
-
-
-_OUTPUT_VALIDATED = {
-    "nemotron-labs-sigma-8b-instruct",
-    "nemotron-labs-sigma-distill-8b-nfe4",
-}
-
-
-@pytest.mark.parametrize(
-    ("name", "verified"),
-    [
-        # Read by the same code, its outputs not compared.
-        ("nemotron-labs-sigma-8b", False),
-        # Compared with the publisher's code on the published weights.
-        ("nemotron-labs-sigma-8b-instruct", True),
-    ],
-)
-def test_a_known_checkpoint_at_its_revision_is_verified_only_if_compared(
-    tmp_path: Path, name: str, verified: bool
-) -> None:
-    repository, revision = _CHECKPOINTS[name]
-    folder = tmp_path / f"models--{repository.replace('/', '--')}"
-    write_published(folder / "snapshots" / revision, shards=2)
-    (folder / "refs").mkdir(parents=True)
-    (folder / "refs" / "main").write_text(revision)
-    model = DiffusionLanguageModel.from_pretrained(
-        repository, revision=revision, cache_dir=tmp_path, local_files_only=True
-    )
-    origin = model.checkpoint_origin
-    assert origin is not None
-    assert origin.checkpoint == name
-    assert origin.commit == revision
-    assert (origin.method, origin.preset) == ("repository", "nemotron_sigma")
-    assert origin.verified is verified
-
-
-# -- the preset ---------------------------------------------------------------
-
-
-def test_the_preset_has_the_published_structure() -> None:
-    config = nemotron_sigma_config()
-    network = cast(NemotronSigmaConfig, config.network)
-    assert network.to_dict() == NemotronSigmaConfig().to_dict()
-    assert config.process == {
+def test_the_method_and_sampler_have_the_published_structure() -> None:
+    method = nemotron_sigma_method()
+    assert to_config(method.process) == {
         "type": "gaussian",
         "schedule": {"type": "cosine_gaussian"},
     }
-    assert config.parameterization == {"type": "softmax"}
-    assert config.objective == {"type": "inference_only"}
-    assert config.representation is None
-    assert config.sampler == to_config(NemotronSigmaSampler())
-    with torch.device("meta"):
-        model = DiffusionLanguageModel(
-            nemotron_sigma_config(network=port.network_config())
-        )
-    assert isinstance(model.process, GaussianDiffusion)
-    assert isinstance(model.process.schedule, CosineGaussianSchedule)
-    assert isinstance(model.parameterization, SoftmaxParameterization)
-    assert isinstance(model.objective, InferenceOnlyObjective)
-    assert model.representation is None
-
-
-def test_the_preset_takes_network_options_or_a_network() -> None:
-    small = nemotron_sigma_config(hidden_size=64, num_hidden_layers=2)
-    assert cast(NemotronSigmaConfig, small.network).to_dict() == (
-        NemotronSigmaConfig(hidden_size=64, num_hidden_layers=2).to_dict()
-    )
-    network = port.network_config()
-    given = nemotron_sigma_config(network=copy.deepcopy(network)).network
-    assert given is not None
-    assert given.to_dict() == network.to_dict()
-    with pytest.raises(ValueError, match="either network or its options"):
-        nemotron_sigma_config(network=network, hidden_size=32)
+    assert to_config(method.parameterization) == {"type": "softmax"}
+    assert to_config(method.objective) == {"type": "inference_only"}
+    assert to_config(nemotron_sigma_sampler()) == to_config(NemotronSigmaSampler())
 
 
 # The fields of the twelve pinned checkpoints' config.json, as the files
@@ -658,15 +414,18 @@ _PINNED_OWN: dict[str, dict[str, Any]] = {
 
 
 def test_the_data_covers_every_pinned_checkpoint() -> None:
-    assert sorted(_PINNED_OWN) == sorted(c.name for c in FORMAT.checkpoints)
+    assert sorted(_PINNED_OWN) == sorted(
+        row["name"] for row in CHECKPOINTS if "sigma" in row["name"]
+    )
 
 
 @pytest.mark.parametrize("name", sorted(_PINNED_OWN))
-def test_every_pinned_checkpoints_configuration_converts(name: str) -> None:
+def test_every_pinned_checkpoints_configuration_is_read(name: str) -> None:
     own = _PINNED_OWN[name]
-    config = nemotron_sigma_config_from_published(
+    published = NemotronLabsSigmaConfig.from_dict(
         copy.deepcopy({**_PINNED_SHARED, **own})
     )
+    config = published.network_config()
     assert config.vocab_size == 131072
     assert config.hidden_size == own["hidden_size"]
     assert config.intermediate_size == own["intermediate_size"]
@@ -675,22 +434,24 @@ def test_every_pinned_checkpoints_configuration_converts(name: str) -> None:
     assert config.head_dim == 128
     assert config.embed_dim == 16
     assert config.max_position_embeddings == own["max_position_embeddings"]
-    assert port.rope_factor(config) == own["max_position_embeddings"] / 16384
-    # The generation settings the network keeps, and the default sampler the
-    # format makes from them.
-    options = nemotron_sigma_method_options(
-        copy.deepcopy({**_PINNED_SHARED, **own}), {}
-    )
+    assert port._factor(config) == own["max_position_embeddings"] / 16384
+    # The generation settings the network keeps, and the sampler of the
+    # checkpoint's row.
+    (row,) = [row for row in CHECKPOINTS if row["name"] == name]
+    sampler = made(row["sampler"], None)
     if "native_family" in own:
         assert config.native_family == "phased_dmd"
         assert config.native_nfe == own["native_nfe"]
         assert config.sampling_gamma_bounds == [-3.0, 6.0]
-        assert to_config(options["sampler"]) == to_config(
+        assert to_config(sampler) == to_config(
             NemotronSigmaSampler(
                 own["native_nfe"], method="fresh_x0", block_length=32, score_temp=1.0
             )
         )
+        assert to_config(sampler) == to_config(
+            nemotron_sigma_distilled_sampler(own["native_nfe"])
+        )
     else:
         assert config.native_family is None and config.native_nfe is None
         assert config.sampling_gamma_bounds is None
-        assert options == {}
+        assert to_config(sampler) == to_config(NemotronSigmaSampler())

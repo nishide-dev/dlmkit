@@ -19,11 +19,12 @@ from torch import Tensor, nn
 from transformers import DynamicCache
 
 from dlmkit.functional.block import block_causal_structure
+from dlmkit.methods import BoundMethod, DiffusionMethod
 from dlmkit.models import (
     DDiTConfig,
     DDiTModel,
-    DiffusionLanguageModel,
-    DiffusionLanguageModelConfig,
+    EmbeddingDiffusionConfig,
+    EmbeddingDiffusionModel,
     EmbeddingRepresentationConfig,
     TransformerConfig,
     TransformerModel,
@@ -238,22 +239,24 @@ def test_the_input_must_have_the_shape_of_the_state(name: str) -> None:
 FLOAT64_ATOL = 1e-10
 
 
-def _cached_model() -> DiffusionLanguageModel:
+def _cached_model() -> BoundMethod:
     network = _ddit(embedding_dim=DIM, self_condition=True)
-    config = DiffusionLanguageModelConfig(
+    config = EmbeddingDiffusionConfig(
         network=network,
         representation=EmbeddingRepresentationConfig(VOCAB, DIM, row_norm=1.2),
+    )
+    method = DiffusionMethod(
         process=GaussianDiffusion(LinearGaussianSchedule()),
         parameterization=X0Parameterization(),
         objective=GaussianX0Objective(),
     )
-    model = DiffusionLanguageModel(config)
+    model = EmbeddingDiffusionModel(config)
     generator = torch.Generator().manual_seed(0)
     scale = 0.2 * math.sqrt(32 / SIZES["hidden_size"])
     with torch.no_grad():
         for parameter in model.parameters():
             parameter.copy_(torch.randn(parameter.shape, generator=generator) * scale)
-    return model.to(torch.float64).eval()
+    return method.bind(model.to(torch.float64).eval())
 
 
 def _state(
@@ -272,7 +275,7 @@ def _state(
     )
 
 
-def _x0(model: DiffusionLanguageModel, state: DiffusionState, **options: Any) -> Tensor:
+def _x0(model: BoundMethod, state: DiffusionState, **options: Any) -> Tensor:
     x0 = model.predict(state, **options).x0
     assert x0 is not None
     return x0

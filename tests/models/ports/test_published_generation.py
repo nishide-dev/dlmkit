@@ -18,8 +18,9 @@ import pytest
 import torch
 
 from dlmkit.samplers import DreamSampler, LLaDASampler, Sampler, StepSampler
+from tests.models.ports.complete_loading import read_complete
 from tests.models.ports.test_published_ports import _weights
-from tests.support.published import from_directory
+from tests.support.published_checkpoints import method_of
 
 pytestmark = pytest.mark.published_ports
 
@@ -107,8 +108,8 @@ def dream_sampler(options: dict[str, Any]) -> tuple[Sampler, int]:
 
 def diffucoder_sampler(options: dict[str, Any]) -> tuple[Sampler, int]:
     """The sampler of a run of DiffuCoder's copy of ``diffusion_generate``,
-    which ends its time grid at 1e-12 whatever eps it is given (the default
-    sampler of ``diffucoder_config``)."""
+    which ends its time grid at 1e-12 whatever eps it is given (as
+    ``diffucoder_sampler`` of :mod:`dlmkit.methods`)."""
     return dream_sampler({**options, "eps": 1e-12})
 
 
@@ -118,9 +119,10 @@ def published(request: pytest.FixtureRequest) -> Any:
     weights = _weights(name)
     if not torch.cuda.is_available():
         pytest.skip("no CUDA device")
-    model = from_directory(name, weights, dtype=torch.bfloat16).to("cuda")
+    network = read_complete(name, weights, dtype=torch.bfloat16)
+    model = method_of(name, network).bind(network).to("cuda")
     yield name, model
-    del model
+    del model, network
     torch.cuda.empty_cache()
 
 

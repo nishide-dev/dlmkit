@@ -59,6 +59,9 @@ import torch
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 CONFIG = json.loads((HERE / "config.json").read_text())
+# The SHA-256 of the checkpoint's config.json at the pinned revision, from which
+# the network is built.
+MODEL_CONFIG_SHA256 = "6a81b36eddb898645c7562a39b5f8a60c125b1f26f8c065978cc4e610397e11a"
 RECORDS = ROOT / "outputs" / "udlm_lm1b_bound"
 RELATIVE_OUT = Path("outputs") / "udlm_lm1b_bound"
 REGISTERED_DIRECTORY = Path("experiments") / "udlm_lm1b_bound" / "registered"
@@ -359,11 +362,12 @@ for _name, _value in SETTINGS.items():
 def load_model(
     entry: Mapping[str, Any], device: torch.device
 ) -> tuple[Any, dict[str, Any]]:
-    """The pinned checkpoint, checked by SHA-256, read with
-    ``convert_checkpoint``."""
+    """The pinned checkpoint, checked by SHA-256, read into ``UDLM`` and bound
+    to ``udlm_method``."""
     from huggingface_hub import hf_hub_download
 
-    from dlmkit.models import convert_checkpoint
+    from dlmkit.methods import udlm_method
+    from dlmkit.models import UDLM
 
     path = Path(
         hf_hub_download(entry["repository"], entry["file"], revision=entry["revision"])
@@ -374,7 +378,17 @@ def load_model(
             digest.update(block)
     if digest.hexdigest() != entry["model_sha256"]:
         raise ValueError(f"another {entry['file']}: SHA-256 {digest.hexdigest()}")
-    model = convert_checkpoint(entry["name"], path).to(device).eval()
+    # The network is built from the config.json beside the file just checked.
+    hf_hub_download(entry["repository"], "config.json", revision=entry["revision"])
+    found = hashlib.sha256(path.with_name("config.json").read_bytes()).hexdigest()
+    if found != MODEL_CONFIG_SHA256:
+        raise ValueError(f"another config.json: SHA-256 {found}")
+    network, loading = UDLM.from_pretrained(
+        path.parent, dtype=torch.float32, output_loading_info=True
+    )
+    if any(loading.values()):
+        raise ValueError(f"the checkpoint does not fit the network: {loading}")
+    model = udlm_method(vocab_size=30522).bind(network).to(device).eval()
     keys = ("name", "repository", "revision", "file", "model_sha256")
     return model, {key: entry[key] for key in keys}
 

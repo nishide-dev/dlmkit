@@ -10,15 +10,24 @@ import torch
 from torch import Tensor
 
 from dlmkit.functional.masked import mdlm_weight
+from dlmkit.methods import (
+    BoundMethod,
+    DiffusionMethod,
+    elf_method,
+    mdlm_method,
+    sedd_uniform_method,
+)
 from dlmkit.models import (
-    DiffusionLanguageModel,
-    DiffusionLanguageModelConfig,
+    DDiTConfig,
+    DDiTModel,
+    EmbeddingDiffusionConfig,
+    EmbeddingDiffusionModel,
     EmbeddingRepresentationConfig,
     TransformerConfig,
-    elf_config,
-    mdlm_config,
-    sedd_config,
+    TransformerModel,
 )
+from dlmkit.models.elf.configuration_elf import ELFConfig
+from dlmkit.models.elf.modeling_elf import ELF
 from dlmkit.objectives import D3PMObjective, GaussianX0Objective, ScoreEntropyObjective
 from dlmkit.parameterizations import SoftmaxParameterization, X0Parameterization
 from dlmkit.processes import GaussianDiffusion, UniformDiffusion
@@ -30,7 +39,7 @@ VOCAB = 64
 MASK = VOCAB - 1
 
 
-def _randomized(model: DiffusionLanguageModel) -> DiffusionLanguageModel:
+def _randomized(model: BoundMethod) -> BoundMethod:
     generator = torch.Generator().manual_seed(3)
     with torch.no_grad():
         for parameter in model.parameters():
@@ -38,9 +47,20 @@ def _randomized(model: DiffusionLanguageModel) -> DiffusionLanguageModel:
     return model.train()
 
 
-def _mdlm(**options: Any) -> DiffusionLanguageModel:
-    config = mdlm_config(vocab_size=VOCAB, cond_dim=16, dropout=0.0, **SIZES, **options)
-    return _randomized(DiffusionLanguageModel(config))
+def _ddit(time_conditioning: bool) -> DDiTModel:
+    return DDiTModel(
+        DDiTConfig(
+            vocab_size=VOCAB,
+            cond_dim=16,
+            dropout=0.0,
+            time_conditioning=time_conditioning,
+            **SIZES,
+        )
+    )
+
+
+def _mdlm(**options: Any) -> BoundMethod:
+    return _randomized(mdlm_method(mask_token_id=MASK, **options).bind(_ddit(False)))
 
 
 def _prompt_completion() -> tuple[Tensor, Tensor, Tensor]:
@@ -59,7 +79,7 @@ def _prompt_completion() -> tuple[Tensor, Tensor, Tensor]:
 class _Recorder:
     """Records the network's inputs and keeps the gradient of its output."""
 
-    def __init__(self, model: DiffusionLanguageModel) -> None:
+    def __init__(self, model: BoundMethod) -> None:
         self.calls: list[tuple[dict[str, Any], Tensor]] = []
         self.handle = model.network.register_forward_hook(self._hook, with_kwargs=True)
 
@@ -139,48 +159,53 @@ def test_masked_family_keeps_the_context_clean(objective: Callable[[], Any]) -> 
     assert logits.grad is not None and not logits.grad[context].any()
 
 
-def _gaussian() -> DiffusionLanguageModel:
-    config = DiffusionLanguageModelConfig(
+def _gaussian() -> BoundMethod:
+    config = EmbeddingDiffusionConfig(
         network=TransformerConfig(embedding_dim=8, **SIZES),
         representation=EmbeddingRepresentationConfig(vocab_size=VOCAB, embedding_dim=8),
-        process=GaussianDiffusion(CosineGaussianSchedule()),
-        parameterization=X0Parameterization(),
-        objective=GaussianX0Objective(),
     )
-    return DiffusionLanguageModel(config)
+    method = DiffusionMethod(
+        GaussianDiffusion(CosineGaussianSchedule()),
+        X0Parameterization(),
+        GaussianX0Objective(),
+    )
+    return method.bind(EmbeddingDiffusionModel(config))
 
 
-UNSUPPORTED: dict[str, Callable[[], DiffusionLanguageModel]] = {
-    "uniform_d3pm": lambda: DiffusionLanguageModel(
-        DiffusionLanguageModelConfig(
-            network=TransformerConfig(vocab_size=VOCAB, **SIZES),
-            process=UniformDiffusion(LogLinearInterpolatingSchedule(eps=0.0), VOCAB),
-            parameterization=SoftmaxParameterization(),
-            objective=D3PMObjective(16),
-        )
-    ),
-    "uniform": lambda: DiffusionLanguageModel(
-        sedd_config(graph="uniform", vocab_size=VOCAB, cond_dim=16, **SIZES)
-    ),
+def _uniform_d3pm() -> BoundMethod:
+    method = DiffusionMethod(
+        UniformDiffusion(LogLinearInterpolatingSchedule(eps=0.0), VOCAB),
+        SoftmaxParameterization(),
+        D3PMObjective(16),
+    )
+    return method.bind(TransformerModel(TransformerConfig(vocab_size=VOCAB, **SIZES)))
+
+
+def _elf() -> BoundMethod:
+    config = ELFConfig(
+        encoder={
+            "model_type": "t5",
+            "vocab_size": VOCAB,
+            "d_model": 16,
+            "d_kv": 4,
+            "d_ff": 32,
+            "num_layers": 1,
+            "num_heads": 4,
+        },
+        allow_random_encoder=True,
+        vocab_size=60,
+        max_position_embeddings=16,
+        bottleneck_dim=4,
+        **SIZES,
+    )
+    return elf_method().bind(ELF(config))
+
+
+UNSUPPORTED: dict[str, Callable[[], BoundMethod]] = {
+    "uniform_d3pm": _uniform_d3pm,
+    "uniform": lambda: sedd_uniform_method(vocab_size=VOCAB).bind(_ddit(True)),
     "gaussian": _gaussian,
-    "elf": lambda: DiffusionLanguageModel(
-        elf_config(
-            encoder={
-                "model_type": "t5",
-                "vocab_size": VOCAB,
-                "d_model": 16,
-                "d_kv": 4,
-                "d_ff": 32,
-                "num_layers": 1,
-                "num_heads": 4,
-            },
-            allow_random_encoder=True,
-            vocab_size=60,
-            max_position_embeddings=16,
-            bottleneck_dim=4,
-            **SIZES,
-        )
-    ),
+    "elf": _elf,
 }
 
 
@@ -250,7 +275,7 @@ def test_context_needs_its_tokens() -> None:
 
 
 def _manual_mdlm_loss(
-    model: DiffusionLanguageModel, kwargs: dict[str, Any], clean: Tensor, target: Tensor
+    model: BoundMethod, kwargs: dict[str, Any], clean: Tensor, target: Tensor
 ) -> Tensor:
     """The MDLM loss by hand from the network's recorded input."""
     xt, t, mask = kwargs["input_ids"], kwargs["timestep"], kwargs["attention_mask"]

@@ -19,6 +19,7 @@ import torch
 
 from tests.models.ports import compare_flung_8b as compare
 from tests.models.ports import flung_validation as v
+from tests.support.published_checkpoints import CHECKPOINTS
 
 FIXTURE = compare.TINY_REFERENCE
 
@@ -458,8 +459,8 @@ def test_the_ports_names_cover_the_published_tensors() -> None:
 
     names = {compare.port_name(name) for name in PUBLISHED_SHAPES}
     assert None in names
-    assert "representation.embedding.weight" in names
-    assert "network.blocks.33.attention_out.weight" in names
+    assert "model.embed_table.weight" in names
+    assert "model.blocks.33.attn.proj.weight" in names
 
 
 # --- the tiny comparison ------------------------------------------------------------
@@ -740,13 +741,9 @@ def test_the_records_manifest_lists_the_kept_records() -> None:
     assert overall["judged"] == overall["registered"] == v.registered_total(tiny=False)
 
 
-def test_the_checkpoint_is_validated_by_the_kept_comparison() -> None:
-    from dlmkit.models.flung.published import FORMAT
-
-    (checkpoint,) = FORMAT.checkpoints
-    assert checkpoint.name == v.NAME
-    verdict = _manifest()["summary"]["overall"]["verdict"]
-    assert checkpoint.validated is (verdict == "pass")
+def test_the_compared_files_are_the_ones_the_table_pins() -> None:
+    (row,) = [row for row in CHECKPOINTS if row["name"] == v.NAME]
+    assert row["revision"] == v.REVISION
 
 
 @pytest.mark.experiment_records
@@ -785,7 +782,7 @@ def test_the_kept_records_give_the_manifest() -> None:
 
 @pytest.mark.experiment_records
 def test_the_kept_reference_gives_the_ignored_tensors_digests() -> None:
-    """Those that ``compare_plain_8b.py`` pins."""
+    """Those that ``compare_8b.py`` pins."""
     from tests.experiment_records import VARIABLE, mismatches
 
     (entry,) = (e for e in _manifest()["files"] if e["role"] == "reference")
@@ -793,7 +790,7 @@ def test_the_kept_reference_gives_the_ignored_tensors_digests() -> None:
     assert mismatches(base, [entry]) == []
     reference = json.loads((base / entry["path"]).read_text())
     held = {"flung-8b": reference["tensors"]}
-    file = Path(__file__).parent / "references" / "plain-8b.ignored-tensors.json"
+    file = Path(__file__).parent / "references" / "8b.ignored-tensors.json"
     kept = json.loads(file.read_text())["families"]["flung"]
     assert kept["source"]["sha256"] == entry["sha256"]
     assert set(kept["checkpoints"]) == set(held)

@@ -13,7 +13,7 @@ time per block estimate the same expectation.
 import inspect
 import math
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import torch
@@ -26,22 +26,25 @@ from dlmkit.functional.block import (
     block_ids,
     two_stream_structure,
 )
-from dlmkit.models import DiffusionLanguageModel, bd3lm_config
+from dlmkit.methods import BoundMethod, DiffusionMethod, bd3lm_method
+from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.objectives import BlockDiffusionObjective, Objective, keep_context
-from dlmkit.parameterizations import SoftmaxParameterization
+from dlmkit.parameterizations import SoftmaxParameterization, SUBSParameterization
+from dlmkit.processes import MaskedDiffusion
 from dlmkit.registry import from_config, to_config
-from dlmkit.schedules import ClippedUniformTimeSampler, UniformTimeSampler
+from dlmkit.schedules import (
+    ClippedUniformTimeSampler,
+    LogLinearInterpolatingSchedule,
+    UniformTimeSampler,
+)
 from dlmkit.types import DiffusionState, LossOutput, Prediction
 
 V, MASK, B, L, S = 32, 31, 3, 8, 2
 CPU = torch.device("cpu")
 
 
-def _model(
-    *, seed: int = 0, softmax: bool = True, **options: Any
-) -> DiffusionLanguageModel:
-    config = bd3lm_config(
-        block_size=S,
+def _model(*, seed: int = 0, softmax: bool = True, **options: Any) -> BoundMethod:
+    config = DDiTConfig(
         vocab_size=V,
         hidden_size=32,
         num_layers=2,
@@ -49,7 +52,7 @@ def _model(
         cond_dim=16,
         dropout=0.0,
     )
-    model = DiffusionLanguageModel(config).eval()
+    model = DDiTModel(config).eval()
     g = torch.Generator().manual_seed(seed)
     with torch.no_grad():
         for parameter in model.parameters():
@@ -57,7 +60,8 @@ def _model(
     components: dict[str, Any] = {"objective": BlockDiffusionObjective(S, **options)}
     if softmax:
         components["parameterization"] = SoftmaxParameterization()
-    return model.swap(**components)
+    method = bd3lm_method(mask_token_id=MASK, block_size=S, time_range=None)
+    return method.swap(**components).bind(model)
 
 
 def _tokens(seed: int = 1) -> Tensor:
@@ -65,7 +69,7 @@ def _tokens(seed: int = 1) -> Tensor:
 
 
 def _capture(
-    monkeypatch: pytest.MonkeyPatch, model: DiffusionLanguageModel
+    monkeypatch: pytest.MonkeyPatch, model: BoundMethod
 ) -> list[tuple[DiffusionState, Prediction]]:
     """Record every state the model predicts on, with its prediction."""
     seen: list[tuple[DiffusionState, Prediction]] = []
@@ -80,9 +84,7 @@ def _capture(
     return seen
 
 
-def _run(
-    model: DiffusionLanguageModel, ids: Tensor, seed: int = 2, **batch: Any
-) -> LossOutput:
+def _run(model: BoundMethod, ids: Tensor, seed: int = 2, **batch: Any) -> LossOutput:
     return model(input_ids=ids, generator=torch.Generator().manual_seed(seed), **batch)
 
 
@@ -155,18 +157,11 @@ def test_subs_is_refused_with_the_autoregressive_term() -> None:
     with pytest.raises(IncompatibleComponentsError, match="logits"):
         _model(softmax=False, clean_stream="causal", ar_weight=1.0)
     with pytest.raises(IncompatibleComponentsError, match="logits"):
-        DiffusionLanguageModel(
-            bd3lm_config(
-                block_size=S,
-                vocab_size=V,
-                hidden_size=32,
-                num_layers=1,
-                num_heads=2,
-                cond_dim=16,
-                objective=BlockDiffusionObjective(
-                    S, clean_stream="causal", ar_weight=1.0
-                ),
-            )
+        # Refused when the method is built, before a model is known.
+        DiffusionMethod(
+            MaskedDiffusion(LogLinearInterpolatingSchedule(eps=0.0), MASK),
+            SUBSParameterization(),
+            BlockDiffusionObjective(S, clean_stream="causal", ar_weight=1.0),
         )
     _model(softmax=False, clean_stream="causal")  # no term: SUBS is accepted
 
@@ -194,7 +189,7 @@ def test_the_structure_of_the_clean_stream(
 
 
 def _replay_row_times(
-    model: DiffusionLanguageModel,
+    model: BoundMethod,
     sampler: UniformTimeSampler,
     ids: Tensor,
     attention_mask: Tensor | None,
@@ -419,9 +414,13 @@ def test_the_options_are_saved_and_read_back(tmp_path: Path) -> None:
         ar_weight=1.0,
         diffusion_weight=0.3,
     )
-    model.save_pretrained(tmp_path)
-    reloaded = DiffusionLanguageModel.from_pretrained(tmp_path)
-    assert reloaded.config.objective == model.config.objective
+    # A model is saved without its method: the objective is read back from its
+    # configuration.
+    cast(DDiTModel, model.network).save_pretrained(tmp_path)
+    reloaded = model.method.swap(
+        objective=from_config(to_config(model.objective), kind=Objective)
+    ).bind(DDiTModel.from_pretrained(tmp_path))
+    assert to_config(reloaded.objective) == to_config(model.objective)
     ids = _tokens()
     with torch.no_grad():
         first, second = _run(model, ids, 5), _run(reloaded, ids, 5)

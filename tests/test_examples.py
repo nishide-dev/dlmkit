@@ -65,12 +65,12 @@ def test_set_diffusion() -> None:
 
 # The public surface, after docs/concepts/index.md, "Components" ("Module
 # naming"): a module or name whose dotted path has a part that starts with an
-# underscore is private; and `data`, `training` and `evaluation` expose their
+# underscore is private; and `data`, `training`, `evaluation` and `methods` expose their
 # public names from the package only, their implementation modules and the
 # internal subpackages `evaluation/tasks` and `evaluation/metrics` being
 # internal; `integrations` exposes them from each integration's package
-# (`dlmkit.integrations.diffusers`), not from deeper modules.
-PACKAGE_ONLY = ("dlmkit.data", "dlmkit.training", "dlmkit.evaluation")
+# (`dlmkit.integrations.lm_eval`), not from deeper modules.
+PACKAGE_ONLY = ("dlmkit.data", "dlmkit.training", "dlmkit.evaluation", "dlmkit.methods")
 INTEGRATIONS = "dlmkit.integrations"
 
 
@@ -204,7 +204,7 @@ def test_private_imports_are_detected(tmp_path: Path) -> None:
         "from dlmkit.protocols import _fields, check_capabilities\n"
         "from dlmkit.objectives import NoSuchObjective\n"
         "from dlmkit.evaluation.tasks import prompted\n"
-        "from dlmkit.integrations.diffusers import DLMKitScheduler\n"
+        "from dlmkit.integrations.lm_eval import HarnessLM\n"
         "dlmkit.protocols._fields(None)\n"
         "F._categorical.race_choice(None, None)\n"
         "ev.metrics\n"

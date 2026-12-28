@@ -19,18 +19,16 @@ they describe how a part can be called rather than what it holds:
 - ``requires_process``: names from :data:`PROCESS_CAPABILITIES` that the
   process must list in its ``capabilities``.
 
-:func:`check_capabilities` checks them; the model calls it when it is
-assembled and when a component is replaced (for the objective), and a sampler
-calls it when sampling starts.
+:func:`check_capabilities` checks them; ``bind`` calls it for the objective, and
+a sampler calls it when sampling starts.
 
 A parameterization declares the protocols the process must satisfy in
 ``requires``, the fields it fills in ``provides`` and the properties its
 prediction has in ``guarantees``; the other two are reserved.
 
-:func:`check_components` checks an objective and a parameterization against
-the other components. The model calls it when it is assembled and when a
-component is replaced, so an incompatible combination fails before training
-starts.
+:func:`check_components` checks an objective and a parameterization against the
+other components. It is called when a method is built and when it is bound to a
+model, so an incompatible combination fails before training starts.
 
 A component satisfies a protocol when it has every method of the protocol and
 every annotated attribute, each an instance of its annotation. The check is
@@ -214,8 +212,8 @@ class HasTokenDecoding(Protocol):
 
     ``embedding_dim`` is the width ``D`` of the continuous state, the size of
     its last dimension. A representation that exposes it promises that
-    meaning, and the model checks that it equals the network's
-    ``embedding_dim`` when it is assembled and when a component is replaced.
+    meaning, and ``bind`` checks that it equals the network's
+    ``embedding_dim``.
     """
 
     embedding_dim: int
@@ -233,7 +231,7 @@ class HasEncodingWithMask(Protocol):
     is valid), so that an encoder that attends can leave padding out. The
     encoder must accept two positional arguments; an ``encode(input_ids)``
     that takes the ids alone does not satisfy the protocol and is refused when
-    the model is assembled.
+    the method is bound.
     """
 
     def encode(self, input_ids: Tensor, attention_mask: Tensor | None = None) -> Tensor:
@@ -592,10 +590,10 @@ def _check_reading(name: str, *, process: object, parameterization: object) -> N
     kind of process only, with a process of another kind.
 
     ``PlugInParameterization`` reads the output under the marginal of uniform
-    diffusion, so it is refused with an absorbing process (one that
-    satisfies ``HasMaskingSchedule``). Every objective's and sampler's check
-    comes here, so the combination is refused when a model is assembled, a
-    component is replaced or a sampler starts, whatever the consumer.
+    diffusion, so it is refused with an absorbing process (one that satisfies
+    ``HasMaskingSchedule``). Every objective's and sampler's check comes here,
+    so the combination is refused when a method is built or a sampler starts,
+    whatever the consumer.
     """
     # Imported here: the parameterizations import this module.
     from dlmkit.parameterizations.plug_in import (
@@ -890,20 +888,19 @@ def check_capabilities(
     ``consumer`` requires.
 
     ``consumer`` is an objective, a sampler or a step-form scheduler, with
-    ``requires_network`` and ``requires_process`` (each empty when absent).
-    The network's and the process's capabilities are class-level
-    declarations (a class attribute or a property named ``capabilities``);
-    instance attributes declare nothing, and a declaration does not hold for
-    a class that overrides the implementing method (``forward`` for a
-    network, ``corrupt`` for a process) after it, unless that class
-    redeclares it (``docs/concepts/attention-structure.md``). A wrapper
-    declares nothing, and a network that is ``None`` (a model without one)
-    declares nothing.
-    A part is read only when the consumer requires something of it (so a
-    network whose attribute named ``capabilities`` means something else
-    keeps working with consumers that require nothing of it); the composed
-    model checks its process's declaration at assembly in any case. The
-    declarations' shapes are checked first, then the requirements.
+    ``requires_network`` and ``requires_process`` (each empty when absent). The
+    network's and the process's capabilities are class-level declarations (a
+    class attribute or a property named ``capabilities``); instance attributes
+    declare nothing, and a declaration does not hold for a class that overrides
+    the implementing method (``forward`` for a network, ``corrupt`` for a
+    process) after it, unless that class redeclares it
+    (``docs/concepts/attention-structure.md``). A wrapper declares nothing, and
+    a network that is ``None`` (a model without one) declares nothing. A part is
+    read only when the consumer requires something of it (so a network whose
+    attribute named ``capabilities`` means something else keeps working with
+    consumers that require nothing of it); ``bind`` checks the process's
+    declaration in any case. The declarations' shapes are checked first, then
+    the requirements.
 
     Args:
         consumer: The component whose requirements are checked.
@@ -990,18 +987,18 @@ def check_required_structure(consumer: object, model: object) -> None:
     that does) builds states that carry a structure and reads the network's
     predictions under it, so those are the model's predictions only under
     such a structure. A consumer that predicts on states without one (the
-    masked-diffusion likelihood bound, the built-in samplers, the Diffusers
-    bridge) would compute from other predictions, so it is refused. A
+    masked-diffusion likelihood bound, the built-in samplers) would compute
+    from other predictions, so it is refused. A
     consumer that declares ``"attention_structure"`` in its own
     ``requires_network`` builds the structure itself and is accepted. A
     model without an ``objective`` attribute, or whose objective requires no
     structure, is accepted.
 
-    What is inspected is the model's current objective (:func:`requires_structure`),
-    the declaration of how its predictions are to be read, not how its
-    weights were trained: after ``model.swap(objective=...)`` or a
-    ``from_pretrained`` whose configuration names another objective, the
-    check follows that objective, whether or not it matches the training.
+    What is inspected is the model's current objective
+    (:func:`requires_structure`), the declaration of how its predictions are to
+    be read, not how its weights were trained: after
+    ``method.swap(objective=...)`` the check follows the new objective, whether
+    or not it matches the training.
 
     Args:
         consumer: The component that would predict (its ``requires_network``

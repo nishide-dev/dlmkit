@@ -14,14 +14,22 @@ import torch
 import torch.nn.functional as F
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import (
-    DiffusionLanguageModel,
-    EmbeddingRepresentation,
-    FLUNGConfig,
-    flung_8b_config,
-    flung_config,
+from dlmkit.methods import (
+    BoundMethod,
+    flung_8b_method,
+    flung_8b_sampler,
+    flung_method,
 )
-from dlmkit.models.flung import published
+from dlmkit.models import (
+    DDiTConfig,
+    EmbeddingDiffusionConfig,
+    EmbeddingDiffusionModel,
+    EmbeddingRepresentationConfig,
+    FlungConfig,
+    FlungModel,
+)
+from dlmkit.models.flung.configuration_flung import _GENERATION_DEFAULTS
+from dlmkit.models.flung.modeling_flung import FlungTokenRepresentation
 from dlmkit.registry import from_config, to_config
 from dlmkit.samplers import FLUNGBlockSampler, Sampler, flung_block
 from dlmkit.types import DiffusionState
@@ -32,12 +40,17 @@ pytestmark = pytest.mark.filterwarnings("error")
 VOCAB = cases.READOUT.vocab
 
 
-def _model(dtype: torch.dtype = torch.float32) -> DiffusionLanguageModel:
-    torch.manual_seed(0)
-    model = DiffusionLanguageModel(
-        flung_8b_config(network=FLUNGConfig(**cases.READOUT.sizes()))
+def _model(dtype: torch.dtype = torch.float32) -> BoundMethod:
+    setting = cases.READOUT
+    config = FlungConfig(
+        vocab_size=setting.vocab,
+        d_model=setting.hidden,
+        depth=setting.layers,
+        n_heads=setting.heads,
     )
-    return model.to(dtype).eval()
+    assert config.intermediate_size == setting.intermediate
+    torch.manual_seed(0)
+    return flung_8b_method().bind(FlungModel(config)).to(dtype).eval()
 
 
 def _sampler(**options: Any) -> FLUNGBlockSampler:
@@ -156,10 +169,10 @@ def test_the_nucleus_keeps_the_first_token_and_leaves_top_p_1_alone() -> None:
     assert flung_block._nucleus(logits, 1.0) is logits
 
 
-def _representation(dtype: torch.dtype = torch.float32) -> EmbeddingRepresentation:
+def _representation(dtype: torch.dtype = torch.float32) -> Any:
     model = _model(dtype)
     representation = model.representation
-    assert isinstance(representation, EmbeddingRepresentation)
+    assert isinstance(representation, FlungTokenRepresentation)
     return representation
 
 
@@ -244,7 +257,7 @@ def test_the_autocast_follows_the_embedding_tables_dtype_on_the_cpu() -> None:
 
 def test_the_defaults_are_the_published_generation_settings() -> None:
     sampler = FLUNGBlockSampler(eos_token_id=151645, pad_token_id=151643)
-    defaults = published._GENERATION_DEFAULTS
+    defaults = _GENERATION_DEFAULTS
     for name in ("steps", "stable_stop", "temperature", "top_p", "max_new_tokens"):
         assert getattr(sampler, name) == defaults[name], name
     assert sampler.variable_length
@@ -306,7 +319,7 @@ def test_there_is_no_step_form() -> None:
 # -- the refusals at the start of sampling --------------------------------------
 
 
-def _calls(model: DiffusionLanguageModel) -> list[DiffusionState]:
+def _calls(model: BoundMethod) -> list[DiffusionState]:
     calls: list[DiffusionState] = []
     predict = model.predict
 
@@ -368,16 +381,26 @@ def test_padding_and_tokens_outside_the_vocabulary_are_refused() -> None:
 
 
 def test_a_model_without_the_target_time_or_the_cache_is_refused() -> None:
-    model = DiffusionLanguageModel(
-        flung_config(vocab_size=VOCAB, embedding_dim=16, num_layers=1, num_heads=2)
+    network = DDiTConfig(
+        vocab_size=VOCAB,
+        embedding_dim=16,
+        output="logits",
+        self_condition=True,
+        time_conditioning=True,
+        num_layers=1,
+        num_heads=2,
+    )
+    table = EmbeddingRepresentationConfig(VOCAB, 16, row_norm=1.2)
+    method = flung_method(vocab_size=VOCAB, embedding_dim=16, row_norm=1.2)
+    model = method.bind(
+        EmbeddingDiffusionModel(EmbeddingDiffusionConfig(network, table))
     )
     with pytest.raises(IncompatibleComponentsError):
         _sampler(max_new_tokens=2).sample(model, batch_size=1, seq_len=2)
 
 
 def test_the_preset_names_this_sampler_with_the_published_tokens() -> None:
-    config = flung_8b_config()
-    assert config.sampler == to_config(
+    assert to_config(flung_8b_sampler()) == to_config(
         FLUNGBlockSampler(eos_token_id=151645, pad_token_id=151643)
     )
 
@@ -385,18 +408,22 @@ def test_the_preset_names_this_sampler_with_the_published_tokens() -> None:
 # -- randomness -------------------------------------------------------------------
 
 
-def _seeded_model() -> DiffusionLanguageModel:
+def _seeded_model() -> BoundMethod:
     """The small model with the seeded weights of the recorded runs (a fresh
     network's output head is zero, so its argmax would not depend on the
     noise)."""
     model = _model()
-    model.network.load_state_dict(
-        cases.weights(torch.float32, cases.READOUT), strict=True
+    weights = cases.weights(torch.float32, cases.READOUT)
+    left = model.network.load_state_dict(
+        {cases.published_name(name): value for name, value in weights.items()},
+        strict=False,
     )
+    # The published model holds the table too, which keeps its initial rows.
+    assert (left.missing_keys, left.unexpected_keys) == (["embed_table.weight"], [])
     return model
 
 
-def _generated(model: DiffusionLanguageModel, seed: int) -> torch.Tensor:
+def _generated(model: BoundMethod, seed: int) -> torch.Tensor:
     """The tokens of a run of 20 positions after a prompt of 5 tokens, from a
     CPU generator seeded with ``seed`` (the end token is outside the
     vocabulary, so the budget ends it)."""

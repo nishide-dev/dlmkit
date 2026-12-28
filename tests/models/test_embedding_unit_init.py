@@ -13,10 +13,11 @@ import pytest
 import torch
 
 from dlmkit.models import (
-    DiffusionLanguageModel,
+    DDiTConfig,
+    EmbeddingDiffusionConfig,
+    EmbeddingDiffusionModel,
     EmbeddingRepresentation,
     EmbeddingRepresentationConfig,
-    flung_config,
 )
 
 VOCAB, DIM = 40, 8
@@ -86,26 +87,29 @@ def test_without_normalize_the_embeddings_start_at_norm_one() -> None:
     assert torch.allclose(norms, _ones(), rtol=0, atol=TOL)
 
 
-def test_the_preset_passes_the_option_on() -> None:
+def test_a_model_that_holds_the_table_starts_it_the_same() -> None:
     torch.manual_seed(0)
-    model = DiffusionLanguageModel(
-        flung_config(
-            vocab_size=17,
-            embedding_dim=DIM,
-            unit_norm_init=True,
-            hidden_size=16,
-            num_layers=1,
-            num_heads=2,
-            cond_dim=8,
+    model = EmbeddingDiffusionModel(
+        EmbeddingDiffusionConfig(
+            network=DDiTConfig(
+                embedding_dim=DIM,
+                hidden_size=16,
+                num_layers=1,
+                num_heads=2,
+                cond_dim=8,
+                time_conditioning=True,
+            ),
+            representation=EmbeddingRepresentationConfig(
+                vocab_size=17, embedding_dim=DIM, unit_norm_init=True
+            ),
         )
     )
-    representation = model.representation
+    representation = model.token_representation
     assert isinstance(representation, EmbeddingRepresentation)
     assert representation.config.unit_norm_init is True
     norms = representation.embedding.weight.detach().norm(dim=-1)
     assert torch.allclose(norms, torch.ones(17), rtol=0, atol=TOL)
-    default = flung_config(vocab_size=17, embedding_dim=DIM).representation
-    assert isinstance(default, EmbeddingRepresentationConfig)
+    default = EmbeddingRepresentationConfig(vocab_size=17, embedding_dim=DIM)
     assert default.unit_norm_init is False
 
 

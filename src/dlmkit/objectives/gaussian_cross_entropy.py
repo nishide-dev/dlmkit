@@ -62,7 +62,7 @@ class GaussianCrossEntropyObjective(Objective):
     returns logits will do. ``self_condition_probability`` sets
     ``requires_network`` at construction, as ``GaussianX0Objective``'s
     ``weighting`` sets ``requires``; change it by building a new objective
-    (``model.swap``), so that the model checks the new requirement.
+    (``method.swap``), so that ``bind`` checks the new requirement.
 
     Cost of self-conditioning: whenever a row is chosen, each step encodes
     the whole table (``V x D``) and forms probabilities of the chosen rows

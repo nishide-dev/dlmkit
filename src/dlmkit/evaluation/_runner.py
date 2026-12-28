@@ -95,9 +95,9 @@ class EvaluationResult:
               recorded), or ``None`` when the model has no such attribute.
               For a ``torch.nn.Module``, ``parameter_dtypes`` and
               ``buffer_dtypes``: the number of
-              elements of each dtype. For a plain model bound to a
+              elements of each dtype. For a model bound to a
               diffusion method, ``class``, the configuration and
-              ``weights_sha256`` are those of the plain model (without its
+              ``weights_sha256`` are those of the model (without its
               training wrappers), ``components`` the method's, the
               counts cover both, and ``method`` has the method's
               ``time_input`` and, with ``weights_sha256=True``, the
@@ -194,7 +194,7 @@ def _sampler_config(sampler: object) -> dict[str, Any]:
 
 
 _COMPONENTS = ("process", "parameterization", "objective")
-"""The components without weights of a composed model, recorded in clear."""
+"""The components without weights of a method, recorded in clear."""
 
 
 def _component(model: object, name: str) -> dict[str, Any] | None:
@@ -224,7 +224,7 @@ def _bound_parts(model: object) -> tuple[object, Any]:
     its wrappers) and the method; for any other model, itself and ``None``."""
     # A bound model exists only once its module is imported; nothing is
     # imported here.
-    methods = sys.modules.get("dlmkit._methods.method")
+    methods = sys.modules.get("dlmkit.methods.method")
     if methods is not None and isinstance(model, methods.BoundMethod):
         return model.network, model.method
     return model, None

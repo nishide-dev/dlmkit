@@ -50,8 +50,9 @@ import torch
 from transformers import PreTrainedTokenizerFast
 
 from tests.models.ports import compare_nemotron_generation as compare
+from tests.models.ports.complete_loading import read_complete
 from tests.models.ports.test_published_ports import REFERENCES, _weights
-from tests.support.published import from_directory
+from tests.support.published_checkpoints import method_of
 
 cases = compare.cases
 SETS = tuple(cases.SETS)
@@ -202,9 +203,9 @@ def _model(name: str) -> Any:
             pytest.skip("no CUDA device")
         dtype = {"float32": torch.float32, "bfloat16": torch.bfloat16}[case_set.dtype]
         _MODELS.clear()
-        _MODELS[name] = from_directory(cases.NAME, weights, dtype=dtype).to(
-            case_set.device
-        )
+        network = read_complete(cases.NAME, weights, dtype=dtype)
+        bound = method_of(cases.NAME, network).bind(network)
+        _MODELS[name] = bound.to(case_set.device)
     return _MODELS[name]
 
 

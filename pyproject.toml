@@ -55,12 +55,8 @@ dependencies = [
 # than the uninterrupted run with 1.3.0, 1.4.0, 1.5.2 and 1.6.0.
 accelerate = ["accelerate>=1.15.0"]
 lightning = ["lightning>=2.5"]
-# The first release with text diffusion pipelines and schedulers, and the
-# only one the bridge (dlmkit.integrations.diffusers) is tested with: the
-# conventions of the text pipelines and schedulers are still changing.
-diffusers = ["diffusers>=0.43.0"]
 # The release that was checked with transformers 5.x (LoRA, saved adapters,
-# merging) on composed and ported models.
+# merging) on DLMKit's models.
 peft = ["peft>=0.22.0"]
 # The first release that accepts the same huggingface-hub range as
 # transformers (>=1.31, <3).
@@ -187,8 +183,8 @@ markers = [
     "ddp: starts processes that train with DDP on the CPU (gloo); deselect with -m 'not ddp' on a platform that cannot start them",
     "experiment_records: reads the detailed records of the registered comparisons and the agreement checks, which are not in the repository; skipped unless DLMKIT_EXPERIMENT_RECORDS names a directory laid out as the repository that holds them, each file checked against the comparison's records-manifest.json",
     "golden_published: compares with the published-weight goldens, which are not in the repository; skipped unless DLMKIT_GOLDEN_PUBLISHED names their directory",
-    "published_files: checks the published UDLM and Duo files on the CPU (size, SHA-256, conversion, a forward call) and compares the plain models read from them with the composed ones, not with recorded outputs; the files are not in the repository; skipped unless DLMKIT_PUBLISHED_FILES names their directory",
-    "recorded_environment: compares with outputs recorded in one environment (the baseline of tests/plain/baseline, and the publishers' FLUNG and Nemotron-Labs-Sigma networks), bit for bit, which hold for that environment and not for the whole declared range of the dependencies; skipped elsewhere, and scripts/check_wheel.sh --tests deselects them",
+    "published_files: checks the published UDLM and Duo files on the CPU (size, SHA-256, reading, a forward call), not against recorded outputs; the files are not in the repository; skipped unless DLMKIT_PUBLISHED_FILES names their directory",
+    "recorded_environment: compares with outputs recorded in one environment (the baseline of tests/baseline, and the publishers' FLUNG and Nemotron-Labs-Sigma networks), bit for bit, which hold for that environment and not for the whole declared range of the dependencies; skipped elsewhere, and scripts/check_wheel.sh --tests deselects them",
     "published_ports: compares the ports with the publishers' networks on the published weights, which are not in the repository; skipped unless DLMKIT_PORT_WEIGHTS names their directory",
     "scorer_weights: compares the pinned GPT-2 Large scorer with the earlier implementation's scores; skipped unless DLMKIT_SCORER_WEIGHTS names the directory of its files",
 ]
@@ -211,8 +207,8 @@ filterwarnings = [
     "ignore:GPU available but not used:UserWarning",
     "ignore:The `srun` command is available on your system but is not used:UserWarning",
     # Lightning warns about every module in eval mode when training starts,
-    # with no exemption; the ELF representation keeps its frozen T5 encoder in
-    # eval mode by design (a test checks that its modules are the only ones).
+    # with no exemption; ELF keeps its frozen T5 encoder in eval mode by design
+    # (a test checks that its modules are the only ones).
     # The category is named as UserWarning (Lightning's PossibleUserWarning
     # derives from it) because environments without Lightning read this list.
     "ignore:Found \\d+ module\\(s\\) in eval mode at the start of training\\.:UserWarning",

@@ -1,9 +1,9 @@
-"""The networks and the composed model reproduce the earlier implementation's
-golden outputs (tests/golden/tiny): for every case, with the recorded weights
-loaded, the backbone's inputs and output, the network's output, the
-prediction, the representation's maps, and every loss and metric under the
-recorded generators. Each comparison is ``golden.assert_matches`` (bitwise
-with the recorded torch and one thread)."""
+"""The networks and the models bound to their methods reproduce the earlier
+implementation's golden outputs (tests/golden/tiny): for every case, with the
+recorded weights loaded, the backbone's inputs and output, the network's
+output, the prediction, the representation's maps, and every loss and metric
+under the recorded generators. Each comparison is ``golden.assert_matches``
+(bitwise with the recorded torch and one thread)."""
 
 import json
 from collections.abc import Callable
@@ -14,13 +14,10 @@ import torch
 from torch import Tensor
 
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import (
-    ELFRepresentation,
-    EmbeddingRepresentation,
-)
-from dlmkit.models.diffusion_language_model.modeling_diffusion_language_model import (
-    _total_noise,
-)
+from dlmkit.models import EmbeddingRepresentation
+from dlmkit.models._prediction import _total_noise
+from dlmkit.models.elf.modeling_elf import ELF, ELFTokenRepresentation
+from dlmkit.models.embedding.modeling_embedding_diffusion import EmbeddingDiffusionModel
 from dlmkit.objectives import (
     D3PMObjective,
     ELFObjective,
@@ -36,11 +33,7 @@ from dlmkit.schedules import (
 from dlmkit.types import DiffusionState
 from tests.golden import golden
 from tests.golden.golden import GoldenCase
-from tests.support.golden_models import (
-    CASES,
-    convert_recorded_state_dict,
-    golden_model,
-)
+from tests.support.golden_methods import CASES, golden_method
 
 # The other objectives each case was tried with (generate_v0_5_0.py,
 # objective_candidates).
@@ -89,7 +82,7 @@ def _state(case: GoldenCase, key: str) -> DiffusionState:
 @pytest.mark.parametrize("key", ["a", "b", "c"])
 def test_network_and_prediction_match(golden_case, name: str, key: str) -> None:
     case = golden_case(name)
-    model = golden_model(case)
+    model = golden_method(case)
     seen: dict[str, Any] = {}
 
     def keep(name: str) -> Callable[..., None]:
@@ -98,12 +91,25 @@ def test_network_and_prediction_match(golden_case, name: str, key: str) -> None:
 
         return hook
 
-    handles = [
-        model.network.get_submodule("backbone").register_forward_hook(
-            keep("backbone"), with_kwargs=True
-        ),
-        model.network.register_forward_hook(keep("network"), with_kwargs=True),
-    ]
+    network = model.network
+    handles = [network.register_forward_hook(keep("network"), with_kwargs=True)]
+    if isinstance(network, ELF):
+        # ELF's backbone is a method of the model, not a module of its own.
+        run_backbone = network._run_backbone
+
+        def backbone(*args: Any) -> Tensor:
+            output = run_backbone(*args)
+            seen["backbone"] = (args, {}, output)
+            return output
+
+        network.__dict__["_run_backbone"] = backbone
+    else:
+        holds_table = isinstance(network, EmbeddingDiffusionModel)
+        handles.append(
+            network.get_submodule(
+                "network.backbone" if holds_table else "backbone"
+            ).register_forward_hook(keep("backbone"), with_kwargs=True)
+        )
     state = _state(case, key)
     torch.manual_seed(0)
     with torch.no_grad():
@@ -151,12 +157,12 @@ def test_network_and_prediction_match(golden_case, name: str, key: str) -> None:
 )
 def test_representation_matches(golden_case, name: str) -> None:
     case = golden_case(name)
-    representation = golden_model(case).representation
-    assert isinstance(representation, EmbeddingRepresentation | ELFRepresentation)
+    representation = golden_method(case).representation
+    assert isinstance(representation, EmbeddingRepresentation | ELFTokenRepresentation)
     ids = case.tensor("representation/input_ids")
     y = case.tensor("representation/y")
     with torch.no_grad():
-        if isinstance(representation, ELFRepresentation):
+        if isinstance(representation, ELFTokenRepresentation):
             mask = case.tensor("representation/attention_mask")
             actual = {
                 "encode": representation.encode(ids),
@@ -196,15 +202,16 @@ def test_losses_match(golden_case, name: str, labelled: bool) -> None:
     # no labels: every valid position stays a target.
     case = golden_case(name)
     for label, entry in case.meta["losses"].items():
-        model = golden_model(case)
+        model = golden_method(case)
         if label != "model":
-            before = model.config.to_dict()
+            objective = OBJECTIVES[label]()
             if "incompatible" in entry:
+                # Some objectives are refused by the other components, some by
+                # the model.
                 with pytest.raises(IncompatibleComponentsError):
-                    model.swap(objective=OBJECTIVES[label]())
-                assert model.config.to_dict() == before
+                    model.method.swap(objective=objective).bind(model.model)
                 continue
-            model.swap(objective=OBJECTIVES[label]())
+            model = model.method.swap(objective=objective).bind(model.model)
         assert type(model.objective).__name__ == entry["class"]
         model.train()
         for key in ("plain", "padded"):
@@ -237,22 +244,9 @@ def test_losses_match(golden_case, name: str, labelled: bool) -> None:
 
 def test_total_noise_is_the_network_time_of_sedd(golden_case) -> None:
     case = golden_case("sedd_absorbing_ddit")
-    model = golden_model(case)
+    model = golden_method(case)
     t = case.tensor("predict/b/state/t")
     golden.assert_matches(
         _total_noise(model.process, t)[1],
         case.tensor("predict/b/denoiser/input/total_noise"),
     )
-
-
-def test_recorded_names_get_the_composed_model_prefixes() -> None:
-    weight = torch.zeros(2)
-    converted = convert_recorded_state_dict(
-        {"denoiser.head.weight": weight, "representation.embedding.weight": weight}
-    )
-    assert converted == {
-        "network.head.weight": weight,
-        "representation.embedding.weight": weight,
-    }
-    with pytest.raises(ValueError, match="not a name of a recorded state dict"):
-        convert_recorded_state_dict({"backbone.x": weight})

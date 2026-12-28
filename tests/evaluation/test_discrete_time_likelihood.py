@@ -39,9 +39,8 @@ from dlmkit.evaluation.metrics.discrete_time import (
 )
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.interpolating import posterior_kl
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
-from dlmkit.models.ddit.configuration_ddit import DDiTConfig
-from dlmkit.models.diffusion_language_model import DiffusionLanguageModelConfig
+from dlmkit.methods import BoundMethod, DiffusionMethod, mdlm_method
+from dlmkit.models import DDiTConfig, DDiTModel
 from dlmkit.objectives import D3PMObjective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.parameterizations.base import Parameterization
@@ -1297,43 +1296,41 @@ def test_the_estimators_transition_is_the_samplers(
                 assert float(got[m]) == pytest.approx(kl, rel=1e-10, abs=1e-12)
 
 
-def _tiny_masked() -> DiffusionLanguageModel:
+def _tiny_network(vocab_size: int) -> DDiTModel:
     torch.manual_seed(0)
-    config = mdlm_config(
-        vocab_size=6,
-        schedule=LogLinearInterpolatingSchedule(eps=1e-3),
-        hidden_size=16,
-        num_layers=1,
-        num_heads=2,
-        cond_dim=8,
-        time_conditioning=True,
-    )
-    return DiffusionLanguageModel(config)
-
-
-def _tiny_uniform(time_input: str = "t") -> DiffusionLanguageModel:
-    torch.manual_seed(0)
-    config = DiffusionLanguageModelConfig(
-        network=DDiTConfig(
-            vocab_size=5,
+    return DDiTModel(
+        DDiTConfig(
+            vocab_size=vocab_size,
             hidden_size=16,
             num_layers=1,
             num_heads=2,
             cond_dim=8,
             dropout=0.1,
             time_conditioning=True,
-        ),
-        process=UniformDiffusion(LogLinearInterpolatingSchedule(eps=0.1), 5),
-        parameterization=SoftmaxParameterization(),
-        objective=D3PMObjective(num_steps=8, aux_weight=0.0),
+        )
+    )
+
+
+def _tiny_masked() -> BoundMethod:
+    method = mdlm_method(
+        mask_token_id=5, schedule=LogLinearInterpolatingSchedule(eps=1e-3)
+    )
+    return method.bind(_tiny_network(6))
+
+
+def _tiny_uniform(time_input: str = "t") -> BoundMethod:
+    method = DiffusionMethod(
+        UniformDiffusion(LogLinearInterpolatingSchedule(eps=0.1), 5),
+        SoftmaxParameterization(),
+        D3PMObjective(num_steps=8, aux_weight=0.0),
         time_input=time_input,
     )
-    return DiffusionLanguageModel(config)
+    return method.bind(_tiny_network(5))
 
 
 @pytest.mark.parametrize("make", [_tiny_masked, _tiny_uniform])
 def test_a_float32_networks_transition_matches_the_samplers_within_rounding(
-    monkeypatch: pytest.MonkeyPatch, make: Callable[[], DiffusionLanguageModel]
+    monkeypatch: pytest.MonkeyPatch, make: Callable[[], BoundMethod]
 ) -> None:
     # A DDiT predicts in float32; the sampler computes its transition in
     # float32, the estimator's ideal one in float64 from the renormalized

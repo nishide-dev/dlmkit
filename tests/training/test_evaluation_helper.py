@@ -24,7 +24,12 @@ from dlmkit.evaluation import (
     evaluate,
 )
 from dlmkit.exceptions import EvaluationContractError
-from dlmkit.models import DiffusionLanguageModel
+from dlmkit.methods import (
+    BoundMethod,
+    dream_method,
+    llada_method,
+    nemotron_diffusion_method,
+)
 from dlmkit.training import EMATrainerCallback, derive_seed
 from dlmkit.training._evaluation import (
     ScheduledEvaluation,
@@ -34,7 +39,7 @@ from dlmkit.training._evaluation import (
     recorded_settings,
     write_record,
 )
-from tests.support.training_evaluation import (
+from tests.support.evaluated_training import (
     GlobalRandomTask,
     NonFiniteTask,
     all_tasks,
@@ -43,6 +48,7 @@ from tests.support.training_evaluation import (
     sequences,
     tiny_mdlm,
 )
+from tests.support.published_layouts import MASK, NEMOTRON_MASK, tiny_model
 
 
 class CallTask(ModelScoringTask):
@@ -68,7 +74,7 @@ class CallTask(ModelScoringTask):
         return TaskScores(per_example=[{"value": 0.0}])
 
 
-def _trained() -> tuple[DiffusionLanguageModel, torch.optim.Optimizer]:
+def _trained() -> tuple[BoundMethod, torch.optim.Optimizer]:
     """A tiny MDLM after one AdamW step, so that the optimizer has state and
     every parameter a gradient."""
     model = tiny_mdlm()
@@ -77,6 +83,7 @@ def _trained() -> tuple[DiffusionLanguageModel, torch.optim.Optimizer]:
     loss = model(
         input_ids=sequences(4), generator=torch.Generator().manual_seed(0)
     ).loss
+    assert loss is not None
     loss.backward()
     optimizer.step()
     return model, optimizer
@@ -418,33 +425,23 @@ def test_isolated_restores_without_a_task() -> None:
 # --- the ported networks --------------------------------------------------------
 
 
-def _ports() -> dict[str, Any]:
-    from dlmkit.models import (
-        DiffusionLanguageModel,
-        dream_config,
-        llada_config,
-        nemotron_diffusion_config,
-    )
-    from tests.models.ports.test_nemotron_diffusion import _config as nemotron
-    from tests.models.ports.test_ports import _dream, _llada
-
-    return {
-        "llada": lambda: DiffusionLanguageModel(llada_config(network=_llada())),
-        "dream": lambda: DiffusionLanguageModel(dream_config(network=_dream())),
-        "nemotron": lambda: DiffusionLanguageModel(
-            nemotron_diffusion_config(network=nemotron())
-        ),
-    }
+METHODS = {
+    "llada": llada_method(mask_token_id=MASK),
+    "dream": dream_method(mask_token_id=MASK),
+    "nemotron": nemotron_diffusion_method(mask_token_id=NEMOTRON_MASK),
+}
 
 
-@pytest.mark.parametrize("port", ["llada", "dream", "nemotron"])
+@pytest.mark.parametrize("port", list(METHODS))
 def test_the_ported_networks_pass_the_tripwire(port: str) -> None:
     torch.manual_seed(0)
-    model = _ports()[port]()
+    model = METHODS[port].bind(tiny_model(port))
     model.train()
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
     ids = torch.randint(0, 60, (2, 8), generator=torch.Generator().manual_seed(0))
-    model(input_ids=ids, generator=torch.Generator().manual_seed(1)).loss.backward()
+    loss = model(input_ids=ids, generator=torch.Generator().manual_seed(1)).loss
+    assert loss is not None
+    loss.backward()
     optimizer.step()
     weights = {k: v.clone() for k, v in model.state_dict().items()}
     tasks = {

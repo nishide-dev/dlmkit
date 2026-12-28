@@ -16,6 +16,7 @@ so that the guard of the extras' tests covers them.
 """
 
 import importlib
+import inspect
 import os
 import re
 import shutil
@@ -25,6 +26,7 @@ from pathlib import Path
 
 import pytest
 
+import dlmkit.methods
 from tests.support.auto_registry import restored_auto_registry
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -219,7 +221,7 @@ def test_entry_points_keep_their_examples() -> None:
 def run_blocks(blocks: list[tuple[str, str]]) -> None:
     """Run the ``(label, code)`` blocks of one document in order in one
     namespace, restoring the Auto classes' registrations afterwards: a
-    document may register classes (``register_plain_models()``), and the
+    document may register its own classes, and the
     registration tables are process-wide, shared with the later documents
     and tests of the same worker.
 
@@ -319,7 +321,7 @@ def test_an_extra_runs_the_earlier_blocks_of_its_document() -> None:
         (False, "second()\n"),
         (True, "merge()\n"),
     ]
-    assert extra_examples(text, "diffusers") == []
+    assert extra_examples(text, "datasets") == []
 
 
 def run_extra_examples(extra: str) -> int:
@@ -348,25 +350,23 @@ def run_extra_document(name: str, text: str, extra: str) -> int:
 # every run takes and in a block of an extra.
 REGISTERING_DOCUMENT = (
     "```python\n"
-    "from dlmkit.models._plain_registry import register_plain_models\n"
-    "register_plain_models()\n"
+    "from transformers import AutoConfig, PreTrainedConfig\n"
+    "class ProbeConfig(PreTrainedConfig):\n"
+    "    model_type = 'documented_probe'\n"
+    "AutoConfig.register('documented_probe', ProbeConfig)\n"
     "```\n"
     "```python extra=lightning\n"
-    "register_plain_models()\n"
+    "class OtherConfig(PreTrainedConfig):\n"
+    "    model_type = 'documented_probe_of_extra'\n"
+    "AutoConfig.register('documented_probe_of_extra', OtherConfig)\n"
     "```\n"
 )
 
 
-def _plain_registered() -> bool:
-    from transformers import AutoModel
+def _probes_registered() -> bool:
     from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
-    from dlmkit.models.llada._plain_configuration import LLaDAConfig
-
-    return (
-        "llada" in CONFIG_MAPPING._extra_content
-        or LLaDAConfig in AutoModel._model_mapping._extra_content
-    )
+    return any(name.startswith("documented_probe") for name in CONFIG_MAPPING)
 
 
 # Run in a new process, where DLMKit's models are first imported by the
@@ -378,7 +378,7 @@ from transformers import AutoConfig
 from tests.test_docs import run_document_examples
 
 run_document_examples("importing.md", "```python\\nimport dlmkit.models\\n```\\n")
-assert type(AutoConfig.for_model("dlmkit_ddit")).__name__ == "DDiTConfig"
+assert type(AutoConfig.for_model("mdlm")).__name__ == "MDLMConfig"
 """
 
 
@@ -399,7 +399,7 @@ def test_a_documents_registration_does_not_reach_later_documents(runner: str) ->
     # The documents of a worker run in one process, and the Auto classes'
     # tables are process-wide: each document's run restores them, so that a
     # registration in one document reaches no later document or test.
-    assert not _plain_registered()
+    assert not _probes_registered()
     # The outer restore removes a leaked registration from this worker.
     with restored_auto_registry():
         if runner == "python":
@@ -409,7 +409,7 @@ def test_a_documents_registration_does_not_reach_later_documents(runner: str) ->
                 run_extra_document("registering.md", REGISTERING_DOCUMENT, "lightning")
                 == 1
             )
-        assert not _plain_registered()
+        assert not _probes_registered()
 
 
 @pytest.mark.parametrize(
@@ -483,6 +483,28 @@ def _slug(heading: str) -> str:
     return re.sub(r"[^\w\- ]", "", text).replace(" ", "-")
 
 
+def test_the_tables_of_the_presets_are_the_code() -> None:
+    """Every function of ``dlmkit.methods`` is in a table of its page once,
+    with the names, the kinds and the defaults of its parameters."""
+    text = (ROOT / "docs/concepts/methods.md").read_text(encoding="utf-8")
+    rows = re.findall(r"^\| `(\w+)(\(.*?\))` \|", text, re.MULTILINE)
+    coded = []
+    for name in dlmkit.methods.__all__:
+        function = getattr(dlmkit.methods, name)
+        if not inspect.isfunction(function):
+            continue
+        signature = inspect.signature(function)
+        parameters = [
+            parameter.replace(annotation=inspect.Parameter.empty)
+            for parameter in signature.parameters.values()
+        ]
+        bare = signature.replace(
+            parameters=parameters, return_annotation=inspect.Signature.empty
+        )
+        coded.append((name, str(bare).replace("'", '"')))
+    assert sorted(rows) == sorted(coded)
+
+
 def _anchors(path: Path) -> set[str]:
     """The anchors of a document's headings (repeated ones numbered)."""
     seen: dict[str, int] = {}
@@ -550,33 +572,194 @@ def test_detailed_records_are_not_cited_as_repository_files() -> None:
 LOADING_PAGE = ROOT / "docs" / "models" / "loading.md"
 
 
-def _known_checkpoint_rows() -> list[tuple[str, ...]]:
-    """The rows of the table under "Known checkpoints" in the loading page,
-    with the code quotes removed."""
-    text = LOADING_PAGE.read_text(encoding="utf-8")
+CHECKPOINT_COLUMNS = (
+    "Name",
+    "Repository",
+    "Pinned revision",
+    "Loaded with",
+    "Model",
+    "Method",
+    "Sampler",
+    "Status",
+)
+STATUS_CELL = re.compile(r"\[([^\[\]]+)\]\(\.\./([^()\s]+)\)")
+
+
+def _checkpoint_rows(text: str) -> list[tuple[str, ...]]:
+    """The rows of the table under "Known checkpoints" in the text of the
+    loading page, with the code quotes removed. No cell holds an escaped pipe,
+    and none but the last a link: a line with one is refused, not split
+    wrongly. The last cell is one link and nothing else, and gives two values:
+    its text and its target, relative to ``docs``."""
     section = text.split("### Known checkpoints", 1)[1].split("\n#", 1)[0]
     lines = [line for line in section.splitlines() if line.startswith("|")]
-    assert lines[0] == (
-        "| Name | Repository | Pinned revision | Preset | Output-validated |"
+    header, separator, *rows = lines
+    assert header == f"| {' | '.join(CHECKPOINT_COLUMNS)} |"
+    columns = len(CHECKPOINT_COLUMNS)
+    assert re.fullmatch(rf"\|(?: *:?-+:? *\|){{{columns}}}", separator), (
+        f"not the separator of {columns} columns: {separator}"
     )
-    return [
-        tuple(cell.strip().strip("`") for cell in line.strip("|").split("|"))
-        for line in lines[2:]
-    ]
+    parsed = []
+    for line in rows:
+        assert "\\|" not in line, f"an escaped pipe is not read in this table: {line}"
+        assert line.endswith("|"), f"the row does not end with a pipe: {line}"
+        cells = line[1:-1].split("|")
+        assert len(cells) == columns, f"{len(cells)} cells, not {columns}: {line}"
+        *values, status = (cell.strip() for cell in cells)
+        assert not any("](" in value for value in values), (
+            f"a link is read in the last column only: {line}"
+        )
+        linked = STATUS_CELL.fullmatch(status)
+        assert linked, f"the status is not one link to its evidence: {line}"
+        parsed.append((*(value.strip("`") for value in values), *linked.groups()))
+    return parsed
 
 
-def test_the_table_of_known_checkpoints_is_the_data() -> None:
-    from dlmkit.models._published import published_formats
+def test_the_table_of_published_checkpoints_is_the_data() -> None:
+    from tests.support.published_checkpoints import CHECKPOINTS, written
 
     expected = [
         (
-            checkpoint.name,
-            checkpoint.repository,
-            checkpoint.revision,
-            checkpoint.preset,
-            "yes" if checkpoint.validated else "no",
+            row["name"],
+            row["repository"],
+            row["revision"],
+            row["loaded_with"],
+            row["model"],
+            written(row["method"]),
+            written(row["sampler"]),
+            row["status"],
+            row["evidence"],
         )
-        for fmt in published_formats()
-        for checkpoint in fmt.checkpoints
+        for row in CHECKPOINTS
     ]
-    assert _known_checkpoint_rows() == expected
+    assert _checkpoint_rows(LOADING_PAGE.read_text(encoding="utf-8")) == expected
+
+
+EVIDENCE_PAGE = "validation/published-ports.md"
+STATUSES = ("validated", "loading checked", "not verified")
+
+
+def _evidence() -> dict[str, tuple[list[str], str, str]]:
+    """The evidence sections of the page, by link target: the checkpoints and
+    the status that the section's first line names, and the section's text."""
+    page = (ROOT / "docs" / EVIDENCE_PAGE).read_text(encoding="utf-8")
+    sections = {}
+    for section in re.split(r"^#{1,6} ", page, flags=re.MULTILINE)[1:]:
+        heading, _, text = section.partition("\n")
+        if not heading.startswith("Evidence: "):
+            continue
+        first = text.strip().splitlines()[0]
+        named = re.fullmatch(
+            r"Checkpoints: (`[^`]+`(?:, `[^`]+`)*)\. Status: \*\*([^*]+)\*\*\.", first
+        )
+        assert named, f"{heading}: not the checkpoints and their status: {first}"
+        sections[f"{EVIDENCE_PAGE}#{_slug(heading)}"] = (
+            re.findall(r"`([^`]+)`", named[1]),
+            named[2],
+            text,
+        )
+    return sections
+
+
+def test_every_status_of_a_published_checkpoint_has_its_evidence() -> None:
+    """The section a row links to names the row and its status, and names no
+    checkpoint that does not link to it. The statuses are those that the two
+    pages define."""
+    from tests.support.published_checkpoints import CHECKPOINTS
+
+    found = {
+        (name, status, target)
+        for target, (names, status, _) in _evidence().items()
+        for name in names
+    }
+    assert found == {(r["name"], r["status"], r["evidence"]) for r in CHECKPOINTS}
+    assert {row["status"] for row in CHECKPOINTS} == set(STATUSES)
+    loading = LOADING_PAGE.read_text(encoding="utf-8")
+    evidence = (ROOT / "docs" / EVIDENCE_PAGE).read_text(encoding="utf-8")
+    assert tuple(re.findall(r"^  - \*\*(.+?)\*\*: ", loading, re.M)) == STATUSES
+    assert tuple(re.findall(r"^\| \*\*(.+?)\*\* \| ", evidence, re.M)) == STATUSES
+
+
+def _named_tests(text: str) -> list[str]:
+    """The tests that a text names in backticks as ``tests/file::test``. Every
+    path under ``tests`` that it names must exist and define the test named
+    with it; any other form, such as one parametrized case or a helper, is
+    refused."""
+    tests = []
+    for cited in re.findall(r"`(tests/[^`]*)`", text):
+        named = re.fullmatch(r"(tests/[^:\s]+)(?:::(test_\w+))?", cited)
+        assert named, f"neither a file nor file::test: {cited}"
+        file, test = named.groups()
+        assert (ROOT / file).is_file(), f"no file {file}"
+        if test:
+            source = (ROOT / file).read_text(encoding="utf-8")
+            assert re.search(rf"^def {test}\(", source, re.M), f"no test {cited}"
+            tests.append(cited)
+    return tests
+
+
+def test_the_evidence_names_existing_tests() -> None:
+    """Whether a test shows what the section says is not checked."""
+    assert any([_named_tests(text) for _, _, text in _evidence().values()])
+
+
+@pytest.mark.parametrize(
+    ("cited", "message"),
+    [
+        ("tests/test_docs.py::test_x[case]", "neither a file nor file::test"),
+        ("tests/test_docs.py::TestX::test_x", "neither a file nor file::test"),
+        ("tests/test_docs.py::", "neither a file nor file::test"),
+        ("tests/test_docs.py::_named_tests", "neither a file nor file::test"),
+        ("tests/test_docs.py::test_x", "no test"),
+        ("tests/no_such_file.py::test_x", "no file"),
+    ],
+)
+def test_a_citation_that_is_not_an_existing_test_is_refused(
+    cited: str, message: str
+) -> None:
+    with pytest.raises(AssertionError, match=message):
+        _named_tests(f"Shown by `{cited}`.")
+
+
+STATUS = " [s](../p.md#e) |"
+
+
+@pytest.mark.parametrize(
+    ("separator", "row", "message"),
+    [
+        ("| a |" + " b |" * 7, None, "not the separator"),
+        ("|" + "---|" * 7, None, "not the separator"),
+        (None, "| a |" + " b |" * 5 + STATUS, "7 cells, not 8"),
+        (None, "| a |" + " b |" * 7 + STATUS, "9 cells, not 8"),
+        (None, "| a |" + " b |" * 6 + STATUS[:-1], "does not end with a pipe"),
+        (None, "| a \\| a |" + " b |" * 5 + STATUS, "an escaped pipe"),
+        (None, "| [a](b) |" + " b |" * 6 + STATUS, "in the last column only"),
+        (None, "| a |" + " b |" * 7, "not one link to its evidence"),
+        (None, "| a |" + " b |" * 6 + STATUS[:-1] + "x |", "not one link"),
+        (None, "| a |" + " b |" * 6 + STATUS[:-1] + STATUS, "not one link"),
+        (None, "| a |" + " b |" * 6 + " [s](#e) |", "not one link"),
+    ],
+)
+def test_a_malformed_table_of_checkpoints_is_refused_with_its_line(
+    separator: str | None, row: str | None, message: str
+) -> None:
+    good = "| a |" + " b |" * 6 + STATUS
+    lines = [
+        f"| {' | '.join(CHECKPOINT_COLUMNS)} |",
+        separator or "|" + "---|" * 8,
+        row or good,
+    ]
+    text = "### Known checkpoints\n\n" + "\n".join(lines)
+    with pytest.raises(AssertionError, match=message) as raised:
+        _checkpoint_rows(text)
+    assert str(separator or row) in str(raised.value)
+
+
+def test_a_status_is_read_with_its_link() -> None:
+    lines = [
+        f"| {' | '.join(CHECKPOINT_COLUMNS)} |",
+        "|" + "---|" * 8,
+        "| `a` |" + " b |" * 6 + STATUS,
+    ]
+    rows = _checkpoint_rows("### Known checkpoints\n\n" + "\n".join(lines))
+    assert rows == [("a", *"bbbbbb", "s", "p.md#e")]

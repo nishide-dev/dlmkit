@@ -17,7 +17,6 @@ one.
 """
 
 import json
-from pathlib import Path
 from typing import Any, cast
 
 import pytest
@@ -26,7 +25,7 @@ from torch import Tensor, nn
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional import eos_end
-from dlmkit.models import DiffusionLanguageModel, bd3lm_config
+from dlmkit.methods import BoundMethod
 from dlmkit.objectives import BlockDiffusionObjective
 from dlmkit.parameterizations import SUBSParameterization
 from dlmkit.processes import MaskedDiffusion
@@ -36,11 +35,11 @@ from dlmkit.samplers import (
     Sampler,
     SamplerOutput,
     StepSampler,
-    default_sampler,
 )
 from dlmkit.samplers.block_diffusion import BlockDiffusionScheduler, _Run
 from dlmkit.schedules import LinearTimeGrid, LogLinearInterpolatingSchedule
 from dlmkit.types import DiffusionState, Prediction
+from tests.samplers.networks import bd3lm
 
 V = 16
 MASK = 15  # the mask token of the tiny BD3-LM below
@@ -48,22 +47,21 @@ PAD = 0
 INF = float("inf")
 
 
-def _model(block: int = 4) -> DiffusionLanguageModel:
-    config = bd3lm_config(
-        block_size=block,
-        vocab_size=V,
+def _model(block: int = 4) -> BoundMethod:
+    model = bd3lm(
+        V,
+        block,
         hidden_size=16,
         num_layers=2,
         num_heads=2,
         cond_dim=8,
         dropout=0.0,
-    )
-    model = DiffusionLanguageModel(config).eval()
+    ).eval()
     g = torch.Generator().manual_seed(7)
     with torch.no_grad():
         for parameter in model.parameters():
             parameter.copy_(torch.randn(parameter.shape, generator=g) * 0.2)
-    assert model.process.mask_token_id == MASK
+    assert cast(MaskedDiffusion, model.process).mask_token_id == MASK
     return model
 
 
@@ -77,7 +75,7 @@ class Biased:
 
     def __init__(
         self,
-        model: DiffusionLanguageModel,
+        model: BoundMethod,
         shift: list[float],
         eos: int | list[int],
         generator: torch.Generator,
@@ -136,7 +134,7 @@ def _rule(eos: int | list[int]) -> dict[str, Any]:
 
 
 def _run(
-    model: DiffusionLanguageModel,
+    model: BoundMethod,
     sampler: BlockDiffusionSampler,
     form: str,
     shift: list[float],
@@ -678,9 +676,7 @@ def test_a_configuration_without_the_options_is_unchanged() -> None:
 
 
 @pytest.mark.parametrize("eos", [3, [3, 9]])
-def test_the_options_are_saved_with_the_model(
-    eos: int | list[int], tmp_path: Path
-) -> None:
+def test_the_options_are_kept_in_the_configuration(eos: int | list[int]) -> None:
     sampler = BlockDiffusionSampler(4, eos_token_id=eos, pad_token_id=PAD)
     config = to_config(sampler)
     assert config["eos_token_id"] == eos and config["pad_token_id"] == PAD
@@ -688,15 +684,8 @@ def test_the_options_are_saved_with_the_model(
     assert to_config(rebuilt) == config and rebuilt.variable_length is True
     only_pad = to_config(BlockDiffusionSampler(4, pad_token_id=PAD))
     assert only_pad["pad_token_id"] == PAD and "eos_token_id" not in only_pad
-    model = _model()
-    model.config.sampler = config
-    model.save_pretrained(tmp_path)
-    loaded = DiffusionLanguageModel.from_pretrained(tmp_path)
-    default = default_sampler(loaded)
-    assert isinstance(default, BlockDiffusionSampler)
-    assert to_config(default) == config
-    out = loaded.generate(
-        batch_size=2, seq_len=8, generator=torch.Generator().manual_seed(0)
+    out = rebuilt.sample(
+        _model(), batch_size=2, seq_len=8, generator=torch.Generator().manual_seed(0)
     )
     assert out.lengths is not None
 

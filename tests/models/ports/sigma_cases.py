@@ -1,5 +1,5 @@
-"""The fixed weights and calls of the comparison of ``NemotronSigmaModel``
-with the network of the published Nemotron-Labs-Sigma models
+"""The fixed weights and calls of the comparison of
+``NemotronLabsSigmaModel`` with the network of the published Nemotron-Labs-Sigma models
 (``nvidia/Nemotron-Labs-Sigma-*``), at small sizes with seeded random
 weights.
 
@@ -19,9 +19,9 @@ the names of the published tensors (the keys of the published checkpoints)
 and the inputs are written here.
 
 The weights are DLMKit's, drawn from a seeded generator, never the
-publisher's. They are given under the names of ``NemotronSigmaModel``; the
-recording script loads them under the published names (``published_name``),
-with the one published tensor the network does not hold (the increments of
+publisher's. They are given under names of this module; the recording script
+and the tests load them under the published names (``published_name``), the
+script with the one published tensor the network does not hold (the increments of
 the noise schedule), which none of the recorded outputs reads.
 
 The publisher's network is read as its model card reads the published
@@ -83,7 +83,7 @@ class Setting:
         return self.max_positions / ORIGINAL_MAX_POSITIONS
 
     def sizes(self) -> dict[str, int]:
-        """The sizes as the arguments of ``NemotronSigmaConfig``."""
+        """The sizes, by name."""
         return {
             "vocab_size": self.vocab,
             "hidden_size": self.hidden,
@@ -215,8 +215,8 @@ def published_config(setting: Setting) -> dict[str, object]:
 
 
 def parameter_shapes(setting: Setting = BASE) -> dict[str, tuple[int, ...]]:
-    """The parameters of ``NemotronSigmaModel`` in ``setting``, by name, in
-    the order in which they are drawn."""
+    """The parameters of the network in ``setting``, by this module's names,
+    in the order in which they are drawn."""
     h, i, d = setting.hidden, setting.intermediate, setting.head_dim
     shapes: dict[str, tuple[int, ...]] = {
         "model.embed_tokens.weight": (setting.vocab, h)
@@ -243,8 +243,8 @@ def parameter_shapes(setting: Setting = BASE) -> dict[str, tuple[int, ...]]:
 
 
 def published_name(name: str) -> str:
-    """The published tensor name of the parameter ``name`` of
-    ``NemotronSigmaModel``."""
+    """The published tensor name of the parameter that this module names
+    ``name``."""
     if name.startswith("model."):
         return "encoder." + name.removeprefix("model.")
     if name.startswith("lm_head."):
@@ -272,8 +272,8 @@ def _draw(name: str, shape: tuple[int, ...], index: int) -> Tensor:
 def weights(
     dtype: torch.dtype = torch.float32, setting: Setting = BASE
 ) -> dict[str, Tensor]:
-    """The weights of ``NemotronSigmaModel`` in ``setting``, drawn in float32
-    (each tensor from its own seeded generator) and rounded to ``dtype``."""
+    """The weights of the network in ``setting``, drawn in float32 (each
+    tensor from its own seeded generator) and rounded to ``dtype``."""
     return {
         name: _draw(name, shape, index).to(dtype)
         for index, (name, shape) in enumerate(parameter_shapes(setting).items())

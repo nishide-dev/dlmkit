@@ -18,12 +18,10 @@ from transformers.models.diffusion_gemma import (
     DiffusionGemmaForBlockDiffusion,
 )
 
-from dlmkit.models import DiffusionLanguageModel, diffusion_gemma_config
-from dlmkit.models.diffusion_gemma.published import (
-    diffusion_gemma_config_from_published,
-)
+from dlmkit.models import DiffusionGemmaWrapper
 from tests.models.ports import diffusion_gemma_validation as v
 from tests.models.ports.test_diffusion_gemma_published import write_published
+from tests.support.published_checkpoints import CHECKPOINTS
 
 SCRIPT = Path(__file__).with_name("compare_diffusion_gemma.py")
 
@@ -433,32 +431,26 @@ def test_layers_split_at_the_given_index() -> None:
     assert {v.layer_device(index, 30, [0], 15) for index in range(30)} == {0}
 
 
-def _tiny_models(directory: Path) -> tuple[DiffusionLanguageModel, Any]:
-    write_published(directory, seed=3)
-    raw = json.loads((directory / "config.json").read_text())
+def _on_meta(config: DiffusionGemmaConfig) -> DiffusionGemmaForBlockDiffusion:
+    """The publisher's class, whose modules the port holds under the same
+    names."""
     with torch.device("meta"):
-        port = DiffusionLanguageModel(
-            diffusion_gemma_config(network=diffusion_gemma_config_from_published(raw))
-        )
-        publisher = DiffusionGemmaForBlockDiffusion(
-            DiffusionGemmaConfig.from_pretrained(directory)
-        )
-    return port, publisher
+        upstream = DiffusionGemmaForBlockDiffusion(config)
+    assert DiffusionGemmaWrapper(upstream).upstream is upstream
+    return upstream
 
 
-def test_tiny_placements_cover_every_tensor_and_agree(tmp_path: Path) -> None:
-    port, publisher = _tiny_models(tmp_path)
-    port_map = v.device_map(port, ["first", "second"], 2)
-    publisher_map = v.device_map(publisher, ["first", "second"], 2)
-    assert v.uncovered(v.tensor_names(port), port_map) == []
-    assert v.uncovered(v.tensor_names(publisher), publisher_map) == []
-    assert v.placement_differences(port_map, publisher_map) == []
-    assert port_map["network.decoder.layers.3"] == "second"
-    assert port_map["network.decoder.norm"] == "second"
-    assert port_map["network.lm_head"] == "first"
-    vision = [name for name in publisher_map if "vision" in name]
-    assert vision and all(publisher_map[name] == "first" for name in vision)
-    counted = v.bytes_per_device(port, port_map, 2)
+def test_tiny_placements_cover_every_tensor(tmp_path: Path) -> None:
+    write_published(tmp_path, seed=3)
+    model = _on_meta(DiffusionGemmaConfig.from_pretrained(tmp_path))
+    placement = v.device_map(model, ["first", "second"], 2)
+    assert v.uncovered(v.tensor_names(model), placement) == []
+    assert placement["model.decoder.layers.3"] == "second"
+    assert placement["model.decoder.norm"] == "second"
+    assert placement["lm_head"] == "first"
+    vision = [name for name in placement if "vision" in name]
+    assert vision and all(placement[name] == "first" for name in vision)
+    counted = v.bytes_per_device(model, placement, 2)
     assert set(counted) == {"first", "second"}
 
 
@@ -477,29 +469,23 @@ def _published_config() -> dict[str, Any]:
     return json.loads(Path(path).read_text())
 
 
-def test_published_placements_cover_every_tensor_and_agree() -> None:
-    raw = _published_config()
-    with torch.device("meta"):
-        port = DiffusionLanguageModel(
-            diffusion_gemma_config(network=diffusion_gemma_config_from_published(raw))
-        )
-        publisher = DiffusionGemmaForBlockDiffusion(DiffusionGemmaConfig(**raw))
-    port_map = v.device_map(port, [0, 1], 15)
-    publisher_map = v.device_map(publisher, [0, 1], 15)
-    assert v.uncovered(v.tensor_names(port), port_map) == []
-    assert v.uncovered(v.tensor_names(publisher), publisher_map) == []
-    assert v.placement_differences(port_map, publisher_map) == []
-    layers = [name for name in port_map if name.startswith("network.decoder.layers.")]
+def test_published_placements_cover_every_tensor() -> None:
+    model = _on_meta(DiffusionGemmaConfig(**_published_config()))
+    placement = v.device_map(model, [0, 1], 15)
+    assert v.uncovered(v.tensor_names(model), placement) == []
+    layers = [name for name in placement if name.startswith("model.decoder.layers.")]
     assert len(layers) == 30
-    assert [port_map[f"network.decoder.layers.{i}"] for i in (14, 15)] == [0, 1]
+    assert [placement[f"model.decoder.layers.{i}"] for i in (14, 15)] == [0, 1]
 
 
 def test_placement_differences_are_reported() -> None:
-    port = {"network.decoder.layers.0": 0, "network.lm_head": 0}
+    port = {"model.decoder.layers.0": 0, "lm_head": 0, "model.other": 0}
     publisher = {"model.decoder.layers.0": 1, "lm_head": 0, "model.decoder.norm": 1}
     found = v.placement_differences(port, publisher)
-    assert any("layers.0" in entry for entry in found)
-    assert any("model.decoder.norm" in entry for entry in found)
+    assert len(found) == 3
+    for name in ("layers.0", "model.decoder.norm", "model.other"):
+        assert any(name in entry for entry in found)
+    assert v.placement_differences(publisher, publisher) == []
 
 
 # --- guards -------------------------------------------------------------------
@@ -583,7 +569,9 @@ def test_the_implementations_must_be_one_each(tmp_path: Path) -> None:
     import types
 
     write_published(tmp_path, seed=3)
-    port = DiffusionLanguageModel.from_pretrained(str(tmp_path))
+    port = DiffusionGemmaWrapper(
+        DiffusionGemmaForBlockDiffusion.from_pretrained(tmp_path)
+    )
     module = next(
         module for module in port.modules() if type(module).__name__.endswith("Experts")
     )
@@ -773,13 +761,9 @@ def test_the_records_manifest_lists_the_kept_records() -> None:
     assert manifest["summary"]["overall"]["failed"] == 0
 
 
-def test_the_checkpoint_is_validated_by_the_kept_comparison() -> None:
-    from dlmkit.models.diffusion_gemma.published import FORMAT
-
-    (checkpoint,) = FORMAT.checkpoints
-    assert checkpoint.name == v.NAME
-    verdict = _manifest()["summary"]["overall"]["verdict"]
-    assert checkpoint.validated is (verdict == "pass")
+def test_the_compared_files_are_the_ones_the_table_pins() -> None:
+    (row,) = [row for row in CHECKPOINTS if row["name"] == v.NAME]
+    assert row["revision"] == v.REVISION
 
 
 @pytest.mark.experiment_records

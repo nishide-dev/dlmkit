@@ -2,14 +2,14 @@
 
 DLMKit is a PyTorch library for research on diffusion language models,
 discrete (masked, uniform) and continuous (Gaussian, embedding-space) alike.
-A model is assembled from components (a forward process, a network, a
-parameterization, an objective), so that one component can be swapped in one
-line while the rest stays fixed. The library is built on the Hugging Face
-ecosystem: every part that holds weights is a transformers `PreTrainedModel`,
-and published diffusion language models load through the same entry point.
-The composed model is a transformers `PreTrainedModel` and uses its saving
-and loading APIs and integrations, including PEFT, quantization and
-`device_map` where supported. See [Validation](validation/overview.md) for what has
+The network is a transformers `PreTrainedModel`, and the diffusion method is an
+object outside it, composed of a forward process, a parameterization and an
+objective, so that one component can be swapped in one line while the rest
+stays fixed ([Models and methods](concepts/methods.md)). The library is built
+on the Hugging Face ecosystem: most published diffusion language models that it
+supports load with transformers' `AutoModel.from_pretrained`, and the models use
+transformers' saving and loading APIs and integrations, including PEFT,
+quantization and `device_map` where supported. See [Validation](validation/overview.md) for what has
 been tested. DLMKit is in alpha: the API may still change in later 0.x
 releases.
 
@@ -24,6 +24,15 @@ pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.3.0"
 pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.3.0"
 ```
 
+The examples on this page and in the rest of the documentation describe the
+development version, which is not released yet. They do not run with `v0.3.0`,
+which has no `dlmkit.methods`. To run them, install the development version,
+the repository's default branch:
+
+```bash
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git"
+```
+
 The required dependencies are torch, transformers, safetensors,
 huggingface_hub and PyYAML. Optional features are extras, imported only when
 used; a missing one is reported with the extra to install:
@@ -32,7 +41,6 @@ used; a missing one is reported with the extra to install:
 - `lightning`: the Lightning training module.
 - `peft`: LoRA and other adapters (the PEFT API, unchanged).
 - `datasets`: reading datasets from the Hub (`dlmkit.data`, Sudoku).
-- `diffusers`: the Diffusers bridge.
 - `lm-eval`: the lm-evaluation-harness exit (`eval` is an alias of it, kept
   from DLMKit 0.1.0).
 - `mauve`: the MAUVE metric (`dlmkit.evaluation.mauve_score`), computed by
@@ -55,15 +63,15 @@ print(dlmkit.__version__)
   later, safetensors 0.8.0 or later, huggingface_hub 1.31.0 or later, PyYAML
   6.0.1 or later. The tests run with the versions in `uv.lock` (torch 2.15.0,
   transformers 5.26.0). At the lower bounds (torch 2.7.0, transformers 5.24.0), CI
-  imports the wheel and runs the tests of the plain models and of the training
-  collator ([Development](development.md#the-wheel)), without the comparisons
-  that hold only in the environment of their records. The whole test suite was
+  imports the wheel and runs a chosen list of tests, not the whole suite;
+  [Development](development.md#the-wheel) describes the list and what is left
+  out. The whole test suite was
   run by hand at the lower bounds declared for 0.3.0 (accelerate 1.7.0), with
   every extra: 9,831 passed, 206 were skipped and 8 failed
   ([Validation](validation/training.md)).
 - **Extras**: accelerate 1.15.0, lightning 2.5, peft 0.22.0, datasets 5.1.0,
-  diffusers 0.43.0, lm-eval 0.4.13 and mauve-text 0.4.0 or later. Diffusers,
-  lm-eval and mauve-text are tested with these releases only.
+  lm-eval 0.4.13 and mauve-text 0.4.0 or later. lm-eval and mauve-text are
+  tested with these releases only.
 - **CI** (CPU only, no downloads): the whole test suite with every extra,
   including the comparisons with the recorded reference outputs on tiny
   models, the documentation's examples, and the wheel checks above.
@@ -92,59 +100,73 @@ and fine-tuning runs, and what is not verified.
 
 ## A first example
 
-MDLM at a small size: a DDiT network, masked diffusion, SUBS and the MDLM
-objective, as one transformers model with one `config.json`. The loss is
-computed inside `forward`, one component is swapped in one line, and sampling
-stays outside the model, with every random number drawn from the generator
-given. It runs on the CPU in a few seconds, without downloads.
+MDLM at a small size: the network is a transformers model, and the method
+(masked diffusion, SUBS and the MDLM objective) an object outside it. One
+component is swapped in one line, the loss comes from the method, and a sampler
+generates from the two bound together, with every random number drawn from the
+generator given. It runs on the CPU in a few seconds, without downloads.
 
 ```python
 import torch
 
-from dlmkit.models import DiffusionLanguageModel, mdlm_config
+from dlmkit.methods import mdlm_method
+from dlmkit.models import MDLM, MDLMConfig
 from dlmkit.objectives import MDLMObjective
 from dlmkit.samplers import ConfidenceUnmaskingSampler
 from dlmkit.schedules import UniformTimeSampler
 
-config = mdlm_config(vocab_size=64, hidden_size=32, num_layers=2, num_heads=2)
-model = DiffusionLanguageModel(config)
+# The network of MDLM at a tiny size: a transformers model.
+config = MDLMConfig(
+    vocab_size=64, hidden_dim=32, n_blocks=2, n_heads=2, cond_dim=16, model_length=16
+)
+model = MDLM(config)
 
-# Train: the loss is computed inside forward.
-batch = torch.randint(0, 63, (4, 16))
-loss = model(input_ids=batch, generator=torch.Generator().manual_seed(0)).loss
-loss.backward()
+# The method, outside the model: masked diffusion, the SUBS parameterization
+# and the MDLM objective.
+method = mdlm_method(mask_token_id=63)
 
-# Swap exactly one component; the saved configuration follows.
-model.swap(objective=MDLMObjective(UniformTimeSampler(low_discrepancy=False)))
+# A variant: a new method with exactly one component changed (here the
+# objective's time sampler).
+method = method.swap(objective=MDLMObjective(UniformTimeSampler(low_discrepancy=False)))
 
-# Sample outside the model; the prompt's tokens stay fixed.
-out = model.generate(
-    sampler=ConfidenceUnmaskingSampler(num_steps=8),
-    prompt_ids=batch[:2, :4],
+# One training step.
+optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
+batch = {"input_ids": torch.randint(0, 63, (4, 16))}
+method.loss(model, batch, generator=torch.Generator().manual_seed(0)).loss.backward()
+optimizer.step()
+
+# Sample with an explicit generator; the prompt stays fixed.
+prompt = batch["input_ids"][:2, :4]
+out = ConfidenceUnmaskingSampler(num_steps=8).sample(
+    method.bind(model.eval()),
+    prompt_ids=prompt,
     seq_len=16,
     generator=torch.Generator().manual_seed(0),
 )
-assert torch.equal(out.tokens[:, :4], batch[:2, :4]) and out.nfe == 8
+assert torch.equal(out.tokens[:, :4], prompt) and out.nfe == 8
 ```
 
 More examples, each on the page that describes it:
 
+- [Train and sample a model](guides/train-and-sample.md): training with
+  Lightning, `Trainer` and a plain loop, saving, sampling and evaluation, and a
+  short example of each family.
 - [Loading weights](models/loading.md): published models from their
-  repository, the known checkpoints at pinned revisions, local copies, and the converted MDLM, SEDD and ELF checkpoints;
+  repository, the known checkpoints at pinned revisions, local copies, and the converted SEDD and ELF checkpoints;
   [LLaDA and Dream](models/llada-and-dream.md): chat generation with the
   publishers' routines, and LoRA on 4-bit weights; [FLUNG 8B](models/flung-8b.md):
   chat generation with the publisher's routine.
-- [Samplers](concepts/samplers.md#modelgenerate): prompts, the step form under
-  the generic loop, and `model.generate`; [Block diffusion](concepts/block-diffusion.md):
+- [Samplers](concepts/samplers.md#prompts): prompts, the step form under
+  the generic loop; [Block diffusion](concepts/block-diffusion.md):
   training and sampling block by block.
-- [Data and training](concepts/data-and-training.md): transformers' `Trainer`
+- [Data and training](concepts/data-and-training.md): `DiffusionTrainer`
   on prompt–completion pairs, the Lightning module, the moving average of the
   weights, resumable training and LoRA.
 - [Evaluation](concepts/evaluation/index.md#running-and-records): a
   generation task and a likelihood bound with their records, and evaluation
   during training.
-- [Integrations](concepts/integrations.md): a DLMKit sampler inside
-  Diffusers' `LLaDA2Pipeline`, and lm-evaluation-harness.
+- [Integrations](concepts/integrations.md): evaluating a DLMKit
+  model with lm-evaluation-harness.
 - [Registry](concepts/registry.md): writing a component to its configuration
   and rebuilding it.
 
@@ -167,10 +189,10 @@ More examples, each on the page that describes it:
   fairly.
 - [Concepts](concepts/index.md): the design and its reasons, with the
   implementation status of each section.
-- [Models](models/index.md): the ports of published models, loading their
+- [Models](models/index.md): the published models, loading their
   weights and generating as their publishers do.
-- [API reference](api/index.md): the composed model, the samplers and the
-  objectives, generated from the docstrings.
+- [API reference](api/index.md): the models, the methods, the samplers, the
+  objectives and the training classes, generated from the docstrings.
 - Mathematics: the formulas the [discrete-diffusion](discrete-diffusion.md)
   and [continuous-diffusion](continuous-diffusion.md) components follow,
   checked against the papers.
