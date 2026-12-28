@@ -171,6 +171,11 @@ pymdownx.tilde.subscript = false
 # A nested list indented by two spaces, as GitHub accepts it (Python-Markdown
 # alone needs four).
 mdx_truly_sane_lists.nested_indent = 2
+# The figures (scripts/make_figures.py): a page includes the SVG itself
+# (--8<-- "name.svg"), since an <img> would have neither the site's typeface nor
+# the colours of the scheme chosen on the site. A missing file fails the build.
+pymdownx.snippets.base_path = ["docs/assets/figures"]
+pymdownx.snippets.check_paths = true
 
 # The API reference, from the docstrings (Google style) of the source tree.
 [project.plugins.mkdocstrings.handlers.python]

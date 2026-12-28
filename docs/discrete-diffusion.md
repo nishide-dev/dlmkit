@@ -88,6 +88,8 @@ As stated in the scope at the beginning, this document states guarantees only fo
 q(x_t = j | x_0 = v) = α_t δ(j, v) + (1 − α_t) π_j                                 (M)
 ```
 
+The figure under ["Components"](concepts/index.md#components) shows states of both processes at five times.
+
 Source: MDLM equation (6). For absorbing diffusion, it is the same as `Q̄ = α̃_t I + (1 − α̃_t) 1 e_mᵀ` of D3PM Appendix A.4.1 and the marginal of SEDD Algorithm 1.
 
 Correspondence in the code: `dlmkit.functional.masked.mask_tokens` keeps `x_0` with probability `keep_prob = alpha(t)` and makes the rest masks. This corresponds to one draw from (M) with `π = e_m`.

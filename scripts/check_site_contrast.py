@@ -72,6 +72,10 @@ PAIRS: tuple[tuple[str, str, float], ...] = (
     ("on-accent", "accent", TEXT),
     # Outlines of controls and icons at rest.
     *(("border", ground, MARK) for ground in GROUNDS),
+    # The figures: noise on a token. Their other pairs are listed above; a
+    # token's own square ("rule") is below 3:1 on the page and only holds its
+    # letter.
+    ("accent", "rule", MARK),
     # Titles of admonitions.
     ("cream", "blue", TEXT),
     ("ink", "orange", TEXT),

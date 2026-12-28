@@ -1,6 +1,6 @@
 # Development
 
-This page is for contributors: how to set up the repository, run the checks and tests, check the wheel, and build the documentation site.
+This page is for contributors: how to set up the repository, run the checks and tests, check the wheel, build the documentation site, and draw its figures.
 
 ## Setup and checks
 
@@ -261,6 +261,47 @@ nothing. If the head's run fails or is cancelled (or cannot read the head of
 with `gh`: a failed run by re-running its failed jobs
 (`gh run rerun <run id> --failed`), a cancelled run by re-running the whole
 run (`gh run rerun <run id>`).
+
+## Figures
+
+`scripts/make_figures.py` draws the figures of the documents into
+`docs/assets/figures/`, in the manner of the logo and the patterns, whose dither,
+pixel letters and SVG writer it uses: unit squares on a grid 172 squares wide,
+no random numbers, the same bytes every time. The SVGs are not edited by hand:
+change the script, run it, and commit both.
+
+```bash
+python scripts/make_figures.py
+```
+
+**On a page.** A figure is part of the page, not an image beside it, because an
+`<img>` has neither the site's typeface nor the scheme chosen on the site. The
+page includes the file with the extension `pymdownx.snippets`: a
+`<figure class="dlm-figure">` holds the line `--8<-- "forward-process.svg"`, alone
+and not indented, and then a `<figcaption>`, as in `docs/concepts/index.md`.
+
+A missing file fails the build. GitHub's view of the document shows the line of the
+snippet and the caption, not the figure. The caption is HTML, not Markdown, and
+says what the picture alone cannot: the configuration shown, and what was chosen by
+hand.
+
+**Rules.**
+
+- Pixel letters are for tokens and titles, and have capitals only. Every other label
+  is text in the site's typeface, whose width the script cannot know: leave room, and
+  look at the built page at both widths.
+- A colour is a role of the stylesheet (`fg`, `accent`), so a figure follows both
+  schemes. There is one accent; red is for a third state that needs it. A new pair of
+  colours goes into `scripts/check_site_contrast.py`.
+- States never differ by hue alone: a mask has no letter, a redrawn token is
+  inverted, and noise is the density of the dither. No label is put on a dither.
+- `docs/stylesheets/extra.css` shows a figure at two pixels a square (344 pixels
+  wide), and at three (516) where the window is at least 44em wide. Other widths would
+  make the dither uneven, as a browser zoomed by a broken factor does a little.
+- A figure says what the code does. `tests/test_docs_site.py` compares the
+  block-sampling figure with the calls of the sampler, and checks that the committed
+  files are the script's, that each is on a page with a name and a caption, and that
+  it loads nothing.
 
 ## Releases
 

@@ -36,6 +36,13 @@ A method is expressed as a combination of the following components.
 | Objective | The loss (MDLM, D3PM, score entropy, Gaussian `x_0`, ELF, block diffusion (since 0.2.0)) | `dlmkit.objectives` | Implemented |
 | Representation (optional) | A map between discrete tokens and a continuous space. Held by the model that has one: the learnable embedding of `EmbeddingDiffusionModel`; the frozen T5 encoder and the learnable unembedding of `ELF` | `dlmkit.models` | Implemented |
 
+The three processes turn the same tokens into noise in different ways:
+
+<figure class="dlm-figure">
+--8<-- "forward-process.svg"
+<figcaption>Eight tokens, here letters, at five times. The states are chosen by hand, not drawn at random: at time <code>t</code> the share <code>t</code> of the tokens is replaced, the expected share when <code>α(t) = 1 − t</code>. Masked: the mask token takes the token's place. Uniform: a token drawn from the whole vocabulary does, which can be the same token again (the U at <code>t = 1</code>); the state itself does not say which tokens were redrawn. Gaussian: noise is added to the embedding of every token; the dither is a picture of the noise level, not of real embeddings.</figcaption>
+</figure>
+
 `dlmkit.methods` holds a process, a parameterization and an objective together outside the model (`DiffusionMethod`), with functions that return the method or the sampler of a model family ([Models and methods](methods.md)).
 
 The mathematics is in pure functions of `dlmkit.functional` (`masked`, `interpolating`, `uniform`, `gaussian`, and family-independent categorical sampling). The derivation of the discrete-diffusion formulas and their cross-check against the papers are in [discrete-diffusion.md](../discrete-diffusion.md), whose sections the code's docstrings cite; those of the continuous (Gaussian and ELF) components are in [continuous-diffusion.md](../continuous-diffusion.md).
