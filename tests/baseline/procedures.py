@@ -33,7 +33,7 @@ from transformers import DynamicCache
 from transformers.cache_utils import DynamicLayer
 
 import dlmkit
-from dlmkit.evaluation import EvaluationResult, GenerationTask, _runner, sweep_samplers
+from dlmkit.evaluation import EvaluationResult, GenerationTask, sweep_samplers
 from dlmkit.evaluation.metrics import discrete_time, likelihood, score_entropy
 from dlmkit.samplers import MaskedAncestralSampler, StepSampler
 from dlmkit.schedules import LinearTimeGrid
@@ -419,7 +419,7 @@ def evaluation(work: Path) -> Outputs:
         cases.register_user_tasks()
         for index, (label, task) in enumerate(cases.evaluation_tasks().items()):
             generation = isinstance(task, GenerationTask)
-            results[label] = _runner.evaluate_bound(
+            results[label] = dlmkit.evaluation.evaluate_bound(
                 model,
                 task,
                 generator=seeded(80 + index),
@@ -453,7 +453,7 @@ def llada_evaluation(work: Path) -> Outputs:
     """``evaluate_bound`` of a prompted generation task on LLaDA with
     ``LLaDASampler`` (tokens kept, weights hashed)."""
     outputs = Outputs()
-    result = _runner.evaluate_bound(
+    result = dlmkit.evaluation.evaluate_bound(
         cases.llada(seed=8),
         cases.llada_prompted_task(),
         generator=seeded(95),

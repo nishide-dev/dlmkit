@@ -469,21 +469,21 @@ def test_a_second_invocation_keeps_the_results(run: ModuleType, tmp_path: Path) 
 
 
 class _Interrupting:
-    """The tiny model's predictions, interrupted at the ``limit``-th."""
+    """The tiny model, interrupted at the ``limit``-th call of its network."""
 
     def __init__(self, limit: int) -> None:
         self.inner = _tiny()
+        self.inner.model.register_forward_pre_hook(self._count)
         self.calls = 0
         self.limit = limit
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.inner, name)
 
-    def predict(self, state: Any) -> Any:
+    def _count(self, *_: Any) -> None:
         self.calls += 1
         if self.calls == self.limit:
             raise KeyboardInterrupt
-        return self.inner.predict(state)
 
 
 @needs_git
@@ -639,18 +639,18 @@ def test_the_pilot_evaluates_the_first_rows_at_each_pilot_k(run: ModuleType) -> 
 
 
 class _Logged:
-    """The tiny model, logging each prediction."""
+    """The tiny model, logging each call of its network (one a prediction)."""
 
     def __init__(self, log: list[str]) -> None:
         self.inner = _tiny()
+        self.inner.model.register_forward_pre_hook(self._note)
         self.log = log
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self.inner, name)
 
-    def predict(self, state: Any) -> Any:
+    def _note(self, *_: Any) -> None:
         self.log.append("predict")
-        return self.inner.predict(state)
 
 
 def test_the_warm_up_is_not_timed(run: ModuleType) -> None:

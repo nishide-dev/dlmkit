@@ -59,7 +59,7 @@ from torch import Tensor
 from transformers import DiffusionGemmaConfig as UpstreamGemmaConfig
 from transformers import DiffusionGemmaForBlockDiffusion
 
-from dlmkit.evaluation import _runner
+from dlmkit import evaluation
 from dlmkit.evaluation.metrics import discrete_time, likelihood, score_entropy
 from dlmkit.models import (
     DDiTConfig,
@@ -810,7 +810,7 @@ def computed(value: Any) -> Any:
 
 
 EVALUATION_ENTRIES: tuple[tuple[Any, str, str], ...] = (
-    (_runner, "evaluate", "evaluate_bound"),
+    (evaluation, "evaluate", "evaluate_bound"),
     (likelihood, "masked_diffusion_nelbo", "_masked_diffusion_nelbo"),
     (score_entropy, "score_entropy_nelbo", "_score_entropy_nelbo"),
     (discrete_time, "discrete_time_nelbo", "_discrete_time_nelbo"),
