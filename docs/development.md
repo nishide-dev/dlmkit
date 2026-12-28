@@ -201,9 +201,14 @@ and code, or 3:1 for outlines and icons, fails. The list is written by hand, so 
 rule that puts a colour on a new ground needs a new pair, and the script does not
 notice a missing one. It does notice a new colour: a `--dlm-` colour declared
 in `:root` or in a scheme must be in a pair, and other rules may only refer to
-those. It does not compute the colours written without a `--dlm-` property, the
-theme's own colours (the search dialog), colours with an opacity, or the colours
-of images (the logo and the patterns). `tests/test_docs_site.py` runs the check.
+those. A `--dlm-` property holds a six-digit `#rrggbb`, exactly
+`var(--dlm-name)`, a `url(...)`, or one number or length; anything else there
+(`rgba()`, `color-mix()`, a gradient, a named colour, `transparent`,
+`currentColor`, `inherit`, a three-digit `#rgb`) is an error. Values written
+directly in ordinary CSS properties are not checked. Nor does the script compute
+the theme's own colours (the search dialog), colours with an opacity, or the
+colours of images (the logo and the patterns). `tests/test_docs_site.py` runs
+the check.
 
 `scripts/make_site_art.py` draws the logo (the large word, the small cut for the
 header, the mark and the favicon) and the patterns (the wave of the home page,
