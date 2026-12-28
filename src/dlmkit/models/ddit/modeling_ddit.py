@@ -77,8 +77,8 @@ from dlmkit.models._layers import (
     rotary_angles,
 )
 from dlmkit.models._network import (
-    DiffusionNetwork,
-    NetworkOutput,
+    DiffusionModelOutput,
+    DiffusionPreTrainedModel,
     SDPAAttention,
     check_inputs,
 )
@@ -445,7 +445,7 @@ class DDiTBackbone(nn.Module):
         return rotary_frequencies(self.head_dim, self.rotary_frequencies, device)
 
 
-class DDiTModel(SDPAAttention, BackboneEnds, DiffusionNetwork):
+class DDiTModel(SDPAAttention, BackboneEnds, DiffusionPreTrainedModel):
     """The DDiT network as a standalone ``PreTrainedModel``.
 
     A network that reads tokens embeds them (``embedding``), runs the
@@ -454,7 +454,8 @@ class DDiTModel(SDPAAttention, BackboneEnds, DiffusionNetwork):
     that reads continuous states (``config.embedding_dim``) projects them in
     (``in_proj``) and either out to their width (``out_proj``) or, with
     ``config.output = "logits"``, to logits over the vocabulary (``head``).
-    The call is the networks' common one (see :class:`~dlmkit.models.DiffusionNetwork`).
+    The call is the networks' common one (see
+    :class:`~dlmkit.models.DiffusionPreTrainedModel`).
     """
 
     config_class = DDiTConfig
@@ -506,7 +507,7 @@ class DDiTModel(SDPAAttention, BackboneEnds, DiffusionNetwork):
         position_ids: Tensor | None = None,
         cache: Cache | None = None,
         self_condition: Tensor | None = None,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         """Run the network.
 
         Args:
@@ -539,7 +540,7 @@ class DDiTModel(SDPAAttention, BackboneEnds, DiffusionNetwork):
                 <dlmkit.methods.BoundMethod.predict>` cuts it back).
 
         Returns:
-            ``NetworkOutput`` whose ``logits`` are ``[B, L, V]`` (tokens) or
+            ``DiffusionModelOutput`` whose ``logits`` are ``[B, L, V]`` (tokens) or
             ``[B, L, D]`` (continuous).
 
         Raises:
@@ -566,4 +567,4 @@ class DDiTModel(SDPAAttention, BackboneEnds, DiffusionNetwork):
             num_layers=self.config.num_layers,
             time_conditioning=self.config.time_conditioning,
         )
-        return NetworkOutput(logits=logits)
+        return DiffusionModelOutput(logits=logits)

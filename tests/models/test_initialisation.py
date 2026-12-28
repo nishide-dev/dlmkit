@@ -234,7 +234,7 @@ def test_an_empty_checkpoint_gives_the_elf_encoder_another_spread() -> None:
 
 
 # The ports keep the initialisation of their transformers family, not the
-# rule of DiffusionNetwork (each layer's reset_parameters).
+# rule of DiffusionPreTrainedModel (each layer's reset_parameters).
 
 
 def _family_model(

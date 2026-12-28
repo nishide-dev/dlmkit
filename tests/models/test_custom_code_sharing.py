@@ -39,7 +39,7 @@ from torch import nn
 from transformers import PreTrainedConfig
 
 from dlmkit.methods import mdlm_method
-from dlmkit.models import DiffusionNetwork, NetworkOutput
+from dlmkit.models import DiffusionModelOutput, DiffusionPreTrainedModel
 from dlmkit.objectives import MDLMObjective
 from dlmkit.registry import register
 
@@ -53,7 +53,7 @@ class TinyMixerConfig(PreTrainedConfig):
         super().__init__(**kwargs)
 
 
-class TinyMixer(DiffusionNetwork):
+class TinyMixer(DiffusionPreTrainedModel):
     config_class = TinyMixerConfig
     reads_time = False
     capabilities = ()
@@ -69,7 +69,7 @@ class TinyMixer(DiffusionNetwork):
     def forward(self, input_ids=None, timestep=None, attention_mask=None, **kwargs):
         h = self.embed(input_ids)
         pooled = h.mean(1, keepdim=True)
-        return NetworkOutput(logits=self.head(torch.relu(h + self.mix(pooled))))
+        return DiffusionModelOutput(logits=self.head(torch.relu(h + self.mix(pooled))))
 
 
 @register("sharing_test_scaled_mdlm")

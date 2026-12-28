@@ -75,8 +75,8 @@ from dlmkit.models._layers import (
     linear_float32,
 )
 from dlmkit.models._network import (
-    DiffusionNetwork,
-    NetworkOutput,
+    DiffusionModelOutput,
+    DiffusionPreTrainedModel,
     SDPAAttention,
     check_inputs,
     refuse_resizing,
@@ -325,7 +325,7 @@ def run_network(
     guidance_scale: Tensor | None,
     decode: Tensor | None,
     name: str,
-) -> NetworkOutput:
+) -> DiffusionModelOutput:
     """The checks and the computation of a network's ``forward`` for
     ``network``, ``name`` in the messages. ``backbone(h, t, guidance_scale,
     decode, mask)`` runs the transformer; ``decode_proj(h)`` is the float32
@@ -365,7 +365,7 @@ def run_network(
         denoised = network.final_layer(h)
         decoded = F.gelu(decode_proj(h), approximate="tanh")
         output = torch.where(decode[:, None, None], decoded, denoised)
-    return NetworkOutput(logits=output)
+    return DiffusionModelOutput(logits=output)
 
 
 class Kernel(nn.Linear):
@@ -446,7 +446,7 @@ class ELFTokenRepresentation(nn.Module):
         return self.model.unembed(y)
 
 
-class ELF(FrozenEncoderModel, SDPAAttention, DiffusionNetwork):
+class ELF(FrozenEncoderModel, SDPAAttention, DiffusionPreTrainedModel):
     """The ELF model (``model_type`` ``"elf"``).
 
     ``forward`` is the network's call: it reads continuous states
@@ -580,7 +580,7 @@ class ELF(FrozenEncoderModel, SDPAAttention, DiffusionNetwork):
         self_condition: Tensor | None = None,
         guidance_scale: Tensor | None = None,
         decode: Tensor | None = None,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         """Run the network. The encoder is not run.
 
         Args:

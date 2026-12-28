@@ -301,10 +301,10 @@ PUBLIC = {
     "dlmkit.models": {
         "DDiTConfig",
         "DDiTModel",
-        "DiffusionNetwork",
+        "DiffusionModelOutput",
+        "DiffusionPreTrainedModel",
         "EmbeddingRepresentation",
         "EmbeddingRepresentationConfig",
-        "NetworkOutput",
         "TransformerConfig",
         "TransformerModel",
         "convert_checkpoint",

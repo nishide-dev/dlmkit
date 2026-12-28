@@ -32,7 +32,7 @@ from transformers import DynamicCache
 
 from dlmkit.methods import nemotron_diffusion_method
 from dlmkit.methods.method import BoundMethod
-from dlmkit.models._network import NetworkOutput
+from dlmkit.models._network import DiffusionModelOutput
 from dlmkit.models._prefix_cache import call_backbone
 from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
     NemotronLabsDiffusionConfig,
@@ -170,8 +170,11 @@ def install(network: nn.Module, bias: Bias) -> RemovableHandle:
     first: list[Tensor] = []
 
     def hook(
-        module: nn.Module, args: Any, kwargs: dict[str, Any], output: NetworkOutput
-    ) -> NetworkOutput:
+        module: nn.Module,
+        args: Any,
+        kwargs: dict[str, Any],
+        output: DiffusionModelOutput,
+    ) -> DiffusionModelOutput:
         mask = kwargs.get("attention_mask")
         ids = kwargs["input_ids"]
         offset = _offset(mask, ids)
@@ -179,7 +182,9 @@ def install(network: nn.Module, bias: Bias) -> RemovableHandle:
         if offset == 0:
             first[:] = [ids[:, 0]]
         assert output.logits is not None
-        return NetworkOutput(logits=bias(output.logits, first[0], offset, causal))
+        return DiffusionModelOutput(
+            logits=bias(output.logits, first[0], offset, causal)
+        )
 
     return network.register_forward_hook(hook, with_kwargs=True)
 

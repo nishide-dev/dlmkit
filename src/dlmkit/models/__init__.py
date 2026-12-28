@@ -23,7 +23,7 @@ from transformers import AutoConfig, AutoModel
 from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
 from dlmkit.models._convert_checkpoint import convert_checkpoint
-from dlmkit.models._network import DiffusionNetwork, NetworkOutput
+from dlmkit.models._network import DiffusionModelOutput, DiffusionPreTrainedModel
 from dlmkit.models.ddit.configuration_ddit import DDiTConfig
 from dlmkit.models.ddit.configuration_published_ddit import (
     BD3LMConfig,
@@ -81,7 +81,8 @@ __all__ = [
     "DDiTModel",
     "DUOConfig",
     "DiffusionGemmaWrapper",
-    "DiffusionNetwork",
+    "DiffusionModelOutput",
+    "DiffusionPreTrainedModel",
     "DreamConfig",
     "DreamModel",
     "ELFConfig",
@@ -98,7 +99,6 @@ __all__ = [
     "NemotronLabsDiffusionModel",
     "NemotronLabsSigmaConfig",
     "NemotronLabsSigmaModel",
-    "NetworkOutput",
     "SEDDConfig",
     "TransformerConfig",
     "TransformerModel",

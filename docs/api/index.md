@@ -6,7 +6,7 @@ and [models](../models/index.md) pages describe every public name and how the pa
 
 - [Models](models.md): the models under the publishers' names with their
   configurations, the model of an embedding table and a network, DLMKit's own
-  DDiT and Transformer networks, the base class of a network, and
+  DDiT and Transformer networks, the base class of a model, and
   `convert_checkpoint`.
 - [Methods](methods.md): `DiffusionMethod` and `BoundMethod`, and the
   functions that return the method or the sampler of each family.

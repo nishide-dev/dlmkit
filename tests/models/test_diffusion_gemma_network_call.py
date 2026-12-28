@@ -100,6 +100,9 @@ SUBSTITUTIONS: dict[str, tuple[tuple[str, str], ...]] = {
         ),
     ),
     "forward": (
+        # The output's class, renamed after the move.
+        (") -> DiffusionModelOutput:\n", ") -> NetworkOutput:\n"),
+        ("return DiffusionModelOutput(logits=", "return NetworkOutput(logits="),
         # The check of the keys and values kept, added after the move.
         (
             "each reporting the clean prefix's length and holding\n"
