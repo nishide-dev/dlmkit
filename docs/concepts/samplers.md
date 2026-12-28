@@ -16,7 +16,7 @@ sampler.sample(model, *, method=None, batch_size=None, seq_len=None, prompt_ids=
 ```
 
 - `model` is the model (an `nn.Module`; a PEFT model, `DataParallel` or `DistributedDataParallel` around it, or a `torch.compile`d one, too), and `method` the `DiffusionMethod` it was trained with, by keyword only. The call binds the two once, before the run and never at a step (a built-in step form made by `sampler.scheduler(model, method=method)` binds them once more when `StepSampler` starts its run; a step form of your own need not), with the checks and the errors of `method.bind(model)` ([Binding](methods.md#binding)).
-- `method` may be left out of `sampler.sample` and `sampler.scheduler` only when the model's class declares a [default method](#the-default-method-of-a-class); `StepSampler.sample` uses the method its step form carries instead. When there is none, a step form of your own without `diffusion_method` gives a `TypeError` that asks for `method=`, and a built-in one made by `scheduler_bound(bound)` a `ValueError` that names `sample_bound(bound)` and `scheduler(model, method=method)`. No class of DLMKit declares one yet, so pass it. Without it, `TypeError` names the class before the model is called; no method is guessed from the configuration or the checkpoint.
+- `method` may be left out of `sampler.sample` and `sampler.scheduler` only when the model's class declares a [default method](#the-defaults-of-a-class); `StepSampler.sample` uses the method its step form carries instead. When there is none, a step form of your own without `diffusion_method` gives a `TypeError` that asks for `method=`, and a built-in one made by `scheduler_bound(bound)` a `ValueError` that names `sample_bound(bound)` and `scheduler(model, method=method)`. No class of DLMKit declares one yet, so pass it. Without it, `TypeError` names the class before the model is called; no method is guessed from the configuration or the checkpoint.
 
 - The sequences are given either by `batch_size` and `seq_len` or by a prompt. A prompt is either a prefix `prompt_ids` (`[B, P]`, with `seq_len` the total length, longer than `P`) or `prompt_ids` with `prompt_mask` (both `[B, L]`; the positions where the mask is True are fixed). Every sequence must keep at least one position to generate.
 - `attention_mask` (only with a prompt): a mask that is False (or 0) at padding positions, of the same shape as `prompt_ids` (the `attention_mask` a tokenizer returns for a left-padded batch can be passed as it is). See ["Padding"](#padding) below.
@@ -29,7 +29,7 @@ sampler.sample(model, *, method=None, batch_size=None, seq_len=None, prompt_ids=
 - A model object that is being trained, or that another call is sampling, must not be sampled from another thread. The modes that `sampling_mode` switches are attributes of the model's modules, shared between threads: during sampling the model is in evaluation mode as seen from other threads too, and at the end it returns to the modes it had at the start (training would proceed without dropout, and the restore could overwrite modes that another call changed in the meantime). DLMKit takes no lock.
 - `sampler.sample_bound(bound, ...)` is the entry for extensions, with the same options but `method`. It takes an object that already predicts: `method.bind(model)`, or anything of your own with `process`, `representation`, `parameterization` and `predict` (`SamplingModel`, a structural Protocol). `sample` binds and calls it, so a subclass that changes the call overrides `sample_bound`, which the evaluation calls too; a subclass that defines `sample` or `scheduler` is refused when its class is made (`TypeError`). Each entry refuses what belongs to the other and names it (`TypeError`): `sample` a bound object, `sample_bound` a model that is not bound. A module of your own with these four names is bound like any model when `method` is given. If present, `device`, `network.vocab_size` (the range of prompt tokens), `network.state_type` (ELF) and `get_input_embeddings()` (the dtype of the estimates `DiffusionGemmaSampler` feeds back) are also read.
 
-### The default method of a class
+### The defaults of a class
 
 A class of models can declare the method its models are sampled with when `method=` is left out: a method `default_method()` that takes nothing and returns a `DiffusionMethod`.
 
@@ -61,6 +61,34 @@ else:
 - It is read on the class, by the rule of the capabilities ([Attention structure, position ids and a time per position](attention-structure.md)): a subclass inherits it unless it overrides `forward`, and then declares it again. A subclass that changes the method its models need without overriding `forward` is not noticed: it declares its own, or `default_method = None` for none. An attribute of the instance does not count.
 - It is read through PEFT, `DataParallel` and `DistributedDataParallel`, and not through `torch.compile`: pass `method=` with a compiled model.
 - It is called at each call that leaves `method` out. The method is not stored on the model, not saved with it, and not written to its configuration. The loss takes no default: `method.loss(model, batch)` always names the method.
+
+The evaluation ([Running and records](evaluation/index.md#running-and-records)) and the lm-evaluation-harness adapter read the same declaration, and a second one, `default_sampler()`, for the sampler of a generation when `sampler=` is left out:
+
+```python
+from dlmkit.evaluation import UnconditionalGeneration, evaluate
+
+
+class MyGenerator(MyModel):
+    def default_sampler(self):
+        return MaskedAncestralSampler(LinearTimeGrid(4))
+
+
+task = UnconditionalGeneration(num_samples=2, seq_len=8)
+model = MyGenerator(config)
+declared = evaluate(model, task, generator=torch.Generator().manual_seed(0))
+given = evaluate(
+    model,
+    task,
+    method=model.default_method(),
+    sampler=sampler,
+    generator=torch.Generator().manual_seed(0),
+)
+assert declared.to_json() == given.to_json()
+```
+
+- `default_sampler()` follows the rules of `default_method()` above. It is read only by the entries that generate and can be left without a sampler: `evaluate` with a generation task, and `HarnessLM`. `sweep_samplers` and the discrete-time bound always need their samplers.
+- It returns the class's sampler whatever method is given; a sampler that cannot sample with that method is refused by its own check.
+- It is called without arguments. For a sampler with a setting that the model cannot tell, make the setting a parameter without a default: the entries then refuse with `TypeError`, naming the parameter, and ask for `sampler=`. An exception that the declaration raises itself is passed on unchanged.
 
 The return value is named `tokens` rather than `sequences` (after transformers' `generate`) because its meaning is the same for discrete and continuous methods; the final state of continuous methods is a separate field.
 

@@ -318,10 +318,11 @@ variants = {"mdlm": base, "d3pm": base.swap(objective=D3PMObjective(num_steps=10
 nelbo = {}
 for name, variant in variants.items():
     result = evaluate(
-        variant.bind(train(network(), variant)),
+        train(network(), variant),
         MaskedLikelihoodBound(
             held_out, num_time_samples=NUM_TIME_SAMPLES, num_replicates=NUM_REPLICATES
         ),
+        method=variant,
         generator=torch.Generator().manual_seed(13),
     )
     # Report the counts with the numbers: the standard error depends on them.

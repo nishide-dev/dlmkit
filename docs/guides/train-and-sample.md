@@ -147,14 +147,15 @@ else:
 
 ## 6. Evaluate
 
-`evaluate` takes the bound object. The record describes the network (its class and the SHA-256 of its configuration; the SHA-256 of its weights only with `weights_sha256=True`, as here) and the method (its components, its time input, and the SHA-256 of its own tensors, `None` here because LLaDA's method holds none).
+`evaluate` takes the model and the method. The record describes the network (its class and the SHA-256 of its configuration; the SHA-256 of its weights only with `weights_sha256=True`, as here) and the method (its components, its time input, and the SHA-256 of its own tensors, `None` here because LLaDA's method holds none).
 
 ```python
 from dlmkit.evaluation import HeldOutBatchOneLoss, evaluate
 
 result = evaluate(
-    bound,
+    model,
     HeldOutBatchOneLoss(clean.tolist(), num_replicates=2),
+    method=method,
     generator=torch.Generator().manual_seed(0),
     weights_sha256=True,
 )

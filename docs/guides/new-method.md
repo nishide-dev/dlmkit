@@ -252,11 +252,10 @@ import tempfile
 
 with tempfile.TemporaryDirectory() as directory:
     model.save_pretrained(directory)
-    network = MDLM.from_pretrained(directory)
-reloaded = method.bind(network)
+    reloaded = MDLM.from_pretrained(directory)
 probe = {"input_ids": cyclic_letters(4, torch.Generator().manual_seed(7))}
 assert torch.equal(
-    method.loss(network, probe, generator=torch.Generator().manual_seed(8)).loss,
+    method.loss(reloaded, probe, generator=torch.Generator().manual_seed(8)).loss,
     method.loss(model, probe, generator=torch.Generator().manual_seed(8)).loss,
 )
 ```
@@ -291,7 +290,7 @@ from dlmkit.samplers import ConfidenceUnmaskingSampler
 
 sampler = ConfidenceUnmaskingSampler(num_steps=7)  # 14 free positions, 2 per step
 out = sampler.sample(
-    network,
+    reloaded,
     method=method,
     prompt_ids=torch.tensor([[3, 4]] * 8),
     seq_len=LENGTH,
@@ -306,7 +305,7 @@ assert bool((out.tokens[:, :2] == torch.tensor([3, 4])).all())
 The number available without downloads is an estimate of the NELBO of
 absorbing (masked) diffusion: the task `MaskedLikelihoodBound` estimates, by
 Monte Carlo over times and masks, the negative ELBO of held-out sequences
-through the method's process and the bound model's predictions, whatever
+through the method's process and the model's predictions, whatever
 objective trained the network.
 The NELBO itself is an upper bound on `-log p`; one estimate of it is not,
 since it carries Monte Carlo error.
@@ -330,6 +329,7 @@ held_out = cyclic_letters(32, torch.Generator().manual_seed(3)).tolist()
 result = evaluate(
     reloaded,
     MaskedLikelihoodBound(held_out, num_time_samples=16, num_replicates=4),
+    method=method,
     generator=torch.Generator().manual_seed(4),
 )
 # The NELBO estimate in nats per token, and the standard error of its
@@ -376,6 +376,7 @@ discrete = evaluate(
     DiscreteTimeLikelihoodBound(
         held_out, sampler=chain, num_step_samples=4, num_replicates=2
     ),
+    method=method,
     generator=torch.Generator().manual_seed(6),
 )
 # The estimate and its three terms, in nats per token; the prior term is 0
@@ -419,6 +420,7 @@ from dlmkit.evaluation import HeldOutBatchOneLoss
 loss = evaluate(
     reloaded,
     HeldOutBatchOneLoss(held_out, num_replicates=2),
+    method=method,
     generator=torch.Generator().manual_seed(5),
 )
 # Weighted by each sequence's scored tokens; all sequences here have 16.
@@ -576,7 +578,7 @@ class RandomOrderSampler(Sampler):
 # Two prompts of different lengths, left-padded with token 0.
 prompts = torch.tensor([[0, 3, 4], [5, 6, 7]])
 out = RandomOrderSampler(num_steps=8).sample(
-    network,
+    reloaded,
     method=method,
     prompt_ids=prompts,
     attention_mask=torch.tensor([[0, 1, 1], [1, 1, 1]]),
