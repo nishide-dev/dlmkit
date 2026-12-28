@@ -44,7 +44,7 @@ def generate_with_defaults(
     return_dict_in_generate: bool,
     settings: Mapping[str, Any],
 ) -> Tensor | DiffusionGenerateOutput:
-    """``sampler.sample(model, method=method, ...)`` with the method and the
+    """``sampler.sample_bound(method.bind(model), ...)`` with the method and the
     sampler that the model's class declares, the sampler built with those of
     ``settings`` that are not ``None``.
 
@@ -52,7 +52,7 @@ def generate_with_defaults(
         TypeError, ValueError: Before the model is called or a number is
             drawn: if the class declares no default for its own ``forward``,
             if ``input_ids`` or ``max_new_tokens`` is not one, and as the
-            sampler's construction and its ``sample``.
+            sampler's construction and its ``sample_bound``.
     """
     # Imported here: the methods' presets import the models.
     from dlmkit.methods._entry import defaults_for_generate
@@ -66,13 +66,15 @@ def generate_with_defaults(
         raise ValueError(
             f"input_ids must be [batch, length], got shape {tuple(input_ids.shape)}"
         )
-    output = sampler.sample(
-        model,
-        method=method,
+    # As the evaluation calls a sampler: one binding, ``sample_bound`` (all that
+    # a declared sampler has to have), and a mask only when there is one.
+    masked = {} if attention_mask is None else {"attention_mask": attention_mask}
+    output = sampler.sample_bound(
+        method.bind(model),
         prompt_ids=input_ids,
-        attention_mask=attention_mask,
         seq_len=input_ids.shape[1] + new,
         generator=generator,
+        **masked,
     )
     if not return_dict_in_generate:
         return output.tokens

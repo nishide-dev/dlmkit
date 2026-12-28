@@ -39,7 +39,7 @@ from dlmkit.evaluation import (
     sweep_samplers,
 )
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.methods import llada_method, llada_sampler
+from dlmkit.methods import DiffusionMethod, llada_method, llada_sampler
 from dlmkit.models import LLaDAConfig, LLaDAModelLM
 from dlmkit.registry import to_config
 from dlmkit.samplers import LLaDASampler, StepSampler
@@ -272,12 +272,14 @@ def test_the_defaults_are_those_of_the_checkpoints_row(
 
 
 @pytest.mark.parametrize("row", ROWS, ids=lambda row: row["name"])
-def test_the_published_files_hold_no_setting_that_is_left_out(
+def test_the_recorded_published_settings_do_not_conflict_with_the_defaults(
     row: dict[str, Any],
 ) -> None:
-    """The values were read from the files of the pinned revision and are
-    recorded with their digests. The mask token is the one the method uses, and
-    the generation configuration has none of generate's settings."""
+    """Against the values recorded in the table, which were read once, by hand,
+    from local copies of the pinned files. Neither the files nor their digests
+    are checked here, nor that the record is complete. The recorded mask token
+    is the one the method uses, and the values recorded of the generation
+    configuration are none of generate's settings."""
     files = row["files"]
     assert all(len(files[name]["sha256"]) == 64 for name in files)
     config = files["config.json"]["values"]
@@ -396,22 +398,47 @@ def test_an_entry_that_the_family_cannot_use_refuses_alike() -> None:
     assert counted.calls == 0
 
 
-def test_the_step_form_keeps_its_method_when_it_is_left_out() -> None:
-    """``StepSampler.sample`` without a method builds no new default: it uses
-    the one that ``scheduler`` holds, the default or another."""
+def test_the_step_form_keeps_its_method_when_it_is_left_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``StepSampler.sample`` without a method builds no default: it binds the
+    very object that ``scheduler`` holds, the default or one with another mask
+    token, which gives other tokens."""
+    built: list[Any] = []
+    bound: list[Any] = []
+    declared, bind = LLaDAModelLM.default_method, DiffusionMethod.bind
+
+    def default_method(self: LLaDAModelLM) -> DiffusionMethod:
+        built.append(declared(self))
+        return built[-1]
+
+    def recorded_bind(self: DiffusionMethod, model: nn.Module) -> Any:
+        bound.append(self)
+        return bind(self, model)
+
     model = _model()
     options: dict[str, Any] = {"prompt_ids": PROMPT, "seq_len": 13}
-    expected = _small_sampler().sample(model, generator=_generator(), **options)
-    other = _method()
-    for given in ({}, {"method": other}):
-        scheduler: Any = _small_sampler().scheduler(model, **given)
-        held = scheduler.diffusion_method
-        assert not given or held is other
+    other = llada_method(mask_token_id=20)
+    expected = [
+        _small_sampler().sample(model, method=m, generator=_generator(), **options)
+        for m in (_method(), other)
+    ]
+    assert not torch.equal(expected[0].tokens, expected[1].tokens)
+    monkeypatch.setattr(LLaDAModelLM, "default_method", default_method)
+    monkeypatch.setattr(DiffusionMethod, "bind", recorded_bind)
+    cases: list[dict[str, Any]] = [{}, {"method": other}]
+    for given, wanted in zip(cases, expected, strict=True):
+        built.clear()
+        scheduler = _small_sampler().scheduler(model, **given)
+        assert len(built) == (0 if given else 1)
+        held = other if given else built[0]
+        bound.clear()
         output = StepSampler(scheduler).sample(model, generator=_generator(), **options)
-        assert scheduler.diffusion_method is held
-        assert_same_bits(output.tokens, expected.tokens, "tokens")
-        assert output.num_masked is not None and expected.num_masked is not None
-        assert_same_bits(output.num_masked, expected.num_masked, "num_masked")
+        assert len(built) == (0 if given else 1)
+        assert bound and all(method is held for method in bound)
+        assert_same_bits(output.tokens, wanted.tokens, "tokens")
+        assert output.num_masked is not None and wanted.num_masked is not None
+        assert_same_bits(output.num_masked, wanted.num_masked, "num_masked")
 
 
 # --- wrapped models ------------------------------------------------------------------
@@ -559,6 +586,54 @@ def test_a_subclass_that_declares_again_generates_with_what_it_declares() -> Non
     assert output.nfe == 4
     with pytest.raises(TypeError, match="steps"):  # its sampler takes none
         model.generate(PROMPT, max_new_tokens=4, steps=2)
+
+
+class OnlySampleBound:
+    """A sampler of a user's own, with no more than the declaration asks for;
+    it knows no ``attention_mask`` either."""
+
+    def sample_bound(
+        self,
+        bound: Any,
+        *,
+        prompt_ids: Tensor,
+        seq_len: int,
+        generator: torch.Generator | None = None,
+        **options: Any,
+    ) -> Any:
+        assert "attention_mask" not in options
+        return LLaDASampler(4).sample_bound(
+            bound, prompt_ids=prompt_ids, seq_len=seq_len, generator=generator
+        )
+
+
+class DeclaringOnlySampleBound(LLaDAModelLM):
+    def default_sampler(self, **settings: Any) -> Any:
+        return OnlySampleBound()
+
+
+def test_a_declared_sampler_needs_only_sample_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``generate`` takes the samplers that the evaluation takes, and binds the
+    model once."""
+    model = _model(DeclaringOnlySampleBound)
+    bindings: list[Any] = []
+    bind = DiffusionMethod.bind
+
+    def recorded_bind(self: DiffusionMethod, given: nn.Module) -> Any:
+        bindings.append(given)
+        return bind(self, given)
+
+    expected = LLaDASampler(4).sample(
+        model, prompt_ids=PROMPT, seq_len=9, generator=_generator()
+    )
+    monkeypatch.setattr(DiffusionMethod, "bind", recorded_bind)
+    output = model.generate(
+        PROMPT, max_new_tokens=4, generator=_generator(), return_dict_in_generate=True
+    )
+    _assert_same_output(output, expected)
+    assert len(bindings) == 1 and bindings[0] is model
 
 
 @pytest.mark.parametrize(
