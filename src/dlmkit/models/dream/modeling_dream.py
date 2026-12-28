@@ -94,7 +94,11 @@ from dlmkit.models._layers import (
     structured_attention_bias,
     structured_backbone_arguments,
 )
-from dlmkit.models._network import DiffusionNetwork, NetworkOutput, check_inputs
+from dlmkit.models._network import (
+    DiffusionModelOutput,
+    DiffusionPreTrainedModel,
+    check_inputs,
+)
 from dlmkit.models._prefix_cache import (
     call_backbone,
     check_cache_rope,
@@ -116,7 +120,7 @@ class DreamBackbone(Qwen2Model):
         return super().forward(*args, use_cache=use_cache, **kwargs)
 
 
-class DreamModel(DiffusionNetwork, Qwen2PreTrainedModel):
+class DreamModel(DiffusionPreTrainedModel, Qwen2PreTrainedModel):
     """The Dream network with the publishers' parameter names and
     configuration (:class:`DreamConfig`, ``model_type`` ``"Dream"``).
 
@@ -142,7 +146,7 @@ class DreamModel(DiffusionNetwork, Qwen2PreTrainedModel):
     _tied_weights_keys = {"lm_head.weight": "model.embed_tokens.weight"}  # noqa: RUF012 - transformers reads and replaces it
 
     # The initialisation of the published network's family, not
-    # DiffusionNetwork's rule of the layers' reset_parameters.
+    # DiffusionPreTrainedModel's rule of the layers' reset_parameters.
     _init_weights = Qwen2PreTrainedModel._init_weights
 
     reads_time = False
@@ -183,7 +187,7 @@ class DreamModel(DiffusionNetwork, Qwen2PreTrainedModel):
         latents: Tensor | None = None,
         position_ids: Tensor | None = None,
         cache: Cache | None = None,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         """Logits ``[B, L, V]`` for the tokens ``input_ids`` ``[B, L]``,
         shifted to their positions when ``config.shift_logits``.
 
@@ -258,7 +262,7 @@ class DreamModel(DiffusionNetwork, Qwen2PreTrainedModel):
                 return_dict=True,
                 **structured_backbone_arguments(self, mask, positions),
             ).last_hidden_state
-            return NetworkOutput(logits=self.lm_head(hidden))
+            return DiffusionModelOutput(logits=self.lm_head(hidden))
         valid = mask
         mask = None
         # The positions that keep their own output when shifting: each row's
@@ -296,7 +300,7 @@ class DreamModel(DiffusionNetwork, Qwen2PreTrainedModel):
         if shift:
             # Position i takes the output at i - 1, but for ``own``.
             logits = torch.where(own.unsqueeze(-1), logits, logits.roll(1, dims=1))
-        return NetworkOutput(logits=logits)
+        return DiffusionModelOutput(logits=logits)
 
     def _run_cached(
         self,
@@ -304,7 +308,7 @@ class DreamModel(DiffusionNetwork, Qwen2PreTrainedModel):
         attention_mask: Tensor | None,
         position_ids: Tensor | None,
         cache: Cache,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         """The call after the positions ``cache`` holds (see ``forward``)."""
         if self.config.shift_logits:
             raise ValueError(
@@ -332,4 +336,4 @@ class DreamModel(DiffusionNetwork, Qwen2PreTrainedModel):
             return_dict=True,
             **arguments,
         ).last_hidden_state
-        return NetworkOutput(logits=self.lm_head(hidden))
+        return DiffusionModelOutput(logits=self.lm_head(hidden))

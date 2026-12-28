@@ -58,7 +58,7 @@ class EndingSampler:
     def __init__(self) -> None:
         self.calls: list[dict[str, Any]] = []
 
-    def sample(
+    def sample_bound(
         self,
         model: Any,
         *,
@@ -99,8 +99,8 @@ class UndeclaredEndingSampler(EndingSampler):
 class FixedSampler(EndingSampler):
     variable_length = False
 
-    def sample(self, model: Any, **options: Any) -> SamplerOutput:
-        out = super().sample(model, **options)
+    def sample_bound(self, model: Any, **options: Any) -> SamplerOutput:
+        out = super().sample_bound(model, **options)
         return SamplerOutput(tokens=out.tokens, nfe=out.nfe)
 
 
@@ -437,7 +437,7 @@ def test_each_row_is_decoded_then_scored_in_turn(with_lengths: bool) -> None:
 class FirstTokenEndingSampler(EndingSampler):
     """Writes EOS at every row's first generated position and ends it there."""
 
-    def sample(self, model: Any, **options: Any) -> SamplerOutput:
+    def sample_bound(self, model: Any, **options: Any) -> SamplerOutput:
         self.calls.append(options)
         prompt_ids, prompt_mask = options["prompt_ids"], options["prompt_mask"]
         start = (~prompt_mask).long().argmax(-1)

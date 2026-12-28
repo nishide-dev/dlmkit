@@ -145,7 +145,7 @@ def test_the_samplers_checks_read_the_declarations(name: str) -> None:
 
     def sample() -> Any:
         generator = torch.Generator().manual_seed(0)
-        return build().sample(bound, generator=generator, **options)
+        return build().sample_bound(bound, generator=generator, **options)
 
     if refusal is None:
         sample()
@@ -319,11 +319,11 @@ def _sample(
 ) -> tuple[Any, Tensor]:
     generator = torch.Generator().manual_seed(seed)
     if form == "step":
-        output = StepSampler(sampler.scheduler(model)).sample(
+        output = StepSampler(sampler.scheduler_bound(model)).sample_bound(
             model, generator=generator, **options
         )
     else:
-        output = sampler.sample(model, generator=generator, **options)
+        output = sampler.sample_bound(model, generator=generator, **options)
     return output, generator.get_state()
 
 
@@ -377,9 +377,11 @@ def test_the_recorded_samples(label: str, form: str) -> None:
     family, build = published_samplers.SAMPLERS[label]
     assert family == "llada"
     model, sampler = published_samplers.MODELS[family](), build()
-    runner: Any = sampler if form == "loop" else StepSampler(sampler.scheduler(model))
+    runner: Any = (
+        sampler if form == "loop" else StepSampler(sampler.scheduler_bound(model))
+    )
     generator = torch.Generator().manual_seed(5)
-    out = runner.sample(
+    out = runner.sample_bound(
         model,
         generator=generator,
         prompt_ids=published_samplers.PROMPT,

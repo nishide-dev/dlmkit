@@ -282,9 +282,9 @@ def _sample(
     """The output, the generator afterwards and the number of network calls."""
     calls: list[None] = []
     handle = model.network.register_forward_hook(lambda *_: calls.append(None))
-    sample = sampler.sample
+    sample = sampler.sample_bound
     if form == "step":
-        sample = StepSampler(sampler.scheduler(model)).sample
+        sample = StepSampler(sampler.scheduler_bound(model)).sample_bound
     generator = procedures.seeded(38)
     try:
         output = sample(model, generator=generator, **options)
@@ -461,9 +461,9 @@ def test_the_golden_samples(golden_case, label: str, form: str) -> None:
     case = golden_case(GOLDEN)
     bound = golden_bound(case)
     sampler = SAMPLERS[label]()
-    sample = sampler.sample
+    sample = sampler.sample_bound
     if form == "step":
-        sample = StepSampler(sampler.scheduler(bound)).sample
+        sample = StepSampler(sampler.scheduler_bound(bound)).sample_bound
     result = run(sample, bound, **CALL_OPTIONS.get(label, {}))
     entry = case.meta["samples"][label]
     prefix = f"sample/{label}"

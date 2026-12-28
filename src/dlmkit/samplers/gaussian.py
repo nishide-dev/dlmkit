@@ -170,10 +170,10 @@ class GaussianAncestralSampler(Sampler):
             tokens=representation.decode(x), nfe=num_steps, final_state=x
         )
 
-    def scheduler(self, model: SamplingModel) -> "GaussianAncestralScheduler":
-        """The step form for ``model`` (see :class:`GaussianAncestralScheduler`)."""
-        self.check(model)
-        return GaussianAncestralScheduler(self, model)
+    def scheduler_bound(self, bound: SamplingModel) -> "GaussianAncestralScheduler":
+        """The step form for ``bound`` (see :class:`GaussianAncestralScheduler`)."""
+        self.check(bound)
+        return GaussianAncestralScheduler(self, bound)
 
 
 class GaussianAncestralScheduler(BoundScheduler):
@@ -440,10 +440,10 @@ class GaussianODESampler(Sampler):
             tokens=representation.decode(final), nfe=calls + 1, final_state=final
         )
 
-    def scheduler(self, model: SamplingModel) -> "GaussianODEScheduler":
-        """The step form for ``model`` (see :class:`GaussianODEScheduler`)."""
-        self.check(model)
-        return GaussianODEScheduler(self, model)
+    def scheduler_bound(self, bound: SamplingModel) -> "GaussianODEScheduler":
+        """The step form for ``bound`` (see :class:`GaussianODEScheduler`)."""
+        self.check(bound)
+        return GaussianODEScheduler(self, bound)
 
 
 class GaussianODEScheduler(BoundScheduler):

@@ -42,8 +42,8 @@ from dlmkit.methods import (
     sedd_method,
 )
 from dlmkit.models import (
-    DiffusionNetwork,
-    NetworkOutput,
+    DiffusionModelOutput,
+    DiffusionPreTrainedModel,
 )
 from dlmkit.processes import MaskedDiffusion
 from dlmkit.types import DiffusionState
@@ -125,7 +125,7 @@ class TimeMixerConfig(PreTrainedConfig):
         super().__init__(**kwargs)
 
 
-class TimeMixer(DiffusionNetwork):
+class TimeMixer(DiffusionPreTrainedModel):
     """Each position sees its token, the time and the mean over the valid
     positions."""
 
@@ -150,14 +150,14 @@ class TimeMixer(DiffusionNetwork):
         timestep: Tensor | None = None,
         attention_mask: Tensor | None = None,
         **kwargs: Any,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         assert input_ids is not None and timestep is not None
         h = self.embed(input_ids) + self.time(timestep.to(torch.float32)[:, None, None])
         valid = torch.ones_like(input_ids) if attention_mask is None else attention_mask
         weights = valid.to(h.dtype).unsqueeze(-1)
         pooled = (h * weights).sum(1, keepdim=True) / weights.sum(1, keepdim=True)
         h = h + self.gate * self.scale.weight * self.encoder(self.mix(pooled))
-        return NetworkOutput(logits=self.head(torch.tanh(h)))
+        return DiffusionModelOutput(logits=self.head(torch.tanh(h)))
 
 
 AutoConfig.register(TimeMixerConfig.model_type, TimeMixerConfig, exist_ok=True)
@@ -243,7 +243,7 @@ def test_predict_calls_the_network_with_the_state(
     calls: list[dict[str, Any]] = []
     forward = network.forward
 
-    def recording(*args: Any, **kwargs: Any) -> NetworkOutput:
+    def recording(*args: Any, **kwargs: Any) -> DiffusionModelOutput:
         calls.append(kwargs)
         out = forward(*args, **kwargs)
         calls[-1]["logits"] = out.logits
@@ -499,7 +499,7 @@ class DirectWriteReset(nn.Linear):
                 self.bias.fill_(RULE_VALUE)
 
 
-class ResetRules(DiffusionNetwork):
+class ResetRules(DiffusionPreTrainedModel):
     """Layers that differ only in how their reset rule writes."""
 
     config_class = ResetRulesConfig
@@ -522,11 +522,11 @@ class ResetRules(DiffusionNetwork):
         timestep: Tensor | None = None,
         attention_mask: Tensor | None = None,
         **kwargs: Any,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         assert input_ids is not None
         h = self.embed(input_ids)
         h = self.complete(self.direct(self.alias(self.guarded(h))))
-        return NetworkOutput(logits=h)
+        return DiffusionModelOutput(logits=h)
 
 
 AutoConfig.register(ResetRulesConfig.model_type, ResetRulesConfig, exist_ok=True)
@@ -592,7 +592,7 @@ class Parent(nn.Module):
         nn.init.constant_(self.child.weight, RULE_VALUE)
 
 
-class ParentRule(DiffusionNetwork):
+class ParentRule(DiffusionPreTrainedModel):
     """A network around one ``Parent``."""
 
     config_class = ResetRulesConfig
@@ -611,10 +611,10 @@ class ParentRule(DiffusionNetwork):
         timestep: Tensor | None = None,
         attention_mask: Tensor | None = None,
         **kwargs: Any,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         assert input_ids is not None
         h = self.embed(input_ids) * self.parent.own * self.parent.child.weight
-        return NetworkOutput(logits=h)
+        return DiffusionModelOutput(logits=h)
 
 
 @pytest.mark.parametrize("parent_missing", [True, False])
@@ -664,7 +664,7 @@ class Container(nn.Module):
         nn.init.constant_(self.child.weight, RULE_VALUE)
 
 
-class ContainerRule(DiffusionNetwork):
+class ContainerRule(DiffusionPreTrainedModel):
     """A network around one ``Container``."""
 
     config_class = ResetRulesConfig
@@ -682,9 +682,9 @@ class ContainerRule(DiffusionNetwork):
         timestep: Tensor | None = None,
         attention_mask: Tensor | None = None,
         **kwargs: Any,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         assert input_ids is not None
-        return NetworkOutput(
+        return DiffusionModelOutput(
             logits=self.container.child.weight.expand(*input_ids.shape, -1)
         )
 
@@ -711,7 +711,7 @@ class BufferHolder(nn.Module):
         nn.init.constant_(self.table, RULE_VALUE)
 
 
-class BufferRule(DiffusionNetwork):
+class BufferRule(DiffusionPreTrainedModel):
     """A network around one ``BufferHolder``."""
 
     config_class = ResetRulesConfig
@@ -730,9 +730,9 @@ class BufferRule(DiffusionNetwork):
         timestep: Tensor | None = None,
         attention_mask: Tensor | None = None,
         **kwargs: Any,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         assert input_ids is not None
-        return NetworkOutput(logits=self.embed(input_ids) * self.holder.table)
+        return DiffusionModelOutput(logits=self.embed(input_ids) * self.holder.table)
 
 
 def test_a_module_with_only_a_non_persistent_buffer_has_its_rule_called(

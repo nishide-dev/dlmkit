@@ -3,7 +3,7 @@
 
 :class:`BackboneEnds` is a mixin, not a model: a class that uses it also
 subclasses a ``PreTrainedModel``
-(:class:`~dlmkit.models._network.DiffusionNetwork` for
+(:class:`~dlmkit.models._network.DiffusionPreTrainedModel` for
 :class:`~dlmkit.models.DDiTModel` and
 :class:`~dlmkit.models.TransformerModel`), which gives the model machinery,
 and puts the mixin before that base so that its methods come first.

@@ -487,9 +487,9 @@ def _sample(
         lambda _module, _args, kwargs, _output: calls.append(kwargs["timestep"]),
         with_kwargs=True,
     )
-    sample = sampler.sample
+    sample = sampler.sample_bound
     if form == "step":
-        sample = StepSampler(sampler.scheduler(model)).sample
+        sample = StepSampler(sampler.scheduler_bound(model)).sample_bound
     generator = procedures.seeded(38)
     try:
         output = sample(model, generator=generator, **options)
@@ -756,9 +756,9 @@ def test_the_golden_samples(golden_case, variant: str, label: str, form: str) ->
     case = golden_case(GOLDENS[variant])
     bound = golden_bound(case, variant)
     sampler = SAMPLERS[label]()
-    sample = sampler.sample
+    sample = sampler.sample_bound
     if form == "step":
-        sample = StepSampler(sampler.scheduler(bound)).sample
+        sample = StepSampler(sampler.scheduler_bound(bound)).sample_bound
     result = run(sample, bound)
     entry = case.meta["samples"][label]
     prefix = f"sample/{label}"

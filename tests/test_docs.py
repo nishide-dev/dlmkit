@@ -426,6 +426,22 @@ def test_readmes_have_identical_code() -> None:
     assert english == FENCED_BLOCK.findall(README_JA.read_text(encoding="utf-8"))
 
 
+@pytest.mark.parametrize("path", [README, README_JA], ids=lambda path: path.name)
+def test_readmes_start_with_the_logo(path: Path) -> None:
+    # One picture for each colour scheme; the last is what a renderer without
+    # <picture> shows.
+    logo = path.read_text(encoding="utf-8").partition("</picture>")[0]
+    assert logo.startswith("<picture>")
+    assert 'media="(prefers-color-scheme: dark)"' in logo
+    assert 'alt="DLMKit"' in logo
+    pictures = re.findall(r' src(?:set)?="([^"]+)"', logo)
+    assert [(path.parent / picture).resolve() for picture in pictures] == [
+        ROOT / "docs" / "assets" / "logo" / f"wordmark-{ground}.svg"
+        for ground in ("dark", "light")
+    ]
+    assert all((path.parent / picture).is_file() for picture in pictures)
+
+
 @pytest.mark.parametrize(
     ("path", "other"),
     [(README, "docs/README-ja.md"), (README_JA, "../README.md")],

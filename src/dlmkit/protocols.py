@@ -819,7 +819,8 @@ def _effective_declaration(
     The capabilities of networks (``"capabilities"`` for ``"forward"``) and
     processes (``"capabilities"`` for ``"corrupt"``) and the guarantee
     ``"positionwise"`` of parameterizations (``"guarantees"`` for
-    ``"forward"``) are read with this rule.
+    ``"forward"``) are read with this rule, and the default method that a
+    model's class declares (``"default_method"`` for ``"forward"``).
 
     The rule fails closed. A declaration is a class-level statement: a class
     attribute or a property named ``attribute``, the first one found through

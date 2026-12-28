@@ -102,6 +102,7 @@ TESTS=(
     tests/models/test_sigma_network.py
     tests/models/test_udlm_duo_config.py
     tests/models/test_udlm_duo_loading.py
+    tests/samplers/test_model_entries.py
     tests/samplers/test_sampler_contracts.py
     tests/test_shortest_decimal.py
     tests/test_copies.py

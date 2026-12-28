@@ -1,7 +1,8 @@
-"""The method and the sampler of ``flung_method`` and ``flung_sampler`` (a flow
-over a learned embedding, trained with the cross-entropy of the clean tokens
-and self-conditioning) bound to ``EmbeddingDiffusionModel``, against two
-references:
+"""FLUNG's method with its training objective, ``flung_method(objective=
+flung_objective(...))`` (a flow over a learned embedding, trained with the
+cross-entropy of the clean tokens and self-conditioning), and ``FLUNGSampler``,
+which generates a whole sequence at once, bound to ``EmbeddingDiffusionModel``,
+against two references:
 
 - the same method over the model's two children held apart
   (``tests/support/embedding_reference.py``) with the same weights, bit for
@@ -21,8 +22,8 @@ references:
 
 There are no golden outputs of the earlier implementation for this method
 (``tests/golden/tiny`` has none), no published weights, and nothing here is
-compared with the publisher's code. The published FLUNG 8B network is another
-model (``test_flung_method.py``).
+compared with the publisher's code. The published network is another model,
+``FlungModel`` (``test_flung_method.py``).
 
 The save check is here too: the names and values written, and reading them
 back. The refusals of the configuration are the class's
@@ -43,7 +44,7 @@ from torch import Tensor
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod, DiffusionMethod
-from dlmkit.methods.presets import flung_method, flung_sampler
+from dlmkit.methods.presets import flung_method, flung_objective
 from dlmkit.models import (
     DDiTConfig,
     DDiTModel,
@@ -85,18 +86,26 @@ PROBABILITIES = {"preset": None, "never": 0.0, "always": 1.0}
 # --- the pair: the children held apart, and the model that holds them -----------------
 
 
+def whole_sequence_sampler() -> FLUNGSampler:
+    """The sampler of the whole sequence with the settings that the documentation
+    shows for this method."""
+    return FLUNGSampler(LinearTimeGrid(128, t_end=0.01))
+
+
 def method_of(
     model: EmbeddingDiffusionModel, probability: float | None = None
 ) -> DiffusionMethod:
-    """``flung_method`` with the values the model's table holds; with
-    ``probability``, the preset's objective with that probability of
+    """``flung_method`` with the objective for the values the model's table
+    holds; with ``probability``, the preset's objective with that probability of
     self-conditioning and the preset's own distribution of times."""
     table = model.config.representation
     assert table is not None and table.row_norm is not None
     method = flung_method(
-        vocab_size=table.vocab_size,
-        embedding_dim=table.embedding_dim,
-        row_norm=table.row_norm,
+        objective=flung_objective(
+            vocab_size=table.vocab_size,
+            embedding_dim=table.embedding_dim,
+            row_norm=table.row_norm,
+        )
     )
     if probability is None:
         return method
@@ -194,9 +203,10 @@ def test_the_mean_of_the_times_follows_the_table(
     the mean to the boundary of the new values."""
 
     def build(vocab_size: int, embedding_dim: int, row_norm: float) -> DiffusionMethod:
-        return flung_method(
+        objective = flung_objective(
             vocab_size=vocab_size, embedding_dim=embedding_dim, row_norm=row_norm
         )
+        return flung_method(objective=objective)
 
     vocab_size, embedding_dim, row_norm = sizes
     method = build(*sizes)
@@ -226,9 +236,10 @@ def _boundary_logit(vocab_size: int, embedding_dim: int, row_norm: float) -> flo
 
 
 def test_the_presets_have_these_values() -> None:
-    method = flung_method(vocab_size=151936, embedding_dim=768, row_norm=1.2)
-    sampler = flung_sampler()
-    assert type(sampler) is FLUNGSampler
+    objective = flung_objective(vocab_size=151936, embedding_dim=768, row_norm=1.2)
+    method = flung_method(objective=objective)
+    assert method.objective is objective
+    sampler = whole_sequence_sampler()
     assert to_config(method.process) == {
         "type": "gaussian",
         "schedule": {"type": "linear_gaussian", "noise_scale": 1.0},
@@ -268,11 +279,12 @@ def test_the_presets_have_these_values() -> None:
 def test_a_given_mean_needs_no_boundary() -> None:
     # 2 ln(32) >= 4: the boundary does not exist, and a given mean needs none.
     sizes: dict[str, Any] = {"vocab_size": 32, "embedding_dim": 4, "row_norm": 0.7}
-    assert _time_mean(flung_method(**sizes, time_mean=-0.35)) == -0.35
+    method = flung_method(objective=flung_objective(time_mean=-0.35))
+    assert _time_mean(method) == -0.35
     with pytest.raises(
         ValueError, match=r"^the boundary needs 2 ln\(vocab_size\) < embedding_dim"
     ):
-        flung_method(**sizes)
+        flung_objective(**sizes)
 
 
 # --- the table's values are not checked ---------------------------------------------
@@ -289,7 +301,7 @@ def test_a_given_mean_needs_no_boundary() -> None:
 def test_values_that_are_not_the_tables_bind_and_only_move_the_times(
     wrong: dict[str, Any],
 ) -> None:
-    """The method keeps none of the three values, and the process declares no
+    """The objective keeps none of the three values, and the process declares no
     vocabulary or width, so ``bind`` cannot compare them with the model's
     table (32 tokens, width 16, row norm 1.2): the method binds, the loss is
     computed, and the only difference is the time mean, which is the
@@ -298,7 +310,7 @@ def test_values_that_are_not_the_tables_bind_and_only_move_the_times(
     model = cast(EmbeddingDiffusionModel, bound.network)
     table = {"vocab_size": inputs.VOCAB, "embedding_dim": inputs.FLOW_WIDTH}
     given: dict[str, Any] = {**table, "row_norm": 1.2, **wrong}
-    method = flung_method(**given)
+    method = flung_method(objective=flung_objective(**given))
     other = method.bind(model)
     loss = other(**inputs.whole_batches()[0], generator=seeded(1)).loss
     assert bool(loss.isfinite())
@@ -319,21 +331,15 @@ def test_values_that_are_not_the_tables_bind_and_only_move_the_times(
     assert method.time_input == bound.time_input
 
 
-def test_the_tables_values_are_not_used_with_a_mean_or_an_objective() -> None:
-    """With ``time_mean`` or ``objective`` given, the three values (here
-    arbitrary, the boundary of the second undefined) change nothing."""
-    sizes: list[dict[str, Any]] = [
-        {"vocab_size": 32, "embedding_dim": 16, "row_norm": 1.2},
-        {"vocab_size": 5000, "embedding_dim": 2, "row_norm": 9.0},
-    ]
-    with_mean = [flung_method(**each, time_mean=0.3) for each in sizes]
-    objective = GaussianCrossEntropyObjective(0.25)
-    with_objective = [flung_method(**each, objective=objective) for each in sizes]
-    for first, second in (with_mean, with_objective):
-        for part in ("process", "parameterization", "objective"):
-            assert to_config(getattr(first, part)) == to_config(getattr(second, part))
-    assert _time_mean(with_mean[0]) == 0.3
-    assert all(method.objective is objective for method in with_objective)
+def test_the_methods_parts_are_those_of_the_method_without_an_objective() -> None:
+    """There is one method: the training objective is all that differs."""
+    mine, default = (
+        flung_method(objective=flung_objective(time_mean=0.3)),
+        flung_method(),
+    )
+    for part in ("process", "parameterization"):
+        assert to_config(getattr(mine, part)) == to_config(getattr(default, part))
+    assert mine.time_input == default.time_input == "t"
 
 
 # --- what bind refuses ----------------------------------------------------------------
@@ -366,7 +372,7 @@ def test_a_network_without_self_conditioning_is_refused() -> None:
     with pytest.raises(
         IncompatibleComponentsError, match=r"^FLUNGSampler requires .*self_condition"
     ):
-        flung_sampler().sample(bound, batch_size=1, seq_len=2)
+        whole_sequence_sampler().sample_bound(bound, batch_size=1, seq_len=2)
 
 
 def test_a_model_without_the_table_is_refused() -> None:
@@ -496,7 +502,7 @@ def _table(bound: BoundMethod) -> Tensor:
 def _short(**options: Any) -> FLUNGSampler:
     """The preset's sampler at the baseline's 8 steps, with ``options`` in
     place of its own."""
-    preset = flung_sampler()
+    preset = whole_sequence_sampler()
     grid = preset.time_grid
     assert isinstance(grid, LinearTimeGrid)
     settings = {name: getattr(preset, name) for name in ("gamma", "temperature")}
@@ -521,9 +527,9 @@ def test_the_short_samplers_are_the_baselines() -> None:
 
 
 def _sample(sampler: Sampler, model: Any, form: str) -> tuple[Any, Tensor, list[Call]]:
-    sample = sampler.sample
+    sample = sampler.sample_bound
     if form == "step":
-        sample = StepSampler(sampler.scheduler(model)).sample
+        sample = StepSampler(sampler.scheduler_bound(model)).sample_bound
     generator = seeded(71)
     output, calls = recorded(
         model, lambda: sample(model, batch_size=2, seq_len=10, generator=generator)
@@ -534,12 +540,16 @@ def _sample(sampler: Sampler, model: Any, form: str) -> tuple[Any, Tensor, list[
 @pytest.mark.parametrize("form", ["loop", "step"])
 @pytest.mark.parametrize("name", ["stored", *SHORT_SAMPLERS])
 def test_the_sampler_gives_the_samples_over_the_children(name: str, form: str) -> None:
-    """``stored`` is ``flung_sampler()`` as it is, over the children in the
+    """``stored`` is ``whole_sequence_sampler()`` as it is, over the children in the
     other form; the others are the baseline's, built there without the
     preset."""
     children, bound = pair(seed=39)
     if name == "stored":
-        steps, sampler, reference = 128, flung_sampler(), flung_sampler()
+        steps, sampler, reference = (
+            128,
+            whole_sequence_sampler(),
+            whole_sequence_sampler(),
+        )
     else:
         steps, sampler = 8, SHORT_SAMPLERS[name]()
         reference = inputs.embedding_flow_samplers()[name]

@@ -62,7 +62,7 @@ def _sample(
     generator = None if seed is None else torch.Generator().manual_seed(seed)
     handle = None if bias is None else install(network_of(bound), bias)
     try:
-        return sampler.sample(
+        return sampler.sample_bound(
             bound,
             prompt_ids=prompt,
             seq_len=prompt.shape[1] + new,
@@ -317,7 +317,7 @@ def test_a_canvas_it_cannot_fill_is_refused_before_any_draw_or_call(
     _refused(
         bound,
         monkeypatch,
-        lambda generator: sampler.sample(
+        lambda generator: sampler.sample_bound(
             bound, generator=generator, **_canvas_case(name)
         ),
         error,
@@ -333,7 +333,7 @@ def test_a_fixed_position_after_a_generated_one_is_refused_with_the_rule(
     _refused(
         bound,
         monkeypatch,
-        lambda generator: sampler.sample(
+        lambda generator: sampler.sample_bound(
             bound, generator=generator, **_canvas_case("not_a_prefix")
         ),
         ValueError,
@@ -411,7 +411,7 @@ def test_a_model_it_cannot_sample_is_refused_before_any_draw_or_call(
     _refused(
         bound,
         monkeypatch,
-        lambda generator: sampler.sample(
+        lambda generator: sampler.sample_bound(
             bound, prompt_ids=PROMPTS, seq_len=10, generator=generator
         ),
         error,
@@ -435,7 +435,7 @@ def test_an_end_of_sequence_id_that_is_the_mask_is_refused_before_any_draw_or_ca
     _refused(
         bound,
         monkeypatch,
-        lambda generator: sampler.sample(
+        lambda generator: sampler.sample_bound(
             bound, prompt_ids=PROMPTS, seq_len=10, generator=generator
         ),
         ValueError,
@@ -461,7 +461,7 @@ def test_logits_declared_but_not_returned_fail_at_the_first_call_before_a_draw(
     generator = torch.Generator().manual_seed(3)
     before = generator.get_state()
     with pytest.raises(IncompatibleComponentsError, match="logits"):
-        NemotronDiffusionSampler(3, temperature=1.0).sample(
+        NemotronDiffusionSampler(3, temperature=1.0).sample_bound(
             bound, prompt_ids=PROMPTS, seq_len=10, generator=generator
         )
     assert counted.calls == 1
@@ -531,7 +531,7 @@ def test_there_is_no_step_form(monkeypatch: pytest.MonkeyPatch) -> None:
     bound = model()
     counted = _Counted(bound, monkeypatch)
     with pytest.raises(ValueError, match="step form"):
-        NemotronDiffusionSampler(3).scheduler(bound)
+        NemotronDiffusionSampler(3).scheduler_bound(bound)
     assert counted.calls == 0
 
 
@@ -568,7 +568,7 @@ def test_at_temperature_zero_nothing_is_drawn() -> None:
     bound = model()
     generator = torch.Generator().manual_seed(4)
     before = generator.get_state()
-    NemotronDiffusionSampler(2, threshold=0.5).sample(
+    NemotronDiffusionSampler(2, threshold=0.5).sample_bound(
         bound, prompt_ids=PROMPTS, seq_len=10, generator=generator
     )
     assert torch.equal(generator.get_state(), before)

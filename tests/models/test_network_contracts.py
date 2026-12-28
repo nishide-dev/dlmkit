@@ -20,7 +20,7 @@ from transformers.models.qwen2.modeling_qwen2 import Qwen2PreTrainedModel
 
 from dlmkit.models import (
     DDiTConfig,
-    DiffusionNetwork,
+    DiffusionPreTrainedModel,
     EmbeddingRepresentationConfig,
     TransformerConfig,
 )
@@ -274,7 +274,7 @@ def test_only_a_token_network_has_an_output_embedding() -> None:
 def test_a_port_is_a_diffusion_network_with_its_familys_initialisation(
     network: type[PreTrainedModel], family: type[PreTrainedModel]
 ) -> None:
-    assert issubclass(network, DiffusionNetwork)
+    assert issubclass(network, DiffusionPreTrainedModel)
     assert issubclass(network, family)
     assert network._init_weights is family._init_weights
 
@@ -283,11 +283,11 @@ def test_the_default_state_inputs_cannot_be_changed() -> None:
     """The base's default is shared by every network that does not declare
     its own (the ports among them), so it is read-only."""
     for network in (
-        DiffusionNetwork,
+        DiffusionPreTrainedModel,
         *map(small_models.model_class, ("llada", "dream", "nemotron", "sigma")),
         DiffusionGemmaWrapper,
     ):
         assert network.state_inputs == {}
         with pytest.raises(TypeError):
             network.state_inputs["field"] = "argument"  # ty: ignore[invalid-assignment] - the write the test expects to fail
-    assert DiffusionNetwork.state_inputs == {}
+    assert DiffusionPreTrainedModel.state_inputs == {}

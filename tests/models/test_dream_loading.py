@@ -26,7 +26,7 @@ from transformers import AutoModel, DynamicCache
 from transformers.cache_utils import DynamicLayer
 from transformers.models.qwen2.modeling_qwen2 import Qwen2Model, Qwen2PreTrainedModel
 
-from dlmkit.models._network import DiffusionNetwork
+from dlmkit.models._network import DiffusionPreTrainedModel
 from dlmkit.models.dream.configuration_dream import DreamConfig
 from dlmkit.models.dream.modeling_dream import DreamModel
 from dlmkit.protocols import _effective_capabilities
@@ -242,7 +242,7 @@ def _tiny() -> DreamConfig:
 
 
 def test_the_bases_of_the_network() -> None:
-    assert DreamModel.__bases__ == (DiffusionNetwork, Qwen2PreTrainedModel)
+    assert DreamModel.__bases__ == (DiffusionPreTrainedModel, Qwen2PreTrainedModel)
     for name in ("capabilities", "forward"):
         assert name in vars(DreamModel), name
 

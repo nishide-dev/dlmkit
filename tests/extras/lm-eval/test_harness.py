@@ -139,7 +139,7 @@ def test_generation_is_the_samplers_with_a_left_padded_prompt() -> None:
 
     ids = torch.tensor([[4, 14, 5, 13], [0, 0, 6, 13]])
     valid = torch.tensor([[True] * 4, [False, False, True, True]])
-    out = _sampler().sample(
+    out = _sampler().sample_bound(
         lm.model,
         prompt_ids=ids,
         attention_mask=valid,
@@ -408,8 +408,8 @@ class EndingSampler:
     def check(self, model: Any) -> None:
         self.inner.check(model)
 
-    def sample(self, model: Any, **options: Any) -> Any:
-        out = self.inner.sample(model, **options)
+    def sample_bound(self, model: Any, **options: Any) -> Any:
+        out = self.inner.sample_bound(model, **options)
         width = options["prompt_ids"].shape[1]
         tokens = out.tokens.clone()
         tokens[:, width + 2 :] = FEW_WORDS.index("yes")
@@ -431,7 +431,7 @@ def test_generation_decodes_each_row_up_to_its_end() -> None:
     tokenizer = _few_words()
     ids = torch.tensor([[4, 14, 5, 13], [0, 0, 6, 13]])
     valid = torch.tensor([[True] * 4, [False, False, True, True]])
-    out = _sampler().sample(
+    out = _sampler().sample_bound(
         lm.model,
         prompt_ids=ids,
         attention_mask=valid,
@@ -462,7 +462,7 @@ def test_the_block_sampler_with_the_end_of_sequence_rule() -> None:
     texts = lm.generate_until(requests)
     tokenizer = _few_words()
     ids = torch.tensor([[4, 14, 5, 13], [6, 14, 7, 13]])
-    out = sampler.sample(
+    out = sampler.sample_bound(
         model, prompt_ids=ids, seq_len=10, generator=torch.Generator().manual_seed(3)
     )
     assert out.lengths is not None
@@ -627,7 +627,7 @@ def _sampled_texts(
         mask = torch.tensor(
             [[j >= width - len(c) for j in range(width)] for c in contexts]
         )
-        out = copy.deepcopy(family.sampler).sample(
+        out = copy.deepcopy(family.sampler).sample_bound(
             bound,
             prompt_ids=ids,
             attention_mask=None if bool(mask.all()) else mask,

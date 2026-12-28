@@ -237,11 +237,13 @@ def transformer_mdlm_sampler(work: Path) -> Outputs:
     model = cases.transformer_mdlm(seed=0)
     sampler = cases.ancestral_sampler()
     generator = seeded(30)
-    sample = sampler.sample(model, batch_size=3, seq_len=10, generator=generator)
+    sample = sampler.sample_bound(model, batch_size=3, seq_len=10, generator=generator)
     add_sample(outputs, "unconditional", sample, generator)
     generator = seeded(31)
     prompt = cases.tokens(2, 3, seed=32)
-    sample = sampler.sample(model, prompt_ids=prompt, seq_len=10, generator=generator)
+    sample = sampler.sample_bound(
+        model, prompt_ids=prompt, seq_len=10, generator=generator
+    )
     add_sample(outputs, "prompted", sample, generator)
     return outputs
 
@@ -276,7 +278,7 @@ def _llada_samples(samplers: dict[str, Any], seed: int, seq_len: int) -> Outputs
     prompt = cases.tokens(2, 2, seed=33)
     for index, (name, sampler) in enumerate(samplers.items()):
         generator = seeded(seed + index)
-        sample = sampler.sample(
+        sample = sampler.sample_bound(
             model, prompt_ids=prompt, seq_len=seq_len, generator=generator
         )
         add_sample(outputs, name, sample, generator)
@@ -536,9 +538,9 @@ def _dream_samples(form: Literal["loop", "step"]) -> Outputs:
     for index, (name, sampler) in enumerate(cases.dream_samplers().items()):
         generator = seeded(112 + index)
         sample = (
-            sampler.sample
+            sampler.sample_bound
             if form == "loop"
-            else StepSampler(sampler.scheduler(model)).sample
+            else StepSampler(sampler.scheduler_bound(model)).sample_bound
         )
         out = sample(
             model,
@@ -600,7 +602,9 @@ def nemotron_sampler(work: Path) -> Outputs:
     prompt = cases.tokens(2, 3, seed=130)
     for index, (name, sampler) in enumerate(cases.nemotron_samplers().items()):
         generator = seeded(131 + index)
-        out = sampler.sample(model, prompt_ids=prompt, seq_len=15, generator=generator)
+        out = sampler.sample_bound(
+            model, prompt_ids=prompt, seq_len=15, generator=generator
+        )
         add_sample(outputs, name, out, generator)
     return outputs
 
@@ -655,7 +659,7 @@ def diffusion_gemma_sampler(work: Path) -> Outputs:
     for index, (name, sampler) in enumerate(samplers.items()):
         generator = seeded(151 + index)
         seq_len = 5 + 3 * cases.CANVAS
-        out = sampler.sample(
+        out = sampler.sample_bound(
             model, prompt_ids=prompt, seq_len=seq_len, generator=generator
         )
         add_sample(outputs, name, out, generator)
@@ -729,12 +733,12 @@ def add_canvas_samples(
     batch = prompt.shape[0]
     for index, (name, sampler) in enumerate(samplers.items()):
         generator = seeded(seed + 2 * index)
-        sample = sampler.sample(
+        sample = sampler.sample_bound(
             model, batch_size=batch, seq_len=seq_len, generator=generator
         )
         add_sample(outputs, f"{name}/unconditional", sample, generator)
         generator = seeded(seed + 2 * index + 1)
-        sample = sampler.sample(
+        sample = sampler.sample_bound(
             model, prompt_ids=prompt, seq_len=seq_len, generator=generator
         )
         add_sample(outputs, f"{name}/prompted", sample, generator)
@@ -899,7 +903,7 @@ def flung_sampler(work: Path) -> Outputs:
     for index, (name, (sampler, length)) in enumerate(cases.flung_samplers().items()):
         generator = seeded(240 + index)
         prompt = cases.tokens(1, length, seed=236) if length else None
-        sample = sampler.sample(
+        sample = sampler.sample_bound(
             model,
             prompt_ids=prompt,
             batch_size=None if length else 1,
@@ -938,7 +942,7 @@ def sigma_sampler(work: Path) -> Outputs:
     runs.append(("fresh_x0", distilled, cases.distilled_sigma_sampler()))
     for index, (name, network, sampler) in enumerate(runs):
         generator = seeded(261 + index)
-        sample = sampler.sample(
+        sample = sampler.sample_bound(
             network, prompt_ids=prompt, seq_len=seq_len, generator=generator
         )
         add_sample(outputs, name, sample, generator)
@@ -971,7 +975,7 @@ def add_samples(
     """Each sampler without a prompt."""
     for index, (name, sampler) in enumerate(samplers.items()):
         generator = seeded(seed + index)
-        sample = sampler.sample(
+        sample = sampler.sample_bound(
             model, batch_size=2, seq_len=seq_len, generator=generator
         )
         add_sample(outputs, name, sample, generator)

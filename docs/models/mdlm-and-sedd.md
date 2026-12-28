@@ -72,7 +72,8 @@ assert loss.ndim == 0 and torch.isfinite(loss)
 assert sedd_sampler().time_grid.num_steps == 1024
 sampler = AnalyticScoreSampler(LinearTimeGrid(8, t_end=1e-5), final_step="denoise")
 output = sampler.sample(
-    method.bind(sedd),
+    sedd,
+    method=method,
     batch_size=2,
     seq_len=16,
     generator=torch.Generator().manual_seed(0),

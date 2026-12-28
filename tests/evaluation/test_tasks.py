@@ -355,7 +355,7 @@ def test_a_users_task_is_registered_and_run() -> None:
     class Uniform:
         """Samples without a model, for the registry test only."""
 
-        def sample(
+        def sample_bound(
             self,
             model: object,
             *,

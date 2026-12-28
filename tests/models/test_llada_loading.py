@@ -17,7 +17,7 @@ from safetensors.torch import load_file
 from transformers import AutoModel, PreTrainedModel
 from transformers.cache_utils import DynamicLayer
 
-from dlmkit.models._network import DiffusionNetwork
+from dlmkit.models._network import DiffusionPreTrainedModel
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
 from dlmkit.models.llada.modeling_llada import LLaDAModelLM, LLaDARotary
 from dlmkit.types import DiffusionState
@@ -101,7 +101,7 @@ def test_a_saved_model_reads_back_with_nothing_missing_and_the_same_values(
 
 
 def test_the_bases_of_the_network() -> None:
-    assert issubclass(LLaDAModelLM, DiffusionNetwork)
+    assert issubclass(LLaDAModelLM, DiffusionPreTrainedModel)
     assert issubclass(LLaDAModelLM, LLaDARotary)
 
 

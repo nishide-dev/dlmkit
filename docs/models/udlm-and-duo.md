@@ -48,7 +48,8 @@ assert loss.ndim == 0 and torch.isfinite(loss)
 
 assert duo_sampler().time_grid.num_steps == 1024
 output = duo_distilled_sampler().sample(
-    method.bind(duo),
+    duo,
+    method=method,
     batch_size=2,
     seq_len=16,
     generator=torch.Generator().manual_seed(0),

@@ -1,4 +1,4 @@
-"""The outputs of the FLUNG 8B network under the publisher's names, at small
+"""The outputs of the FLUNG network under the publisher's names, at small
 sizes with seeded random weights, on the CPU.
 
 The model is loaded from a file in the published layout and called directly,

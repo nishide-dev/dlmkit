@@ -80,7 +80,7 @@ They are bit for bit, and they run only when every item of the record's environm
 versions, torch's build, the BLAS and parallel libraries, the CPU capability)
 is the one here, and skip otherwise; bitwise equality is not expected across
 torch versions. The lower-bound check deselects them. The comparisons
-of the publisher-named FLUNG 8B and Nemotron-Labs-Sigma networks with the
+of the publisher-named FLUNG and Nemotron-Labs-Sigma networks with the
 outputs recorded from their publishers' code
 (`tests/models/test_flung_network.py`, `tests/models/test_sigma_network.py`) carry
 the marker for the same reason: the hashes were not reproduced under the lowest
@@ -173,6 +173,72 @@ uv run --only-group docs zensical serve
 uv run --only-group docs zensical build --clean
 uv run --only-group docs python scripts/check_site_html.py
 ```
+
+### Colours, patterns and the logo
+
+The site's look is five colours: cream `#FFF0DC`, orange `#FF8F2B`, red
+`#E8382C`, blue `#1F4BFF` and near-black `#07080F`, joined by an ordered dither
+of square pixels. The other values in `docs/stylesheets/extra.css` are shades of
+these. Each scheme gives the colours by role:
+
+| Role | Light scheme | Dark scheme |
+|---|---|---|
+| Page, text | cream, near-black | near-black, cream |
+| Links, the current page in the navigation | blue | orange |
+| Title of an admonition | cream on blue, near-black on orange or red, cream on near-black | the same, except near-black on cream |
+| Code | dark shades of blue, orange and red | light tints of the same |
+
+- Orange is never text on the light ground (2.03:1), and blue never on the dark
+  one (3.33:1). In the light scheme orange is a fill under near-black text or
+  part of a pattern. The logo is the exception, below.
+- No text is put on a dithered pattern, only on a flat colour.
+- There is no green: inserted and deleted lines of a diff are a blue and a red
+  tint, and keep their signs.
+
+`scripts/check_site_contrast.py` reads the colours from the stylesheet and
+prints the contrast ratio of each pair in its list; a pair below 4.5:1 for text
+and code, or 3:1 for outlines and icons, fails. The list is written by hand, so a
+rule that puts a colour on a new ground needs a new pair, and the script does not
+notice a missing one. It does notice a new colour: a `--dlm-` colour declared
+in `:root` or in a scheme must be in a pair, and other rules may only refer to
+those. A `--dlm-` property holds a six-digit `#rrggbb`, exactly
+`var(--dlm-name)`, a `url(...)`, or one number or length; anything else there
+(`rgba()`, `color-mix()`, a gradient, a named colour, `transparent`,
+`currentColor`, `inherit`, a three-digit `#rgb`) is an error. Values written
+directly in ordinary CSS properties are not checked. Nor does the script compute
+the theme's own colours (the search dialog), colours with an opacity, or the
+colours of images (the logo and the patterns). `tests/test_docs_site.py` runs
+the check.
+
+`scripts/make_site_art.py` draws the logo (the large word, the small cut for the
+header, the mark and the favicon) and the patterns (the wave of the home page,
+the bands and the strips) into `docs/assets/`. The pictures are not edited by
+hand: change the script, run it, and commit both; a test compares the committed
+files with what the script draws.
+
+```bash
+python scripts/check_site_contrast.py
+python scripts/make_site_art.py
+```
+
+The large word is for about 60 pixels of height and more. In the header, at 24
+pixels, its dither would blur, so there each letter has one flat colour in the
+order of the gradient.
+
+The logo is drawn as an image and does not follow the rules for text: WCAG asks
+no contrast of a logotype. In both cuts, on the light ground, orange is 2.03:1
+and red 3.72:1; on the dark ground, blue is 3.33:1. The images have the name
+`DLMKit` as their alternative text.
+
+The READMEs refer to the logo by relative paths. These resolve in the repository,
+but not in the sdist, which holds `README.md` without `docs/`, nor in the
+package's metadata, which holds the text of `README.md` alone. Before the
+package is published to an index, the README's images need absolute URLs.
+
+The templates in `overrides/` hold the logo of the header, the top of the home
+page and the bands. The first lines of each say what differs from the theme.
+
+### Deployment
 
 The CI job `deploy` publishes the site only from the run of the commit that is
 the head of `main` when the job starts; a run of an older commit publishes

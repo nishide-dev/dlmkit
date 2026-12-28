@@ -5,12 +5,20 @@ is on the site only once it has an entry. The Japanese README stays out of the
 site, which is in English only, and so do the release notes, which are
 published as GitHub releases. Every code block of a page renders as code on
 the site, as it does on GitHub. The addresses of pages that moved redirect to
-where their content now is.
+where their content now is. The logo and the patterns are what
+scripts/make_site_art.py draws, and the colours of the stylesheet pass
+scripts/check_site_contrast.py.
 """
 
+import importlib.util
 import re
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
+from types import ModuleType
+
+import pytest
 
 from tests.test_docs import _anchors
 
@@ -335,9 +343,241 @@ def test_the_repository_link_shows_the_github_mark() -> None:
 def test_the_header_has_no_rule_of_its_own() -> None:
     # The theme already draws a hairline under the header (a box shadow in
     # the divider colour); a border of the site's own on the header stacked
-    # with it into a line twice as thick.
+    # with it into a line twice as thick. The dithered band of the inner pages
+    # is an element below the header (overrides/main.html), not a rule of the
+    # header: it scrolls away, and the hairline stays.
     css = (DOCS / "stylesheets" / "extra.css").read_text(encoding="utf-8")
     css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
     for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
         if ".md-header" in [s.strip() for s in selectors.split(",")]:
             assert "border" not in body, body
+
+
+def _load(name: str) -> ModuleType:
+    """A script of scripts/, which is not a package, as a module."""
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+art = _load("make_site_art")
+contrast = _load("check_site_contrast")
+
+
+def _css() -> str:
+    return (DOCS / "stylesheets" / "extra.css").read_text(encoding="utf-8")
+
+
+def test_the_logo_and_the_patterns_are_what_the_script_draws() -> None:
+    # An edited, missing or left-over picture fails; to change one, change
+    # the script and run it.
+    drawn = art.files()
+    assets = DOCS / "assets"
+    committed = {
+        str(path.relative_to(assets)): path.read_bytes()
+        for path in assets.rglob("*")
+        if path.is_file()
+        and (path.parent.name in {"logo", "patterns"} or path.parent == assets)
+    }
+    assert committed.keys() == drawn.keys()
+    differing = [name for name in drawn if committed[name] != drawn[name]]
+    assert not differing, f"run python scripts/make_site_art.py: {differing}"
+
+
+def test_the_drawing_script_writes_the_same_bytes_each_time(tmp_path: Path) -> None:
+    written = []
+    for name in ("first", "second"):
+        root = tmp_path / name
+        subprocess.run(
+            [sys.executable, ROOT / "scripts" / "make_site_art.py", "--root", root],
+            check=True,
+            capture_output=True,
+        )
+        assets = root / "docs" / "assets"
+        written.append(
+            {
+                str(path.relative_to(assets)): path.read_bytes()
+                for path in assets.rglob("*")
+                if path.is_file()
+            }
+        )
+    assert written[0] == written[1] == art.files()
+
+
+def test_the_patterns_repeat_without_a_seam() -> None:
+    # The dither has a period of four squares, so a picture that repeats
+    # sideways has a width of a multiple of four.
+    for name, content in art.files().items():
+        if name.startswith("patterns/"):
+            width = re.search(rb'viewBox="0 0 (\d+) ', content)
+            assert width is not None
+            assert int(width.group(1)) % art.PERIOD == 0, name
+
+
+def test_the_stylesheet_and_the_pictures_share_the_palette() -> None:
+    colours = contrast.scheme_colours(_css(), "light")
+    palette = {
+        "cream": art.CREAM,
+        "orange": art.ORANGE,
+        "red": art.RED,
+        "blue": art.BLUE,
+        "ink": art.INK,
+    }
+    assert {name: colours[name] for name in palette} == {
+        name: colour.lower() for name, colour in palette.items()
+    }
+
+
+def test_the_pictures_of_the_stylesheet_and_the_templates_exist() -> None:
+    missing = [
+        target
+        for target in re.findall(r'url\("(\.\./[^"]+)"\)', _css())
+        if not (DOCS / "stylesheets" / target).is_file()
+    ]
+    templates = [
+        path.read_text(encoding="utf-8")
+        for path in sorted((ROOT / "overrides").rglob("*.html"))
+    ]
+    pictures = {
+        name.replace("' ~ ground ~ '", ground)
+        for text in templates
+        for name in re.findall(r"'(assets/.+?\.svg)'", text)
+        for ground in ("light", "dark")
+    }
+    assert len(pictures) == 5, pictures  # Two logos in two schemes, the icon.
+    missing += [name for name in pictures if not (DOCS / name).is_file()]
+    assert (DOCS / _config()["theme"]["favicon"]).is_file()
+    assert not missing, missing
+
+
+def test_the_links_of_the_home_page_template_lead_somewhere() -> None:
+    # The strict build checks the links of the documents, not of a template.
+    text = (ROOT / "overrides" / "main.html").read_text(encoding="utf-8")
+    pages = re.findall(r"""<a [^>]*href="\{\{ '([^']+)/' \| url \}\}\"""", text)
+    anchors = re.findall(r'<a [^>]*href="#([^"]+)"', text)
+    assert len(pages) + len(anchors) == text.count("<a ") > 0
+    assert {f"{page}.md" for page in pages} <= set(_pages(_config()["nav"]))
+    assert set(anchors) <= set(_anchors(DOCS / "index.md"))
+
+
+def test_the_logo_names_the_site() -> None:
+    # The header's link to the home page and the logo of the home page hold
+    # images only: their alternative text is what a screen reader says and
+    # what is shown when an image does not load.
+    for name in ("main.html", "partials/header.html"):
+        text = (ROOT / "overrides" / name).read_text(encoding="utf-8")
+        images = re.findall(r'<img class="dlm-logo[^>]*>', text)
+        assert images, name
+        assert all('alt="{{ config.site_name }}"' in image for image in images)
+
+
+def test_the_colours_of_the_site_have_enough_contrast() -> None:
+    results, problems = contrast.check(_css())
+    assert not problems, problems
+    assert len(results) == len(contrast.SCHEMES) * len(contrast.PAIRS)
+
+
+def test_the_contrast_ratio_is_the_one_of_wcag() -> None:
+    assert contrast.contrast("#ffffff", "#000000") == pytest.approx(21)
+    # A well-known boundary: this grey on white is just above 4.5:1.
+    assert contrast.contrast("#767676", "#ffffff") == pytest.approx(4.54, abs=0.005)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problem"),
+    [
+        ("--dlm-muted-fg: #5a5249;", "--dlm-muted-fg: #a09080;", "muted-fg on bg is"),
+        ("--dlm-link: var(--dlm-blue);", "--dlm-link: var(--dlm-orange);", "link on"),
+        ("--dlm-surface: #fff8ee;", "", "no colour surface"),
+        (
+            "--dlm-rule: #e3cba8;",
+            "--dlm-rule: #e3cba8; --dlm-x: #000000;",
+            "--dlm-x is in no pair (light scheme)",
+        ),
+        (
+            "--dlm-red: #e8382c;",
+            "--dlm-red: #e8382c; --dlm-x: #000000;",
+            "--dlm-x is in no pair (:root)",
+        ),
+        ("--dlm-red: #e8382c;", "--dlm-red: #a01010;", "ink on red is"),
+        (
+            "--dlm-kind: var(--dlm-red);",
+            "--dlm-kind: #a01010;",
+            "--dlm-kind: #a01010 in the rule",
+        ),
+        (
+            "--dlm-kind: var(--dlm-red);",
+            "--dlm-kind: var(--dlm-red); --dlm-x: rgb(0 0 0);",
+            "--dlm-x: rgb(0 0 0) in the rule",
+        ),
+    ],
+    ids=[
+        "too light",
+        "orange text on cream",
+        "missing",
+        "not covered in a scheme",
+        "not covered in :root",
+        "too dark in :root",
+        "a value in another rule",
+        "another notation in another rule",
+    ],
+)
+def test_the_contrast_check_finds_a_bad_colour(
+    old: str, new: str, problem: str
+) -> None:
+    css = _css()
+    assert css.count(old) == 1
+    problems = contrast.check(css.replace(old, new))[1]
+    assert any(problem in found for found in problems), problems
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ("@media print { :root { --dlm-bg: #ffffff; } }", "2 rules ':root'"),
+        ('[data-md-color-scheme="slate"] { --dlm-bg: #000000; }', "2 rules"),
+    ],
+    ids=["in a media query", "a second rule of a scheme"],
+)
+def test_the_contrast_check_refuses_a_second_declaring_rule(
+    extra: str, message: str
+) -> None:
+    # Only one rule is read for each, so another one could change a colour
+    # unseen.
+    with pytest.raises(ValueError, match=re.escape(message)):
+        contrast.check(_css() + extra)
+
+
+def test_the_contrast_check_sees_a_shared_colour_that_the_schemes_replace() -> None:
+    # What a scheme declares hides the shared value there, but not from a rule
+    # outside the schemes.
+    css = _css()
+    for old, new in (
+        ("--dlm-red: #e8382c;", "--dlm-red: #e8382c; --dlm-x: #000000;"),
+        ("--dlm-rule: #e3cba8;", "--dlm-rule: #e3cba8; --dlm-x: 0;"),
+        ("--dlm-rule: #2b3045;", "--dlm-rule: #2b3045; --dlm-x: 0;"),
+    ):
+        assert css.count(old) == 1
+        css = css.replace(old, new)
+    assert contrast.check(css)[1] == ["--dlm-x is in no pair (:root)"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "rgb(232 56 44)",
+        "#e33",
+        "red",
+        "transparent",
+        "color-mix(in srgb, var(--dlm-ink), #ffffff)",
+        "var(--dlm-ink, #000000)",
+    ],
+)
+def test_the_contrast_check_reads_one_notation(value: str) -> None:
+    css = _css()
+    assert css.count("--dlm-red: #e8382c;") == 1
+    with pytest.raises(ValueError, match="is not a #rrggbb colour"):
+        contrast.check(css.replace("--dlm-red: #e8382c;", f"--dlm-red: {value};"))

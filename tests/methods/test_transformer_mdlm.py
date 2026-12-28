@@ -103,11 +103,11 @@ def _sample(
 ) -> tuple[Any, Tensor]:
     generator = torch.Generator().manual_seed(30)
     if form == "step":
-        output = StepSampler(sampler.scheduler(model)).sample(
+        output = StepSampler(sampler.scheduler_bound(model)).sample_bound(
             model, generator=generator, **options
         )
     else:
-        output = sampler.sample(model, generator=generator, **options)
+        output = sampler.sample_bound(model, generator=generator, **options)
     return output, generator.get_state()
 
 
@@ -260,9 +260,9 @@ def test_the_golden_samples(golden_case, label: str, form: str) -> None:
     case = golden_case(GOLDEN)
     bound = golden_method(case)
     sampler = SAMPLERS[label]()
-    sample = sampler.sample
+    sample = sampler.sample_bound
     if form == "step":
-        sample = StepSampler(sampler.scheduler(bound)).sample
+        sample = StepSampler(sampler.scheduler_bound(bound)).sample_bound
     result = run(sample, bound, **CALL_OPTIONS.get(label, {}))
     entry = case.meta["samples"][label]
     prefix = f"sample/{label}"

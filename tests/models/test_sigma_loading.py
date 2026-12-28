@@ -15,7 +15,10 @@ read in float32, they keep the file's values.
 
 import hashlib
 import json
+import pickle
 import re
+import subprocess
+import sys
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, cast
@@ -32,8 +35,7 @@ from transformers.models.ministral3.modeling_ministral3 import (
 )
 
 from dlmkit.methods import nemotron_sigma_method
-from dlmkit.models import DiffusionNetwork
-from dlmkit.models.nemotron_sigma._network_call import NemotronSigmaNetworkCall
+from dlmkit.models import DiffusionPreTrainedModel
 from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
     NemotronLabsSigmaConfig,
 )
@@ -41,6 +43,7 @@ from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import (
     NEMOTRON_SIGMA_IGNORED_KEYS,
     NemotronLabsSigmaModel,
 )
+from dlmkit.protocols import _effective_capabilities
 from dlmkit.types import DiffusionState
 from tests.models.ports import sigma_cases as cases
 from tests.models.ports import test_nemotron_sigma as port
@@ -445,13 +448,11 @@ def test_the_names_are_those_the_published_file_points_to() -> None:
 def test_the_declarations_of_the_network() -> None:
     network = NemotronLabsSigmaModel
     assert network.__bases__ == (
-        NemotronSigmaNetworkCall,
-        DiffusionNetwork,
+        DiffusionPreTrainedModel,
         Ministral3PreTrainedModel,
     )
-    for name in ("capabilities", "forward"):
-        # Stated on the class for its own forward.
-        assert vars(network)[name] is vars(NemotronSigmaNetworkCall)[name]
+    # The class declares the capabilities for its own forward.
+    assert {"capabilities", "forward"} <= vars(network).keys()
     assert network.state_type is DiffusionState
     assert network.state_inputs == {}
     assert network.cache_layer_types == (DynamicLayer,)
@@ -488,3 +489,40 @@ def test_a_new_model_starts_with_the_rules_of_the_family() -> None:
         # N(0, 0.02^2), within five standard errors of the deviation.
         error = 5 / (2 * value.numel()) ** 0.5
         assert abs(float(value.std()) / 0.02 - 1) < error, name
+
+
+def test_a_pickle_gives_the_class_with_its_values_and_predictions() -> None:
+    model = _tiny().eval()
+    copied = pickle.loads(pickle.dumps(model))
+    assert type(copied) is NemotronLabsSigmaModel
+    _assert_same(copied.state_dict(), model.state_dict())
+    assert _routine(copied) == _routine(model)
+
+
+def test_a_subclass_that_overrides_forward_is_told_the_declaring_class() -> None:
+    class Overriding(NemotronLabsSigmaModel):
+        def forward(self, *args: Any, **kwargs: Any) -> Any:
+            return super().forward(*args, **kwargs)
+
+    torch.manual_seed(0)
+    declaration, why = _effective_capabilities(
+        Overriding(
+            NemotronLabsSigmaConfig.from_dict(cases.published_config(cases.BASE))
+        ),
+        "forward",
+    )
+    assert declaration == ()
+    assert why == (
+        "Overriding overrides forward after NemotronLabsSigmaModel declared "
+        "capabilities, so they do not hold for Overriding; declare capabilities "
+        "on the overriding class to opt in."
+    )
+
+
+def test_the_module_imports_first_without_a_cycle() -> None:
+    code = (
+        "import dlmkit.models.nemotron_sigma.modeling_nemotron_sigma as first\n"
+        "import dlmkit.models as models\n"
+        "assert models.NemotronLabsSigmaModel is first.NemotronLabsSigmaModel\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)

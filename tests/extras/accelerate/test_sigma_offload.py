@@ -154,7 +154,8 @@ def _sample(
         max_new_tokens=6,
     )
     return sampler.sample(
-        nemotron_sigma_method().bind(model),
+        model,
+        method=nemotron_sigma_method(),
         prompt_ids=torch.arange(1, 6)[None],
         seq_len=11,
         generator=torch.Generator().manual_seed(4),
@@ -229,7 +230,8 @@ def _tokens(
         2, block_length=4, max_new_tokens=6, sampling_gamma_bounds=bounds
     )
     return sampler.sample(
-        nemotron_sigma_method().bind(model),
+        model,
+        method=nemotron_sigma_method(),
         prompt_ids=torch.arange(1, 6)[None],
         seq_len=11,
         generator=torch.Generator().manual_seed(0),

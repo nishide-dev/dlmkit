@@ -208,7 +208,7 @@ def test_the_recorded_calls_of_the_nemotron_model() -> None:
     kinds, handle = nemotron_reference.record_calls(
         nemotron_reference.network_of(bound)
     )
-    NemotronDiffusionSampler(4, use_cache=True).sample(
+    NemotronDiffusionSampler(4, use_cache=True).sample_bound(
         bound,
         prompt_ids=_tokens(nemotron_reference.MASK, rows=1, length=5),
         seq_len=13,

@@ -276,9 +276,8 @@ PUBLIC = {
         "duo_sampler",
         "elf_method",
         "elf_sampler",
-        "flung_8b_method",
-        "flung_8b_sampler",
         "flung_method",
+        "flung_objective",
         "flung_sampler",
         "gaussian_ancestral_sampler",
         "gaussian_embedding_method",
@@ -301,10 +300,10 @@ PUBLIC = {
     "dlmkit.models": {
         "DDiTConfig",
         "DDiTModel",
-        "DiffusionNetwork",
+        "DiffusionModelOutput",
+        "DiffusionPreTrainedModel",
         "EmbeddingRepresentation",
         "EmbeddingRepresentationConfig",
-        "NetworkOutput",
         "TransformerConfig",
         "TransformerModel",
         "convert_checkpoint",
@@ -687,3 +686,10 @@ def test_the_renamed_names_have_no_alias() -> None:
         assert not hasattr(package, OLD_COLLATOR), package.__name__
     assert importlib.util.find_spec(OLD_METHODS) is None
     assert "methods" in dlmkit.SUBPACKAGES
+
+
+@pytest.mark.parametrize("name", ["flung_8b_method", "flung_8b_sampler"])
+def test_flungs_names_with_a_size_are_gone(name: str) -> None:
+    """Not even as an attribute that ``__all__`` leaves out."""
+    assert not hasattr(dlmkit.methods, name)
+    assert not hasattr(dlmkit.methods.presets, name)

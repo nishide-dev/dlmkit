@@ -16,15 +16,13 @@ import pytest
 import torch
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
-from dlmkit.models.nemotron_sigma._network_configuration import (
-    NemotronSigmaNetworkConfig,
-)
 from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
     _IGNORED,
     _READ,
     _REFUSED,
     TRANSFORMERS_FIELDS,
     NemotronLabsSigmaConfig,
+    NemotronSigmaNetworkConfig,
 )
 from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import NemotronLabsSigmaModel
 from tests.models.ports import sigma_cases as cases

@@ -7,9 +7,8 @@ The published names, after an optional leading ``backbone.``, are
 ``blocks.N.{norm1, attn_qkv, attn_out, norm2, mlp.{0, 2},
 adaLN_modulation}`` and ``output_layer.{norm_final, adaLN_modulation,
 linear}``. The computation is that of :class:`~dlmkit.models.DDiTModel` (one
-copy, ``dlmkit.models.ddit._network_call``; the module docstring of
-``dlmkit.models.ddit.modeling_ddit`` describes it). Only the names are the
-publishers'; the code is DLMKit's own.
+copy, in ``dlmkit.models.ddit.modeling_ddit``, whose module docstring
+describes it). Only the names are the publishers'; the code is DLMKit's own.
 
 - :class:`DDiTBody` holds the modules directly: the layout without the
   prefix.
@@ -33,14 +32,20 @@ from transformers import initialization as init
 from dlmkit._dtypes import shortest_decimal
 from dlmkit.models._layers import ZeroLinear
 from dlmkit.models._network import (
-    DiffusionNetwork,
-    NetworkOutput,
+    DiffusionModelOutput,
+    DiffusionPreTrainedModel,
     SDPAAttention,
     check_inputs,
     refuse_output_replacement,
     refuse_resizing,
 )
-from dlmkit.models.ddit._network_call import (
+from dlmkit.models.ddit.configuration_published_ddit import (
+    BD3LMConfig,
+    MDLMConfig,
+    PublishedDDiTConfig,
+    SEDDConfig,
+)
+from dlmkit.models.ddit.modeling_ddit import (
     BackboneLayers,
     DDiTBlock,
     _check_rotary,
@@ -50,12 +55,6 @@ from dlmkit.models.ddit._network_call import (
     rotary_frequencies,
     run_backbone,
     run_network,
-)
-from dlmkit.models.ddit.configuration_published_ddit import (
-    BD3LMConfig,
-    MDLMConfig,
-    PublishedDDiTConfig,
-    SEDDConfig,
 )
 
 
@@ -159,7 +158,7 @@ class PublishedOutputLayer(_OutputLayer):
         return self.linear(super().forward(h, cond))
 
 
-class _PublishedNetwork(SDPAAttention, DiffusionNetwork):
+class _PublishedNetwork(SDPAAttention, DiffusionPreTrainedModel):
     """What the two arrangements share: the declarations, and the refusals of
     another vocabulary."""
 
@@ -247,7 +246,7 @@ class DDiTBody(_PublishedNetwork):
     @property
     def capabilities(self) -> tuple[str, ...]:
         """Those of :class:`~dlmkit.models.DDiTModel`
-        (:func:`~dlmkit.models.ddit._network_call.network_capabilities`)."""
+        (:func:`~dlmkit.models.ddit.modeling_ddit.network_capabilities`)."""
         return network_capabilities(time_conditioning=self.reads_time)
 
     def forward(
@@ -259,7 +258,7 @@ class DDiTBody(_PublishedNetwork):
         latents: Tensor | None = None,
         position_ids: Tensor | None = None,
         cache: Cache | None = None,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         """Run the network.
 
         Args:
@@ -280,7 +279,7 @@ class DDiTBody(_PublishedNetwork):
                 appends.
 
         Returns:
-            ``NetworkOutput`` whose ``logits`` are ``[B, L, V]``.
+            ``DiffusionModelOutput`` whose ``logits`` are ``[B, L, V]``.
 
         Raises:
             ValueError: As the ``forward`` of
@@ -297,7 +296,7 @@ class DDiTBody(_PublishedNetwork):
             num_layers=self.config.n_blocks,
             time_conditioning=self.reads_time,
         )
-        return NetworkOutput(logits=logits)
+        return DiffusionModelOutput(logits=logits)
 
     def _run(
         self,
@@ -353,7 +352,7 @@ class DDiTWithBackbone(_PublishedNetwork):
         latents: Tensor | None = None,
         position_ids: Tensor | None = None,
         cache: Cache | None = None,
-    ) -> NetworkOutput:
+    ) -> DiffusionModelOutput:
         """The call of :class:`DDiTBody`, whose messages name that class."""
         return self.backbone(
             input_ids,

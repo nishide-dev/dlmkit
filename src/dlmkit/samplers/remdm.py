@@ -451,10 +451,10 @@ class ReMDMSampler(Sampler):
         x = argmax_unmask(log_probs, x, process.mask_token_id)
         return SamplerOutput(tokens=x, nfe=plan.num_steps + 1)
 
-    def scheduler(self, model: SamplingModel) -> "ReMDMScheduler":
-        """The step form for ``model`` (see :class:`ReMDMScheduler`)."""
-        self.check(model)
-        return ReMDMScheduler(self, model)
+    def scheduler_bound(self, bound: SamplingModel) -> "ReMDMScheduler":
+        """The step form for ``bound`` (see :class:`ReMDMScheduler`)."""
+        self.check(bound)
+        return ReMDMScheduler(self, bound)
 
 
 class ReMDMScheduler(BoundScheduler):

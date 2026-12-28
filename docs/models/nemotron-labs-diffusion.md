@@ -204,7 +204,7 @@ Each call computes in one pass what the routine computes with the cache (the sam
 - **Draws** come from the `generator` given, in the routine's order: the prompt call's seed, the Gumbel uniforms of each block call (temperature above 0), each causal call's seed (the routine also draws a seed after its last block, where the sampler makes no call). At temperature 0 nothing is drawn.
 - **Stopping.** With `eos_token_id` (and `pad_token_id`, required with it), rows end at the end-of-sequence rule of ["Variable-length output"](../concepts/samplers.md#variable-length-output): a row ends one past its first generated EOS once every generated position before it holds a token that is not the mask (a seed or a revealed token never changes). The rule is read after every call that changes the tokens (the seed's placement included); ended rows are not frozen, and the loop stops once every row has ended. `eos_token_id=None` (the default) means no rule; the routine uses the configured EOS (11 for the Instruct models) when given none, so pass it to stop as the model card does. `num_masked` counts the masks left at the generated positions (before each row's end, with the rule).
 - **The prediction field.** The sampler reads `logits` (`SoftmaxParameterization` provides them). It assumes, without being able to check it, that under the causal structure the network's output at position `i` is the raw logits of the token at `i + 1`, and that `logits` is that output unchanged. That holds for the published weights (trained by the publisher with an autoregressive loss too) with `SoftmaxParameterization`; another network that takes the structures, or the port with random weights, runs without an error and gives meaningless seeds.
-- **No step form.** `scheduler(model)` raises `ValueError`: the number of calls depends on the data, and the generic loop cannot skip planned entries ([The step-form protocol](../concepts/samplers.md#the-step-form-protocol)).
+- **No step form.** `scheduler(model, method=method)` raises `ValueError`: the number of calls depends on the data, and the generic loop cannot skip planned entries ([The step-form protocol](../concepts/samplers.md#the-step-form-protocol)).
 - **The cache.** Off by default: every call recomputes the prefix. `use_cache=True` keeps the clean prefix's keys and values between calls ("The cached form" below).
 - The model card calls the routine with `block_length=32`, `threshold=0.9`, 512 new tokens and the tokenizer's EOS; the corresponding sampler is `nemotron_diffusion_sampler()` for the Instruct models, with the cache, and `seq_len` the prompt's length plus 512. The padding id may be any id other than the mask token; the preset uses the EOS id.
 
@@ -226,11 +226,15 @@ config = NemotronLabsDiffusionConfig(
     head_dim=8,
     mask_token_id=100,
 )
-bound = nemotron_diffusion_method().bind(NemotronLabsDiffusionModel(config).eval())
+model = NemotronLabsDiffusionModel(config).eval()
 sampler = NemotronDiffusionSampler(4, threshold=0.9, eos_token_id=11, pad_token_id=11)
 prompt = torch.tensor([[1, 5, 6], [1, 7, 8]])
 out = sampler.sample(
-    bound, prompt_ids=prompt, seq_len=3 + 12, generator=torch.Generator().manual_seed(0)
+    model,
+    method=nemotron_diffusion_method(),
+    prompt_ids=prompt,
+    seq_len=3 + 12,
+    generator=torch.Generator().manual_seed(0),
 )
 assert out.lengths is not None and out.nfe <= 1 + 3 * 4 + 2
 texts = [row[:end].tolist() for row, end in zip(out.tokens, out.lengths)]

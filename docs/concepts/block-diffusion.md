@@ -162,17 +162,17 @@ With `use_cache=True` (since 0.2.9) the sampler keeps the clean prefix's keys an
 - There is no call that only writes the cache: the last block's keys and values are never written. So the plan of calls and `nfe` are those of the run without the cache, as far as both run (with the end-of-sequence rule, a cached and an uncached run are not promised to end at the same call: a small numerical difference can change where an EOS is drawn). A block's first call passes the previous block and the current one through the network (at the run's first call, the fixed prompt blocks and the current one), the other calls the current block only, each attending to the cached keys as well. With first hitting and no prompt, the calls process `L (L' + 1) − L'` positions in all, against `L (L + L') / 2` without the cache (counted positions, not a measured speed).
 - Each call reads its prediction from the cache's length before it (the prediction covers only the positions after the cache).
 - The model's network must declare `"prefix_cache"` (the DDiT network without time conditioning, as in the published BD3-LMs; LLaDA; Nemotron-Labs-Diffusion, and Dream without `shift_logits`, under the rotary embeddings `"default"` and `"yarn"`) and its parameterization must guarantee `"positionwise"` (SUBS does); both are checked when sampling starts, before the model is called (`IncompatibleComponentsError`). `use_cache` must be a `bool` (`TypeError`). A saved configuration writes `use_cache` only when it is true.
-- The step form does not take the cache: `scheduler(model)` raises `ValueError` with `use_cache=True`.
+- The step form does not take the cache: `scheduler(model, method=method)` raises `ValueError` with `use_cache=True`.
 
 What is promised is that each call's prediction is, within rounding, the uncached prediction of the same state; the tests compare them call by call along whole runs. The tokens of a cached and an uncached run are not promised to be equal, since a small numerical difference can change a discrete choice; on the tested float64 runs they were equal, which the tests keep as a regression observation, not as a proof. With `use_cache=False` (the default) the sampler draws exactly what it drew before the option existed (a test compares with recorded outputs bit for bit).
 
-Which models it samples. The sampler requires `"attention_structure"`, `"position_ids"` and `"positionwise_time"` of the network (refused otherwise with `IncompatibleComponentsError`, as a time-conditioned DDiT is), and a parameterization that guarantees `zero_mask_probability` (a drawn token is never the mask token, so each first-hitting call reveals a position and the ancestral mode's last step leaves no mask; SUBS guarantees it, the softmax parameterization does not). When sampling starts it also refuses a model whose current objective requires no attention structure (such as `MDLMObjective`) unless one block covers the canvas: its network is not declared to have been trained under block-causal attention, and smaller blocks could sample from predictions it was not trained to make. A user who knows it was binds a method whose objective requires the structure (`method.swap(objective=BlockDiffusionObjective(block_size)).bind(model)`); the check reads the current objective, not the training history. With one block (`block_size == L`) the structure allows every position, and the ancestral mode with no nucleus gives the tokens of `MaskedAncestralSampler(time_grid, sampling_dtype=...)` bit for bit (tested on the CPU with an MDLM model and DDiT, whose output does not depend on explicit positions `0 .. L − 1`, an all-allowing structure or a constant per-row time; for another network this rests on the same properties).
+Which models it samples. The sampler requires `"attention_structure"`, `"position_ids"` and `"positionwise_time"` of the network (refused otherwise with `IncompatibleComponentsError`, as a time-conditioned DDiT is), and a parameterization that guarantees `zero_mask_probability` (a drawn token is never the mask token, so each first-hitting call reveals a position and the ancestral mode's last step leaves no mask; SUBS guarantees it, the softmax parameterization does not). When sampling starts it also refuses a model whose current objective requires no attention structure (such as `MDLMObjective`) unless one block covers the canvas: its network is not declared to have been trained under block-causal attention, and smaller blocks could sample from predictions it was not trained to make. A user who knows it was passes a method whose objective requires the structure (`method=method.swap(objective=BlockDiffusionObjective(block_size))`); the check reads the current objective, not the training history. With one block (`block_size == L`) the structure allows every position, and the ancestral mode with no nucleus gives the tokens of `MaskedAncestralSampler(time_grid, sampling_dtype=...)` bit for bit (tested on the CPU with an MDLM model and DDiT, whose output does not depend on explicit positions `0 .. L − 1`, an all-allowing structure or a constant per-row time; for another network this rests on the same properties).
 
 The sampler's block size is not compared with a block objective's: sampling with another block size than the one trained with is allowed, changes the attention pattern the network sees, and is not validated as equivalent.
 
 Padding is not taken (the released models were trained on packed rows, and padding before a row's text would move its block boundaries); prompts and fixed positions are kept, and the sampler conditions on the fixed positions of the current and earlier blocks (every call of a block sees them as clean context; a prompt that ends inside a block leaves its positions clean inside the noisy block, as context positions are in training). A fixed position after a free one in the same block conditions it (tested against the exact joint).
 
-Step form and generic loop. `sampler.scheduler(model)` returns `BlockDiffusionScheduler`, whose `set_timesteps` takes `fixed_positions` (the generic loop passes them) to plan the calls, whose `model_state` returns the call's state (the prefix and the block, shorter than the canvas, with its structure and positions) and, with first hitting, draws the hitting time, and whose `step` reveals in the block. A custom loop calls `model_state` exactly once per step, with the same generator, before `step` (first hitting draws the hitting time there); `step` without it, or a second `model_state` for the same step, raises `RuntimeError`. Its `timesteps` are nominal: for first hitting the time corresponding to the expected mask probability of each reveal, `m_0 (n − k) / (n + 1)` for the `k`-th call of a block whose most-free row has `n` free positions (not the expected time, since the inverse is not linear in general); for the ancestral mode the grid time and start again at each block (["The step-form protocol"](samplers.md#the-step-form-protocol)). Under `StepSampler` it gives the loop form's tokens and `nfe` bit for bit.
+Step form and generic loop. `sampler.scheduler(model, method=method)` returns `BlockDiffusionScheduler`, whose `set_timesteps` takes `fixed_positions` (the generic loop passes them) to plan the calls, whose `model_state` returns the call's state (the prefix and the block, shorter than the canvas, with its structure and positions) and, with first hitting, draws the hitting time, and whose `step` reveals in the block. A custom loop calls `model_state` exactly once per step, with the same generator, before `step` (first hitting draws the hitting time there); `step` without it, or a second `model_state` for the same step, raises `RuntimeError`. Its `timesteps` are nominal: for first hitting the time corresponding to the expected mask probability of each reveal, `m_0 (n − k) / (n + 1)` for the `k`-th call of a block whose most-free row has `n` free positions (not the expected time, since the inverse is not linear in general); for the ancestral mode the grid time and start again at each block (["The step-form protocol"](samplers.md#the-step-form-protocol)). Under `StepSampler` it gives the loop form's tokens and `nfe` bit for bit.
 
 What is and is not the publisher's routine. The defaults (first hitting with drawn hitting times, no nucleus, float64 draws) follow the sampling configuration of the paper's released code, and the call's input matches its uncached path (the prefix and the current block). Not reproduced:
 
@@ -190,19 +190,19 @@ from dlmkit.methods import bd3lm_method, bd3lm_sampler
 from dlmkit.models import BD3LM, BD3LMConfig
 from dlmkit.samplers import BlockDiffusionSampler, StepSampler
 
-network = BD3LM(
+model = BD3LM(
     BD3LMConfig(
         block_size=4, vocab_size=32, hidden_dim=32, n_blocks=2, n_heads=2, cond_dim=16
     )
 )
 method = bd3lm_method(mask_token_id=31, block_size=4, time_range=None)
-model = method.bind(network)
 batch = torch.randint(0, 31, (2, 16))
 
 # The preset's sampler: first hitting, one call per generated position.
 sampler = bd3lm_sampler(block_size=4)
 out = sampler.sample(
     model,
+    method=method,
     prompt_ids=batch[:, :3],
     seq_len=16,
     generator=torch.Generator().manual_seed(1),
@@ -210,8 +210,9 @@ out = sampler.sample(
 assert torch.equal(out.tokens[:, :3], batch[:, :3]) and out.nfe == 13
 
 # The step form under the generic loop: the same tokens, bit for bit.
-again = StepSampler(sampler.scheduler(model)).sample(
+again = StepSampler(sampler.scheduler(model, method=method)).sample(
     model,
+    method=method,
     prompt_ids=batch[:, :3],
     seq_len=16,
     generator=torch.Generator().manual_seed(1),

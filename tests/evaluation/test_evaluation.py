@@ -22,7 +22,7 @@ Dream and Nemotron-Labs-Diffusion, that another weight seed gives another
 output, which is not a correctness reference. ``test_weighted_baseline.py`` in
 ``tests/baseline`` compares with records what each family has a case for:
 predictions and samples, and for some a loss or a likelihood bound.
-DiffusionGemma, FLUNG 8B and Nemotron-Labs-Sigma have no loss and run the
+DiffusionGemma, FLUNG and Nemotron-Labs-Sigma have no loss and run the
 prompted task only.
 """
 

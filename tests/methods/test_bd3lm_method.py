@@ -353,10 +353,10 @@ def test_the_canvas_is_bounded_by_the_published_context(tmp_path: Path) -> None:
     sampler = BlockDiffusionSampler(BLOCK)
     messages = set()
     for model in (reference, bound):
-        full = sampler.sample(model, batch_size=1, seq_len=files.LENGTH)
+        full = sampler.sample_bound(model, batch_size=1, seq_len=files.LENGTH)
         assert full.tokens.shape == (1, files.LENGTH)
         with pytest.raises(ValueError, match="max_position_embeddings") as refused:
-            sampler.sample(model, batch_size=1, seq_len=files.LENGTH + BLOCK)
+            sampler.sample_bound(model, batch_size=1, seq_len=files.LENGTH + BLOCK)
         messages.add(str(refused.value))
     assert len(messages) == 1
     tokens = inputs.tokens(2, files.LENGTH + BLOCK, seed=39) % (files.VOCAB - 1)

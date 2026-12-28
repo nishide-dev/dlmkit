@@ -3,11 +3,15 @@ methods and samplers of the supported models.
 
 - :class:`DiffusionMethod`: a process, a parameterization and an objective.
   ``method.loss(model, batch)`` is the training loss and ``method.bind(model)``
-  a :class:`BoundMethod`, which predicts and which the samplers and the
-  evaluation take.
+  a :class:`BoundMethod`, which predicts and which the evaluation and the
+  samplers' entries for extensions take. ``sampler.sample(model,
+  method=method, ...)`` binds by itself.
 - ``*_method`` functions return the :class:`DiffusionMethod` of a model family,
-  ``*_sampler`` functions its sampler (``mdlm_method``, ``mdlm_sampler``).
-  Neither is saved with a model nor chosen for it: the caller builds both.
+  ``*_sampler`` functions its sampler (``mdlm_method``, ``mdlm_sampler``);
+  ``flung_objective`` returns the objective that trains ``flung_method``.
+  Neither is saved with a model nor chosen from its checkpoint: the caller
+  builds both. A model's class may declare a default method
+  (``default_method()``) for the samplers' entries; no class of DLMKit does.
 
 The public names are imported from this package; its modules are internal.
 """
@@ -26,9 +30,8 @@ from dlmkit.methods.presets import (
     duo_sampler,
     elf_method,
     elf_sampler,
-    flung_8b_method,
-    flung_8b_sampler,
     flung_method,
+    flung_objective,
     flung_sampler,
     gaussian_ancestral_sampler,
     gaussian_embedding_method,
@@ -64,9 +67,8 @@ __all__ = [
     "duo_sampler",
     "elf_method",
     "elf_sampler",
-    "flung_8b_method",
-    "flung_8b_sampler",
     "flung_method",
+    "flung_objective",
     "flung_sampler",
     "gaussian_ancestral_sampler",
     "gaussian_embedding_method",

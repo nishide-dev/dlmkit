@@ -33,7 +33,7 @@ samplers check before anything runs.
 | How sequences are generated | `Sampler` (`dlmkit.samplers`) | `generate`, returning a `SamplerOutput` | `requires`, `requires_prediction`, `supports_prompt`, `supports_padding`; optionally `requires_network`, `requires_process` |
 | What the network's output means | `Parameterization` (`dlmkit.parameterizations`) | `forward`, returning a `Prediction` | `provides`, `requires`, `guarantees` |
 | How data is corrupted | `GenerativeProcess` (`dlmkit.processes`) | `corrupt`, `sample_prior` | `capabilities`, and what the protocols your objective and sampler require ask for (such as `HasMaskingSchedule` in `dlmkit.protocols`) |
-| The network | `DiffusionNetwork` (`dlmkit.models`) | a transformers model and its configuration | `reads_tokens`, `reads_time`, `vocab_size`, `capabilities`; optionally `state_type`, `state_inputs`, `cache_layer_types` |
+| The network | `DiffusionPreTrainedModel` (`dlmkit.models`) | a transformers model and its configuration | `reads_tokens`, `reads_time`, `vocab_size`, `capabilities`; optionally `state_type`, `state_inputs`, `cache_layer_types` |
 
 The base classes' docstrings give the methods' signatures; the examples
 below show the objective's, the sampler's and the network's in full.
@@ -281,7 +281,8 @@ its method to someone else, see
 
 ### Generate
 
-`sampler.sample(...)` takes the bound model. The sampler of MDLM's preset,
+`sampler.sample(model, method=method, ...)` takes the model and the method, and
+binds them. The sampler of MDLM's preset,
 `mdlm_sampler()`, takes 1,001 model calls, so use a faster one here. A prompt
 keeps its tokens fixed.
 
@@ -290,7 +291,8 @@ from dlmkit.samplers import ConfidenceUnmaskingSampler
 
 sampler = ConfidenceUnmaskingSampler(num_steps=7)  # 14 free positions, 2 per step
 out = sampler.sample(
-    reloaded,
+    network,
+    method=method,
     prompt_ids=torch.tensor([[3, 4]] * 8),
     seq_len=LENGTH,
     generator=torch.Generator().manual_seed(2),
@@ -479,10 +481,11 @@ method = method.swap(objective=CappedMDLMObjective(max_weight=5.0))
 ### A new sampler
 
 Subclass `dlmkit.samplers.Sampler` and write `generate(model, canvas, *,
-generator)`. `sampler.sample(method.bind(model), ...)` checks the
-arguments, the generator, your declarations and the canvas, switches the model
-and the method to evaluation mode without gradients, and then calls `generate` with a
-`Canvas`: `batch_size`, `seq_len`, `device`, and the prompt as
+generator)`, whose `model` is the bound model. `sampler.sample(model,
+method=method, ...)` binds the two, checks the arguments, the generator, your
+declarations and the canvas, switches the model and the method to evaluation mode
+without gradients, and then calls `generate` with a `Canvas`: `batch_size`,
+`seq_len`, `device`, and the prompt as
 `prompt_ids` and `prompt_mask` (`[B, L]`, `None` without a prompt).
 `canvas.place(x)` writes the prompt's tokens into `x`. Declare
 `supports_prompt = True` only if your loop keeps those tokens; a sampler
@@ -573,7 +576,8 @@ class RandomOrderSampler(Sampler):
 # Two prompts of different lengths, left-padded with token 0.
 prompts = torch.tensor([[0, 3, 4], [5, 6, 7]])
 out = RandomOrderSampler(num_steps=8).sample(
-    reloaded,
+    network,
+    method=method,
     prompt_ids=prompts,
     attention_mask=torch.tensor([[0, 1, 1], [1, 1, 1]]),
     seq_len=LENGTH,
@@ -642,9 +646,9 @@ sampler with it, and the evaluation (section 6).
 ### A new network
 
 A network is a transformers `PreTrainedModel` with its configuration class.
-Subclass `dlmkit.models.DiffusionNetwork`, take the common call
+Subclass `dlmkit.models.DiffusionPreTrainedModel`, take the common call
 `(input_ids=None, timestep=None, attention_mask=None, *, latents=None, ...)`
-and return a `dlmkit.models.NetworkOutput` whose `logits` are `[B, L, V]`.
+and return a `dlmkit.models.DiffusionModelOutput` whose `logits` are `[B, L, V]`.
 Bind any method that fits to it. Registering the pair with transformers'
 `AutoConfig` and `AutoModel` lets `AutoModel.from_pretrained` read it:
 
@@ -652,7 +656,7 @@ Bind any method that fits to it. Registering the pair with transformers'
 from torch import nn
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
-from dlmkit.models import DiffusionNetwork, NetworkOutput
+from dlmkit.models import DiffusionModelOutput, DiffusionPreTrainedModel
 
 
 class PooledMLPConfig(PreTrainedConfig):
@@ -664,7 +668,7 @@ class PooledMLPConfig(PreTrainedConfig):
         super().__init__(**kwargs)
 
 
-class PooledMLP(DiffusionNetwork):
+class PooledMLP(DiffusionPreTrainedModel):
     """Each position sees its own token and the mean over the valid
     positions. An illustration; it ignores the time."""
 
@@ -685,7 +689,7 @@ class PooledMLP(DiffusionNetwork):
         valid = torch.ones_like(input_ids) if attention_mask is None else attention_mask
         weights = valid.to(h.dtype).unsqueeze(-1)
         pooled = (h * weights).sum(1, keepdim=True) / weights.sum(1, keepdim=True)
-        return NetworkOutput(logits=self.head(torch.relu(h + self.mix(pooled))))
+        return DiffusionModelOutput(logits=self.head(torch.relu(h + self.mix(pooled))))
 
 
 # exist_ok lets the cell run again.
@@ -829,7 +833,7 @@ names goes through four extension points that work today:
   network's `vocab_size` attribute with the process, not the width of the
   logits. The limits:
   - `predict` passes the parameterization the network output's `logits`
-    only; other fields of a subclass of `NetworkOutput` do not reach it.
+    only; other fields of a subclass of `DiffusionModelOutput` do not reach it.
     That is why the further output is packed into `logits`, whose meaning
     then goes beyond vocabulary logits.
   - The field's name cannot be declared: in `provides` or
@@ -910,7 +914,7 @@ from torch import nn
 from transformers import PreTrainedConfig
 
 from dlmkit.methods import mdlm_method
-from dlmkit.models import DiffusionNetwork, NetworkOutput
+from dlmkit.models import DiffusionModelOutput, DiffusionPreTrainedModel
 from dlmkit.objectives import MDLMObjective
 from dlmkit.registry import register
 
@@ -924,7 +928,7 @@ class MixerConfig(PreTrainedConfig):
         super().__init__(**kwargs)
 
 
-class Mixer(DiffusionNetwork):
+class Mixer(DiffusionPreTrainedModel):
     config_class = MixerConfig
     reads_time = False
     capabilities = ()
@@ -940,7 +944,7 @@ class Mixer(DiffusionNetwork):
     def forward(self, input_ids=None, timestep=None, attention_mask=None, **kwargs):
         h = self.embed(input_ids)
         pooled = h.mean(1, keepdim=True)
-        return NetworkOutput(logits=self.head(torch.relu(h + self.mix(pooled))))
+        return DiffusionModelOutput(logits=self.head(torch.relu(h + self.mix(pooled))))
 
 
 @register("shared_scaled_mdlm")
@@ -1012,7 +1016,8 @@ from dlmkit.samplers import ConfidenceUnmaskingSampler
 
 method = sys.modules[type(model).__module__].shared_method()
 out = ConfidenceUnmaskingSampler(num_steps=4).sample(
-    method.bind(model),
+    model,
+    method=method,
     batch_size=2,
     seq_len=8,
     generator=torch.Generator().manual_seed(0),

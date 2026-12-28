@@ -50,6 +50,7 @@ from dlmkit.processes import UniformDiffusion
 from dlmkit.registry import to_config
 from dlmkit.samplers import DiffusionGemmaSampler, SamplerOutput
 from dlmkit.types import DiffusionState
+from tests.methods.test_flung_method import REFUSAL
 from tests.models import test_diffusion_gemma_upstream as probe
 from tests.models.ports import test_diffusion_gemma as port
 from tests.models.test_diffusion_gemma_network_call import (
@@ -325,8 +326,9 @@ def test_the_loss_is_refused_by_the_objective(
         lambda: bound(**batch),
         lambda: bound.method.loss(bound.model, batch),
     ):
-        with pytest.raises(ValueError, match=r"for inference only: its objective"):
+        with pytest.raises(ValueError) as refused:
             loss()
+        assert str(refused.value) == REFUSAL
     assert calls == []
 
 
@@ -373,7 +375,7 @@ def test_the_upstream_model_without_the_wrapper_is_refused_before_it_runs(
         IncompatibleComponentsError,
         match=r"DiffusionGemmaForBlockDiffusion declares none in its capabilities",
     ):
-        diffusion_gemma_sampler().sample(
+        diffusion_gemma_sampler().sample_bound(
             bound,
             prompt_ids=port._tokens(2, 5, seed=62),
             seq_len=5 + 256,
@@ -666,7 +668,7 @@ def _sample(
     model: Any, prompt: Tensor, canvases: int, seed: int, options: dict[str, Any]
 ) -> tuple[SamplerOutput, Tensor]:
     generator = torch.Generator().manual_seed(seed)
-    output = DiffusionGemmaSampler(**options).sample(
+    output = DiffusionGemmaSampler(**options).sample_bound(
         model,
         prompt_ids=prompt,
         seq_len=prompt.shape[1] + canvases * C,

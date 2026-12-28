@@ -44,7 +44,8 @@ loss.backward()
 assert model.representation.embedding.weight.grad is not None  # the table learns
 
 output = gaussian_ancestral_sampler(8).sample(
-    method.bind(model),
+    model,
+    method=method,
     batch_size=2,
     seq_len=8,
     generator=torch.Generator().manual_seed(1),
@@ -59,15 +60,16 @@ assert "representation.embedding.weight" in again.state_dict()
 
 ## FLUNG's flow over a learned embedding
 
-FLUNG's method is a flow over an embedding table of fixed row norm, trained with the cross-entropy of the clean tokens and self-conditioning. Here it is DLMKit's model of the method of FLUNG's paper; nothing in the paper has been reproduced with it, and the published FLUNG 8B is [another model](flung-8b.md). The model is `EmbeddingDiffusionModel` with a DDiT that has `output="logits"` and `self_condition=True`, and a table with its `row_norm`. It then also declares the network's `vocab_size`, and its capabilities include `self_condition`. The method is `flung_method(...)` and the sampler `flung_sampler()` ([The presets](../concepts/methods.md#the-presets)). Which values come from the paper and which are DLMKit's choices is in [The mathematics of continuous diffusion](../continuous-diffusion.md#66-flungs-method-flung_method).
+FLUNG's method is a flow over an embedding table of fixed row norm, trained with the cross-entropy of the clean tokens and self-conditioning. It is the method of [the published model](flung.md), here with the paper's training loss over a table and a network of your own; nothing in the paper has been reproduced with it. The model is `EmbeddingDiffusionModel` with a DDiT that has `output="logits"` and `self_condition=True`, and a table with its `row_norm`. It then also declares the network's `vocab_size`, and its capabilities include `self_condition`. The method is `flung_method(objective=flung_objective(...))` ([The presets](../concepts/methods.md#the-presets)); without an objective, `flung_method()` is for inference only and refuses the loss. The sampler is `FLUNGSampler`, which generates the whole sequence at once. `flung_sampler()` returns the published model's block-by-block sampler, `FLUNGBlockSampler`, which refuses this model. Which values come from the paper and which are DLMKit's choices is in [The mathematics of continuous diffusion](../continuous-diffusion.md#66-flungs-method-flung_method).
 
-- **The values of the model's table are the caller's.** Without `time_mean`, the objective centres its times at the decodability boundary of the table's number of tokens, width and row norm. The method reads nothing from a model, so these three are required arguments: read them from `model.config.representation` (`vocab_size`, `embedding_dim`, `row_norm`). The three values are used only to compute the default time mean, and the method keeps none of them. The Gaussian process declares no vocabulary or width, so `bind` cannot compare them with the model's table: values that are not the model's bind without an error, and only the distribution of times moves. With `time_mean` or `objective` given, the three values are not used at all, though they are still required.
-- **Self-conditioning.** The objective chooses each row with probability 0.5 and gives the chosen rows the estimate of the clean state from a first pass without gradient. `bind` and the loss refuse a network without `self_condition`; with a probability of 0 (`method.swap(objective=GaussianCrossEntropyObjective(0.0, ...))`) the method binds it, and `FLUNGSampler` still refuses it when sampling starts. The sampler gives each call the previous step's estimate, zeros at the first.
+- **The values of the model's table are the caller's.** `flung_objective` centres the times at the decodability boundary of the table's number of tokens, width and row norm, or at `time_mean`. An objective reads nothing from a model when it is built, so the caller gives these values: read them from `model.config.representation` (`vocab_size`, `embedding_dim`, `row_norm`). The three are used only to compute the time mean, and the objective keeps none of them. The Gaussian process declares no vocabulary or width, so `bind` cannot compare them with the model's table: values that are not the model's bind without an error, and only the distribution of times moves. Give either all three values or `time_mean` alone: with some of the three missing, or with `time_mean` and any of the three, `flung_objective` raises `ValueError` and names them.
+- **Self-conditioning.** The objective chooses each row with probability 0.5 and gives the chosen rows the estimate of the clean state from a first pass without gradient. `bind` and the loss refuse a network without `self_condition`; with a probability of 0 (`flung_method(objective=GaussianCrossEntropyObjective(0.0, ...))`) the method binds it, and `FLUNGSampler` still refuses it when sampling starts. The sampler gives each call the previous step's estimate, zeros at the first.
+- **The sampler's settings.** `FLUNGSampler(LinearTimeGrid(128, t_end=0.01))` has 128 steps on a linear grid and `gamma = 5`, the settings that the paper's larger models use per block, applied to the whole sequence at once. Temperature 1, top-p 1 and `t_end = 0.01` are DLMKit's choices. The paper's small-scale experiments use another sampler, which is not implemented ([the values and their sources](../continuous-diffusion.md#66-flungs-method-flung_method)).
 
 ```python
 import torch
 
-from dlmkit.methods import flung_method, flung_sampler
+from dlmkit.methods import flung_method, flung_objective
 from dlmkit.models import (
     DDiTConfig,
     EmbeddingDiffusionConfig,
@@ -97,9 +99,11 @@ model = EmbeddingDiffusionModel(
 )
 table = model.config.representation
 method = flung_method(
-    vocab_size=table.vocab_size,
-    embedding_dim=table.embedding_dim,
-    row_norm=table.row_norm,
+    objective=flung_objective(
+        vocab_size=table.vocab_size,
+        embedding_dim=table.embedding_dim,
+        row_norm=table.row_norm,
+    )
 )
 
 batch = {"input_ids": torch.randint(0, 32, (4, 8))}
@@ -107,10 +111,10 @@ output = method.loss(model, batch, generator=torch.Generator().manual_seed(0))
 output.loss.backward()
 print(output.metrics["self_conditioned_rows"])  # the share of rows chosen
 
-assert flung_sampler().time_grid.num_steps == 128
-short = FLUNGSampler(LinearTimeGrid(8, t_end=0.01))  # the preset's, at 8 steps
-sample = short.sample(
-    method.bind(model),
+sampler = FLUNGSampler(LinearTimeGrid(8, t_end=0.01))  # few steps, for the example
+sample = sampler.sample(
+    model,
+    method=method,
     batch_size=2,
     seq_len=8,
     generator=torch.Generator().manual_seed(1),

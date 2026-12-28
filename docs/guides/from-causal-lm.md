@@ -407,7 +407,8 @@ clean stream does, and it runs on such a model (with or without
 from dlmkit.samplers import NemotronDiffusionSampler
 
 out = NemotronDiffusionSampler(4).sample(
-    method.bind(model),
+    model,
+    method=method,
     prompt_ids=ids[:1, :4],
     seq_len=12,
     generator=torch.Generator().manual_seed(2),
