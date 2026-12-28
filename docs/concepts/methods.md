@@ -16,7 +16,7 @@ Up to 0.3.0, one `DiffusionLanguageModel` held the network and the components to
 
 - `method.bind(model)` checks that the two fit and returns the object that predicts, which objectives read and the evaluation takes; a sampler takes the model and the method and binds them itself. `method.loss(model, batch)` is the training loss, `method.bind(model).predict(state)` a prediction, and `sampler.sample(model, method=method, ...)` generates.
 - **No method is saved with the model, and none is chosen for it.** The caller builds the method in code each time. A checkpoint may still hold values that belong to its method, which the caller reads from the model and passes to a preset: a published BD3-LM checkpoint holds its block length and its range of training times ([BD3-LMs](../models/bd3lm.md#the-model)), the published `sedd-noeos-owt` a range of training times ([SEDD](../models/mdlm-and-sedd.md#sedd)), and a distilled Nemotron-Labs-Sigma checkpoint its number of steps.
-- **Samplers generate.** There is no `generate` on the method, on the bound object, or on any model but two: `NemotronLabsDiffusionModel`, whose `generate` has the arguments and the return value of the publisher's method ([`generate`](../models/nemotron-labs-diffusion.md#generate)), and transformers' DiffusionGemma model, whose `generate` is transformers' own and does not go through DLMKit.
+- **Samplers generate.** There is no `generate` on the method, on the bound object, or on any model but three: `LLaDAModelLM`, whose `generate` runs the default method and sampler of its class ([LLaDA's `generate`](../models/llada-and-dream.md#lladas-generate)); `NemotronLabsDiffusionModel`, whose `generate` has the arguments and the return value of the publisher's method ([`generate`](../models/nemotron-labs-diffusion.md#generate)); and transformers' DiffusionGemma model, whose `generate` is transformers' own and does not go through DLMKit.
 
 ## The method
 
@@ -182,7 +182,7 @@ with tempfile.TemporaryDirectory() as directory:
     saved = json.loads((Path(directory) / "config.json").read_text())
 assert saved["model_type"] == "llada"
 assert not {"process", "parameterization", "objective", "sampler"} & set(saved)
-assert not hasattr(model, "generate") and not hasattr(method.bind(model), "generate")
+assert not hasattr(method.bind(model), "generate")
 ```
 
 ## Saving and loading

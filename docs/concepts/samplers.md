@@ -31,7 +31,7 @@ sampler.sample(model, *, method=None, batch_size=None, seq_len=None, prompt_ids=
 
 ### The defaults of a class
 
-A class of models can declare the method its models are sampled with when `method=` is left out: a method `default_method()` that takes nothing and returns a `DiffusionMethod`. Of DLMKit's classes, `DiffusionGemmaForBlockDiffusion` does ([DiffusionGemma](../models/diffusiongemma.md)); the others need `method=`.
+A class of models can declare the method its models are sampled with when `method=` is left out: a method `default_method()` that takes nothing and returns a `DiffusionMethod`. Of DLMKit's classes, `DiffusionGemmaForBlockDiffusion` ([DiffusionGemma](../models/diffusiongemma.md)) and `LLaDAModelLM` ([LLaDA and Dream](../models/llada-and-dream.md)) do; the others need `method=`. `LLaDAModelLM` declares a default sampler too (below).
 
 ```python
 import torch
@@ -312,7 +312,7 @@ A saved model names no sampler, and none is chosen for it: the caller builds one
 
 FLUNG has two samplers. `flung_sampler()` returns the published model's, `FLUNGBlockSampler`, block by block ([above](#flung)). `FLUNGSampler`, which generates the whole sequence at once, reproduces no published model and has no function: build it, for example as `FLUNGSampler(LinearTimeGrid(128, t_end=0.01))`. Of these settings, the linear grid of 128 steps and `gamma = 5` come from the paper's larger models (temperature 0.3, top-p 0.9, applied there per block), and temperature 1, top-p 1 and `t_end = 0.01` are DLMKit's choices; the paper's small-scale experiments use a 64-step Euler ODE on times drawn as quantiles of the training distribution at temperature 1.0 and top-p 0.9, which is not implemented ([FLUNG's method](../continuous-diffusion.md#66-flungs-method-flung_method)).
 
-There is no `model.generate` that takes a DLMKit sampler: call `sampler.sample(model, method=method, ...)`. The two models with a `generate` of their own are named in [Models and methods](methods.md#what-a-model-holds-and-what-a-method-holds).
+There is no `model.generate` that takes a DLMKit sampler: call `sampler.sample(model, method=method, ...)`. `LLaDAModelLM.generate` runs the default sampler of its class, with a few settings ([LLaDA's `generate`](../models/llada-and-dream.md#lladas-generate)). The models with a `generate` of their own are named in [Models and methods](methods.md#what-a-model-holds-and-what-a-method-holds).
 
 A sampler with a prompt, the same sampler in its step form under the generic loop ([below](#the-step-form-protocol)), and a sampler of `dlmkit.methods`, on a small MDLM model with random weights:
 

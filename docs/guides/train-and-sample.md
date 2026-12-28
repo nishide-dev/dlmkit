@@ -86,7 +86,7 @@ model.zero_grad()
 
 ## 4. Sample
 
-Samplers take the model and, as `method=`, the method, and bind the two themselves. `llada_sampler()` returns the publisher's generation routine with its defaults (`LLaDASampler()`, 128 steps); a shorter one is enough here. LLaDA's network has no `generate`.
+Samplers take the model and, as `method=`, the method, and bind the two themselves. `llada_sampler()` returns the publisher's generation routine with its defaults (`LLaDASampler()`, 128 steps); a shorter one is enough here.
 
 ```python
 from dlmkit.methods import llada_sampler
@@ -101,7 +101,6 @@ out = sampler.sample(
 )
 assert out.tokens.shape == (1, 12)
 assert torch.equal(out.tokens[:, :4], prompt)
-assert not hasattr(model, "generate")
 ```
 
 The sampler puts the model and the method in evaluation mode while it runs and restores their modes afterwards.
