@@ -24,7 +24,7 @@ language model with reproducible sampling.
   `DiffusionMethod` takes the three components you give it.
   [Models and methods](docs/concepts/methods.md)
 - **Published models without remote code.** LLaDA, Dream, DiffuCoder,
-  Nemotron-Labs-Diffusion, DiffusionGemma (text only), FLUNG 8B, BD3-LMs,
+  Nemotron-Labs-Diffusion, DiffusionGemma (text only), FLUNG, BD3-LMs,
   Nemotron-Labs-Sigma, MDLM, SEDD, ELF, UDLM and Duo weights are read without
   running the publisher's remote code, most of them with transformers'
   `AutoModel.from_pretrained` as they are published.
