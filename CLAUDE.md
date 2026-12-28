@@ -25,7 +25,9 @@
 | `examples/` | 公開 API だけで書く短い例(パッケージに入らない) |
 | `experiments/` | 公開の結果との比べと、その道具(パッケージに入らない)。記録は既定で git 管理外の `outputs/` に書く。利用者向けの要約は `docs/validation/` のページ |
 | `scripts/check_wheel.sh` | wheel を作り、extra なしで新しい環境に入れて import する |
-| `overrides/` | 文書のサイトで、テーマのテンプレートを置き換えるもの(`zensical.toml` の `custom_dir`)。今はヘッダー(`partials/header.html`)だけで、サイト名をホームへのリンクにする。もとにしたテーマの版と変えた点は、ファイルの先頭に書く |
+| `scripts/make_site_art.py` | ロゴ、ディザの模様、README のバッジと帯を描く(`docs/assets/` の下)。乱数も書体も使わず、いつも同じバイト列を書く。これらの画像は手で編集せず、スクリプトを直して描き直す(`tests/test_docs_site.py` が、ファイルがスクリプトの出力と同じことを確かめる) |
+| `scripts/check_site_contrast.py` | サイトの色のコントラスト(WCAG 2)を確かめる。色は `docs/stylesheets/extra.css` の `--dlm-` のプロパティから読み、どの色がどの地に載るかは、スクリプトの一覧に手で書く。色を足したら、一覧にも足す |
+| `overrides/` | 文書のサイトで、テーマのテンプレートを置き換えるもの(`zensical.toml` の `custom_dir`)。ヘッダー(`partials/header.html`。ロゴをホームへのリンクにする)と、`main.html`(SVG のファビコン、ホームの最初の画面、ディザの帯)。もとにしたテーマの版と変えた点は、ファイルの先頭に書く |
 | `.claude/skills/sumi/` | 図を描く Sumi のスキル(コーディングエージェント用)。Sumi のリリースから変えずに写したもので、編集しない。版と更新の仕方は `docs/development.md` の「Figures」 |
 | `zensical.toml` | 文書のサイト(https://nishide-dev.github.io/dlmkit/)の設定。依存のグループ `docs`。ナビゲーションは手で書き、`tests/test_docs_site.py` がすべての文書が載っていることを確かめる(日本語の README とリリースノートはサイトから外す)。色と書体は `docs/stylesheets/`、API リファレンスのページは `docs/api/` |
 
