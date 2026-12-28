@@ -207,8 +207,8 @@ filterwarnings = [
     "ignore:GPU available but not used:UserWarning",
     "ignore:The `srun` command is available on your system but is not used:UserWarning",
     # Lightning warns about every module in eval mode when training starts,
-    # with no exemption; the ELF representation keeps its frozen T5 encoder in
-    # eval mode by design (a test checks that its modules are the only ones).
+    # with no exemption; ELF keeps its frozen T5 encoder in eval mode by design
+    # (a test checks that its modules are the only ones).
     # The category is named as UserWarning (Lightning's PossibleUserWarning
     # derives from it) because environments without Lightning read this list.
     "ignore:Found \\d+ module\\(s\\) in eval mode at the start of training\\.:UserWarning",

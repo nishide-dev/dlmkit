@@ -52,8 +52,14 @@ done
 # documents (their blocks of the extras too); the registration with the Auto
 # classes, which reads transformers' own tables, and the conversion of the
 # published checkpoints; the methods and samplers of the documented table of
-# published checkpoints; and the training collator's tests, with rows of
-# datasets.Dataset among them, which every training path shares. tests/test_installed_package.py
+# published checkpoints; the training collator's tests, with rows of
+# datasets.Dataset among them, which every training path shares; and the uses
+# of a dependency that none of these has: the GPT-2 scorer (transformers' GPT-2,
+# safetensors, the Hub download), also with accelerate's hooks, packing in
+# Dataset.map, the initialisation of missing weights, a user's own network, the
+# sharing of custom code, the setting of the attention implementation, an
+# adapter's directory given to from_pretrained, and the evaluation callbacks and
+# resumed runs of Trainer and Lightning. tests/test_installed_package.py
 # checks where dlmkit is imported from, in the test process and in a child.
 # Each entry must run at least one test.
 TEST_EXTRAS="accelerate,datasets,lightning,lm-eval,peft"
@@ -104,9 +110,16 @@ TESTS=(
     tests/models/test_registration.py
     tests/models/test_convert_checkpoint.py
     tests/models/test_published_checkpoints.py
+    tests/models/test_custom_code_sharing.py
+    tests/models/test_initialisation.py
+    tests/models/test_network_contracts.py
+    tests/models/test_user_network.py
     tests/data/test_collator.py
     tests/extras/datasets/test_collator_datasets.py
+    tests/extras/datasets/test_datasets.py
     tests/evaluation/test_evaluation.py
+    tests/evaluation/test_scorer.py
+    tests/evaluation/test_text_features.py
     tests/extras/accelerate/test_device_map.py
     tests/extras/accelerate/test_ddit_device_map.py
     tests/extras/accelerate/test_diffusion_gemma_device_map.py
@@ -116,12 +129,16 @@ TESTS=(
     tests/extras/accelerate/test_evaluation_callback.py
     tests/extras/accelerate/test_sigma_offload.py
     tests/extras/accelerate/test_trainer.py
+    tests/extras/accelerate/test_evaluation_trainer_callback.py
+    tests/extras/accelerate/test_offload.py
+    tests/extras/accelerate/test_trainer_callbacks.py
     tests/extras/lightning/test_callback_types.py
     "tests/extras/lightning/test_documented_examples.py::test_the_pages_have_blocks_of_the_extra"
     "tests/extras/lightning/test_documented_examples.py::test_the_blocks_of_the_extra_run[docs/concepts/methods.md]"
     "tests/extras/lightning/test_documented_examples.py::test_the_blocks_of_the_extra_run[docs/guides/train-and-sample.md]"
     tests/extras/lightning/test_module.py
     tests/extras/lightning/test_weighted_method.py
+    tests/extras/lightning/test_evaluation_callback.py
     tests/extras/lm-eval/test_harness.py
     tests/extras/peft/test_bound.py
     tests/extras/peft/test_ddit_adapters.py
@@ -129,6 +146,7 @@ TESTS=(
     tests/extras/peft/test_flung_adapters.py
     tests/extras/peft/test_lora.py
     tests/extras/peft/test_sigma_adapters.py
+    tests/extras/peft/test_published_adapters.py
     tests/models/ports/test_8b_validation.py
     "tests/test_docs.py::test_documented_examples_run[docs/concepts/methods.md]"
     "tests/test_docs.py::test_documented_examples_run[docs/guides/train-and-sample.md]"
