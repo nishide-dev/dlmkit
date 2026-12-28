@@ -250,3 +250,24 @@ def write_published(
     (directory / "config.json").write_text(json.dumps(published))
     save_file(state, directory / "model.safetensors")
     return state, model
+
+
+def layer_keys(backbone: str, layers: int, *, biases: bool) -> set[str]:
+    """The state dict names of a transformers backbone of ``layers`` layers
+    held as ``backbone``: the embedding, the last norm and the layers', with the
+    biases of the queries, keys and values if ``biases``."""
+    keys = {f"{backbone}.embed_tokens.weight", f"{backbone}.norm.weight"}
+    for i in range(layers):
+        prefix = f"{backbone}.layers.{i}."
+        keys |= {
+            f"{prefix}input_layernorm.weight",
+            f"{prefix}post_attention_layernorm.weight",
+            *(
+                f"{prefix}mlp.{name}.weight"
+                for name in ("down_proj", "gate_proj", "up_proj")
+            ),
+            *(f"{prefix}self_attn.{p}_proj.weight" for p in "qkvo"),
+        }
+        if biases:
+            keys |= {f"{prefix}self_attn.{p}_proj.bias" for p in "qkv"}
+    return keys

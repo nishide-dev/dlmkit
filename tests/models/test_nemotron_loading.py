@@ -15,6 +15,9 @@ tensors keeps them, whatever the flag.
 """
 
 import json
+import pickle
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, cast
 
@@ -36,9 +39,6 @@ from transformers.models.ministral3.modeling_ministral3 import (
 )
 
 from dlmkit.models._network import DiffusionNetwork, NetworkOutput
-from dlmkit.models.nemotron_diffusion._network_call import (
-    NemotronDiffusionNetworkCall,
-)
 from dlmkit.models.nemotron_diffusion.configuration_nemotron_diffusion import (
     NemotronLabsDiffusionConfig,
 )
@@ -55,7 +55,11 @@ from tests.models.ports.test_nemotron_diffusion import (
 )
 from tests.models.test_tied_embeddings import _NOT_TIED, _transformers_warnings
 from tests.support.bits import assert_same_bits
-from tests.support.published_layouts import tiny_nemotron_published, write_published
+from tests.support.published_layouts import (
+    layer_keys,
+    tiny_nemotron_published,
+    write_published,
+)
 
 LOADING_INFO = ("missing_keys", "unexpected_keys", "mismatched_keys", "error_msgs")
 
@@ -344,7 +348,6 @@ def test_the_names_are_those_the_published_file_points_to() -> None:
 def test_the_declarations_of_the_network() -> None:
     cls = NemotronLabsDiffusionModel
     assert cls.__bases__ == (
-        NemotronDiffusionNetworkCall,
         DiffusionNetwork,
         Ministral3PreTrainedModel,
         GenerationMixin,
@@ -386,3 +389,69 @@ def test_the_network_generates_for_transformers() -> None:
     assert model.can_generate() is True
     assert "generate" in vars(NemotronLabsDiffusionModel)
     assert type(model.generation_config) is GenerationConfig
+
+
+# --- the class's own call ------------------------------------------------------
+
+
+def _published_configuration() -> NemotronLabsDiffusionConfig:
+    return NemotronLabsDiffusionConfig(**tiny_nemotron_published())
+
+
+def test_the_state_dict_keys_and_the_tied_keys() -> None:
+    torch.manual_seed(0)
+    model = NemotronLabsDiffusionModel(_published_configuration())
+    assert set(model.state_dict()) == {"diffusion_head.weight"} | layer_keys(
+        "encoder", 2, biases=False
+    )
+    head, embedding = "diffusion_head.weight", "encoder.embed_tokens.weight"
+    assert NemotronLabsDiffusionModel._tied_weights_keys == {head: embedding}
+    state = model.state_dict(keep_vars=True)
+    assert state[head] is not state[embedding]
+
+
+def test_the_saved_network_and_its_pickle_are_those_of_the_class(
+    tmp_path: Path,
+) -> None:
+    torch.manual_seed(0)
+    model = NemotronLabsDiffusionModel(_published_configuration()).eval()
+    model.save_pretrained(tmp_path)
+    saved = NemotronLabsDiffusionConfig.from_pretrained(tmp_path)
+    assert saved.architectures == [NemotronLabsDiffusionModel.__name__]
+    assert saved.model_type == NemotronLabsDiffusionConfig.model_type
+    loaded = NemotronLabsDiffusionModel.from_pretrained(tmp_path)
+    assert type(loaded) is NemotronLabsDiffusionModel
+    assert loaded.state_dict().keys() == model.state_dict().keys()
+    copied = pickle.loads(pickle.dumps(model))
+    assert type(copied) is NemotronLabsDiffusionModel
+    tokens = torch.randint(0, 60, (2, 7), generator=torch.Generator().manual_seed(1))
+    with torch.no_grad():
+        expected = model(input_ids=tokens).logits
+        assert torch.equal(loaded.eval()(input_ids=tokens).logits, expected)
+        assert torch.equal(copied(input_ids=tokens).logits, expected)
+
+
+def test_a_subclass_that_overrides_forward_is_told_the_declaring_class() -> None:
+    class Overriding(NemotronLabsDiffusionModel):
+        def forward(self, *args: Any, **kwargs: Any) -> Any:
+            return super().forward(*args, **kwargs)
+
+    torch.manual_seed(0)
+    declaration, why = _effective_capabilities(
+        Overriding(_published_configuration()), "forward"
+    )
+    assert declaration == ()
+    assert why == (
+        "Overriding overrides forward after NemotronLabsDiffusionModel declared "
+        "capabilities, so they do not hold for Overriding; declare capabilities "
+        "on the overriding class to opt in."
+    )
+
+
+def test_the_module_imports_first_without_a_cycle() -> None:
+    code = (
+        "import dlmkit.models.nemotron_diffusion.modeling_nemotron_diffusion as first\n"
+        "import dlmkit.models as models\n"
+        "assert models.NemotronLabsDiffusionModel is first.NemotronLabsDiffusionModel\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)

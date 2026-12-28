@@ -670,7 +670,7 @@ def compare_dream_generation(
 def _cached_block(network: Any, ids: Tensor, prefix: int) -> Tensor:
     """The publisher's block call with transformers' cache, on the network's
     own backbone and output layer."""
-    backbone, head = network._backbone_module(), network._output_layer()
+    backbone, head = network.encoder, network.diffusion_head
     cache = DynamicCache(config=network.config)
     backbone(input_ids=ids[:, :prefix], cache=cache, is_causal=True)
     hidden = backbone(
