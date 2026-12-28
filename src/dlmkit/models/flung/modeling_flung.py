@@ -107,7 +107,7 @@ from typing import Any, NamedTuple
 import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
-from transformers import Cache, PreTrainedModel
+from transformers import Cache
 from transformers import initialization as init
 
 from dlmkit.models._layers import (
@@ -330,161 +330,6 @@ class NetworkEnds(NamedTuple):
     head: nn.Module
 
 
-class FLUNGNetworkCall(PreTrainedModel):
-    """The network call of a FLUNG 8B network (a mixin of the network class,
-    before :class:`~dlmkit.models.DiffusionNetwork` in its bases).
-
-    The network class gives its layers through ``_ends``, and also states
-    ``capabilities`` and ``forward`` on itself: the capabilities are read
-    from the class that declares them for its own ``forward``. Its
-    configuration has transformers' standard names (``hidden_size``,
-    ``num_hidden_layers``, ``num_attention_heads``), directly or through its
-    attribute map.
-    """
-
-    capabilities: tuple[str, ...] = (
-        "attention_structure",
-        "position_ids",
-        "positionwise_time",
-        "prefix_cache",
-        "self_condition",
-        "target_time",
-    )
-
-    def _ends(self) -> NetworkEnds:
-        raise NotImplementedError(f"{type(self).__name__} does not give its layers")
-
-    def forward(
-        self,
-        input_ids: Tensor | None = None,
-        timestep: Tensor | None = None,
-        attention_mask: Tensor | None = None,
-        *,
-        latents: Tensor | None = None,
-        position_ids: Tensor | None = None,
-        cache: Cache | None = None,
-        self_condition: Tensor | None = None,
-        target_time: Tensor | None = None,
-    ) -> NetworkOutput:
-        """Run the network.
-
-        Args:
-            input_ids: Not read (the network reads continuous states); must
-                be ``None``.
-            timestep: The time, a single one (``[]`` or ``[1]``), one per row
-                ``[B]`` or one per position ``[B, L]``.
-            attention_mask: ``[B, L]``, true or 1 at valid positions; or a
-                structured mask ``[B, 1, L, L]``, true (or 1) where the query
-                may attend to the key, applied as given. After ``p`` cached
-                positions, ``[B, p + L]`` or ``[B, 1, L, p + L]``. A mask
-                that allows every key to every query is not passed to the
-                attention.
-            latents: The state ``[B, L, H]``.
-            position_ids: The positions to encode, ``[B, L]`` or ``[1, L]``
-                integers; ``None`` is ``0 .. L - 1`` (``p .. p + L - 1``
-                after ``p`` cached positions).
-            cache: A transformers ``DynamicCache`` holding the keys and
-                values of ``p`` earlier positions in every layer (one per
-                layer when ``p > 0``; an empty one to start). Each layer
-                appends those of the ``L`` positions given and attends to
-                all ``p + L``. The cache keeps what was appended
-                (:meth:`BoundMethod.predict
-                <dlmkit.methods.BoundMethod.predict>` cuts it back).
-            self_condition: A previous estimate of the clean state, the
-                shape of ``latents``; ``None`` reads zeros.
-            target_time: The target time, in the forms of ``timestep``; read
-                only at the positions whose time is positive, and required
-                when there is one. When a time is positive it must have the
-                form of ``timestep`` (a single value counts as one per row);
-                when none is, it is not read and any form is taken.
-
-        Returns:
-            ``NetworkOutput`` whose ``logits`` are ``[B, L, V]``, in the
-            dtype of the head's output (bf16 under a bf16 autocast).
-
-        Raises:
-            ValueError: If ``input_ids`` is given or ``latents`` missing,
-                ``timestep`` is missing, a time or the target time has
-                another shape, a time is positive and ``target_time`` is
-                missing or in another form than ``timestep``, the mask or
-                the position ids have another shape (or the mask other
-                values), ``self_condition`` has another shape, or the cache
-                holds positions in another number of layers than the
-                network's, or in layers of different lengths.
-        """
-        name = type(self).__name__
-        state = check_inputs(self, input_ids, latents)
-        batch, length = int(state.shape[0]), int(state.shape[1])
-        if timestep is None:
-            raise ValueError(f"{name} needs timestep")
-        time = _time_form(timestep, batch, length, "timestep")
-        target = (
-            None
-            if target_time is None
-            else _time_form(target_time, batch, length, "target_time")
-        )
-        noisy = bool((time != 0).any())
-        if target is None and noisy:
-            raise ValueError(
-                f"{name} needs a target_time for a state with a positive "
-                "time: the published network is given one at every such call "
-                "of its generation, and a call without it is not that network's "
-                "computation"
-            )
-        if not noisy:
-            # Without a positive time the target time is not read: the call
-            # is the call without it, in the same forms and shapes.
-            target = None
-        elif target is not None and target.dim() != time.dim():
-            raise ValueError(
-                f"{name} takes target_time in the form of timestep when a "
-                f"time is positive, as the published network does: timestep "
-                f"is {_FORMS[time.dim()]}, target_time {_FORMS[target.dim()]} "
-                "(a single value counts as one per row)"
-            )
-        positive = time != 0
-        past = 0
-        if cache is not None:
-            past = network_prefix_length(cache, self.config.num_hidden_layers, name)
-        mask = network_mask(attention_mask, state.shape, past)
-        if mask is not None:
-            if mask.dim() == 2:
-                mask = mask[:, None, None, :]
-            if bool(mask.all()):
-                mask = None
-        positions = checked_position_ids(position_ids, state.shape)
-        if positions is None:
-            positions = torch.arange(past, past + length, device=state.device)
-            positions = positions[None].expand(batch, length)
-
-        ends = self._ends()
-        h = self_conditioned(ends.self_condition_proj, state, self_condition)
-        condition = self._condition(ends, time, target, positive)
-        rotary = _rotary(
-            positions, self.config.hidden_size // self.config.num_attention_heads
-        )
-        for index, block in enumerate(ends.blocks):
-            h = block(h, condition, rotary, mask, cache, index)
-        return NetworkOutput(logits=ends.head(_norm(_norm(h))))
-
-    def _condition(
-        self,
-        ends: NetworkEnds,
-        time: Tensor,
-        target: Tensor | None,
-        positive: Tensor,
-    ) -> Tensor:
-        """The condition, ``[B, H]`` or ``[B, L, H]`` for times ``[B]`` or
-        ``[B, L]`` (the target time, when given, of the same form): the time's
-        embedding, plus the target time's where the time is positive (chosen
-        per row or per position)."""
-        condition = ends.time_embedding(time)
-        if target is None or not bool(positive.any()):
-            return condition
-        jump = ends.target_time_embedding(target)
-        return torch.where(positive.unsqueeze(-1), condition + jump, condition)
-
-
 class FlungTimeMLP(nn.Module):
     """The two layers of a time embedding. The output layer of the target
     time's embedding starts at zero (``zero_output``)."""
@@ -628,7 +473,7 @@ class FlungTokenRepresentation(nn.Module):
         return self._row_scale() * F.normalize(self.embedding(input_ids), dim=-1)
 
 
-class FlungModel(FLUNGNetworkCall, SDPAAttention, DiffusionNetwork):
+class FlungModel(SDPAAttention, DiffusionNetwork):
     """The FLUNG 8B network with the publisher's parameter names and
     configuration (:class:`FlungConfig`, ``model_type`` ``"flung"``).
 
@@ -675,6 +520,14 @@ class FlungModel(FLUNGNetworkCall, SDPAAttention, DiffusionNetwork):
         for key in FLUNG_IGNORED_KEYS
     ]
     reads_tokens = False
+    capabilities: tuple[str, ...] = (
+        "attention_structure",
+        "position_ids",
+        "positionwise_time",
+        "prefix_cache",
+        "self_condition",
+        "target_time",
+    )
 
     def __init__(self, config: FlungConfig) -> None:
         # The configuration may have been changed since it was built (by
@@ -731,7 +584,132 @@ class FlungModel(FLUNGNetworkCall, SDPAAttention, DiffusionNetwork):
         """Refused (:func:`~dlmkit.models._network.refuse_resizing`)."""
         refuse_resizing(self)
 
-    # Stated on this class, which declares the capabilities for its own
-    # forward.
-    capabilities = FLUNGNetworkCall.capabilities
-    forward = FLUNGNetworkCall.forward
+    def forward(
+        self,
+        input_ids: Tensor | None = None,
+        timestep: Tensor | None = None,
+        attention_mask: Tensor | None = None,
+        *,
+        latents: Tensor | None = None,
+        position_ids: Tensor | None = None,
+        cache: Cache | None = None,
+        self_condition: Tensor | None = None,
+        target_time: Tensor | None = None,
+    ) -> NetworkOutput:
+        """Run the network.
+
+        Args:
+            input_ids: Not read (the network reads continuous states); must
+                be ``None``.
+            timestep: The time, a single one (``[]`` or ``[1]``), one per row
+                ``[B]`` or one per position ``[B, L]``.
+            attention_mask: ``[B, L]``, true or 1 at valid positions; or a
+                structured mask ``[B, 1, L, L]``, true (or 1) where the query
+                may attend to the key, applied as given. After ``p`` cached
+                positions, ``[B, p + L]`` or ``[B, 1, L, p + L]``. A mask
+                that allows every key to every query is not passed to the
+                attention.
+            latents: The state ``[B, L, H]``.
+            position_ids: The positions to encode, ``[B, L]`` or ``[1, L]``
+                integers; ``None`` is ``0 .. L - 1`` (``p .. p + L - 1``
+                after ``p`` cached positions).
+            cache: A transformers ``DynamicCache`` holding the keys and
+                values of ``p`` earlier positions in every layer (one per
+                layer when ``p > 0``; an empty one to start). Each layer
+                appends those of the ``L`` positions given and attends to
+                all ``p + L``. The cache keeps what was appended
+                (:meth:`BoundMethod.predict
+                <dlmkit.methods.BoundMethod.predict>` cuts it back).
+            self_condition: A previous estimate of the clean state, the
+                shape of ``latents``; ``None`` reads zeros.
+            target_time: The target time, in the forms of ``timestep``; read
+                only at the positions whose time is positive, and required
+                when there is one. When a time is positive it must have the
+                form of ``timestep`` (a single value counts as one per row);
+                when none is, it is not read and any form is taken.
+
+        Returns:
+            ``NetworkOutput`` whose ``logits`` are ``[B, L, V]``, in the
+            dtype of the head's output (bf16 under a bf16 autocast).
+
+        Raises:
+            ValueError: If ``input_ids`` is given or ``latents`` missing,
+                ``timestep`` is missing, a time or the target time has
+                another shape, a time is positive and ``target_time`` is
+                missing or in another form than ``timestep``, the mask or
+                the position ids have another shape (or the mask other
+                values), ``self_condition`` has another shape, or the cache
+                holds positions in another number of layers than the
+                network's, or in layers of different lengths.
+        """
+        name = type(self).__name__
+        state = check_inputs(self, input_ids, latents)
+        batch, length = int(state.shape[0]), int(state.shape[1])
+        if timestep is None:
+            raise ValueError(f"{name} needs timestep")
+        time = _time_form(timestep, batch, length, "timestep")
+        target = (
+            None
+            if target_time is None
+            else _time_form(target_time, batch, length, "target_time")
+        )
+        noisy = bool((time != 0).any())
+        if target is None and noisy:
+            raise ValueError(
+                f"{name} needs a target_time for a state with a positive "
+                "time: the published network is given one at every such call "
+                "of its generation, and a call without it is not that network's "
+                "computation"
+            )
+        if not noisy:
+            # Without a positive time the target time is not read: the call
+            # is the call without it, in the same forms and shapes.
+            target = None
+        elif target is not None and target.dim() != time.dim():
+            raise ValueError(
+                f"{name} takes target_time in the form of timestep when a "
+                f"time is positive, as the published network does: timestep "
+                f"is {_FORMS[time.dim()]}, target_time {_FORMS[target.dim()]} "
+                "(a single value counts as one per row)"
+            )
+        positive = time != 0
+        past = 0
+        if cache is not None:
+            past = network_prefix_length(cache, self.config.num_hidden_layers, name)
+        mask = network_mask(attention_mask, state.shape, past)
+        if mask is not None:
+            if mask.dim() == 2:
+                mask = mask[:, None, None, :]
+            if bool(mask.all()):
+                mask = None
+        positions = checked_position_ids(position_ids, state.shape)
+        if positions is None:
+            positions = torch.arange(past, past + length, device=state.device)
+            positions = positions[None].expand(batch, length)
+
+        ends = self._ends()
+        h = self_conditioned(ends.self_condition_proj, state, self_condition)
+        condition = self._condition(ends, time, target, positive)
+        rotary = _rotary(
+            positions, self.config.hidden_size // self.config.num_attention_heads
+        )
+        for index, block in enumerate(ends.blocks):
+            h = block(h, condition, rotary, mask, cache, index)
+        return NetworkOutput(logits=ends.head(_norm(_norm(h))))
+
+    def _condition(
+        self,
+        ends: NetworkEnds,
+        time: Tensor,
+        target: Tensor | None,
+        positive: Tensor,
+    ) -> Tensor:
+        """The condition, ``[B, H]`` or ``[B, L, H]`` for times ``[B]`` or
+        ``[B, L]`` (the target time, when given, of the same form): the time's
+        embedding, plus the target time's where the time is positive (chosen
+        per row or per position)."""
+        condition = ends.time_embedding(time)
+        if target is None or not bool(positive.any()):
+            return condition
+        jump = ends.target_time_embedding(target)
+        return torch.where(positive.unsqueeze(-1), condition + jump, condition)

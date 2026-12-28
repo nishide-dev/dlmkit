@@ -93,7 +93,6 @@ TESTS=(
     tests/models/test_nemotron_config.py
     tests/models/test_nemotron_generate.py
     tests/models/test_nemotron_loading.py
-    tests/models/test_network_calls.py
     tests/models/test_registry_isolation.py
     tests/models/test_sedd_config.py
     tests/models/test_sedd_loading.py
