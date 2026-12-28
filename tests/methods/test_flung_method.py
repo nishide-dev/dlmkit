@@ -313,9 +313,8 @@ def _refusal(model: nn.Module, **options: Any) -> str:
 
 REFUSAL = (
     "this method is for inference only: its objective (InferenceOnlyObjective) "
-    "computes no loss; to train, build the method with another objective (for "
-    "FLUNG, flung_method(objective=flung_objective(...)), which binds an "
-    "EmbeddingDiffusionModel)"
+    "computes no loss; training needs a method built with a training objective "
+    "(see the model's page in the documentation)"
 )
 
 

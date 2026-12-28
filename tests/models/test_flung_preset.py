@@ -201,6 +201,26 @@ def test_the_objective_refuses_values_that_a_mean_leaves_unused(
     )
 
 
+@pytest.mark.parametrize(
+    ("value", "error", "message"),
+    [
+        (0.0, ValueError, "row_norm must be positive and finite, got 0.0"),
+        (-1.0, ValueError, "row_norm must be positive and finite, got -1.0"),
+        (math.inf, ValueError, "row_norm must be positive and finite, got inf"),
+        (math.nan, ValueError, "row_norm must be positive and finite, got nan"),
+        ("1.2", TypeError, "row_norm must be a real number, got '1.2'"),
+        (True, TypeError, "row_norm must be a real number, got True"),
+    ],
+)
+def test_a_refused_row_norm_is_named_as_the_argument(
+    value: Any, error: type[Exception], message: str
+) -> None:
+    with pytest.raises(error) as refused:
+        flung_objective(vocab_size=VOCAB, embedding_dim=DIM, row_norm=value)
+    assert type(refused.value) is error
+    assert str(refused.value) == message
+
+
 def test_the_method_takes_an_objective_alone() -> None:
     # A given objective is used as it is.
     given = GaussianCrossEntropyObjective(0.0, UniformTimeSampler())
@@ -214,12 +234,18 @@ def test_the_method_takes_an_objective_alone() -> None:
         method(given)
 
 
-def test_without_an_objective_the_loss_is_refused_with_the_way_to_train() -> None:
-    """The network can train; the method without an objective cannot."""
+def test_without_an_objective_the_loss_is_refused_for_a_network_that_can_train() -> (
+    None
+):
+    """The method without an objective cannot train the network; the method with
+    the training objective can."""
     network = _network()
-    with pytest.raises(ValueError, match="for inference only") as refused:
-        flung_method().loss(network, {"input_ids": torch.zeros(1, 3, dtype=torch.long)})
-    assert "flung_method(objective=flung_objective(...))" in str(refused.value)
+    batch = {"input_ids": torch.zeros(1, 3, dtype=torch.long)}
+    with pytest.raises(ValueError, match="for inference only"):
+        flung_method().loss(network, batch)
+    generator = torch.Generator().manual_seed(0)
+    loss = _method(**SIZES).loss(network, batch, generator=generator).loss
+    assert loss is not None and bool(loss.isfinite())
 
 
 def test_the_models_and_the_samplers_are_not_mixed_up() -> None:

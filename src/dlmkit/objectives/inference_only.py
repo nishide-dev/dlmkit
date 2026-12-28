@@ -38,8 +38,7 @@ class InferenceOnlyObjective(Objective):
         del model, input_ids, attention_mask, generator, target_mask
         raise ValueError(
             "this method is for inference only: its objective "
-            "(InferenceOnlyObjective) computes no loss; to train, build the "
-            "method with another objective (for FLUNG, "
-            "flung_method(objective=flung_objective(...)), which binds an "
-            "EmbeddingDiffusionModel)"
+            "(InferenceOnlyObjective) computes no loss; training needs a method "
+            "built with a training objective (see the model's page in the "
+            "documentation)"
         )

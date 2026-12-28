@@ -15,7 +15,7 @@ method reads nothing from a model, so the caller passes what a checkpoint holds.
 import math
 from collections.abc import Sequence
 
-from dlmkit.functional.gaussian import decodability_boundary
+from dlmkit.functional.gaussian import _positive_real, decodability_boundary
 from dlmkit.methods.method import DiffusionMethod
 from dlmkit.objectives import (
     BlockDiffusionObjective,
@@ -718,7 +718,8 @@ def flung_method(*, objective: Objective | None = None) -> DiffusionMethod:
     the time ``t`` as the network's time input. Without ``objective`` the
     method is for inference only: the objective is
     ``InferenceOnlyObjective()``, which refuses the loss with ``ValueError``
-    before anything is computed.
+    before anything is computed. To train, pass the objective of
+    :func:`flung_objective` and bind an ``EmbeddingDiffusionModel``.
 
     The table is the model's, and two models declare one:
 
@@ -796,7 +797,11 @@ def flung_objective(
             (the message names the missing ones); if ``time_mean`` is given
             with any of the three, which it would leave unused; if ``2
             ln(vocab_size) >= embedding_dim`` (the boundary is not defined);
-            or if a value is refused by its component.
+            or if a value is out of its range (``row_norm`` must be positive
+            and finite, ``vocab_size`` at least 2, ``embedding_dim`` at least
+            1, ``time_mean`` finite).
+        TypeError: If ``vocab_size`` or ``embedding_dim`` is not an integer,
+            or ``row_norm`` or ``time_mean`` is not a real number.
     """
     table = {
         "vocab_size": vocab_size,
@@ -817,6 +822,8 @@ def flung_objective(
             f"and row_norm to compute it; missing: {', '.join(missing)}"
         )
     else:
+        # The boundary's own check would name its argument, ``scale``.
+        _positive_real("row_norm", row_norm)
         boundary = decodability_boundary(row_norm, vocab_size, embedding_dim)
         time_mean = math.log(boundary / (1 - boundary))
     return GaussianCrossEntropyObjective(0.5, LogitNormalMixtureTimeSampler(time_mean))
