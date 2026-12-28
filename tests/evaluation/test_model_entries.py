@@ -683,8 +683,10 @@ def test_a_class_without_a_default_sampler_is_refused_before_the_model_is_called
 def test_a_default_sampler_on_the_instance_declares_nothing() -> None:
     model = _small()
     model.__dict__["default_sampler"] = _sampler
+    counted = Counter(model)
     with pytest.raises(TypeError, match="attribute on the instance"):
         evaluate(model, _uncond(), method=_method(), generator=_generator())
+    assert counted.calls == 0
 
 
 @pytest.mark.parametrize(
@@ -924,8 +926,11 @@ def test_a_compiled_model_is_evaluated_with_a_method() -> None:
 
 def test_a_compiled_wrapper_has_no_defaults() -> None:
     """The wrapper is not removed."""
-    compiled = cast(nn.Module, torch.compile(_small(Declaring), backend="eager"))
+    model = _small(Declaring)
+    counted = Counter(model)
+    compiled = cast(nn.Module, torch.compile(model, backend="eager"))
     with pytest.raises(TypeError, match=r"needs method=.*OptimizedModule"):
         evaluate(compiled, _uncond(), generator=_generator())
     with pytest.raises(TypeError, match=r"needs sampler=.*OptimizedModule"):
         evaluate(compiled, _uncond(), method=_method(), generator=_generator())
+    assert counted.calls == 0
