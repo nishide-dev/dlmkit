@@ -482,9 +482,10 @@ method = method.swap(objective=CappedMDLMObjective(max_weight=5.0))
 
 Subclass `dlmkit.samplers.Sampler` and write `generate(model, canvas, *,
 generator)`, whose `model` is the bound model. `sampler.sample(model,
-method=method, ...)` binds the two, checks the arguments, the generator, your declarations and the canvas, switches the model
-and the method to evaluation mode without gradients, and then calls `generate` with a
-`Canvas`: `batch_size`, `seq_len`, `device`, and the prompt as
+method=method, ...)` binds the two, checks the arguments, the generator, your
+declarations and the canvas, switches the model and the method to evaluation mode
+without gradients, and then calls `generate` with a `Canvas`: `batch_size`,
+`seq_len`, `device`, and the prompt as
 `prompt_ids` and `prompt_mask` (`[B, L]`, `None` without a prompt).
 `canvas.place(x)` writes the prompt's tokens into `x`. Declare
 `supports_prompt = True` only if your loop keeps those tokens; a sampler
