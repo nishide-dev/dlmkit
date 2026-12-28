@@ -381,7 +381,9 @@ def test_the_logo_and_the_patterns_are_what_the_script_draws() -> None:
         str(path.relative_to(assets)): path.read_bytes()
         for path in assets.rglob("*")
         if path.is_file()
-        and (path.parent.name in {"logo", "patterns"} or path.parent == assets)
+        and (
+            path.parent.name in {"logo", "patterns", "readme"} or path.parent == assets
+        )
     }
     assert committed.keys() == drawn.keys()
     differing = [name for name in drawn if committed[name] != drawn[name]]
@@ -427,6 +429,19 @@ def test_the_logo_of_the_readmes_holds_both_schemes() -> None:
     for ground, shapes in (("light", light), ("dark", dark)):
         expected = path.findall(drawn[f"logo/wordmark-{ground}.svg"].decode())
         assert shapes == {(fill, shape) for _, fill, shape in expected}
+
+
+def test_the_badges_say_what_their_alternative_text_says() -> None:
+    header = (ROOT / "README.md").read_text(encoding="utf-8").partition("</div>")[0]
+    named = dict(re.findall(r'/readme/([\w-]+)\.svg" alt="([^"]+)"', header))
+    assert named == {
+        name: f"{label}: {value}" for name, (label, value, *_) in art.BADGES.items()
+    }
+    # Two pixels a square, in both directions.
+    for name in named:
+        width, height = art.badge(name, "light")[1:]
+        assert f'{name}.svg" alt="{named[name]}" width="{2 * width}"' in header
+        assert header.count(f'height="{2 * height}"') == len(named)
 
 
 def test_the_pictures_stand_alone() -> None:

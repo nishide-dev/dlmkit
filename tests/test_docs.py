@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -113,7 +114,6 @@ LINK_TARGET = re.compile(r"\]\(([^)\s]+)\)")
 # The READMEs' sections, in order: (level, English heading, Japanese heading).
 # A section added, removed or moved in only one of the two files fails.
 README_SECTIONS = [
-    ("#", "DLMKit", "DLMKit"),
     ("##", "Highlights", "特徴"),
     ("##", "Installation", "インストール"),
     ("##", "Quick start", "クイックスタート"),
@@ -416,6 +416,7 @@ def test_a_documents_registration_does_not_reach_later_documents(runner: str) ->
 )
 def test_readme_sections(path: Path, column: int) -> None:
     headings = HEADING.findall(_prose(path.read_text(encoding="utf-8")))
+    # The title is the logo; test_readmes_start_with_the_logo checks it.
     assert headings == [(row[0], row[column]) for row in README_SECTIONS]
 
 
@@ -426,29 +427,85 @@ def test_readmes_have_identical_code() -> None:
     assert english == FENCED_BLOCK.findall(README_JA.read_text(encoding="utf-8"))
 
 
+def _readme_header(path: Path) -> str:
+    """The centred block at the start of a README."""
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith('<div align="center">\n\n')
+    return text.partition("\n</div>\n")[0]
+
+
 @pytest.mark.parametrize("path", [README, README_JA], ids=lambda path: path.name)
 def test_readmes_start_with_the_logo(path: Path) -> None:
-    # A plain image with a relative path: a <source> of a <picture> is not
-    # shown by every renderer of the README. The one file holds both schemes.
+    # The logo is the title, so its alternative text is the title where the
+    # image does not load. Plain images with relative paths: a <source> of a
+    # <picture> is not shown by every renderer of the README. One file holds
+    # both schemes.
     text = path.read_text(encoding="utf-8")
     assert "<picture" not in text
     assert "srcset" not in text
-    logo = re.match(r'<img src="([^"]+)" alt="DLMKit" width="396" height="80">\n', text)
+    titles = re.findall(r"<h1.*", text)
+    assert len(titles) == 1
+    logo = re.fullmatch(
+        r'<h1 align="center"><img src="([^"]+)" alt="DLMKit" width="495"></h1>',
+        titles[0],
+    )
     assert logo is not None
+    assert _readme_header(path).split("\n")[2] == titles[0]
     picture = (path.parent / logo.group(1)).resolve()
     assert picture == ROOT / "docs" / "assets" / "logo" / "wordmark.svg"
-    assert picture.is_file()
 
 
-@pytest.mark.parametrize(
-    ("path", "other"),
-    [(README, "docs/README-ja.md"), (README_JA, "../README.md")],
-    ids=["README.md", "README-ja.md"],
-)
-def test_readmes_link_to_each_other_first(path: Path, other: str) -> None:
-    first_link = LINK_TARGET.search(path.read_text(encoding="utf-8"))
-    assert first_link is not None
-    assert first_link.group(1) == other
+def test_the_headers_of_the_readmes_are_the_same() -> None:
+    # The same links, in the same order, and the same images; only the last
+    # of the links in words differs, which leads to the other README.
+    links, images = [], []
+    for path in (README, README_JA):
+        header = _readme_header(path)
+        targets = LINK_TARGET.findall(header)
+        links.append(
+            [
+                target
+                if re.match(r"https:|#", target)
+                else str((path.parent / target).resolve().relative_to(ROOT))
+                for target in targets
+            ]
+        )
+        found = re.findall(r'<img src="([^"]+)"( alt="[^"]*" width=[^>]+)>', header)
+        assert len(found) == header.count("<img")
+        assert all((path.parent / source).is_file() for source, _ in found)
+        images.append(
+            [
+                ((path.parent / source).resolve().relative_to(ROOT), attributes)
+                for source, attributes in found
+            ]
+        )
+    assert images[0] == images[1]
+    assert links[0][4] == "docs/README-ja.md"
+    assert links[1][4] == "README.md"
+    # The badges on Python and the libraries lead to a section, whose heading
+    # is in the README's own language.
+    for column, targets in enumerate(links, start=1):
+        section = next(row for row in README_SECTIONS if row[1] == "Supported versions")
+        assert targets.count(f"#{_slug(section[column])}") == 2
+    assert [
+        link
+        for link in links[0]
+        if not link.startswith("#") and "README-ja" not in link
+    ] == [link for link in links[1] if not link.startswith("#") and link != "README.md"]
+
+
+def test_the_badges_of_the_readme_state_what_the_package_declares() -> None:
+    with (ROOT / "pyproject.toml").open("rb") as file:
+        project = tomllib.load(file)["project"]
+    badges = dict(re.findall(r'alt="([^":]+): ([^"]+)"', _readme_header(README)))
+    assert badges.keys() == {"Python", "Built on", "License", "Status"}
+    assert project["requires-python"] == f">={badges['Python'].removesuffix('+')}"
+    assert badges["License"] == project["license"]
+    status = next(c for c in project["classifiers"] if c.startswith("Development"))
+    assert status.lower().endswith(f"- {badges['Status']}")
+    required = {re.split(r"[^\w-]", name)[0] for name in project["dependencies"]}
+    assert badges["Built on"] == "PyTorch + transformers"
+    assert {"torch", "transformers"} <= required
 
 
 @pytest.mark.parametrize("path", [README, README_JA], ids=lambda path: path.name)
