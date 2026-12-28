@@ -315,12 +315,21 @@ body {
 }
 
 /* The top of the home page (overrides/main.html): logo, one sentence, two
-   links, and the wave below them. The wave is 160 squares wide, 12 pixels
+   links, and the wave below them. It fills the first screen below the header,
+   up to a height that suits a very tall window, and is higher than a low
+   window rather than cut off. The content keeps its place from the top, so
+   that a font that loads late does not move the logo, and the wave stays at
+   the lower edge. The wave is 160 squares wide, 12 pixels
    each, and repeats on a wider screen. Its height is left free at the bottom
    where the text is, on the left, where the wave is low; on a narrow screen
    the picture is moved so that its low part is there too. */
 .dlm-hero {
+  /* The header is 2.4rem high. The second value is for browsers that know the
+     small viewport, the one that a phone's browser bars leave free. */
+  min-height: min(100vh - 2.4rem, 60rem);
+  min-height: min(100svh - 2.4rem, 60rem);
   padding: 3.8rem 0 210px;
+  padding-top: clamp(3.8rem, 26svh - 5rem, 14rem);
   background-image: var(--dlm-wave);
   background-position: 50% 100%;
   background-size: 1920px 408px;
@@ -385,6 +394,7 @@ body {
 @media (max-width: 44em) {
   .dlm-hero {
     padding: 2.4rem 0 190px;
+    padding-top: clamp(2.4rem, 26svh - 5rem, 14rem);
     background-position: -420px 100%;
     background-size: 1280px 272px;
   }

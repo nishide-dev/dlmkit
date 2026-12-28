@@ -354,6 +354,21 @@ def test_the_header_has_no_rule_of_its_own() -> None:
             assert "border" not in body, body
 
 
+def test_the_top_of_the_home_page_fills_the_first_screen() -> None:
+    # A minimum and not a height: on a low window the content is higher than
+    # the screen and is not cut off. The maximum is inside the minimum, for
+    # very tall windows. The plain viewport unit comes first, for browsers
+    # that do not know the small one.
+    css = (DOCS / "stylesheets" / "extra.css").read_text(encoding="utf-8")
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+    hero = re.search(r"\n\.dlm-hero \{([^{}]*)\}", css)
+    assert hero is not None
+    assert re.findall(r"^\s*([\w-]*height): (.*);$", hero.group(1), re.MULTILINE) == [
+        ("min-height", "min(100vh - 2.4rem, 60rem)"),
+        ("min-height", "min(100svh - 2.4rem, 60rem)"),
+    ]
+
+
 def _load(name: str) -> ModuleType:
     """A script of scripts/, which is not a package, as a module."""
     spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
