@@ -370,9 +370,11 @@ class StepSampler:
 
         When ``method`` is left out, it is the one the scheduler was built with
         (its ``diffusion_method``, which the built-in step forms of
-        ``sampler.scheduler(model, method=...)`` have). A scheduler without one
-        needs ``method=``: the default of the model's class is not used for
-        it, since it may have been built with another method.
+        ``sampler.scheduler(model, method=...)`` have). A scheduler of one's own
+        without one needs ``method=``: the default of the model's class is not
+        used for it, since it may have been built with another method. A
+        built-in step form of ``scheduler_bound(bound)`` is refused: it samples
+        with :meth:`sample_bound`.
 
         A prompt needs a scheduler that declares ``supports_prompt`` and a
         process of absorbing diffusion; the loop puts its tokens back after
@@ -400,7 +402,8 @@ class StepSampler:
                 ``method`` is left out and the scheduler has no
                 ``diffusion_method``.
             ValueError: If the scheduler was built for another model or
-                method. Besides that and the checks of
+                method, or is a built-in step form made by
+                ``scheduler_bound(bound)``. Besides that and the checks of
                 :meth:`dlmkit.samplers.Sampler.sample`, an incomplete
                 end-of-sequence rule (see :meth:`check`), a canvas with a
                 fixed position after a generated one under the rule, or a
