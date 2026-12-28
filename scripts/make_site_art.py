@@ -11,6 +11,9 @@ Written under docs/assets/:
 
 - ``logo/wordmark-<ground>.svg``: the word, 99x20 squares. For large sizes,
   from about three pixels a square.
+- ``logo/wordmark.svg``: the same word for both grounds in one file, for the
+  READMEs. It has the colours for a light ground, and a style that changes
+  them where the viewer's system asks for a dark scheme.
 - ``logo/header-<ground>.svg``: the small cut, 49x12 squares, for the header.
   At one or two pixels a square a dither blurs into a mixed colour, so each
   letter has one flat colour, in the order of the large word's gradient. Use
@@ -285,9 +288,16 @@ def wave(ground: str) -> tuple[Cells, int, int]:
 # --- Files -----------------------------------------------------------------
 
 
-def svg(cells: Cells, width: int, height: int, title: str = "") -> bytes:
+def svg(
+    cells: Cells,
+    width: int,
+    height: int,
+    title: str = "",
+    dark: Mapping[str, str] | None = None,
+) -> bytes:
     """The picture as an SVG. With a title it is an image with that name;
-    without one it is decoration."""
+    without one it is decoration. ``dark`` gives the colours that others
+    become in a dark colour scheme."""
     paths: dict[str, list[str]] = {}
     for y in range(height):
         x = 0
@@ -299,10 +309,20 @@ def svg(cells: Cells, width: int, height: int, title: str = "") -> bytes:
             if colour:
                 paths.setdefault(colour, []).append(f"M{x} {y}h{end - x}v1H{x}z")
             x = end
+    # A class is named after the colour it replaces.
+    classes = {colour: f"dlm-{colour[1:].lower()}" for colour in dark or {}}
     body = "".join(
-        f'<path fill="{colour}" d="{"".join(parts)}"/>'
+        "<path"
+        + (f' class="{classes[colour]}"' if colour in classes else "")
+        + f' fill="{colour}" d="{"".join(parts)}"/>'
         for colour, parts in sorted(paths.items())
     )
+    if dark:
+        rules = "".join(
+            f".{classes[colour]}{{fill:{other}}}"
+            for colour, other in sorted(dark.items())
+        )
+        body = f"<style>@media (prefers-color-scheme:dark){{{rules}}}</style>{body}"
     name = f' role="img" aria-label="{title}"><title>{title}</title>' if title else ">"
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" '
@@ -348,7 +368,14 @@ def png(cells: Cells, width: int, height: int, scale: int) -> bytes:
 
 def files() -> dict[str, bytes]:
     """Every file, by its path under docs/assets/."""
+    # The two words have the same squares; only the colours differ.
+    dark = {
+        colour: other
+        for colour, other in zip(LOGO_STOPS["light"], LOGO_STOPS["dark"], strict=True)
+        if colour != other
+    }
     pictures = {
+        "logo/wordmark.svg": svg(*wordmark("light"), "DLMKit", dark),
         "logo/favicon.svg": svg(*favicon(), "DLMKit"),
         "favicon.png": png(*favicon(), scale=4),
     }
