@@ -561,27 +561,39 @@ def test_a_raw_model_is_sent_from_the_bound_entries_to_the_others(
         sampler.sample_bound(cast(Any, bound.model), **canvas)
     with pytest.raises(TypeError, match=RAW):
         sampler.check(cast(Any, bound.model))
-    if _has_a_step_form(family, name):
+    if family in NO_STEP_FORM or name.endswith("/cached"):
+        # Nothing to guard: the refusal of the step form itself, for any model.
+        with pytest.raises(ValueError, match="step form") as raw:
+            sampler.scheduler_bound(cast(Any, bound.model))
+        with pytest.raises(ValueError, match="step form") as given:
+            sampler.scheduler_bound(bound)
+        assert str(raw.value) == str(given.value)
+    else:
         with pytest.raises(TypeError, match=RAW):
             sampler.scheduler_bound(cast(Any, bound.model))
+    if _has_a_step_form(family, name):
         loop = StepSampler(sampler.scheduler(bound.model, method=bound.method))
         with pytest.raises(TypeError, match=RAW):
             loop.sample_bound(cast(Any, bound.model), **canvas)
     assert counted.calls == 0
 
 
-def test_a_sampler_that_defines_sample_is_refused_when_its_class_is_made() -> None:
-    """The evaluation calls ``sample_bound`` and would pass by the override."""
+@pytest.mark.parametrize("name", ["sample", "scheduler"])
+def test_a_sampler_that_defines_an_entry_is_refused_when_its_class_is_made(
+    name: str,
+) -> None:
+    """The evaluation calls ``sample_bound`` and an extension's caller
+    ``scheduler_bound``; both would pass by the override."""
 
-    def sample(self: Any, model: Any, **options: Any) -> Any:
+    def own(self: Any, model: Any, **options: Any) -> Any:
         raise AssertionError("not called")
 
-    with pytest.raises(TypeError, match=r"Old defines sample.*sample_bound"):
-        type("Old", (MaskedAncestralSampler,), {"sample": sample})
-    mixin = type("Mixin", (), {"sample": sample})
-    with pytest.raises(TypeError, match=r"Mixed defines sample.*sample_bound"):
+    with pytest.raises(TypeError, match=f"Old defines {name}.*{name}_bound"):
+        type("Old", (MaskedAncestralSampler,), {name: own})
+    mixin = type("Mixin", (), {name: own})
+    with pytest.raises(TypeError, match=f"Mixed defines {name}.*{name}_bound"):
         type("Mixed", (mixin, MaskedAncestralSampler), {})
-    assert type("New", (MaskedAncestralSampler,), {"sample_bound": sample})
+    assert type("New", (MaskedAncestralSampler,), {f"{name}_bound": own})
 
 
 @pytest.mark.parametrize("wrap", [lambda bound: bound, DataParallel])

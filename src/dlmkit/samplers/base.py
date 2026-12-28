@@ -674,9 +674,11 @@ class Sampler(Component, ABC):
     result, bit for bit; some options have none.
 
     A subclass that replaces the whole call overrides :meth:`sample_bound`,
-    which the evaluation calls too. One that defines ``sample``, itself or
-    through a mixin, is refused when the class is made (``TypeError``): the
-    evaluation would pass by it without a word.
+    which the evaluation calls too, and one with a step form of its own
+    :meth:`scheduler_bound`. One that defines ``sample`` or ``scheduler``,
+    itself or through a mixin, is refused when the class is made
+    (``TypeError``): the calls of the bound entries would pass by it without a
+    word.
     """
 
     requires: tuple[type, ...] = ()
@@ -692,13 +694,15 @@ class Sampler(Component, ABC):
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
-        if cls.sample is not Sampler.sample:
-            raise TypeError(
-                f"{cls.__name__} defines sample, which only binds the model and "
-                "calls sample_bound; the evaluation calls sample_bound directly. "
-                "Define sample_bound(self, bound, ...) instead, which takes the "
-                "bound model"
-            )
+        for name in ("sample", "scheduler"):
+            if getattr(cls, name) is not getattr(Sampler, name):
+                raise TypeError(
+                    f"{cls.__name__} defines {name}, which only binds the model "
+                    f"and calls {name}_bound; a call of {name}_bound (the "
+                    "evaluation calls sample_bound) would pass by it. Define "
+                    f"{name}_bound(self, bound, ...) instead, which takes the "
+                    "bound model"
+                )
 
     def check(self, model: SamplingModel) -> None:
         """Check that ``model`` can be sampled by this sampler: the protocols
@@ -919,9 +923,13 @@ class Sampler(Component, ABC):
         its method, or for a :class:`SamplingModel` made by hand. The caller
         keeps ``bound`` and samples with ``StepSampler(...).sample_bound(bound)``.
         A sampler with a step form overrides this method, and checks the model
-        first (:meth:`check`).
+        first (:meth:`check`), which refuses a model that is not bound. A
+        sampler without one, or an option that refuses it before that check,
+        gives the error below for any model.
 
         Raises:
+            TypeError: If the sampler has a step form and ``bound`` is not
+                bound to a method (:meth:`check`).
             NotImplementedError: If the sampler has no step form (every
                 built-in sampler but ``NemotronDiffusionSampler``,
                 ``DiffusionGemmaSampler``, ``FLUNGBlockSampler`` and
