@@ -6,7 +6,8 @@ methods and samplers of the supported models.
   a :class:`BoundMethod`, which predicts and which the samplers and the
   evaluation take.
 - ``*_method`` functions return the :class:`DiffusionMethod` of a model family,
-  ``*_sampler`` functions its sampler (``mdlm_method``, ``mdlm_sampler``).
+  ``*_sampler`` functions its sampler (``mdlm_method``, ``mdlm_sampler``);
+  ``flung_objective`` returns the objective that trains ``flung_method``.
   Neither is saved with a model nor chosen for it: the caller builds both.
 
 The public names are imported from this package; its modules are internal.
@@ -26,9 +27,8 @@ from dlmkit.methods.presets import (
     duo_sampler,
     elf_method,
     elf_sampler,
-    flung_8b_method,
-    flung_8b_sampler,
     flung_method,
+    flung_objective,
     flung_sampler,
     gaussian_ancestral_sampler,
     gaussian_embedding_method,
@@ -64,9 +64,8 @@ __all__ = [
     "duo_sampler",
     "elf_method",
     "elf_sampler",
-    "flung_8b_method",
-    "flung_8b_sampler",
     "flung_method",
+    "flung_objective",
     "flung_sampler",
     "gaussian_ancestral_sampler",
     "gaussian_embedding_method",

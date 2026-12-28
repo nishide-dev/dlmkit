@@ -1,4 +1,4 @@
-"""The FLUNG 8B network under the publisher's parameter names (private).
+"""The FLUNG network under the publisher's parameter names (private).
 
 It is the network of the published weights (Abdessaied et al., 2026, "Towards
 Training Your Language Flow Model from Scratch"; ``black-forest-labs/flung-8b``).
@@ -127,7 +127,7 @@ from dlmkit.models._network import (
     self_conditioned,
 )
 from dlmkit.models._prefix_cache import network_prefix_length
-from dlmkit.models.flung.configuration_flung import _FLUNG_8B_ROW_NORM, FlungConfig
+from dlmkit.models.flung.configuration_flung import _PUBLISHED_ROW_NORM, FlungConfig
 
 TIME_FEATURES = 256
 TIME_PERIOD = 10_000.0
@@ -460,7 +460,7 @@ class FlungTokenRepresentation(nn.Module):
 
     def _row_scale(self) -> float:
         """The norm of the rows in use."""
-        return _FLUNG_8B_ROW_NORM
+        return _PUBLISHED_ROW_NORM
 
     def _rows(self, device: torch.device) -> Tensor:
         """The learned rows, ``[V, D]``, before any rescaling. The ids are
@@ -474,7 +474,7 @@ class FlungTokenRepresentation(nn.Module):
 
 
 class FlungModel(SDPAAttention, DiffusionPreTrainedModel):
-    """The FLUNG 8B network with the publisher's parameter names and
+    """The FLUNG network with the publisher's parameter names and
     configuration (:class:`FlungConfig`, ``model_type`` ``"flung"``).
 
     The published checkpoint is read with ``from_pretrained`` as it is, and

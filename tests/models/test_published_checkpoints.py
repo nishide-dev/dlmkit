@@ -222,7 +222,7 @@ PRESETS: dict[str, tuple[set[str], set[str]]] = {
         {"diffusion_gemma_method"},
         {"diffusion_gemma_sampler"},
     ),
-    "FlungModel": ({"flung_8b_method"}, {"flung_8b_sampler"}),
+    "FlungModel": ({"flung_method"}, {"flung_sampler"}),
     "NemotronLabsSigmaModel": (
         {"nemotron_sigma_method"},
         {"nemotron_sigma_sampler", "nemotron_sigma_distilled_sampler"},
@@ -286,8 +286,6 @@ def test_every_preset_of_a_published_model_is_used() -> None:
         if name.endswith(("_method", "_sampler"))
     }
     assert presets - used == {
-        "flung_method",
-        "flung_sampler",
         "gaussian_ancestral_sampler",
         "gaussian_embedding_method",
         "gaussian_ode_sampler",

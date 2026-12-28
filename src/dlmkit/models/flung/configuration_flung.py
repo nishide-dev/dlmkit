@@ -1,4 +1,4 @@
-"""The configuration of FLUNG 8B under the publisher's ``model_type`` and
+"""The configuration of FLUNG under the publisher's ``model_type`` and
 field names (private)."""
 
 from collections.abc import Mapping
@@ -13,8 +13,8 @@ from dlmkit.models.llada.configuration_llada import (
     _LOADING_ARGUMENTS,
 )
 
-_FLUNG_8B_ROW_NORM = 1.2
-"""The norm of the embedding rows of the published FLUNG 8B checkpoint (its
+_PUBLISHED_ROW_NORM = 1.2
+"""The norm of the embedding rows of the published checkpoint (its
 ``config.json``'s ``embed_scale``)."""
 
 _SAMPLER_FIXED: dict[str, object] = {
@@ -143,7 +143,7 @@ def _intermediate_size(multiple: float, hidden_size: int) -> int:
 
 
 def network_sizes(config: Mapping[str, Any]) -> dict[str, int]:
-    """The sizes of the network of a published FLUNG 8B ``config.json`` (read
+    """The sizes of the network of a published ``config.json`` (read
     as a dict), checked: ``vocab_size``, ``hidden_size``, ``num_layers``,
     ``num_heads`` and ``intermediate_size``.
 
@@ -232,7 +232,7 @@ def network_sizes(config: Mapping[str, Any]) -> dict[str, int]:
 
 
 class FlungConfig(PreTrainedConfig):
-    """The configuration of the FLUNG 8B network under the publisher's field
+    """The configuration of the FLUNG network under the publisher's field
     names (``model_type`` ``"flung"``), as in the ``config.json`` of
     ``black-forest-labs/flung-8b``.
 

@@ -1,4 +1,4 @@
-"""The FLUNG 8B network (``FlungModel``) at small sizes with seeded random
+"""The FLUNG network (``FlungModel``) at small sizes with seeded random
 weights, on the CPU.
 
 Agreement with the publisher. The references in
@@ -56,7 +56,7 @@ from torch import Tensor
 from transformers import DynamicCache
 from transformers.cache_utils import DynamicLayer
 
-from dlmkit.methods import BoundMethod, flung_8b_method
+from dlmkit.methods import BoundMethod, flung_method
 from dlmkit.models import DiffusionPreTrainedModel
 from dlmkit.models._backbone_ends import BackboneEnds
 from dlmkit.models.flung.configuration_flung import FlungConfig
@@ -131,7 +131,7 @@ def _model(
     for name, tensor in cases.weights(dtype, setting).items():
         held = network.get_parameter(cases.published_name(name))
         assert held.dtype == dtype and torch.equal(held, tensor), name
-    return flung_8b_method().bind(network)
+    return flung_method().bind(network)
 
 
 def _raw(model: BoundMethod, state: DiffusionState, **options: Any):

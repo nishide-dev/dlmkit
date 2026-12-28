@@ -28,7 +28,13 @@ from transformers import DynamicCache
 
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.block import block_causal_structure
-from dlmkit.methods import BoundMethod, bd3lm_method, flung_method, sedd_method
+from dlmkit.methods import (
+    BoundMethod,
+    bd3lm_method,
+    flung_method,
+    flung_objective,
+    sedd_method,
+)
 from dlmkit.models import (
     DDiTConfig,
     DDiTModel,
@@ -557,9 +563,7 @@ def test_float64_latents_and_log_snr_reach_the_network_unchanged() -> None:
         representation=EmbeddingRepresentationConfig(V, EMBEDDING, row_norm=1.2),
     )
     torch.manual_seed(0)
-    method = flung_method(
-        vocab_size=V, embedding_dim=EMBEDDING, row_norm=1.2, time_mean=0.0
-    )
+    method = flung_method(objective=flung_objective(time_mean=0.0))
     embedded = EmbeddingDiffusionModel(config)
     model = method.bind(embedded).eval()
     embedded.network.__class__ = _LatentDDiT

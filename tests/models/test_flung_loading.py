@@ -1,4 +1,4 @@
-"""Loading and saving the FLUNG 8B network under the publisher's names.
+"""Loading and saving the FLUNG network under the publisher's names.
 
 A small checkpoint in the published layout (``config.json`` and safetensors
 under the publisher's tensor names, with DLMKit's seeded weights) is read

@@ -217,8 +217,10 @@ def test_an_inference_only_method_predicts_and_refuses_the_loss() -> None:
     with pytest.raises(ValueError) as refused:
         method.loss(model, batch(), generator=torch.Generator().manual_seed(0))
     assert str(refused.value) == (
-        "this model is for inference only: its objective (InferenceOnlyObjective) "
-        "computes no loss; build the model with another objective to train it"
+        "this method is for inference only: its objective (InferenceOnlyObjective) "
+        "computes no loss; to train, build the method with another objective (for "
+        "FLUNG, flung_method(objective=flung_objective(...)), which binds an "
+        "EmbeddingDiffusionModel)"
     )
 
 
