@@ -444,11 +444,18 @@ def diffusion_gemma_method(
     )
 
 
-def diffusion_gemma_sampler() -> DiffusionGemmaSampler:
+def diffusion_gemma_sampler(*, canvas_length: int = 256) -> DiffusionGemmaSampler:
     """DiffusionGemma's generation routine with the publisher's settings:
-    ``DiffusionGemmaSampler()`` (at most 48 steps for each canvas of 256
-    positions, with the cache)."""
-    return DiffusionGemmaSampler()
+    ``DiffusionGemmaSampler(canvas_length=canvas_length)`` (at most 48 steps
+    for each canvas, with the cache). With the canvas length of the model's
+    configuration it is the default sampler of
+    :class:`dlmkit.models.DiffusionGemmaForBlockDiffusion`.
+
+    Args:
+        canvas_length: Positions per canvas; by default those of the
+            published model, 256.
+    """
+    return DiffusionGemmaSampler(canvas_length=canvas_length)
 
 
 NEMOTRON_DIFFUSION_MASK_TOKEN_ID = 100

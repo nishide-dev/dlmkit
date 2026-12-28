@@ -6,7 +6,8 @@ site, which is in English only, and so do the release notes, which are
 published as GitHub releases. Every code block of a page renders as code on
 the site, as it does on GitHub. The addresses of pages that moved redirect to
 where their content now is. The logo and the patterns are what
-scripts/make_site_art.py draws, and the colours of the stylesheet pass
+scripts/make_site_art.py draws, the figures are what scripts/make_figures.py
+draws and say what the library does, and the colours of the stylesheet pass
 scripts/check_site_contrast.py.
 """
 
@@ -20,7 +21,11 @@ from types import ModuleType
 from xml.etree import ElementTree
 
 import pytest
+import torch
 
+from dlmkit.samplers import BlockDiffusionSampler
+from dlmkit.types import DiffusionState, Prediction
+from tests.samplers.networks import bd3lm
 from tests.test_docs import _anchors
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -407,6 +412,7 @@ def _load(name: str) -> ModuleType:
 
 art = _load("make_site_art")
 contrast = _load("check_site_contrast")
+figures = _load("make_figures")  # Imports make_site_art, loaded above.
 
 
 def _css() -> str:
@@ -496,6 +502,131 @@ def test_the_pictures_stand_alone() -> None:
             assert not {key for key in attributes if "href" in key}, name
             assert b"url(" not in content, name
             assert b"@import" not in content, name
+
+
+def test_the_figures_are_what_the_script_draws(tmp_path: Path) -> None:
+    drawn = figures.files()
+    folder = DOCS / "assets" / "figures"
+    committed = {path.name: path.read_bytes() for path in folder.iterdir()}
+    assert committed.keys() == drawn.keys()
+    differing = [name for name in drawn if committed[name] != drawn[name]]
+    assert not differing, f"run python scripts/make_figures.py: {differing}"
+    # The same bytes in another process.
+    script = ROOT / "scripts" / "make_figures.py"
+    subprocess.run(
+        [sys.executable, script, "--root", tmp_path], check=True, capture_output=True
+    )
+    written = tmp_path / "docs" / "assets" / "figures"
+    assert {path.name: path.read_bytes() for path in written.iterdir()} == drawn
+
+
+def test_each_figure_is_on_a_page_with_a_name_and_a_caption() -> None:
+    included = re.compile(
+        r'^<figure class="dlm-figure">\n--8<-- "([\w.-]+)"\n'
+        r"<figcaption>.+</figcaption>\n</figure>$",
+        re.MULTILINE,
+    )
+    used = []
+    for page in _pages(_config()["nav"]):
+        text = (DOCS / page).read_text(encoding="utf-8")
+        names = included.findall(text)
+        lines = re.findall(r"^\s*;*--8<--", text, re.MULTILINE)
+        assert len(names) == len(lines), page
+        used += names
+    assert sorted(used) == sorted(figures.files())
+    for name, content in figures.files().items():
+        svg = ElementTree.fromstring(content)
+        title = svg.find("{*}title")
+        assert title is not None and title.text, name
+        assert svg.get("role") == "img" and svg.get("aria-label") == title.text, name
+
+
+def test_the_figures_are_safe_and_follow_the_colour_scheme() -> None:
+    # The SVG becomes part of the page: it loads and runs nothing, its style
+    # reaches nothing else, and its only colours are those of the stylesheet.
+    colours = contrast.scheme_colours(_css(), "light").keys()
+    for name, content in figures.files().items():
+        assert b"url(" not in content and b"\n\n" not in content, name
+        for element in ElementTree.fromstring(content).iter():
+            tag = element.tag.rpartition("}")[2]
+            assert tag in {"svg", "title", "path", "text"}, name
+            assert not {
+                key
+                for key in element.attrib
+                if "href" in key or key.startswith("on") or key in {"id", "style"}
+            }, name
+            if tag in {"path", "text"}:
+                role = re.fullmatch(r"var\(--dlm-([\w-]+)\)", element.attrib["fill"])
+                assert role is not None and role.group(1) in colours, name
+
+
+def test_the_figures_are_shown_at_whole_pixels_a_square() -> None:
+    rules = re.findall(r"\.dlm-figure > svg \{([^{}]*)\}", _css())
+    widths = [int(w) for r in rules for w in re.findall(r"\bwidth: (\d+)px;", r)]
+    assert widths == [2 * figures.WIDTH, 3 * figures.WIDTH]
+    for name, content in figures.files().items():
+        assert f'viewBox="0 0 {figures.WIDTH} '.encode() in content, name
+
+
+def test_a_figure_refuses_what_does_not_fit() -> None:
+    figure = figures.Figure("test", 10)
+    with pytest.raises(ValueError, match="outside the figure"):
+        figure.rect(figures.WIDTH - 1, 0, 2, 1, "fg")
+    with pytest.raises(ValueError, match="squares wide"):
+        figure.letters("mask", 0, 0, 10, "fg")
+    with pytest.raises(KeyError):  # No such pixel letter.
+        figure.letters("?", 0, 0, 10, "fg")
+
+
+def test_the_forward_process_figure_replaces_the_expected_share() -> None:
+    positions = range(len(figures.WORD))
+    for time in figures.TIMES:
+        share = sum(figures.replaced(p, time) for p in positions) / len(positions)
+        assert share == time
+    # A redraw can return the token itself, which the caption points out.
+    kept = [a for a, b in zip(figures.WORD, figures.REDRAWN, strict=True) if a == b]
+    assert kept == ["U"]
+
+
+def test_the_block_sampling_figure_shows_what_the_sampler_passes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    vocab_size, length = 8, len(figures.TEXT)
+    model = bd3lm(vocab_size, figures.BLOCK_SIZE)
+    model.model.eval()
+    states: list[torch.Tensor] = []
+    predict = type(model).predict
+
+    def record(self: object, state: DiffusionState, **options: object) -> Prediction:
+        states.append(state.x[0])
+        return predict(self, state, **options)  # ty: ignore[invalid-argument-type]
+
+    monkeypatch.setattr(type(model), "predict", record)
+    out = BlockDiffusionSampler(figures.BLOCK_SIZE).sample_bound(
+        model, batch_size=1, seq_len=length, generator=torch.Generator().manual_seed(0)
+    )
+    assert out.nfe == len(states) == length
+
+    # The positions are revealed in an order drawn at random, so what is
+    # compared is what does not depend on it: which positions are given, that
+    # the earlier blocks are clean, and the number of masks in the block.
+    def summary(given: list[str]) -> tuple[int, int, int]:
+        start = len(given) - figures.BLOCK_SIZE
+        return len(given), given[:start].count("mask"), given[start:].count("mask")
+
+    mask = vocab_size - 1
+    for call, x in enumerate(states, start=1):
+        drawn = figures.call_input(call)
+        given = [state for state in drawn if state != "unseen"]
+        assert drawn == given + ["unseen"] * (length - len(given))
+        passed = ["mask" if token == mask else "clean" for token in x.tolist()]
+        assert summary(passed) == summary(given), call
+    assert figures.call_input(length + 1) == ["clean"] * length
+    assert mask not in out.tokens
+    # Within a block, a revealed position stays revealed, one more at each call.
+    for start in range(0, length, figures.BLOCK_SIZE):
+        order = figures.REVEALED_BY[start : start + figures.BLOCK_SIZE]
+        assert sorted(order) == [1, 2, 3, 4]
 
 
 def test_the_patterns_repeat_without_a_seam() -> None:

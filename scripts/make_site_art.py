@@ -243,15 +243,19 @@ def favicon() -> tuple[Cells, int, int]:
 
 # --- Header of the READMEs -------------------------------------------------
 
-# Capitals five squares high, for the badges.
+# Capitals five squares high, for the badges and the figures
+# (scripts/make_figures.py).
 GLYPHS = {
     "A": (".##.", "#..#", "####", "#..#", "#..#"),
     "B": ("###.", "#..#", "###.", "#..#", "###."),
     "C": (".###", "#...", "#...", "#...", ".###"),
+    "D": ("###.", "#..#", "#..#", "#..#", "###."),
     "E": ("####", "#...", "###.", "#...", "####"),
     "F": ("####", "#...", "###.", "#...", "#..."),
+    "G": (".###", "#...", "#.##", "#..#", ".###"),
     "H": ("#..#", "#..#", "####", "#..#", "#..#"),
     "I": ("#", "#", "#", "#", "#"),
+    "K": ("#..#", "#.#.", "##..", "#.#.", "#..#"),
     "L": ("#...", "#...", "#...", "#...", "####"),
     "M": ("#...#", "##.##", "#.#.#", "#...#", "#...#"),
     "N": ("#...#", "##..#", "#.#.#", "#..##", "#...#"),
@@ -261,6 +265,7 @@ GLYPHS = {
     "S": (".###", "#...", ".##.", "...#", "###."),
     "T": ("#####", "..#..", "..#..", "..#..", "..#.."),
     "U": ("#..#", "#..#", "#..#", "#..#", ".##."),
+    "X": ("#...#", ".#.#.", "..#..", ".#.#.", "#...#"),
     "Y": ("#...#", ".#.#.", "..#..", "..#..", "..#.."),
     "0": (".##.", "#..#", "#..#", "#..#", ".##."),
     "1": (".#.", "##.", ".#.", ".#.", "###"),
@@ -285,7 +290,7 @@ BADGES = {
 }
 
 
-def _text(text: str, left: int, top: int) -> tuple[list[tuple[int, int]], int]:
+def letters(text: str, left: int, top: int) -> tuple[list[tuple[int, int]], int]:
     """The squares of a line of text, and the column after it."""
     squares = []
     for character in text.upper():
@@ -303,10 +308,10 @@ def _text(text: str, left: int, top: int) -> tuple[list[tuple[int, int]], int]:
 def badge(name: str, ground: str) -> tuple[Cells, int, int]:
     """A label and its value. The label is the inverse of the ground."""
     label, value, colour, ink = BADGES[name]
-    paper, letters = (INK, CREAM) if ground == "light" else (CREAM, INK)
-    first, seam = _text(label, 4, 3)
+    paper, text = (INK, CREAM) if ground == "light" else (CREAM, INK)
+    first, seam = letters(label, 4, 3)
     seam += 2
-    second, end = _text(value, seam + BADGE_SEAM + 1, 3)
+    second, end = letters(value, seam + BADGE_SEAM + 1, 3)
     width = end + 4
     cells: Cells = {}
     for y in range(BADGE_ROWS):
@@ -315,7 +320,7 @@ def badge(name: str, ground: str) -> tuple[Cells, int, int]:
             cells[x, y] = colour if share > threshold(x, y) else paper
     for corner in ((0, 0), (width - 1, 0), (0, 10), (width - 1, 10)):
         del cells[corner]
-    cells |= dict.fromkeys(first, letters) | dict.fromkeys(second, ink)
+    cells |= dict.fromkeys(first, text) | dict.fromkeys(second, ink)
     return cells, width, BADGE_ROWS
 
 
