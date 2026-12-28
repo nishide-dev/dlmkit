@@ -226,9 +226,18 @@ answers = tokenizer.batch_decode(
     out.tokens[:, prompt["input_ids"].shape[1] :], skip_special_tokens=True
 )
 print(answers)
+
+# The same call with the model's own generate, from a new generator with the
+# same seed: the one above has been drawn from.
+ids = model.generate(
+    prompt["input_ids"].to("cuda"),
+    prompt["attention_mask"].to("cuda"),
+    max_new_tokens=128,
+    generator=torch.Generator("cuda").manual_seed(0),
+)
 ```
 
-The same call as `model.generate(prompt["input_ids"].to("cuda"), prompt["attention_mask"].to("cuda"), max_new_tokens=128, generator=...)` returns `out.tokens` ([below](#lladas-generate)).
+`generate` is described [below](#lladas-generate). This example was not run with it.
 
 DiffuCoder-7B-cpGRPO with the settings of its model card:
 
@@ -333,8 +342,8 @@ assert torch.equal(sampled.tokens, ids)
 
 - **What it returns.** The prompts and the generated tokens. With `return_dict_in_generate=True`, a `ModelOutput` with `sequences`, `nfe` (the number of model calls), `num_masked` (per row, the generated positions that still hold the mask token) and `lengths`, which is `None` for LLaDA.
 - **No end-of-sequence rule.** Every row has `max_new_tokens` generated positions, and tokens after an end-of-sequence token are returned as they are. `confidence_eos_token_id` changes the order in which positions are revealed; it does not stop anything.
-- **It is not transformers' `generate`.** The model does not derive from `GenerationMixin`: `can_generate()` is false, and no `generation_config` is read, attached or saved. Arguments of transformers' that are not in the table (`generation_config`, `max_length`, `eos_token_id`, `logits_processor`, `stopping_criteria`, `streamer`, `num_beams`, `num_return_sequences`, ...) raise `TypeError`. The `generation_config.json` of the three published checkpoints holds token ids and a version only, nothing that changes the generation.
+- **It is not transformers' `generate`.** The model does not derive from `GenerationMixin`: `can_generate()` is false, and no `generation_config` is read, attached or saved. Arguments of transformers' that are not in the table (`generation_config`, `max_length`, `eos_token_id`, `logits_processor`, `stopping_criteria`, `streamer`, `num_beams`, `num_return_sequences`, ...) raise `TypeError`. The `generation_config.json` of the three published checkpoints was read once, from local copies: it holds token ids and a version only, none of the settings above.
 - **Another method or sampler.** `generate` takes neither: call `sampler.sample(model, method=method, ...)`. A setting that is left out, or `None`, has the value of `llada_sampler()`. Whether the weights were trained with the default method is not checked.
 - **Subclasses.** A subclass that overrides `forward` does not generate until it declares `default_method` and `default_sampler` again (`TypeError`). The settings above are passed to `default_sampler` by name when they are given, so a `default_sampler` of your own that takes none works for a `generate` without settings.
-- **Wrapped models.** A PEFT `PeftModel` with LoRA adapters, made without a `task_type`, hands `generate` to the model inside, which has the adapters in its layers. Other kinds of adapters were not tested: with one that works in the `PeftModel`'s own `forward` (prompt tuning, for example), `generate` does not go through it, so use a sampler on the `PeftModel`. `DataParallel` and `DistributedDataParallel` have no `generate`: use a sampler, or `generate` of the model inside.
-- **Checked** on small random models on the CPU (`tests/models/test_llada_generate.py`): the tokens, `nfe`, `num_masked` and the generator's state are those of the sampler, bit for bit. Not verified: `generate` on published weights, on a GPU or in bfloat16.
+- **Wrapped models.** A PEFT `PeftModel` with LoRA adapters, made without a `task_type`, hands `generate` to the model inside, which has the adapters in its layers. Only that form was tested: PEFT's wrapper for the task type `CAUSAL_LM` expects a `prepare_inputs_for_generation`, which this model does not have. Other kinds of adapters were not tested: with one that works in the `PeftModel`'s own `forward` (prompt tuning, for example), `generate` does not go through it, so use a sampler on the `PeftModel`. `DataParallel` and `DistributedDataParallel` have no `generate`: call `sampler.sample(wrapper, ...)`, which goes through the wrapper. `generate` of the model inside bypasses it: `DataParallel` does not distribute the calls, and the wrapper's hooks do not run.
+- **Checked** on small random models on the CPU (`tests/models/test_llada_generate.py`): the tokens, `nfe`, `num_masked` and the generator's state are those of the sampler, bit for bit. The same tests, with those of the refused arguments, `can_generate()` and saving, also pass with transformers 5.24.0, the lower bound. Not verified: `generate` on published weights, on a GPU or in bfloat16.
