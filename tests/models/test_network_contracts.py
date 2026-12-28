@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 import torch
 from safetensors.torch import load_file, save_file
-from torch import nn
+from torch import Tensor, nn
 from transformers import PreTrainedConfig, PreTrainedModel
 from transformers.models.ministral3.modeling_ministral3 import Ministral3PreTrainedModel
 from transformers.models.qwen2.modeling_qwen2 import Qwen2PreTrainedModel
@@ -26,6 +26,7 @@ from dlmkit.models import (
 )
 from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import DiffusionGemmaWrapper
 from tests.models import small_models
+from tests.support.bits import assert_same_bits
 
 VOCAB = 64
 SIZES: dict[str, Any] = {"hidden_size": 32, "num_layers": 2, "num_heads": 2}
@@ -36,16 +37,15 @@ def _ddit(**options: Any) -> DDiTConfig:
 
 
 # The models whose attention is a call of
-# torch.nn.functional.scaled_dot_product_attention in DLMKit's own code. The
-# models that hold an embedding table and one of these networks are left out:
-# their network is, and the table has no attention.
+# torch.nn.functional.scaled_dot_product_attention in DLMKit's own code, the
+# models that hold an embedding table and one of these networks among them.
 SDPA_NETWORKS: dict[str, Callable[[], PreTrainedConfig]] = {
     "ddit": lambda: _ddit(vocab_size=VOCAB),
     "transformer": lambda: TransformerConfig(vocab_size=VOCAB, **SIZES),
     **{
         name: partial(small_models.config, name)
         for name in small_models.NAMES
-        if name not in ("dream", "nemotron", "sigma", "gaussian", "embedding_flow")
+        if name not in ("dream", "nemotron", "sigma")
     },
 }
 
@@ -92,6 +92,40 @@ def test_loading_a_network_calling_sdpa_refuses_another_implementation(
     network.save_pretrained(tmp_path)
     with pytest.raises(ValueError, match="scaled_dot_product_attention"):
         type(network).from_pretrained(tmp_path, attn_implementation=implementation)
+
+
+@pytest.mark.parametrize("name", ["gaussian", "embedding_flow"])
+def test_an_embedding_model_asked_for_sdpa_is_the_default_one(
+    name: str, tmp_path: Path
+) -> None:
+    """transformers asks the embedding table, which has no attention, for the
+    implementation too: asking for ``"sdpa"``, at loading or later, succeeds
+    and changes no bit of what the network and the table compute."""
+    built = _build(SDPA_NETWORKS[name]())
+    built.save_pretrained(tmp_path)
+    default = type(built).from_pretrained(tmp_path).eval()
+    requested = type(built).from_pretrained(tmp_path, attn_implementation="sdpa").eval()
+
+    generator = torch.Generator().manual_seed(1)
+    ids = torch.randint(default.representation.vocab_size, (2, 6), generator=generator)
+    noise = torch.randn(2, 6, default.embedding_dim, generator=generator)
+    t = torch.tensor([0.25, 0.75])
+
+    @torch.no_grad()
+    def outputs(model: Any) -> dict[str, Tensor]:
+        x = model.representation.encode(ids.clone())
+        return {
+            "embeddings": x,
+            "network": model(latents=x + noise, timestep=t.clone()).logits,
+            "rounding logits": model.representation.decode_logits(x),
+        }
+
+    expected = outputs(default)
+    for what, found in outputs(requested).items():
+        assert_same_bits(found, expected[what], what)
+    default.set_attn_implementation("sdpa")
+    for what, found in outputs(default).items():
+        assert_same_bits(found, expected[what], what)
 
 
 @contextmanager
