@@ -13,8 +13,8 @@ needs no weights and runs in the normal suite once the records exist. The
 tests that need the weights are marked ``published_ports`` and configured as
 ``test_published_ports.py``. With the weights, the tokenizer must give every
 fixed prompt's ids (as the recording checks before it runs), and the sampler
-is run again on each run of the set, in each form, and must give the tokens
-and ``nfe`` that the comparison recorded for the sampler; where the
+is run again on each run of the replayed sets, in each form, and must give
+the tokens and ``nfe`` that the comparison recorded for the sampler; where the
 comparison classified a run as matching the routine, those are also the
 routine's (its output, and its ``nfe`` corrected as the comparison corrects
 it). On the CPU sets, the cached form's teacher-forced calls must hash as
@@ -30,9 +30,12 @@ The three GPU records (exploratory, confirmation and second confirmation)
 are each evidence of one comparison, not a deterministic regression
 baseline. Replaying one checks repeatability of the sampler's recorded
 run, not agreement with the publisher; a different result is not by itself
-a sampler failure. So the replay of their tokens and ``nfe`` runs only when
-``DLMKIT_REPLAY_GPU_RECORDS=1`` is set; the check of their records against
-the fixed cases needs no weights and always runs. For the confirmation set,
+a sampler failure. Only the second confirmation set is replayed, and only
+when ``DLMKIT_REPLAY_GPU_RECORDS=1`` is set: the exploratory and the
+confirmation set were recorded before the port changed how it passes
+all-allowed and causal attention structures, and are kept as records. The
+check of all three against the fixed cases needs no weights and always runs.
+For the confirmation set,
 the verdict the comparison stored (``gpu_criterion``) must also be the
 criterion's own result recomputed from the record, which needs no weights;
 for the second confirmation set, likewise the verdict and the report it
@@ -56,8 +59,12 @@ from tests.support.published_checkpoints import method_of
 
 cases = compare.cases
 SETS = tuple(cases.SETS)
-# Sets whose records are not a regression baseline for the sampler's replay.
-GPU_RECORDS = ("gpu-exploratory", "gpu-confirmation", "gpu-confirmation-2")
+# Sets kept as records only: they were recorded before the port changed how it
+# passes all-allowed and causal attention structures.
+NOT_REPLAYED = ("gpu-exploratory", "gpu-confirmation")
+REPLAYED = tuple(name for name in SETS if name not in NOT_REPLAYED)
+# A replayed set whose record is not a regression baseline for the sampler.
+GPU_RECORD = "gpu-confirmation-2"
 REPLAY_GPU_RECORDS = "DLMKIT_REPLAY_GPU_RECORDS"
 
 
@@ -241,13 +248,13 @@ def _runs(
 
 
 @pytest.mark.published_ports
-@pytest.mark.parametrize(("name", "index"), _runs(SETS))
+@pytest.mark.parametrize(("name", "index"), _runs(REPLAYED))
 def test_the_sampler_gives_the_compared_tokens_and_nfe(
     name: str,
     index: int,
     set_threads: None,
 ) -> None:
-    if name in GPU_RECORDS and os.environ.get(REPLAY_GPU_RECORDS) != "1":
+    if name == GPU_RECORD and os.environ.get(REPLAY_GPU_RECORDS) != "1":
         pytest.skip(
             f"{name} is a GPU record: its replay checks repeatability, not agreement "
             f"with the publisher (set {REPLAY_GPU_RECORDS}=1 to run it)"

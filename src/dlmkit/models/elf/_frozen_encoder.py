@@ -15,6 +15,7 @@ from transformers import PreTrainedModel
 from transformers.models.t5.configuration_t5 import T5Config
 from transformers.models.t5.modeling_t5 import T5EncoderModel
 
+from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models._loading import hub_options, load_with_info
 
 T5_SMALL_SOURCE = "google-t5/t5-small"
@@ -198,6 +199,8 @@ class FrozenEncoderModel(PreTrainedModel):
                 ``local_files_only``, ...).
 
         Raises:
+            IncompatibleComponentsError: If a weight of the encoder is on the
+                meta device (offloaded): the values read would be lost.
             OSError: If the source cannot be read.
             ValueError: If the source lacks some of the encoder's weights.
             ValueError: If neither ``source`` nor ``config.encoder_source`` is
@@ -208,6 +211,17 @@ class FrozenEncoderModel(PreTrainedModel):
         where = self.config.encoder_source if source is None else source
         if where is None:
             raise ValueError("no encoder source: give one or set encoder_source")
+        # A copy into a meta tensor does nothing, without an error, and does
+        # not reach the values that an offloading hook holds for it.
+        if any(weight.is_meta for weight in self.encoder.parameters()):
+            raise IncompatibleComponentsError(
+                f"{type(self).__name__} cannot read its encoder from {where!r} "
+                "while weights of the encoder are on the meta device, where "
+                "offloading leaves them: the values read would be lost. Load the "
+                "model with a device_map that keeps encoder in memory, on the "
+                "device the model runs on (not on 'disk', nor on 'cpu' when other "
+                "modules are on a GPU)"
+            )
         if revision is not None:
             kwargs["revision"] = revision
         try:
