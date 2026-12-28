@@ -759,3 +759,63 @@ body {
 .md-search__button:focus {
   background-color: var(--dlm-rule);
 }
+
+/* The figures (scripts/make_figures.py), whose SVG is part of the page: 172
+   squares wide, at two pixels a square, and at three where the text column is
+   wide enough. A width in between would make the dither shimmer. The text has
+   a size for each, in squares: 13 and 15 pixels. */
+.md-typeset .dlm-figure {
+  display: block;
+  width: auto;
+  max-width: none;
+  margin: 1.5em 0;
+  text-align: start;
+}
+
+.dlm-figure > svg {
+  display: block;
+  width: 344px;
+  max-width: none; /* The theme shrinks an image to the column. */
+  height: auto;
+}
+
+.dlm-figure text {
+  font-family: var(--md-text-font-family);
+  font-size: 6.5px;
+  font-weight: 500;
+}
+
+.md-typeset .dlm-figure figcaption {
+  max-width: none;
+  margin: 1em 0 0;
+  font-size: 0.7rem;
+  font-style: normal;
+  color: var(--dlm-muted-fg);
+}
+
+/* A column narrower than 344 pixels: the figure takes the page's margins too,
+   and scrolls sideways on a screen narrower than itself. */
+@media (max-width: 375.98px) {
+  .md-typeset .dlm-figure {
+    margin-inline: -0.8rem;
+    overflow-x: auto;
+  }
+
+  .dlm-figure > svg {
+    margin: 0 auto;
+  }
+
+  .md-typeset .dlm-figure figcaption {
+    margin-inline: 0.8rem;
+  }
+}
+
+@media (min-width: 44em) {
+  .dlm-figure > svg {
+    width: 516px;
+  }
+
+  .dlm-figure text {
+    font-size: 5px;
+  }
+}
