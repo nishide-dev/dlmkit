@@ -174,6 +174,53 @@ uv run --only-group docs zensical build --clean
 uv run --only-group docs python scripts/check_site_html.py
 ```
 
+### Colours, patterns and the logo
+
+The site's look is five colours: cream `#FFF0DC`, orange `#FF8F2B`, red
+`#E8382C`, blue `#1F4BFF` and near-black `#07080F`, joined by an ordered dither
+of square pixels. The other values in `docs/stylesheets/extra.css` are shades of
+these. Each scheme gives the colours by role:
+
+| Role | Light scheme | Dark scheme |
+|---|---|---|
+| Page, text | cream, near-black | near-black, cream |
+| Links, the current page in the navigation | blue | orange |
+| Title of an admonition | cream on blue, near-black on orange or red, cream on near-black | the same, except near-black on cream |
+| Code | dark shades of blue, orange and red | light tints of the same |
+
+- Orange is never text on the light ground (2.03:1), and blue never on the dark
+  one (3.33:1). In the light scheme orange is a fill under near-black text or
+  part of a pattern.
+- No text is put on a dithered pattern, only on a flat colour.
+- There is no green: inserted and deleted lines of a diff are a blue and a red
+  tint, and keep their signs.
+
+`scripts/check_site_contrast.py` reads the colours from the stylesheet and
+prints the contrast ratio of each pair the site uses; a pair below 4.5:1 for
+text and code, or 3:1 for outlines and icons, fails, and so does a colour that no
+pair names. The pairs are listed in the script, so a rule that puts a colour on
+a new ground needs a new pair. `tests/test_docs_site.py` runs the check.
+
+`scripts/make_site_art.py` draws the logo (the large word, the small cut for the
+header, the mark and the favicon) and the patterns (the wave of the home page,
+the bands and the strips) into `docs/assets/`. The pictures are not edited by
+hand: change the script, run it, and commit both; a test compares the committed
+files with what the script draws.
+
+```bash
+python scripts/check_site_contrast.py
+python scripts/make_site_art.py
+```
+
+The large word is for about 60 pixels of height and more. In the header, at 24
+pixels, its dither would blur, so there each letter has one flat colour in the
+order of the gradient.
+
+The templates in `overrides/` hold the logo of the header, the top of the home
+page and the bands. The first lines of each say what differs from the theme.
+
+### Deployment
+
 The CI job `deploy` publishes the site only from the run of the commit that is
 the head of `main` when the job starts; a run of an older commit publishes
 nothing. If the head's run fails or is cancelled (or cannot read the head of
