@@ -1,9 +1,14 @@
 {#-
   The theme's partials/header.html (zensical-ui 0.0.44, installed with
   Zensical 0.1.5), with one change: the site name in the header is a link to
-  the home page. The theme links only its logo there, and the site shows no
-  logo (stylesheets/extra.css). Compare with that file when the theme is
-  upgraded.
+  the home page that shows the logo, one image for each scheme
+  (stylesheets/extra.css shows the one of the scheme that is on). The theme
+  takes a single image for its own logo, and links only that to the home page.
+  The images have the site name as their alternative text, which names the
+  link and is shown when an image does not load. They are not loaded lazily:
+  their addresses are relative to the first page, and the theme changes the
+  page's address without loading a new one. Compare with that file when the
+  theme is upgraded.
 -#}
 {% set class = "md-header" %}
 {% if "navigation.tabs.sticky" in features %}
@@ -25,7 +30,9 @@
       <div class="md-header__ellipsis">
         <div class="md-header__topic">
           <a href="{{ config.extra.homepage | d(nav.homepage.url, true) | url }}" class="md-ellipsis dlm-home" title="{{ config.site_name | e }}">
-            {{ config.site_name }}
+            {% for ground in ["light", "dark"] %}
+              <img class="dlm-logo dlm-logo--{{ ground }}" src="{{ ('assets/logo/header-' ~ ground ~ '.svg') | url }}" width="98" height="24" alt="{{ config.site_name }}">
+            {% endfor %}
           </a>
         </div>
         <div class="md-header__topic" data-md-component="header-topic">
