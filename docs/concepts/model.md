@@ -116,7 +116,7 @@ from torch import nn
 from transformers import PreTrainedConfig
 from transformers import initialization as init
 
-from dlmkit.models import DiffusionPreTrainedModel, DiffusionModelOutput
+from dlmkit.models import DiffusionModelOutput, DiffusionPreTrainedModel
 
 
 class GatedConfig(PreTrainedConfig):

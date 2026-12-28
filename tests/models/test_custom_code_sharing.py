@@ -39,7 +39,7 @@ from torch import nn
 from transformers import PreTrainedConfig
 
 from dlmkit.methods import mdlm_method
-from dlmkit.models import DiffusionPreTrainedModel, DiffusionModelOutput
+from dlmkit.models import DiffusionModelOutput, DiffusionPreTrainedModel
 from dlmkit.objectives import MDLMObjective
 from dlmkit.registry import register
 

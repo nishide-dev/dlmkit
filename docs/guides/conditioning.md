@@ -40,7 +40,7 @@ import torch
 from torch import Tensor, nn
 from transformers import AutoConfig, AutoModel, PreTrainedConfig
 
-from dlmkit.models import DiffusionPreTrainedModel, DiffusionModelOutput
+from dlmkit.models import DiffusionModelOutput, DiffusionPreTrainedModel
 from dlmkit.types import DiffusionState
 
 LETTERS, LENGTH, CLASSES = 8, 8, 2  # token ids 0..7; the mask token is id 8
