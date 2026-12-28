@@ -28,6 +28,8 @@ lightning_logs/
 .idea/
 .DS_Store
 
-# Coding agents' local settings and state; only the shared skills are tracked
+# Coding agents' local settings, state and skills; only the Sumi skill is tracked
 /.claude/*
 !/.claude/skills/
+/.claude/skills/*
+!/.claude/skills/sumi/
