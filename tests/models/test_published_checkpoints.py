@@ -20,13 +20,12 @@ import torch
 from transformers import (
     AutoModel,
     DiffusionGemmaConfig,
-    DiffusionGemmaForBlockDiffusion,
 )
 from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
 import dlmkit.methods
 from dlmkit.exceptions import IncompatibleComponentsError
-from dlmkit.models import DiffusionGemmaWrapper, convert_checkpoint
+from dlmkit.models import DiffusionGemmaForBlockDiffusion, convert_checkpoint
 from tests.models import test_udlm_duo
 from tests.models.ports import test_diffusion_gemma as gemma
 from tests.support.published_checkpoints import CHECKPOINTS, made
@@ -93,7 +92,7 @@ def _small_model(name: str) -> Any:
             vision_config=dict(gemma.VISION),
             canvas_length=256,
         )
-        return DiffusionGemmaWrapper(DiffusionGemmaForBlockDiffusion(config))
+        return DiffusionGemmaForBlockDiffusion(config)
     model_type, sizes = SMALL[row["model"]]
     fields = dict(sizes)
     if (block_size := _number(r"block-size(\d+)", name)) is not None:
@@ -148,22 +147,22 @@ def test_the_way_to_load_is_the_one_that_takes_the_checkpoint(
     name: str, tmp_path: Path
 ) -> None:
     """``convert_checkpoint`` takes exactly the rows that name it (here it then
-    finds no files), and DiffusionGemma alone has the wrapper. That
+    finds no files), and DiffusionGemma alone names its class. That
     ``AutoModel`` gives the class of the row is in the next test."""
     row = ROWS[name]
     with pytest.raises((ValueError, OSError)) as raised:
         convert_checkpoint(name, tmp_path)
     refused = "convert_checkpoint converts only" in str(raised.value)
     assert refused is (row["loaded_with"] != "convert_checkpoint")
-    wrapped = row["model"] == "DiffusionGemmaForBlockDiffusion"
-    assert wrapped is (row["loaded_with"] == "DiffusionGemmaWrapper")
+    named = row["model"] == "DiffusionGemmaForBlockDiffusion"
+    assert named is (row["loaded_with"] == "DiffusionGemmaForBlockDiffusion")
 
 
 @each_row
 def test_the_method_and_the_sampler_are_built_and_accept_the_model(name: str) -> None:
     model = _small_model(name)
-    network = getattr(model, "upstream", model)
-    assert type(network).__name__ == ROWS[name]["model"]
+    assert type(model).__module__.startswith("dlmkit.models.")
+    assert type(model).__name__ == ROWS[name]["model"]
     bound = made(ROWS[name]["method"], model).bind(model)
     sampler = made(ROWS[name]["sampler"], model)
     options: dict[str, Any]

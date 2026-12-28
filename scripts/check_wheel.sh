@@ -73,6 +73,7 @@ TESTS=(
     tests/models/test_bd3lm_loading.py
     tests/models/test_cache_under_checkpointing.py
     tests/models/test_ddit_body.py
+    tests/models/test_diffusion_gemma_model.py
     tests/models/test_diffusion_gemma_network_call.py
     tests/models/test_diffusion_gemma_upstream.py
     tests/models/test_dream_config.py

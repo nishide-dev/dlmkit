@@ -31,7 +31,7 @@ Before the tests were moved to this form, most of them compared these classes wi
 | MDLM, BD3-LM, SEDD, UDLM, Duo | The records; the golden outputs of MDLM and SEDD | The same method over `DDiTModel` with the same weights, bit for bit: predictions in float64, float32 and bfloat16, loss, metrics and gradients also with dropout, samples, and the likelihood bounds of BD3-LM, SEDD, UDLM and Duo |
 | Gaussian embedding diffusion and FLUNG's flow | The records; the golden outputs of the Gaussian method | The same method over the model's network and table held apart, bit for bit |
 | ELF | The records; the golden predictions, losses and samples; the prediction as the network's own output, bit for bit; the loss, metrics and gradients by the formulas (relative 1e-5, absolute 1e-6) | The two forms of the sampler |
-| DiffusionGemma | The records; transformers' own calls and `generate`, bit for bit, in float64 and bfloat16 | The cache |
+| DiffusionGemma | The records; transformers' own calls and `generate` on another object, of transformers' own class with the same weights, bit for bit, in float64 and bfloat16 | The cache; without a `timestep`, every field of the output of transformers' call |
 | FLUNG, Nemotron-Labs-Sigma | The records; the publishers' recorded calls and generation | The cache; other forms of the same call |
 
 What the records hold differs by family. All have predictions and samples. DiffusionGemma, FLUNG and Nemotron-Labs-Sigma have no loss. A likelihood bound is recorded for BD3-LM, block diffusion, SEDD, UDLM, Duo and D3PM.
@@ -77,7 +77,7 @@ The files are named here by their present names. In the commits of these runs, w
 
 **What the two harnesses judge now.** At those commits they also ran the `DiffusionLanguageModel` of the time against the same references and compared the two models. The scripts in the repository no longer do: they compare the classes of this section with the publishers' references alone. A verdict `pass` therefore says that the comparison ran and met the registered criterion against those references, and nothing about another implementation. Whether the current scripts give the same verdicts on the published weights has not been checked by a run.
 
-**The published DiffusionGemma weights.** The harness `tests/models/ports/published_gate_diffusion_gemma.py` compared the wrapped model with transformers' own calls and `generate` on the same loaded object, in one process, in bfloat16 on two GPUs: all 255 planned comparisons passed. The run used another split of the layers over the two GPUs than the registered comparison made earlier with DLMKit's own network, because runs with that split had stopped with a CUDA error at the largest input. The cause of the error is not established; the conditions under which it was and was not reported are in [the diagnosis](published-ports.md#the-cuda-error-at-the-largest-input-a-diagnosis). No comparison on the CPU is registered for these weights.
+**The published DiffusionGemma weights.** The harness `tests/models/ports/published_gate_diffusion_gemma.py` compared transformers' model in DLMKit's wrapper of that time (`DiffusionGemmaWrapper`, since replaced by the class `DiffusionGemmaForBlockDiffusion`) with transformers' own calls and `generate` on the same loaded object, in one process, in bfloat16 on two GPUs: all 255 planned comparisons passed. The run used another split of the layers over the two GPUs than the registered comparison made earlier with DLMKit's own network, because runs with that split had stopped with a CUDA error at the largest input. The cause of the error is not established; the conditions under which it was and was not reported are in [the diagnosis](published-ports.md#the-cuda-error-at-the-largest-input-a-diagnosis). No comparison on the CPU is registered for these weights.
 
 The numbers, the conditions and what these runs do not show, for the paragraphs above on Dream, DiffuCoder, Nemotron-Labs-Diffusion and DiffusionGemma, are in [The publisher-named models on the published weights](published-ports.md#the-publisher-named-models-on-the-published-weights).
 
@@ -102,7 +102,7 @@ Nothing below was run, or no agreement was judged.
 
 **LLaDA, Dream and Nemotron-Labs-Diffusion**: gradient checkpointing with `use_reentrant=True`; the published checkpoints not named above, among them the DiffuCoder Base and Instruct models and the other five Nemotron-Labs-Diffusion models; for LLaDA-8B-Base and LLaDA 1.5, everything beyond the replayed references above.
 
-**DiffusionGemma**: images, and merging adapters into it.
+**DiffusionGemma**: images; the outputs of the class `DiffusionGemmaForBlockDiffusion` on the published weights; PEFT configurations with a `task_type`.
 
 **MDLM and BD3-LM**: a GPU with the two classes; on the published weights, the loss and the gradients, BD3-LM's sampler, and everything else beyond the runs above; the lm-evaluation-harness adapter with BD3-LM, and with MDLM beyond the one small example; merging LoRA adapters into BD3-LM; reading BD3-LM's range of times from an offloaded scalar.
 

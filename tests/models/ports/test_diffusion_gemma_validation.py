@@ -2,6 +2,7 @@
 judgement, the result schema, the inputs and the device placement) and their
 whole pipeline on a tiny random checkpoint on the CPU."""
 
+import copy
 import json
 import math
 import os
@@ -18,7 +19,7 @@ from transformers.models.diffusion_gemma import (
     DiffusionGemmaForBlockDiffusion,
 )
 
-from dlmkit.models import DiffusionGemmaWrapper
+from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
 from tests.models.ports import diffusion_gemma_validation as v
 from tests.models.ports.test_diffusion_gemma_published import write_published
 from tests.support.published_checkpoints import CHECKPOINTS
@@ -432,11 +433,12 @@ def test_layers_split_at_the_given_index() -> None:
 
 
 def _on_meta(config: DiffusionGemmaConfig) -> DiffusionGemmaForBlockDiffusion:
-    """The publisher's class, whose modules the port holds under the same
-    names."""
+    """The publisher's class, whose tensors DLMKit's class holds under the
+    same names."""
     with torch.device("meta"):
         upstream = DiffusionGemmaForBlockDiffusion(config)
-    assert DiffusionGemmaWrapper(upstream).upstream is upstream
+        own = OwnDiffusionGemma(copy.deepcopy(config))
+    assert v.tensor_names(own) == v.tensor_names(upstream)
     return upstream
 
 
@@ -569,9 +571,7 @@ def test_the_implementations_must_be_one_each(tmp_path: Path) -> None:
     import types
 
     write_published(tmp_path, seed=3)
-    port = DiffusionGemmaWrapper(
-        DiffusionGemmaForBlockDiffusion.from_pretrained(tmp_path)
-    )
+    port = OwnDiffusionGemma.from_pretrained(tmp_path)
     module = next(
         module for module in port.modules() if type(module).__name__.endswith("Experts")
     )

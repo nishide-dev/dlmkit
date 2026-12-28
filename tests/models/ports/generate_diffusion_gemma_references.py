@@ -216,15 +216,20 @@ def load_publisher(
     first_layers: int,
     experts: str | None,
     loading: dict[str, Any] | None = None,
+    model_class: type[
+        DiffusionGemmaForBlockDiffusion
+    ] = DiffusionGemmaForBlockDiffusion,
 ) -> tuple[DiffusionGemmaForBlockDiffusion, dict[str, str]]:
     """transformers' model in bfloat16 over ``placed``, and its placement by
     device label (checked tensor by tensor after loading). ``loading``
-    receives transformers' loading report (missing keys and the like)."""
+    receives transformers' loading report (missing keys and the like).
+    ``model_class`` is transformers' own class for the reference; the tools
+    that need DLMKit's pass it."""
     # A local directory (the tiny run) has no revision; transformers ignores it.
     pinned = revision or "main"
     config = TransformersDiffusionGemmaConfig.from_pretrained(name, revision=pinned)
     with torch.device("meta"):
-        skeleton = DiffusionGemmaForBlockDiffusion(config)
+        skeleton = model_class(config)
         skeleton.tie_weights()
     labels = v.device_labels(len(placed))
     placement = v.device_map(skeleton, labels, first_layers)
@@ -235,7 +240,7 @@ def load_publisher(
     # With the loading report, from_pretrained returns a pair.
     model, report = cast(
         tuple[DiffusionGemmaForBlockDiffusion, dict[str, Any]],
-        DiffusionGemmaForBlockDiffusion.from_pretrained(
+        model_class.from_pretrained(
             name,
             revision=pinned,
             dtype=DTYPE,

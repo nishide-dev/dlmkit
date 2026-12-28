@@ -1,8 +1,8 @@
-"""The published form of DiffusionGemma, read by transformers' own class and
-called through ``DiffusionGemmaWrapper``, at a tiny size with random weights,
+"""The published form of DiffusionGemma, read by DLMKit's class
+``DiffusionGemmaForBlockDiffusion``, at a tiny size with random weights,
 and the method ``diffusion_gemma_method``.
 
-The checkpoints are written by ``DiffusionGemmaForBlockDiffusion.save_pretrained``;
+The checkpoints are written by the ``save_pretrained`` of transformers' own class;
 a loaded one is compared with the model that wrote it on the first canvas, bit
 for bit in float64 and in bfloat16, inside and beyond the window.
 
@@ -29,7 +29,7 @@ from transformers.models.diffusion_gemma import (
 )
 
 from dlmkit.methods import diffusion_gemma_method
-from dlmkit.models import DiffusionGemmaWrapper
+from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
 from dlmkit.objectives import D3PMObjective, InferenceOnlyObjective, Objective
 from dlmkit.parameterizations import SoftmaxParameterization
 from dlmkit.processes import UniformDiffusion
@@ -189,13 +189,11 @@ def write_published(
     return load_file(directory / "model.safetensors"), publisher.eval()
 
 
-def _load(directory: Path) -> tuple[DiffusionGemmaWrapper, dict[str, Any]]:
+def _load(directory: Path) -> tuple[OwnDiffusionGemma, dict[str, Any]]:
     # transformers' annotation (the model alone) does not describe the pair.
-    loaded: Any = DiffusionGemmaForBlockDiffusion.from_pretrained(
-        directory, output_loading_info=True
-    )
+    loaded: Any = OwnDiffusionGemma.from_pretrained(directory, output_loading_info=True)
     model, info = loaded
-    return DiffusionGemmaWrapper(model), info
+    return model, info
 
 
 def test_a_publishers_checkpoint_loads_with_every_weight_accounted_for(
@@ -209,12 +207,12 @@ def test_a_publishers_checkpoint_loads_with_every_weight_accounted_for(
     assert not info["mismatched_keys"]
     # The ties: the encoder's parameters are the decoder's, the output
     # layer is the decoder's input embedding.
-    decoder = dict(network.decoder.named_parameters())
-    for name, parameter in network.encoder.named_parameters():
+    decoder = dict(network.model.decoder.named_parameters())
+    for name, parameter in network.model.encoder.language_model.named_parameters():
         assert parameter is decoder[name], name
-    assert network.lm_head.weight is network.decoder.embed_tokens.weight
+    assert network.lm_head.weight is network.model.decoder.embed_tokens.weight
     # Every tensor is the publisher's: those of the file, and the tied ones.
-    loaded, reference = network.upstream.state_dict(), publisher.state_dict()
+    loaded, reference = network.state_dict(), publisher.state_dict()
     for tensors in (state, reference):
         for key, value in tensors.items():
             assert torch.equal(loaded[key], value), key
@@ -245,7 +243,7 @@ def test_the_loaded_logits_are_the_publishers_bit_for_bit(
     network, _ = _load(tmp_path)
     network = network.to(dtype)
     # transformers' default experts take no float64.
-    network.upstream.set_experts_implementation("eager")
+    network.set_experts_implementation("eager")
     publisher = publisher.to(dtype)
     tokens = _tokens(2, clean + C, seed=1)
     ours = _call(network.eval(), tokens, clean)
@@ -295,7 +293,7 @@ def test_both_forms_of_the_text_configuration_read_the_same_network(
     network, info = _load(tmp_path)
     assert not info["missing_keys"] and not info["unexpected_keys"]
     network = network.to(torch.float64)
-    network.upstream.set_experts_implementation("eager")
+    network.set_experts_implementation("eager")
     publisher = publisher.to(torch.float64)
     tokens = _tokens(2, 20 + C, seed=4)
     _, canvas = _publisher_call(
@@ -384,7 +382,7 @@ def test_the_real_checkpoints_names_and_shapes_fit_the_network() -> None:
     assert len(vision) == 356
     # Every tensor is one of the network's, with its shape.
     with torch.device("meta"):
-        network = DiffusionGemmaForBlockDiffusion(DiffusionGemmaConfig(**PUBLISHED))
+        network = OwnDiffusionGemma(DiffusionGemmaConfig(**PUBLISHED))
     expected = {
         name: tuple(value.shape) for name, value in network.state_dict().items()
     }
@@ -423,14 +421,15 @@ def test_the_method_has_the_published_structure() -> None:
 def test_a_loss_is_refused_before_the_encoder_or_decoder_runs(
     objective: type[Objective], message: str
 ) -> None:
-    upstream = small_diffusion_gemma.upstream()
     method = diffusion_gemma_method(vocab_size=V).swap(objective=objective())
-    model = method.bind(DiffusionGemmaWrapper(upstream))
+    model = method.bind(small_diffusion_gemma.own(small_diffusion_gemma.upstream()))
     network = model.network
-    assert isinstance(network, DiffusionGemmaWrapper)
+    assert isinstance(network, OwnDiffusionGemma)
     calls: list[str] = []
-    network.encoder.register_forward_pre_hook(lambda *_: calls.append("encoder"))
-    network.decoder.register_forward_pre_hook(lambda *_: calls.append("decoder"))
+    network.model.encoder.language_model.register_forward_pre_hook(
+        lambda *_: calls.append("encoder")
+    )
+    network.model.decoder.register_forward_pre_hook(lambda *_: calls.append("decoder"))
     tokens = _tokens(2, 16, seed=9)
     with pytest.raises(ValueError, match=message):
         model(input_ids=tokens, generator=torch.Generator().manual_seed(0))

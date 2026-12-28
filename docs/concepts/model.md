@@ -6,7 +6,7 @@ Status: implemented (the call was first released in 0.1.0; later additions are n
 
 ## Calling a network
 
-Each network is a `PreTrainedModel` that can be used on its own, read back with `from_pretrained` of its own class; `import dlmkit.models` registers the classes of the published families in `AutoConfig` / `AutoModel` ([which ones](methods.md#registration-with-transformers-auto-classes); `auto_map` and `trust_remote_code` are not used). All are called the same way. DiffusionGemma is transformers' own class; `DiffusionGemmaWrapper` gives it this call.
+Each network is a `PreTrainedModel` that can be used on its own, read back with `from_pretrained` of its own class; `import dlmkit.models` registers the classes of the published families in `AutoConfig` / `AutoModel` ([which ones](methods.md#registration-with-transformers-auto-classes); `auto_map` and `trust_remote_code` are not used). All are called the same way. `DiffusionGemmaForBlockDiffusion` extends transformers' class of the same name and is not registered.
 
 ```text
 network(input_ids=None, timestep=None, attention_mask=None, *, latents=None, ...) -> DiffusionModelOutput
@@ -42,7 +42,7 @@ network(input_ids=None, timestep=None, attention_mask=None, *, latents=None, ...
 | `EmbeddingDiffusionModel` | `dlmkit_embedding_diffusion` | Continuous states | An embedding table and one of the next two networks ([Diffusion over an embedding table](../models/embedding-diffusion.md)) |
 | `DDiTModel` | `dlmkit_ddit` | Tokens given `vocab_size`, continuous states given `embedding_dim`; with continuous states, `output="logits"` returns logits over `vocab_size` instead of states, and `self_condition=True` also reads a previous estimate of the clean state | DLMKit's own: the DiT shape and names of the MDLM and SEDD reference implementations, to build in code. `time_conditioning`. `rotary_frequencies`: the float32 expression of the rotary frequencies, `"negative_power"` (`10000^(-2j / d)`, the default, which the recorded reference outputs use) or `"reciprocal"` (`1 / 10000^(2j / d)`, which the publisher-named classes with a DDiT compute); other values are refused when the configuration is built, and a configuration saved without the field reads the default |
 | `TransformerModel` | `dlmkit_transformer` | As `DDiTModel` | DLMKit's own bidirectional Transformer conditioned on time, to build in code |
-| `DiffusionGemmaWrapper` | none | Tokens | transformers' `DiffusionGemmaForBlockDiffusion`. Reads the time, and takes one form of state only: a clean prefix read causally, then a canvas ([DiffusionGemma](../models/diffusiongemma.md)) |
+| `DiffusionGemmaForBlockDiffusion` | transformers' `DiffusionGemmaConfig` | Tokens | A subclass of transformers' class of the same name, whose own call it keeps when no `timestep` is given. Reads the time, and takes one form of state only: a clean prefix read causally, then a canvas ([DiffusionGemma](../models/diffusiongemma.md)) |
 
 ### Self-conditioning in DDiT and Transformer
 
@@ -58,7 +58,7 @@ A network exposes, as attributes, the settings that `bind` and the samplers chec
 - `token_representation` (a model that holds an embedding table or an encoder): how it is read, which `bind` checks and the bound object gives as `representation`.
 - `state_type`, and `state_inputs` (which fields of the state are passed under which keywords).
 - `capabilities`: what the call takes beyond this ([Attention structure, position ids and a time per position](attention-structure.md)).
-- `cache_layer_types` (networks that declare `prefix_cache`): the transformers cache layer classes `predict` accepts in a `cache` for the network, `(DynamicLayer,)` by default. Only DiffusionGemma's wrapper declares more (`DynamicSlidingWindowLayer` too), and it checks the order of the layers itself ([The cache of a clean prefix](attention-structure.md#the-cache-of-a-clean-prefix)).
+- `cache_layer_types` (networks that declare `prefix_cache`): the transformers cache layer classes `predict` accepts in a `cache` for the network, `(DynamicLayer,)` by default. Only `DiffusionGemmaForBlockDiffusion` declares more (`DynamicSlidingWindowLayer` too), and it checks the order of the layers itself ([The cache of a clean prefix](attention-structure.md#the-cache-of-a-clean-prefix)).
 
 | Capability (`dlmkit.protocols.NETWORK_CAPABILITIES`) | The call takes | Declared by |
 |---|---|---|
@@ -73,7 +73,7 @@ A network exposes, as attributes, the settings that `bind` and the samplers chec
 
 `EmbeddingDiffusionModel` declares the capabilities of the network inside it.
 
-The base class of the models is `DiffusionPreTrainedModel`: every model in the table of networks above but DiffusionGemma's wrapper subclasses it, and so does a model of your own ([New networks](../guides/new-method.md)). Module names such as `attn_qkv` and `attn_out` (the DDiT networks) can be used in PEFT's `target_modules`. `_no_split_modules` are the classes of the blocks.
+The base class of the models is `DiffusionPreTrainedModel`: every model in the table of networks above but `DiffusionGemmaForBlockDiffusion`, which extends transformers' class, subclasses it, and so does a model of your own ([New networks](../guides/new-method.md)). Module names such as `attn_qkv` and `attn_out` (the DDiT networks) can be used in PEFT's `target_modules`. `_no_split_modules` are the classes of the blocks.
 
 What the networks declare to transformers:
 

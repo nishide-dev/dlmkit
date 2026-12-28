@@ -56,7 +56,6 @@ import torch
 from safetensors.torch import save_file
 from torch import Tensor
 from transformers import DiffusionGemmaConfig as UpstreamGemmaConfig
-from transformers import DiffusionGemmaForBlockDiffusion
 
 from dlmkit.models import (
     DDiTConfig,
@@ -83,6 +82,9 @@ from tests.baseline import inputs, procedures
 # absent there; that alone selects the earlier names, for all of the models: at
 # that commit some of the later names were those of modules with other classes of
 # the same name.
+# At that commit DiffusionGemma's network held transformers' model, whose class
+# is now a base of DLMKit's: ``_gemma_holder`` is the class that held it.
+_gemma_holder: Any = None
 try:
     from dlmkit.models.ddit.configuration_published_ddit import (
         BD3LMConfig,
@@ -92,7 +94,7 @@ try:
     from dlmkit.models.ddit.modeling_published_ddit import BD3LM, MDLM, SEDD
     from dlmkit.models.ddit.modeling_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
     from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import (
-        DiffusionGemmaWrapper,
+        DiffusionGemmaForBlockDiffusion,
     )
     from dlmkit.models.dream.configuration_dream import DreamConfig
     from dlmkit.models.dream.modeling_dream import DreamModel
@@ -137,9 +139,10 @@ except ModuleNotFoundError as error:
     UDLM = _pinned("ddit._plain_udlm_duo", "UDLM")
     DUOConfig = _pinned("ddit._plain_udlm_duo", "DUOConfig")
     UDLMConfig = _pinned("ddit._plain_udlm_duo", "UDLMConfig")
-    DiffusionGemmaWrapper = _pinned(
-        "diffusion_gemma._plain_modeling", "DiffusionGemmaWrapper"
-    )
+    DiffusionGemmaForBlockDiffusion = import_module(
+        "transformers"
+    ).DiffusionGemmaForBlockDiffusion
+    _gemma_holder = _pinned("diffusion_gemma._plain_modeling", "DiffusionGemmaWrapper")
     DreamConfig = _pinned("dream._plain_configuration", "DreamConfig")
     DreamModel = _pinned("dream._plain_modeling", "DreamModel")
     ELFConfig = _pinned("elf._plain_configuration", "ELFConfig")
@@ -326,8 +329,8 @@ def nemotron_causal_block(seed: int) -> BoundMethod:
 
 
 def diffusion_gemma(seed: int = 1) -> BoundMethod:
-    """transformers' model in DLMKit's wrapper, with a small vision part,
-    which its configuration requires and no case runs."""
+    """DiffusionGemma with a small vision part, which its configuration
+    requires and no case runs."""
     config = UpstreamGemmaConfig(
         text_config={
             "vocab_size": inputs.VOCAB,
@@ -362,10 +365,12 @@ def diffusion_gemma(seed: int = 1) -> BoundMethod:
         },
         canvas_length=inputs.CANVAS,
     )
-    upstream = DiffusionGemmaForBlockDiffusion(config)
-    initialised("diffusion_gemma", upstream, seed)
+    network: Any = DiffusionGemmaForBlockDiffusion(config)
+    initialised("diffusion_gemma", network, seed)
     method = presets.diffusion_gemma_method(vocab_size=inputs.VOCAB)
-    return method.bind(DiffusionGemmaWrapper(upstream))
+    if _gemma_holder is not None:
+        network = _gemma_holder(network)
+    return method.bind(network)
 
 
 DDIT_SIZES: dict[str, Any] = {

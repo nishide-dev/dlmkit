@@ -9,7 +9,10 @@ publisher's checkpoint whose ``model_type`` is one of theirs. The import raises
 ``ValueError`` when one of these ``model_type`` is already registered with
 another class. DLMKit's own networks (:class:`TransformerModel`,
 :class:`DDiTModel`, ...) are not registered: read a saved one with the
-``from_pretrained`` of its class.
+``from_pretrained`` of its class. So is :class:`DiffusionGemmaForBlockDiffusion`,
+a subclass of transformers' class of the same name: the Auto classes keep giving
+transformers' classes for its ``model_type``, which DLMKit's samplers do not
+take.
 
 A model holds the network; :class:`ELF` also holds its frozen encoder and its
 unembedding, and :class:`EmbeddingDiffusionModel` its embedding table. The
@@ -34,7 +37,7 @@ from dlmkit.models.ddit.modeling_ddit import DDiTModel
 from dlmkit.models.ddit.modeling_published_ddit import BD3LM, MDLM, SEDD
 from dlmkit.models.ddit.modeling_udlm_duo import DUO, UDLM, DUOConfig, UDLMConfig
 from dlmkit.models.diffusion_gemma.modeling_diffusion_gemma import (
-    DiffusionGemmaWrapper,
+    DiffusionGemmaForBlockDiffusion,
 )
 from dlmkit.models.dream.configuration_dream import DreamConfig
 from dlmkit.models.dream.modeling_dream import DreamModel
@@ -80,7 +83,7 @@ __all__ = [
     "DDiTConfig",
     "DDiTModel",
     "DUOConfig",
-    "DiffusionGemmaWrapper",
+    "DiffusionGemmaForBlockDiffusion",
     "DiffusionModelOutput",
     "DiffusionPreTrainedModel",
     "DreamConfig",
