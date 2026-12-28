@@ -19,7 +19,7 @@ import subprocess
 import sys
 from collections import Counter as Tally
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
@@ -59,11 +59,13 @@ from dlmkit.models import (
 )
 from dlmkit.registry import to_config
 from dlmkit.samplers import LLaDASampler, NemotronDiffusionSampler, StepSampler
+from dlmkit.types import DiffusionState
 from tests.models.test_nemotron_loading import _published
 from tests.models.test_tied_embeddings import _transformers_warnings
 from tests.support import nemotron_reference as routine
 from tests.support.bits import assert_same_bits, same_values
 from tests.support.bound_methods import Counter
+from tests.support.comparisons import assert_same_prediction
 from tests.support.nemotron_reference import MASK, Bias, Rule
 from tests.support.published_checkpoints import CHECKPOINTS, made
 
@@ -417,6 +419,32 @@ def test_generate_leaves_the_model_as_it_was(fails: bool) -> None:
     assert all(parameter.grad is None for parameter in model.parameters())
 
 
+@pytest.mark.parametrize("fails", [False, True], ids=["returns", "raises"])
+def test_the_predictions_are_the_same_before_and_after(fails: bool) -> None:
+    """Of a method bound before the generation and of one bound after it, also
+    when the generation raised; and a second generation gives the first's
+    tokens."""
+    model = _model()
+    bound = _method().bind(model)
+    state = DiffusionState(
+        x=torch.tensor([[20, MASK, 22, MASK]]), t=torch.tensor([0.5])
+    )
+    options: dict[str, Any] = {"max_new_tokens": NEW, "block_length": BLOCK}
+    with torch.no_grad():
+        before = bound.predict(state)
+        first = _output(model, PROMPT, **options)
+        if fails:
+            handle = model.encoder.layers[1].register_forward_hook(_raise)
+            with pytest.raises(RuntimeError, match="stopped"):
+                model.generate(PROMPT, **options)
+            handle.remove()
+        assert_same_prediction(bound.predict(state), before)
+        assert_same_prediction(_method().bind(model).predict(state), before)
+    again = _output(model, PROMPT, **options)
+    assert_same_bits(again.sequences, first.sequences, "tokens")
+    assert again.nfe == first.nfe
+
+
 # --- against the reference of the publishers' routine -------------------------------
 
 
@@ -506,6 +534,101 @@ def test_the_ids_are_the_routines_unless_a_mask_is_left_before_the_eos(
     endings = {"no eos", "mask before the eos", "eos seed", "eos over a masked seed"}
     assert set(seen) == (endings | {"eos inside"} if block > 1 else endings)
     assert longer > 0
+
+
+@dataclass(frozen=True)
+class _Kinds(Bias):
+    """A bias that keeps, for each call, whether it is causal."""
+
+    causal: list[bool] = field(default_factory=list)
+
+    def __call__(
+        self, logits: Tensor, first_tokens: Tensor, offset: int, causal: bool
+    ) -> Tensor:
+        self.causal.append(causal)
+        return super().__call__(logits, first_tokens, offset, causal)
+
+
+def _state_after(causal_calls: list[bool]) -> Tensor:
+    """The state of ``_generator()`` after the draws of these calls: a token
+    after a causal call, a uniform per block position and token after a block
+    call."""
+    generator = _generator()
+    for causal in causal_calls:
+        if causal:
+            weights = torch.ones(1, routine.VOCAB, dtype=torch.float64)
+            torch.multinomial(weights, 1, generator=generator)
+        else:
+            shape = (1, BLOCK, routine.VOCAB)
+            torch.rand(shape, dtype=torch.float64, generator=generator)
+    return generator.get_state()
+
+
+# The rules of each ending, and the calls (True: causal) that only the routine
+# makes at its end; None where generate makes more.
+DRAWS: dict[str, tuple[tuple[Rule, ...], list[bool] | None]] = {
+    "no eos": ((), [True]),
+    "eos inside": ((_revealed_at(6),), [True]),
+    "eos over a masked seed": ((_seed_at(4, MASK), _revealed_at(4)), [True]),
+    "eos seed": ((_seed_at(4),), [False, True]),
+    "mask before the eos": (
+        (_revealed_at(1, token=MASK, strength=20.0), _revealed_at(2)),
+        None,
+    ),
+}
+
+
+@pytest.mark.parametrize("temperature", [0.0, 0.8])
+@pytest.mark.parametrize("name", list(DRAWS))
+def test_the_draws_against_those_of_the_routine(name: str, temperature: float) -> None:
+    """Above temperature 0 the generator never ends in the routine's state,
+    although the draws they share are the same. The routine draws a token after
+    a causal call that follows its last block, where ``generate`` makes no call;
+    after an EOS seed it draws for one call on that block too. With a mask left
+    before the EOS, ``generate`` goes on and draws more. Each state is that of
+    the draws of the calls observed. At temperature 0 neither draws."""
+    rules, routines_own = DRAWS[name]
+    driven, model = _model(dtype=torch.float64), _model(dtype=torch.float64)
+    theirs, mine = _Kinds(rules), _Kinds(rules)
+    generators = _generator(), _generator()
+    prompt = PROMPT[:1]
+    expected = routine.reference(
+        driven,
+        prompt,
+        NEW,
+        BLOCK,
+        temperature=temperature,
+        eos_token_id=EOS,
+        generator=generators[0],
+        bias=theirs,
+    )
+    routine.install(model, mine)
+    output = _output(
+        model,
+        prompt,
+        max_new_tokens=NEW,
+        block_length=BLOCK,
+        threshold=False,
+        temperature=temperature,
+        generator=generators[1],
+    )
+    assert _ending(expected, BLOCK) == name
+    if routines_own is None:
+        # The same calls up to the routine's last one, then more.
+        shared = len(theirs.causal)
+        assert mine.causal[:shared] == theirs.causal
+        assert len(mine.causal) > shared
+    else:
+        assert theirs.causal == [*mine.causal, *routines_own]
+    states = [generator.get_state() for generator in generators]
+    if temperature == 0:
+        assert all(torch.equal(state, _generator().get_state()) for state in states)
+        return
+    assert torch.equal(states[0], _state_after(theirs.causal))
+    assert torch.equal(states[1], _state_after(mine.causal))
+    assert not torch.equal(states[0], states[1])
+    width = expected.tokens.shape[1]
+    assert_same_bits(output.sequences[:, :width], expected.tokens, "ids")
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16, torch.float16])
