@@ -331,7 +331,7 @@ assert torch.equal(sampled.tokens, ids)
 |---|---|---|---|
 | `input_ids` | `prompt_ids` | `prompt` | required |
 | `attention_mask` | `attention_mask` | `attention_mask` | none |
-| `max_new_tokens` | `seq_len` − prompt length | `gen_length` | required (the publisher's is 128) |
+| `max_new_tokens` | `seq_len` − prompt length | `gen_length` | 128, the publisher's |
 | `steps` | `num_steps` | `steps` | 128 |
 | `block_length` | `block_length` | `block_length` | one block |
 | `temperature` | `temperature` | `temperature` | 0 |
@@ -340,7 +340,8 @@ assert torch.equal(sampled.tokens, ids)
 | `confidence_eos_token_id` | `confidence_eos_token_id` | `confidence_eos_eot_inf` (a switch; see above) | none |
 | `generator` | `generator` | none (torch's global generator) | torch's default generator |
 
-- **What it returns.** The prompts and the generated tokens. With `return_dict_in_generate=True`, a `ModelOutput` with `sequences`, `nfe` (the number of model calls), `num_masked` (per row, the generated positions that still hold the mask token) and `lengths`, which is `None` for LLaDA.
+- **The length.** Without `max_new_tokens`, 128 positions are generated: the default `gen_length` of LLaDA's `generate.py`, and LLaDA's value only, not one for every model. A `block_length` that is given must divide it.
+- **What it returns.** The prompts and the generated tokens. With `return_dict_in_generate=True`, a `dlmkit.models.DiffusionGenerateOutput` (a `ModelOutput`) with `sequences`, `nfe` (the number of model calls), `num_masked` (per row, the generated positions that still hold the mask token) and `lengths`, which is `None` for LLaDA.
 - **No end-of-sequence rule.** Every row has `max_new_tokens` generated positions, and tokens after an end-of-sequence token are returned as they are. `confidence_eos_token_id` changes the order in which positions are revealed; it does not stop anything.
 - **It is not transformers' `generate`.** The model does not derive from `GenerationMixin`: `can_generate()` is false, and no `generation_config` is read, attached or saved. Arguments of transformers' that are not in the table (`generation_config`, `max_length`, `eos_token_id`, `logits_processor`, `stopping_criteria`, `streamer`, `num_beams`, `num_return_sequences`, ...) raise `TypeError`. The `generation_config.json` of the three published checkpoints was read once, from local copies: it holds token ids and a version only, none of the settings above.
 - **Another method or sampler.** `generate` takes neither: call `sampler.sample(model, method=method, ...)`. A setting that is left out, or `None`, has the value of `llada_sampler()`. Whether the weights were trained with the default method is not checked.
