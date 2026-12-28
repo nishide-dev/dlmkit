@@ -40,6 +40,7 @@ compares.
 
 import argparse
 import datetime
+import inspect
 import json
 import sys
 import tempfile
@@ -57,6 +58,8 @@ from safetensors.torch import save_file
 from torch import Tensor
 from transformers import DiffusionGemmaConfig as UpstreamGemmaConfig
 
+from dlmkit import evaluation
+from dlmkit.evaluation.metrics import discrete_time, likelihood, score_entropy
 from dlmkit.models import (
     DDiTConfig,
     EmbeddingRepresentationConfig,
@@ -811,12 +814,37 @@ def computed(value: Any) -> Any:
     return value
 
 
+EVALUATION_ENTRIES: tuple[tuple[Any, str, str], ...] = (
+    (evaluation, "evaluate", "evaluate_bound"),
+    (likelihood, "masked_diffusion_nelbo", "_masked_diffusion_nelbo"),
+    (score_entropy, "score_entropy_nelbo", "_score_entropy_nelbo"),
+    (discrete_time, "discrete_time_nelbo", "_discrete_time_nelbo"),
+)
+"""The functions that take the bound object: their module, their name at the
+pinned commit and the name that the procedures call."""
+
+
 @contextmanager
 def _bound_entries() -> Generator[None]:
-    """At the pinned commit ``sample`` and ``scheduler`` themselves take the
-    bound object; there, give them the names that the procedures call. Where the
-    names exist, nothing is changed."""
+    """At the pinned commit ``sample``, ``scheduler``, ``evaluate``,
+    ``sweep_samplers`` and the likelihood functions themselves take the bound
+    object; there, give them the names and the form that the procedures call.
+    Where the names exist, nothing is changed."""
     with ExitStack() as stack:
+        for module, name, now in EVALUATION_ENTRIES:
+            if not hasattr(module, now):
+                stack.enter_context(
+                    mock.patch.object(module, now, getattr(module, name), create=True)
+                )
+        if "method" not in inspect.signature(procedures.sweep_samplers).parameters:
+            sweep = procedures.sweep_samplers
+
+            def sweep_model(model: Any, *args: Any, method: Any, **options: Any):
+                return sweep(method.bind(model), *args, **options)
+
+            stack.enter_context(
+                mock.patch.object(procedures, "sweep_samplers", sweep_model)
+            )
         for owner in (Sampler, StepSampler):
             for name in ("sample", "scheduler"):
                 if name not in vars(owner) or hasattr(owner, f"{name}_bound"):

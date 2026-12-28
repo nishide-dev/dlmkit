@@ -10,7 +10,7 @@ import torch
 
 from dlmkit.evaluation import (
     Sudoku4x4Prompted,
-    evaluate,
+    evaluate_bound,
     extract_sudoku_answer,
     generate_sudoku_4x4,
     is_solution_4x4,
@@ -170,7 +170,7 @@ def test_sudoku_4x4_end_to_end(sampler: Any) -> None:
         e["question"]: f"<answer>{s if i % 2 == 0 else '1' * 16}</answer>"
         for i, (e, s) in enumerate(zip(examples, solutions, strict=True))
     }
-    result = evaluate(
+    result = evaluate_bound(
         Answerer(answers, 36),
         task,
         sampler=sampler,

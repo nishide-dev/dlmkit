@@ -17,16 +17,17 @@ the adapter's record is checked in ``tests/evaluation/test_evaluation.py``.
 
 import copy
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar, cast
 
 import pytest
 import torch
 from lm_eval import simple_evaluate
 from lm_eval.api.instance import Instance
 from tokenizers import Tokenizer, models, pre_tokenizers
+from torch.nn.parallel import DataParallel
 from transformers import PreTrainedTokenizerFast
 
 from dlmkit.evaluation import masked_diffusion_nelbo
@@ -34,6 +35,7 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.integrations.lm_eval import HarnessLM
 from dlmkit.methods import (
     BoundMethod,
+    DiffusionMethod,
     bd3lm_method,
     llada_method,
     mdlm_method,
@@ -57,6 +59,7 @@ from dlmkit.schedules import LinearTimeGrid
 from tests.baseline import inputs
 from tests.support import bound_families
 from tests.support.bits import same_values
+from tests.support.bound_methods import Counter
 
 # --- the request methods, on a small vocabulary --------------------------------------
 
@@ -113,9 +116,11 @@ def _sampler() -> MaskedAncestralSampler:
 
 def _adapter(model: BoundMethod | None = None, **options: Any) -> HarnessLM:
     options.setdefault("max_gen_toks", 6)
+    bound = _model() if model is None else model
     return HarnessLM(
-        _model() if model is None else model,
+        bound.model,
         _few_words(),
+        method=bound.method,
         sampler=_sampler(),
         seed=3,
         **options,
@@ -139,8 +144,9 @@ def test_generation_is_the_samplers_with_a_left_padded_prompt() -> None:
 
     ids = torch.tensor([[4, 14, 5, 13], [0, 0, 6, 13]])
     valid = torch.tensor([[True] * 4, [False, False, True, True]])
-    out = _sampler().sample_bound(
+    out = _sampler().sample(
         lm.model,
+        method=lm.method,
         prompt_ids=ids,
         attention_mask=valid,
         seq_len=10,
@@ -206,6 +212,7 @@ def test_loglikelihood_is_the_negative_bound_of_the_continuation() -> None:
         lm.model,
         ids,
         valid,
+        method=lm.method,
         target_mask=target,
         num_time_samples=8,
         num_replicates=2,
@@ -223,6 +230,7 @@ def test_rolling_likelihood_scores_the_whole_text() -> None:
         lm.model,
         torch.tensor([[4, 5, 6]]),
         torch.ones(1, 3, dtype=torch.bool),
+        method=lm.method,
         num_time_samples=4,
         num_replicates=1,
         generator=torch.Generator().manual_seed(3),
@@ -325,6 +333,133 @@ def test_the_harness_runs_tasks_and_records_the_settings(
     json.dumps(recorded, allow_nan=False)
 
 
+# --- the model, its method and its defaults ------------------------------------------
+
+
+class Declaring(LLaDAModelLM):
+    """A class that declares both defaults."""
+
+    built: ClassVar[list[str]] = []
+
+    def default_method(self) -> DiffusionMethod:
+        self.built.append("method")
+        return llada_method(mask_token_id=FEW_MASK)
+
+    def default_sampler(self) -> MaskedAncestralSampler:
+        self.built.append("sampler")
+        return _sampler()
+
+
+class Unfit(Declaring):
+    def default_sampler(self) -> Any:  # reads a score, which LLaDA does not give
+        return AnalyticScoreSampler(LinearTimeGrid(3))
+
+
+def _of(cls: type[LLaDAModelLM]) -> LLaDAModelLM:
+    """The small LLaDA as an instance of ``cls``."""
+    model = cast(LLaDAModelLM, _model().model)
+    made = cls(model.config).eval()
+    made.load_state_dict(model.state_dict())
+    return made
+
+
+GENERATE = [
+    _request("generate_until", text, {"max_gen_toks": 5}) for text in ("1 + 2 =", "3 =")
+]
+SCORE = [_request("loglikelihood", "1 + 2 =", " 3")]
+
+
+@pytest.mark.parametrize("wrap", [lambda model: model, DataParallel])
+def test_declared_components_give_what_given_ones_give(
+    wrap: Callable[[torch.nn.Module], torch.nn.Module],
+) -> None:
+    """The answers and the whole record. The model is bound once, and the
+    default sampler is built once, at the first generation request."""
+    options: dict[str, Any] = {
+        "seed": 3,
+        "batch_size": 2,
+        "likelihood_time_samples": 4,
+    }
+    method = llada_method(mask_token_id=FEW_MASK)
+    model = wrap(_of(Declaring))
+    Declaring.built.clear()
+    given = HarnessLM(model, _few_words(), method=method, sampler=_sampler(), **options)
+    assert given.model is model and given.method is method
+    assert Declaring.built == []
+    declared = HarnessLM(model, _few_words(), **options)
+    assert Declaring.built == ["method"]
+    assert declared.sampler is None
+    assert declared.loglikelihood(SCORE) == given.loglikelihood(SCORE)
+    assert Declaring.built == ["method"]
+    for _ in range(2):
+        texts = declared.generate_until(GENERATE)
+        assert texts == given.generate_until(GENERATE)
+        assert any(texts)
+    assert Declaring.built == ["method", "sampler"]
+    assert same_values(declared.get_model_info(), given.get_model_info())
+
+
+def test_the_adapter_binds_the_model_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    bindings: list[Any] = []
+    original = DiffusionMethod.bind
+
+    def bind(self: DiffusionMethod, given: torch.nn.Module) -> BoundMethod:
+        bindings.append(given)
+        return original(self, given)
+
+    model = _of(Declaring)
+    monkeypatch.setattr(DiffusionMethod, "bind", bind)
+    lm = HarnessLM(model, _few_words(), seed=3, likelihood_time_samples=2)
+    for _ in range(2):
+        lm.generate_until(GENERATE)  # one batch per request
+        lm.loglikelihood(SCORE * 2)
+        lm.loglikelihood_rolling([_request("loglikelihood_rolling", "1 + 2 = 3")])
+    lm.get_model_info()
+    assert bindings == [model]
+
+
+def test_a_generation_request_without_a_sampler_is_refused_before_the_model() -> None:
+    """The adapter is built, and answers likelihood requests, without one."""
+    model = _of(LLaDAModelLM)
+    lm = HarnessLM(
+        model,
+        _few_words(),
+        method=llada_method(mask_token_id=FEW_MASK),
+        seed=3,
+        likelihood_time_samples=2,
+    )
+    counted = Counter(model)
+    with pytest.raises(TypeError, match=r"^HarnessLM needs sampler=.*LLaDAModelLM"):
+        lm.generate_until(GENERATE)
+    assert counted.calls == 0
+    lm.loglikelihood(SCORE)
+    assert counted.calls > 0
+
+
+def test_a_default_sampler_is_checked_before_the_model_is_called() -> None:
+    model = _of(Unfit)
+    lm = HarnessLM(model, _few_words(), seed=3)
+    counted = Counter(model)
+    for _ in range(2):  # it is not kept
+        with pytest.raises(IncompatibleComponentsError, match="log_score"):
+            lm.generate_until(GENERATE)
+    assert lm.sampler is None
+    assert counted.calls == 0
+
+
+def test_the_adapter_takes_the_model_and_not_a_bound_object() -> None:
+    bound = _model()
+    for given in (bound, DataParallel(bound)):
+        with pytest.raises(TypeError, match="not a model bound to a method") as raised:
+            HarnessLM(given, _few_words(), method=bound.method)
+        assert "HarnessLM(model, tokenizer, method=method)" in str(raised.value)
+        assert "_bound" not in str(raised.value)  # it has no such form
+    with pytest.raises(TypeError, match=r"takes the model as an nn\.Module, got str"):
+        HarnessLM("llada", _few_words())
+    with pytest.raises(TypeError, match=r"HarnessLM needs method=\.\.\.: LLaDAModelLM"):
+        HarnessLM(bound.model, _few_words())
+
+
 def _bpe_tokenizer() -> PreTrainedTokenizerFast:
     """A character BPE without pre-tokenization whose merge ``a b -> ab``
     crosses the boundary of a context ending in ``a`` and a continuation
@@ -339,7 +474,10 @@ def _bpe_tokenizer() -> PreTrainedTokenizerFast:
 def test_a_pair_is_encoded_whole_and_split_at_the_contexts_length() -> None:
     tokenizer = _bpe_tokenizer()
     assert tokenizer("cab", add_special_tokens=False)["input_ids"] == [4, 5]
-    lm = HarnessLM(_model(), tokenizer, seed=3, likelihood_time_samples=4)
+    model = _model()
+    lm = HarnessLM(
+        model.model, tokenizer, method=model.method, seed=3, likelihood_time_samples=4
+    )
     # As the harness does: the joined text "cabc" is [c, ab, c]; the context
     # "ca" alone is [c, a] (2 tokens), so the continuation is [c], what
     # follows the first 2 tokens of the joined text; the model sees the
@@ -349,6 +487,7 @@ def test_a_pair_is_encoded_whole_and_split_at_the_contexts_length() -> None:
         lm.model,
         torch.tensor([[4, 2, 4]]),
         torch.ones(1, 3, dtype=torch.bool),
+        method=lm.method,
         target_mask=torch.tensor([[False, False, True]]),
         num_time_samples=4,
         num_replicates=1,
@@ -379,20 +518,21 @@ def _block_model() -> BoundMethod:
 def test_a_model_trained_under_an_attention_structure_is_refused() -> None:
     # Its predictions hold only under the structure its objective builds,
     # which neither the bound nor the masked sampler builds.
+    model, method = _block_model().model, _block_model().method
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
-        HarnessLM(_block_model(), _few_words(), likelihood_time_samples=4, seed=3)
+        HarnessLM(model, _few_words(), method=method, likelihood_time_samples=4, seed=3)
     with pytest.raises(IncompatibleComponentsError, match="attention_structure"):
-        HarnessLM(_block_model(), _few_words(), sampler=_sampler(), seed=3)
+        HarnessLM(model, _few_words(), method=method, sampler=_sampler(), seed=3)
 
 
 def test_the_model_info_holds_the_components_in_clear() -> None:
     lm = _adapter()
     model = lm.get_model_info()["dlmkit"]["model"]
     objective = model["components"]["objective"]
-    assert objective["class"] == f"{type(lm.model.objective).__module__}." + (
-        type(lm.model.objective).__qualname__
+    assert objective["class"] == f"{type(lm.method.objective).__module__}." + (
+        type(lm.method.objective).__qualname__
     )
-    assert objective["config"] == to_config(lm.model.objective)
+    assert objective["config"] == to_config(lm.method.objective)
     assert "unavailable" not in objective
     assert set(model["parameter_dtypes"]) == {"float32"}
 
@@ -418,8 +558,14 @@ class EndingSampler:
 
 
 def test_generation_decodes_each_row_up_to_its_end() -> None:
+    model = _model()
     lm = HarnessLM(
-        _model(), _few_words(), sampler=EndingSampler(), seed=3, batch_size=2
+        model.model,
+        _few_words(),
+        method=model.method,
+        sampler=EndingSampler(),
+        seed=3,
+        batch_size=2,
     )
     requests = [
         _request("generate_until", "1 + 2 =", {"max_gen_toks": 6}),
@@ -431,8 +577,9 @@ def test_generation_decodes_each_row_up_to_its_end() -> None:
     tokenizer = _few_words()
     ids = torch.tensor([[4, 14, 5, 13], [0, 0, 6, 13]])
     valid = torch.tensor([[True] * 4, [False, False, True, True]])
-    out = _sampler().sample_bound(
+    out = _sampler().sample(
         lm.model,
+        method=lm.method,
         prompt_ids=ids,
         attention_mask=valid,
         seq_len=10,
@@ -454,7 +601,14 @@ def test_the_block_sampler_with_the_end_of_sequence_rule() -> None:
     eos = [FEW_WORDS.index("<eos>"), *digits]
     sampler = BlockDiffusionSampler(2, eos_token_id=eos, pad_token_id=0)
     model = _block_model()
-    lm = HarnessLM(model, _few_words(), sampler=sampler, seed=3, batch_size=2)
+    lm = HarnessLM(
+        model.model,
+        _few_words(),
+        method=model.method,
+        sampler=sampler,
+        seed=3,
+        batch_size=2,
+    )
     requests = [
         _request("generate_until", "1 + 2 =", {"max_gen_toks": 6}),
         _request("generate_until", "3 + 4 =", {"max_gen_toks": 6}),
@@ -567,8 +721,9 @@ def _one_thread() -> Iterator[None]:
 
 def _harness(family: Family, model: Any) -> HarnessLM:
     return HarnessLM(
-        model,
+        model.model,
         _tokenizer(),
+        method=model.method,
         sampler=copy.deepcopy(family.sampler),
         seed=3,
         max_gen_toks=6,
@@ -690,11 +845,12 @@ def _bounds(
         width = max(len(tokens) for tokens, _ in chunk)
         ids = [tokens + [inputs.PAD] * (width - len(tokens)) for tokens, _ in chunk]
         estimate = masked_diffusion_nelbo(
-            bound,
+            bound.model,
             torch.tensor(ids),
             torch.tensor(
                 [[j < len(tokens) for j in range(width)] for tokens, _ in chunk]
             ),
+            method=bound.method,
             target_mask=torch.tensor(
                 [[n <= j < len(tokens) for j in range(width)] for tokens, n in chunk]
             ),
@@ -755,8 +911,11 @@ def test_what_the_model_cannot_do_is_refused_when_the_adapter_is_built(
 ) -> None:
     """Dream's shift takes no attention structure, which Nemotron's sampler
     builds, and DiffusionGemma is not masked diffusion."""
+    bound = _bound(name)
     with pytest.raises(IncompatibleComponentsError, match=reason):
-        HarnessLM(_bound(name), _tokenizer(), **copy.deepcopy(options))
+        HarnessLM(
+            bound.model, _tokenizer(), method=bound.method, **copy.deepcopy(options)
+        )
 
 
 @pytest.mark.parametrize(
@@ -773,9 +932,11 @@ def test_the_likelihood_bound_is_refused_when_the_adapter_is_built(
     """SEDD's parameterization gives a log-score and not log-probabilities;
     UDLM's and Duo's uniform process is not an absorbing one."""
     model = _bound(name)
-    HarnessLM(model, _tokenizer())
+    HarnessLM(model.model, _tokenizer(), method=model.method)
     with pytest.raises(IncompatibleComponentsError, match=reason):
-        HarnessLM(model, _tokenizer(), likelihood_time_samples=4)
+        HarnessLM(
+            model.model, _tokenizer(), method=model.method, likelihood_time_samples=4
+        )
 
 
 @pytest.mark.parametrize("name", list(FAMILIES))

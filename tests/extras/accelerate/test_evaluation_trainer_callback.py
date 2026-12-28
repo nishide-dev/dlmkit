@@ -41,7 +41,7 @@ from dlmkit.evaluation import (
     ModelScoringTask,
     Task,
     TaskScores,
-    evaluate,
+    evaluate_bound,
 )
 from dlmkit.methods import BoundMethod
 from dlmkit.training import (
@@ -287,7 +287,7 @@ def _offline(state: State, task: Task, label: str, seed: int) -> dict[str, Any]:
     model.network.load_state_dict(state)
     model.eval()
     generator = torch.Generator().manual_seed(derive_seed("evaluation", seed, label))
-    result = evaluate(
+    result = evaluate_bound(
         model,
         task,
         generator=generator,

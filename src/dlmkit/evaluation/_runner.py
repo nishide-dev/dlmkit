@@ -28,6 +28,9 @@ from dlmkit.evaluation._tasks import (
 )
 
 if TYPE_CHECKING:
+    from torch import nn
+
+    from dlmkit.methods.method import DiffusionMethod
     from dlmkit.samplers.base import SamplingModel
 
 
@@ -79,9 +82,12 @@ class EvaluationResult:
               of its state when the run started (so that a generator that
               has already drawn is told apart from a fresh one).
             - ``model``: class, number of parameters and, for a transformers
-              model, the configuration's ``name_or_path``, the Hub commit it
-              was loaded from (``_commit_hash``) when known and the SHA-256
-              of the configuration's JSON. Without ``weights_sha256=True``,
+              model, the configuration's ``name_or_path``, its Hub commit
+              (``commit_hash``, read from the configuration's
+              ``_commit_hash``) and the SHA-256 of the configuration's JSON.
+              transformers does not keep that attribute on a loaded model,
+              so ``commit_hash`` is ``None`` unless the caller has set
+              ``model.config._commit_hash``. Without ``weights_sha256=True``,
               two checkpoints with the same configuration are
               indistinguishable in the record (``weights_sha256`` is then
               ``None``). ``components``: the model's ``process``,
@@ -437,6 +443,18 @@ def _preflight(
         check_padding(sampler, canvas)
 
 
+def check_bound(model: object) -> None:
+    """Refuse, for :func:`evaluate_bound`, a model that is not bound to a
+    method, where the members of ``SamplingModel`` are read.
+
+    Raises:
+        TypeError: With the call that takes the model itself.
+    """
+    from dlmkit.samplers.base import check_sampling_model
+
+    check_sampling_model(model, calls="evaluate(model, task, method=method)")
+
+
 def _takes_lengths(task: GenerationTask) -> bool:
     """Whether the task's ``score`` names a ``lengths`` parameter."""
     parameter = inspect.signature(task.score).parameters.get("lengths")
@@ -447,11 +465,12 @@ def _takes_lengths(task: GenerationTask) -> bool:
 
 
 def evaluate(
-    model: "SamplingModel",
+    model: "nn.Module",
     task: Task,
     *,
-    generator: torch.Generator,
+    method: "DiffusionMethod | None" = None,
     sampler: _Sampler | None = None,
+    generator: torch.Generator,
     batch_size: int = 32,
     device: torch.device | str | None = None,
     keep_tokens: bool = False,
@@ -460,10 +479,18 @@ def evaluate(
 ) -> EvaluationResult:
     """Run ``task`` and record the conditions that produced its numbers.
 
+    ``model`` is bound to ``method`` once, however many batches the task has,
+    and :func:`evaluate_bound` runs the task with the bound model.
+    ``method`` and, for a generation task, ``sampler`` can be left out when the
+    model's class declares a default (``default_method()``,
+    ``default_sampler()``); what was used is in the record, as when it is
+    given. A class that declares none is refused. Whether the weights were
+    trained with the method cannot be checked.
+
     The runner dispatches on the task's kind:
 
     - :class:`GenerationTask`: every example's request is generated with
-      ``sampler`` (required) and ``model``, and the task scores the tokens.
+      ``sampler`` and ``model``, and the task scores the tokens.
       Requests are grouped by canvas length, prompt and number of free
       positions and generated in batches of at most ``batch_size``, in a
       fixed order. A request's padding (``GenerationRequest.attention_mask``)
@@ -503,13 +530,23 @@ def evaluate(
     ``nfe``.
 
     Args:
-        model: The model.
+        model: The model, as ``method.bind`` takes it (a training wrapper
+            included).
         task: The task.
+        method: The method to evaluate the model with, used as given. When it
+            is left out, the one that the model's class declares. A task that
+            measures the method's objective
+            (:class:`~dlmkit.evaluation.HeldOutBatchOneLoss`) then measures
+            the default one's: pass the method of a model trained with
+            another objective.
+        sampler: For a generation task: anything with the samplers'
+            ``sample_bound(...)`` call
+            (:meth:`dlmkit.samplers.Sampler.sample_bound`). When it is left
+            out, the one that the model's class declares, whatever the method
+            is.
         generator: The generator of every random number, on ``device``; its
             device, initial seed and the hash of its state at the start are
             recorded.
-        sampler: For a generation task: anything with the samplers'
-            ``sample_bound(...)`` call (:meth:`dlmkit.samplers.Sampler.sample_bound`).
         batch_size: The most examples at once.
         device: The device the evaluation runs on, for both kinds of task:
             by default the model's (``model.device``, else its first
@@ -528,14 +565,69 @@ def evaluate(
 
     Raises:
         ValueError: If the task has no example, ``batch_size`` is not
-            positive, a generation task has no sampler or a model-scoring
-            task has one or a ``pad_token_id``, the generator is not on
+            positive, a model-scoring task is given a sampler or a
+            ``pad_token_id``, the generator is not on
             ``device``, a preflight check fails, a ``variable_length``
             sampler is given a task whose ``score`` does not take
             ``lengths``, or a sampler returns lengths for such a task.
-        TypeError: If the task is neither kind, or ``pad_token_id`` is not an
-            integer.
-        IncompatibleComponentsError: If the sampler cannot take a request.
+        TypeError: If the task is neither kind, ``pad_token_id`` is not an
+            integer, the model is already bound to a method or made by hand
+            (:func:`evaluate_bound` takes these), or ``method``, or for a
+            generation task ``sampler``, is left out and the model's class
+            declares no default.
+        IncompatibleComponentsError: If the model and the method do not fit,
+            or the sampler cannot take a request.
+    """
+    from dlmkit.methods._entry import bind_for, default_sampler_of
+
+    bound = bind_for(model, method, entry="evaluate")
+    if sampler is None and isinstance(task, GenerationTask):
+        sampler = default_sampler_of(model, entry="evaluate")
+    return evaluate_bound(
+        bound,
+        task,
+        sampler=sampler,
+        generator=generator,
+        batch_size=batch_size,
+        device=device,
+        keep_tokens=keep_tokens,
+        weights_sha256=weights_sha256,
+        pad_token_id=pad_token_id,
+    )
+
+
+def evaluate_bound(
+    bound: "SamplingModel",
+    task: Task,
+    *,
+    sampler: _Sampler | None = None,
+    generator: torch.Generator,
+    batch_size: int = 32,
+    device: torch.device | str | None = None,
+    keep_tokens: bool = False,
+    weights_sha256: bool = False,
+    pad_token_id: int | None = None,
+) -> EvaluationResult:
+    """:func:`evaluate` for extensions: it takes a model bound to its method
+    (``method.bind(model)``) or a :class:`~dlmkit.samplers.SamplingModel` made
+    by hand, and chooses neither a method nor a sampler. The other arguments,
+    the result and the exceptions are those of :func:`evaluate`, which calls
+    this with the model it has bound.
+
+    ``bound`` is handed on as it is: to ``sampler.sample_bound(bound, ...)``,
+    and to a model-scoring task's ``score_with_model(bound, ...)``. What a
+    scoring task reads of it is the task's own rule: the three likelihood
+    bounds of DLMKit need the members of ``SamplingModel``, and
+    ``HeldOutBatchOneLoss`` an ``objective`` and a call that returns the loss,
+    which a bound model has.
+
+    Raises:
+        TypeError: As :func:`evaluate`, and if a model that is not bound is
+            given with a generation task or one of the three likelihood
+            bounds.
+        ValueError: As :func:`evaluate`, and if a generation task has no
+            sampler.
+        IncompatibleComponentsError: As :func:`evaluate`.
     """
     if (
         isinstance(batch_size, bool)
@@ -564,12 +656,14 @@ def evaluate(
         isinstance(pad_token_id, bool) or not isinstance(pad_token_id, int)
     ):
         raise TypeError(f"pad_token_id must be an integer, got {pad_token_id!r}")
+    if isinstance(task, GenerationTask):
+        check_bound(bound)
     from dlmkit.samplers.base import check_generator, sampling_device
 
     # One meaning of `device` for both kinds of task: the device the
     # evaluation runs on (by default the model's), which the generator must
     # be on; a model-scoring task allocates on the generator's device.
-    running = sampling_device(model, device)
+    running = sampling_device(bound, device)
     check_generator(generator, running)
     examples = list(task.examples())
     if not examples:
@@ -589,7 +683,7 @@ def evaluate(
         "device": str(running),
         "batch_size": batch_size,
         "num_examples": len(examples),
-        "model": model_identity(model, hash_weights=weights_sha256),
+        "model": model_identity(bound, hash_weights=weights_sha256),
         "environment": environment(),
     }
     per_example: list[dict[str, float] | None] = [None] * len(examples)
@@ -614,7 +708,7 @@ def evaluate(
         for begin in range(0, len(examples), batch_size):
             indices = list(range(begin, min(begin + batch_size, len(examples))))
             batch = [examples[i] for i in indices]
-            record(indices, task.score_with_model(model, batch, generator=generator))
+            record(indices, task.score_with_model(bound, batch, generator=generator))
     else:
         assert sampler is not None
         # The task's signature is read only when lengths are involved, so
@@ -647,11 +741,11 @@ def evaluate(
         # for any other, requests of different lengths are generated apart.
         pad = pad_token_id if getattr(sampler, "supports_padding", False) else None
         calls = _calls(requests, batch_size, generator.device, pad)
-        _preflight(model, sampler, calls, generator, device)
+        _preflight(bound, sampler, calls, generator, device)
         nfe_per_batch: list[int | None] = []
         for call in calls:
             output = sampler.sample_bound(
-                model, **call.arguments(), generator=generator, device=device
+                bound, **call.arguments(), generator=generator, device=device
             )
             generated = output.tokens.detach().to("cpu")
             nfe = getattr(output, "nfe", None)

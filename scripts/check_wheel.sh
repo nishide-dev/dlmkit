@@ -67,6 +67,7 @@ TESTS=(
     tests/test_installed_package.py
     tests/baseline
     tests/methods
+    tests/evaluation/test_model_entries.py
     tests/evaluation/test_task_registry_isolation.py
     tests/models/test_backbone_ends.py
     tests/models/test_bd3lm_config.py

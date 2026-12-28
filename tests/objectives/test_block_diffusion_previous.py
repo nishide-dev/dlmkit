@@ -217,9 +217,10 @@ def test_the_block_bound_equals_the_previous_one(
         batch = _batch(length)
         generator = torch.Generator().manual_seed(3)
         bound = masked_diffusion_nelbo(
-            model,
+            model.model,
             batch["input_ids"],
             batch["attention_mask"],
+            method=model.method,
             num_time_samples=4,
             num_replicates=2,
             generator=generator,

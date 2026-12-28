@@ -19,7 +19,7 @@ from dlmkit.evaluation import (
     Task,
     TaskScores,
     UnconditionalGeneration,
-    evaluate,
+    evaluate_bound,
     generate_sudoku,
     generative_perplexity,
     is_solution,
@@ -207,7 +207,7 @@ def test_sudoku_end_to_end_with_a_solving_stand_in(sampler: Any) -> None:
     solutions.append(SOLUTION)
     task = SudokuInfilling(puzzles, solutions)
     model = Solver(solutions)
-    result = evaluate(
+    result = evaluate_bound(
         model,
         task,
         sampler=sampler,
@@ -239,7 +239,7 @@ def test_sudoku_end_to_end_with_a_tiny_model() -> None:
         3, blanks=20, generator=torch.Generator().manual_seed(1)
     )
     task = make_task("sudoku_infilling", puzzles=puzzles, solutions=solutions)
-    result = evaluate(
+    result = evaluate_bound(
         model,
         task,
         sampler=MaskedAncestralSampler(LinearTimeGrid(4), final_step="argmax"),
@@ -254,7 +254,7 @@ def test_sudoku_end_to_end_with_a_tiny_model() -> None:
     assert result.conditions["model"]["class"].endswith(".DDiTModel")
     assert len(result.conditions["model"]["config_sha256"]) == 64
     assert result.conditions["generator"]["initial_seed"] == 2
-    again = evaluate(
+    again = evaluate_bound(
         model,
         task,
         sampler=MaskedAncestralSampler(LinearTimeGrid(4), final_step="argmax"),
@@ -367,7 +367,7 @@ def test_a_users_task_is_registered_and_run() -> None:
             tokens = torch.arange(batch_size * seq_len).view(batch_size, seq_len)
             return SamplerOutput(tokens=tokens, nfe=1)
 
-    result = evaluate(
+    result = evaluate_bound(
         model, make_task("test_echo"), sampler=Uniform(), generator=torch.Generator()
     )
     assert result.metrics == {"first": 4.0}  # rows start at 0, 4, 8
@@ -443,7 +443,7 @@ def test_the_record_is_json() -> None:
 
 def test_batch_size_must_be_positive() -> None:
     with pytest.raises(ValueError, match="batch_size"):
-        evaluate(Solver([]), Echo(), generator=torch.Generator(), batch_size=0)
+        evaluate_bound(Solver([]), Echo(), generator=torch.Generator(), batch_size=0)
 
 
 # --- unconditional generation -------------------------------------------------------
@@ -488,7 +488,7 @@ def test_unconditional_generation_with_the_tiny_scorer(
         max_length=16,
         decoding="letters a-h by id modulo 8",
     )
-    result = evaluate(
+    result = evaluate_bound(
         model,
         task,
         sampler=MaskedAncestralSampler(LinearTimeGrid(3), final_step="argmax"),

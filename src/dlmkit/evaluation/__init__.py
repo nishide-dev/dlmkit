@@ -20,11 +20,13 @@ likelihood bounds and the rules for comparing a metric with a published value.
   their scoring functions (:func:`extract_sudoku_answer`,
   :func:`score_sudoku_answer`, :func:`extract_countdown_expression`,
   :func:`check_countdown_answer`, :func:`normalise_lines`).
-- :func:`evaluate` runs a task with a model, a generator and, for a
-  generation task, a sampler, and returns an :class:`EvaluationResult` with
+- :func:`evaluate` runs a task with a model, its method, a generator and, for
+  a generation task, a sampler, and returns an :class:`EvaluationResult` with
   the metrics and the conditions; :func:`sweep_samplers` runs a generation
   task over several sampler settings with the same examples and seed
-  (:class:`SamplerSweep`).
+  (:class:`SamplerSweep`). :func:`evaluate_bound` is :func:`evaluate` for
+  extensions: it takes a model already bound to its method, or one made by
+  hand.
 - The pinned scorer: :data:`GPT2_LARGE`, :class:`ScorerPin`,
   :func:`load_scorer` (:class:`Scorer`), :func:`score_texts`
   (:class:`ScoredTexts`), :func:`text_features` (:class:`TextFeatures`).
@@ -65,6 +67,7 @@ if TYPE_CHECKING:
     )
     from dlmkit.evaluation._runner import EvaluationResult as EvaluationResult
     from dlmkit.evaluation._runner import evaluate as evaluate
+    from dlmkit.evaluation._runner import evaluate_bound as evaluate_bound
     from dlmkit.evaluation._sweep import SamplerSweep as SamplerSweep
     from dlmkit.evaluation._sweep import sweep_samplers as sweep_samplers
     from dlmkit.evaluation._tasks import GenerationRequest as GenerationRequest
@@ -220,6 +223,7 @@ _DEFINED_IN = {
     "ScorerPin": "dlmkit.evaluation.metrics.pins",
     "EvaluationResult": "dlmkit.evaluation._runner",
     "evaluate": "dlmkit.evaluation._runner",
+    "evaluate_bound": "dlmkit.evaluation._runner",
     "ScoredTexts": "dlmkit.evaluation.metrics.scoring",
     "score_texts": "dlmkit.evaluation.metrics.scoring",
     "TextFeatures": "dlmkit.evaluation.metrics.scoring",

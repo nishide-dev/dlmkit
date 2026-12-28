@@ -16,7 +16,7 @@ import pytest
 import torch
 from torch import Tensor
 
-from dlmkit.evaluation import evaluate
+from dlmkit.evaluation import evaluate_bound
 from dlmkit.methods.method import DiffusionMethod
 from dlmkit.methods.presets import mdlm_method
 from dlmkit.training import (
@@ -104,7 +104,7 @@ def test_the_evaluation_callback_evaluates_the_model_bound_to_the_modules_method
         sampler = inputs.ancestral_sampler() if label == "uncond" else None
         generator = torch.Generator().manual_seed(derive_seed("evaluation", 5, label))
         with torch.no_grad():
-            expected = evaluate(
+            expected = evaluate_bound(
                 bound, task, generator=generator, sampler=sampler, batch_size=2
             )
         assert result.metrics == expected.metrics, label
@@ -161,7 +161,7 @@ def test_the_evaluation_callback_sees_the_average_through_the_bound_model(
             sampler = inputs.ancestral_sampler() if label == "uncond" else None
             seed = derive_seed("evaluation", 5, label)
             with torch.no_grad():
-                out[label] = evaluate(
+                out[label] = evaluate_bound(
                     bound,
                     task,
                     generator=torch.Generator().manual_seed(seed),

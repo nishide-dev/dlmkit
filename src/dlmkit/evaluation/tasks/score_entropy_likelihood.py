@@ -8,9 +8,10 @@ from typing import Any
 
 import torch
 
+from dlmkit.evaluation._runner import check_bound
 from dlmkit.evaluation._tasks import ModelScoringTask, TaskScores, register_task
 from dlmkit.evaluation.metrics.perplexity import perplexity
-from dlmkit.evaluation.metrics.score_entropy import ESTIMAND, score_entropy_nelbo
+from dlmkit.evaluation.metrics.score_entropy import ESTIMAND, _score_entropy_nelbo
 
 
 def _ids(name: str, values: Sequence[Any]) -> list[int]:
@@ -144,6 +145,7 @@ class ScoreEntropyLikelihoodBound(ModelScoringTask):
         *,
         generator: torch.Generator,
     ) -> TaskScores:
+        check_bound(model)
         device = generator.device
         groups: dict[int, list[int]] = {}
         for position, example in enumerate(examples):
@@ -169,7 +171,7 @@ class ScoreEntropyLikelihoodBound(ModelScoringTask):
                 dtype=torch.bool,
                 device=device,
             )
-            bound = score_entropy_nelbo(
+            bound = _score_entropy_nelbo(
                 model,
                 ids,
                 target_mask=target,

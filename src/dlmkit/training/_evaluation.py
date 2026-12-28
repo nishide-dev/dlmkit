@@ -1,7 +1,7 @@
 """Evaluation on a schedule during training: the part that the callbacks of
 the training frameworks share (no Lightning, no ``Trainer`` here).
 
-It runs tasks with :func:`~dlmkit.evaluation.evaluate` at the optimizer steps
+It runs tasks with :func:`~dlmkit.evaluation.evaluate_bound` at the optimizer steps
 of a schedule, restores what the evaluation itself changes, checks a
 tripwire on what the tasks must not change, writes one record per task and
 step, and keeps the latest result of each task.
@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 import torch
 from torch import nn
 
-from dlmkit.evaluation._runner import EvaluationResult, evaluate
+from dlmkit.evaluation._runner import EvaluationResult, evaluate_bound
 from dlmkit.evaluation._tasks import GenerationTask, ModelScoringTask, Task
 from dlmkit.exceptions import EvaluationContractError
 from dlmkit.training._seeds import derive_seed
@@ -408,7 +408,7 @@ class ScheduledEvaluation:
                 generator.manual_seed(task_seed)
                 generation = isinstance(task, GenerationTask)
                 begin = time.perf_counter()
-                result = evaluate(
+                result = evaluate_bound(
                     sampling_model,
                     task,
                     generator=generator,

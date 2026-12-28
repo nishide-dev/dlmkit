@@ -5,7 +5,7 @@ only when one of its names is first used.
 """
 
 from collections.abc import Collection, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from dlmkit._optional import import_optional
 
@@ -24,16 +24,20 @@ from dlmkit.evaluation._runner import (  # noqa: E402
     model_identity,
 )
 from dlmkit.evaluation.metrics.likelihood import (  # noqa: E402
-    check_masked_bound,
-    masked_diffusion_nelbo,
+    _check_masked_bound,
+    _masked_diffusion_nelbo,
 )
 from dlmkit.samplers.base import sampling_device  # noqa: E402
+
+if TYPE_CHECKING:
+    from dlmkit.methods.method import DiffusionMethod
 
 
 class HarnessLM(LM):
     """A DLMKit model for lm-evaluation-harness (extra ``lm-eval``).
 
     Pass it to ``lm_eval.simple_evaluate(model=HarnessLM(...), tasks=...)``.
+    ``model`` is bound to ``method`` once, when the adapter is built.
     It answers the harness's three request types:
 
     - ``generate_until``: the context, encoded, is a prefix prompt; the
@@ -93,10 +97,22 @@ class HarnessLM(LM):
     generation arguments and the versions.
 
     Args:
-        model: A model bound to its method (``method.bind(model)``).
+        model: The model, as ``method.bind`` takes it (a training wrapper
+            included). A model already bound to a method is refused, and so is
+            an object made by hand, for which there is no form of the adapter.
         tokenizer: A transformers tokenizer of the model's vocabulary.
+        method: The method to run the model with, used as given. When it is
+            left out, the one that the model's class declares
+            (``default_method()``); a class that declares none is refused.
         sampler: The sampler of ``generate_until`` requests (it must take a
-            prompt); without one, such requests are refused.
+            prompt). When it is left out, the one that the model's class
+            declares (``default_sampler()``), built and checked at the first
+            such request: the adapter answers likelihood requests without a
+            sampler, and a class that declares none is refused only when a
+            ``generate_until`` request comes, before the model is called for
+            it. In a run that mixes both kinds of request, that can be after
+            the likelihood requests have been computed: pass ``sampler`` here,
+            where it is checked at once, for a run with generation tasks.
         seed: The seed of each call's generator.
         max_gen_toks: The positions to generate when a request does not say.
         batch_size: Requests per sampler call or bound estimate.
@@ -112,9 +128,13 @@ class HarnessLM(LM):
             ignored rather than refused.
 
     Raises:
+        TypeError: If the model is already bound to a method or is not an
+            ``nn.Module``, or ``method`` is left out and the model's class
+            declares no default.
         ValueError: If the tokenizer has neither a padding nor an end token.
-        IncompatibleComponentsError: If the sampler cannot sample the model,
-            or (with ``likelihood_time_samples``) the bound does not apply to it.
+        IncompatibleComponentsError: If the model and the method do not fit,
+            the sampler given cannot sample the model, or (with
+            ``likelihood_time_samples``) the bound does not apply to it.
     """
 
     def __init__(
@@ -122,6 +142,7 @@ class HarnessLM(LM):
         model: Any,
         tokenizer: Any,
         *,
+        method: "DiffusionMethod | None" = None,
         sampler: Any = None,
         seed: int = 0,
         max_gen_toks: int = 256,
@@ -132,14 +153,19 @@ class HarnessLM(LM):
         likelihood_replicates: int = 1,
         ignored_generation_kwargs: Collection[str] = (),
     ) -> None:
+        from dlmkit.methods._entry import bind_for
+
         super().__init__()
+        bound = bind_for(model, method, entry="HarnessLM")
         self.model = model
+        self.method = bound.method
+        self._bound = bound
         self.tokenizer = tokenizer
         self.sampler = sampler
         self.seed = int(seed)
         self.max_gen_toks = positive_int("max_gen_toks", max_gen_toks)
         self.batch_size = positive_int("batch_size", batch_size)
-        self._device = sampling_device(model, device)
+        self._device = sampling_device(bound, device)
         self.add_special_tokens = bool(add_special_tokens)
         self.likelihood_time_samples = (
             None
@@ -159,13 +185,13 @@ class HarnessLM(LM):
                 "for the padding of batches"
             )
         self.pad_token_id = int(pad)
-        config = getattr(getattr(model, "network", None), "config", None)
+        config = getattr(bound.network, "config", None)
         limit = getattr(config, "max_position_embeddings", None)
         self.max_length: int | None = None if limit is None else int(limit)
         if sampler is not None:
-            sampler.check(model)
+            sampler.check(bound)
         if self.likelihood_time_samples is not None:
-            check_masked_bound(model)
+            _check_masked_bound(bound)
         self._counts = {
             "generate_until": 0,
             "loglikelihood": 0,
@@ -223,12 +249,19 @@ class HarnessLM(LM):
         )
         return [stop for stop in stops if stop], gen
 
+    def _use_default_sampler(self) -> None:
+        """Keep the default sampler of the model's class as the adapter's,
+        once it is checked against the bound model."""
+        from dlmkit.methods._entry import default_sampler_of
+
+        sampler = default_sampler_of(self.model, entry="HarnessLM")
+        sampler.check(self._bound)
+        self.sampler = sampler
+
     def generate_until(self, requests: Sequence[Any]) -> list[str]:
         """The generated text of each request (see the class)."""
         if self.sampler is None:
-            raise ValueError(
-                "generate_until requests need a sampler: HarnessLM(..., sampler=...)"
-            )
+            self._use_default_sampler()
         parsed = []
         for request in requests:
             context, gen_kwargs = request.args
@@ -259,7 +292,7 @@ class HarnessLM(LM):
         width = max(len(prompt) for prompt in prompts)
         if width == 0:
             output = self.sampler.sample_bound(
-                self.model,
+                self._bound,
                 batch_size=len(prompts),
                 seq_len=length,
                 generator=generator,
@@ -273,7 +306,7 @@ class HarnessLM(LM):
                     ids[row, width - len(prompt) :] = torch.tensor(prompt)
                     valid[row, width - len(prompt) :] = True
             output = self.sampler.sample_bound(
-                self.model,
+                self._bound,
                 prompt_ids=ids.to(self._device),
                 attention_mask=None if bool(valid.all()) else valid.to(self._device),
                 seq_len=width + length,
@@ -322,8 +355,8 @@ class HarnessLM(LM):
                 ids[row, : len(tokens)] = torch.tensor(tokens)
                 valid[row, : len(tokens)] = True
                 target_mask[row, len(context) : len(tokens)] = True
-            bound = masked_diffusion_nelbo(
-                self.model,
+            bound = _masked_diffusion_nelbo(
+                self._bound,
                 ids.to(self._device),
                 valid.to(self._device),
                 target_mask=target_mask.to(self._device),
@@ -431,7 +464,7 @@ class HarnessLM(LM):
                 "greedy_flag": "not computed; always False",
             }
         info = {
-            "model": model_identity(self.model),
+            "model": model_identity(self._bound),
             "sampler": None if self.sampler is None else _sampler_config(self.sampler),
             "seed": self.seed,
             "generator": "a new generator per request method call, seeded with seed",

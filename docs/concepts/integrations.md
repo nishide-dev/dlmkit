@@ -4,10 +4,10 @@ This page describes the optional integration with an external tool: the exit to 
 
 ## The lm-evaluation-harness exit (extra `lm-eval`)
 
-`dlmkit.integrations.lm_eval.HarnessLM` implements the model interface (`lm_eval.api.model.LM`) of lm-evaluation-harness (`lm-eval` on PyPI, MIT), so that the harness can evaluate a model bound to its method on its tasks. It was checked with lm-eval 0.4.13 (the current latest; the lower bound in `pyproject.toml`). DLMKit's evaluation uses its own task type ([Evaluation](evaluation/index.md)); this is only an exit to general LLM benchmarks. The task type is not made to follow the harness.
+`dlmkit.integrations.lm_eval.HarnessLM` implements the model interface (`lm_eval.api.model.LM`) of lm-evaluation-harness (`lm-eval` on PyPI, MIT), so that the harness can evaluate a model with its method on its tasks. It was checked with lm-eval 0.4.13 (the current latest; the lower bound in `pyproject.toml`). DLMKit's evaluation uses its own task type ([Evaluation](evaluation/index.md)); this is only an exit to general LLM benchmarks. The task type is not made to follow the harness.
 
 ```text
-lm_eval.simple_evaluate(model=HarnessLM(model, tokenizer, sampler=..., seed=0,
+lm_eval.simple_evaluate(model=HarnessLM(model, tokenizer, method=..., sampler=..., seed=0,
     max_gen_toks=256, batch_size=1, likelihood_time_samples=None, likelihood_replicates=1,
     ignored_generation_kwargs=()), tasks=[...])
 ```
@@ -29,10 +29,9 @@ from dlmkit.samplers import LLaDASampler
 # LLaDA-8B-Base at its pinned revision, whose outputs were validated.
 checkpoint = "GSAI-ML/LLaDA-8B-Base"
 revision = "0f2787f2d87eac5eed8a087d5ecd24277e6255b2"
-network = AutoModel.from_pretrained(
+model = AutoModel.from_pretrained(
     checkpoint, revision=revision, dtype=torch.bfloat16
 ).to("cuda")
-model = llada_method().bind(network)
 tokenizer = PreTrainedTokenizerFast.from_pretrained(checkpoint, revision=revision)
 
 # An exit to lm-evaluation-harness's benchmarks: generation with an explicit
@@ -42,6 +41,7 @@ tokenizer = PreTrainedTokenizerFast.from_pretrained(checkpoint, revision=revisio
 lm = HarnessLM(
     model,
     tokenizer,
+    method=llada_method(),
     sampler=LLaDASampler(num_steps=64),
     seed=0,
     max_gen_toks=64,
@@ -51,13 +51,15 @@ results = lm_eval.simple_evaluate(model=lm, tasks=["arc_easy"])
 print(results["results"]["arc_easy"], results["config"]["dlmkit"]["likelihood"])
 ```
 
+The adapter binds the model to `method` once, when it is built. `method` may be left out only when the model's class declares a [default](samplers.md#the-defaults-of-a-class), and so may `sampler`. A default sampler is built and checked at the first `generate_until` request, so an adapter for likelihood requests needs none; when there is none, that request raises `TypeError` before the model is called. Of DLMKit's classes, `DiffusionGemmaForBlockDiffusion` declares a method, and none declares a sampler. In a run that mixes both kinds of request, this error can therefore come only after the likelihood requests have been computed: pass `sampler=` when you build the adapter for a run that includes generation tasks. A sampler that is passed is checked against the model at that point. An object that is already bound is refused, and there is no form of the adapter for an object of your own that predicts.
+
 | Request | How it is answered |
 |---|---|
 | `generate_until` | The context is tokenised into a prefix prompt, and the sampler generates the `max_gen_toks` positions after it (the request's value, or the default if it has none). The generated positions are decoded with `skip_special_tokens=True` and cut at the first occurrence of the request's `until` strings. With a sampler whose rows end at different lengths (`SamplerOutput.lengths`, [Variable-length output](samplers.md#variable-length-output)), only the generated positions before each row's end are decoded. The contexts of a batch are left-padded, with the padding marked by `attention_mask` (only samplers that accept prompts and padding can be used; a sampler that takes no padding, such as `BlockDiffusionSampler`, serves a batch only when its contexts encode to the same number of tokens, for example with `batch_size=1`, and otherwise raises `IncompatibleComponentsError`). Generation arguments other than `until` and `max_gen_toks` (`do_sample`, `temperature` and others) are rejected with `ValueError` unless their names are listed in `ignored_generation_kwargs`. How to generate is decided by the sampler's settings |
 | `loglikelihood` | Only when `likelihood_time_samples` (`K`; the estimator's `num_time_samples`) is passed. The continuation's log-likelihood is estimated by the absorbing-diffusion bound with its sign changed (`masked_diffusion_nelbo`, with the context positions kept clean). This is a Monte Carlo estimate of a lower bound on the log-likelihood, not the log-likelihood itself. Trailing whitespace of the context is moved to the continuation. The greedy flag is not computed; it is always returned as False |
 | `loglikelihood_rolling` | Estimates the same lower bound for the whole text, without context and without prefix tokens. Texts longer than the model's maximum length are rejected (rolling windows are not handled) |
 
-Without `likelihood_time_samples`, likelihood requests raise a `ValueError` that states the reason. With it, `check_masked_bound(model)` checks the bound's assumptions at construction (models that do not satisfy them, for example SEDD, which predicts a score, are rejected; MDLM with `mdlm_method`, with `α(1) = ε = 10⁻³`, is accepted and bounded under the forward process conditioned on the all-mask end). If the context, together with the positions to generate or score, does not fit within the model's maximum length (the network's `max_position_embeddings`), it is cut from the left, and the number cut is counted.
+Without `likelihood_time_samples`, likelihood requests raise a `ValueError` that states the reason. With it, the checks of `check_masked_bound(model, method=method)` are made at construction (models that do not satisfy them, for example SEDD, which predicts a score, are rejected; MDLM with `mdlm_method`, with `α(1) = ε = 10⁻³`, is accepted and bounded under the forward process conditioned on the all-mask end). If the context, together with the positions to generate or score, does not fit within the model's maximum length (the network's `max_position_embeddings`), it is cut from the left, and the number cut is counted.
 
 **Randomness and records.** Each call of a request method draws from a new generator made from `seed` on the sampling device. The requests are processed `batch_size` at a time in the order the harness passes them (for generation, those with the same `max_gen_toks` together), so the results depend on the seed, the batch size and that order. `get_model_info()` writes, under `results["config"]["dlmkit"]` of the harness's results, the model's identification (the same as in the records of [Running and records](evaluation/index.md#running-and-records)), the sampler's configuration, the seed, the device, the batch size, `max_gen_toks`, the maximum length, `add_special_tokens`, the decoding, the settings of the likelihood estimator (`K`, `R`, the estimator's name, the fact that the greedy flag is not computed), the ignored generation arguments, the numbers of requests and of NFE, the number of contexts cut, and the versions of Python, DLMKit, torch, transformers and lm-eval. The harness's own seeds (`random_seed` and others) and the task settings are written in the same place by the harness.
 

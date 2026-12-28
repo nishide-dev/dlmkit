@@ -141,7 +141,6 @@ model = AutoModel.from_pretrained(
     dtype=torch.bfloat16,
 )
 method = llada_method()
-bound = method.bind(model)  # what the evaluation takes
 ```
 
 [Loading weights](docs/models/loading.md#loading) continues it up to generation.

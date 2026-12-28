@@ -333,8 +333,9 @@ def _likelihood(
     ids = inputs.tokens(2, 10, seed=60)
     generator = procedures.seeded(seed)
     bound = discrete_time_nelbo(
-        model,
+        model.model,
         ids,
+        method=model.method,
         sampler=inputs.bound_sampler(),
         target_mask=inputs.bound_context(ids) if context else None,
         num_step_samples=steps,

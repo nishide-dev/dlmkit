@@ -333,8 +333,9 @@ class DiffusionGemmaForBlockDiffusion(TransformersDiffusionGemma):
 
     def default_method(self) -> "DiffusionMethod":
         """:func:`~dlmkit.methods.diffusion_gemma_method` for this model's
-        vocabulary: what DLMKit's samplers use without ``method=``. The class
-        gives it; the checkpoint is not asked how it was trained."""
+        vocabulary: what DLMKit's samplers and evaluation use without
+        ``method=``. The class gives it; the checkpoint is not asked how it
+        was trained."""
         from dlmkit.methods import diffusion_gemma_method
 
         return diffusion_gemma_method(vocab_size=self.vocab_size)

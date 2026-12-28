@@ -30,7 +30,7 @@ from doubles import Backbone, ComposedModel, Denoiser, TokenDenoiser
 from torch import Tensor, nn
 
 import dlmkit.samplers.interpolating as interpolating_samplers
-from dlmkit.evaluation import discrete_time_nelbo
+from dlmkit.evaluation.metrics.discrete_time import _discrete_time_nelbo
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional import sample_categorical, sample_exponential_race
 from dlmkit.functional.interpolating import reverse_log_probs
@@ -898,7 +898,7 @@ def test_the_discrete_time_bound_refuses_another_final_step(
     model = _model("plug_in")
     sampler = InterpolatingAncestralSampler(DYADIC, final_step=final_step)
     with pytest.raises(IncompatibleComponentsError, match="to_zero"):
-        discrete_time_nelbo(
+        _discrete_time_nelbo(
             model,
             torch.zeros(1, 4, dtype=torch.long),
             sampler=sampler,
@@ -914,7 +914,7 @@ def test_the_discrete_time_bound_takes_every_sampling_dtype(dtype: str | None) -
     model = _model("plug_in")
     x0 = torch.zeros(1, 4, dtype=torch.long)
     values = [
-        discrete_time_nelbo(
+        _discrete_time_nelbo(
             model,
             x0,
             sampler=InterpolatingAncestralSampler(

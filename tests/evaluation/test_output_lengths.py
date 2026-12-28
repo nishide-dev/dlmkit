@@ -21,7 +21,7 @@ from dlmkit.evaluation import (
     SudokuInfilling,
     TaskScores,
     UnconditionalGeneration,
-    evaluate,
+    evaluate_bound,
     generate_sudoku,
     sequence_unigram_entropy,
 )
@@ -160,7 +160,7 @@ class FullWidthTask(_Requests):
 
 
 def _run(task: Any, sampler: Any, **options: Any) -> Any:
-    return evaluate(
+    return evaluate_bound(
         _model(),
         task,
         sampler=sampler,
@@ -454,7 +454,7 @@ def _prompted_run(task: Any, sampler: Any) -> Any:
     # stand-in sampler never calls it.
     from tests.evaluation.stand_ins import Answerer
 
-    return evaluate(
+    return evaluate_bound(
         Answerer({}, 4),
         task,
         sampler=sampler,

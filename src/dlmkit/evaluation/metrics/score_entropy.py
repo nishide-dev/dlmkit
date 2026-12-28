@@ -5,7 +5,7 @@ that ``AnalyticScoreSampler(final_step="to_zero")`` approximates on a grid."""
 import math
 import operator
 from dataclasses import dataclass
-from typing import Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import torch
 from torch import Tensor, nn
@@ -23,6 +23,9 @@ from dlmkit.processes.masked import MaskedDiffusion
 from dlmkit.processes.uniform import UniformDiffusion
 from dlmkit.protocols import check_required_structure
 from dlmkit.types import DiffusionState, Prediction
+
+if TYPE_CHECKING:
+    from dlmkit.methods.method import DiffusionMethod
 
 ESTIMAND = {
     "generative_model": "the continuous-time Markov chain from the process's "
@@ -204,8 +207,11 @@ class ScoreEntropyBound:
         return out
 
 
-def check_score_entropy_bound(model: object) -> GenerativeProcess:
-    """Check that :func:`score_entropy_nelbo` applies to ``model``.
+def check_score_entropy_bound(
+    model: nn.Module, *, method: "DiffusionMethod | None" = None
+) -> GenerativeProcess:
+    """Check that :func:`score_entropy_nelbo` applies to ``model`` with
+    ``method`` (both as that function takes them).
 
     The bound is derived for the continuous-time chain of the model's score
     (see :func:`score_entropy_nelbo`); this checks, in order, and raises
@@ -241,11 +247,24 @@ def check_score_entropy_bound(model: object) -> GenerativeProcess:
     the model its own time ``t``, as the sampler does.
 
     Returns:
-        The process.
+        The method's process.
 
     Raises:
-        IncompatibleComponentsError: Naming the first violated assumption.
+        IncompatibleComponentsError: If the model and the method do not fit,
+            or naming the first violated assumption.
+        TypeError: For the model and the method, as
+            :func:`score_entropy_nelbo`.
     """
+    from dlmkit.methods._entry import bind_for
+
+    return _check_score_entropy_bound(
+        bind_for(model, method, entry="check_score_entropy_bound")
+    )
+
+
+def _check_score_entropy_bound(model: object) -> GenerativeProcess:
+    """:func:`check_score_entropy_bound` for a model bound to its method, or
+    one made by hand."""
     process = getattr(model, "process", None)
     if not isinstance(process, MaskedDiffusion | UniformDiffusion):
         raise IncompatibleComponentsError(
@@ -350,9 +369,10 @@ def _check_inputs(
 
 
 def score_entropy_nelbo(
-    model: object,
+    model: nn.Module,
     input_ids: Tensor,
     *,
+    method: "DiffusionMethod | None" = None,
     target_mask: Tensor | None = None,
     num_time_samples: int,
     num_replicates: int = 4,
@@ -482,7 +502,12 @@ def score_entropy_nelbo(
     upper bound (:attr:`ScoreEntropyBound.truncated`). The default is 0.
 
     Args:
-        model: A model that :func:`check_score_entropy_bound` accepts.
+        model: The model, as ``method.bind`` takes it (a training wrapper
+            included). :func:`check_score_entropy_bound` must accept it with
+            the method.
+        method: The method to predict with, used as given. When it is left
+            out, the one that the model's class declares
+            (``default_method()``).
         input_ids: Clean tokens ``[B, L]`` long; every row is one sequence of
             length ``L`` (no padding).
         target_mask: ``[B, L]``, True at the positions to score; the others
@@ -505,7 +530,10 @@ def score_entropy_nelbo(
             the vocabulary or holding the mask token, a generator on another
             device, or a score with a NaN or ``+inf`` where it is read.
         TypeError: For counts that are not integers, or tokens that are not
-            ``torch.long``.
+            ``torch.long``. If the model is already bound to a method or made
+            by hand (:func:`~dlmkit.evaluation.evaluate_bound` takes these,
+            with the task ``ScoreEntropyLikelihoodBound``), or ``method`` is left
+            out and the model's class declares no default.
 
     The checks of the model's components (:func:`check_score_entropy_bound`,
     whose probe of the prior uses a fresh generator), the counts and the
@@ -521,9 +549,34 @@ def score_entropy_nelbo(
     mode without gradients and its modes are restored afterwards, as the
     samplers do.
     """
+    from dlmkit.methods._entry import bind_for
+
+    return _score_entropy_nelbo(
+        bind_for(model, method, entry="score_entropy_nelbo"),
+        input_ids,
+        target_mask=target_mask,
+        num_time_samples=num_time_samples,
+        num_replicates=num_replicates,
+        generator=generator,
+        t_min=t_min,
+    )
+
+
+def _score_entropy_nelbo(
+    model: object,
+    input_ids: Tensor,
+    *,
+    target_mask: Tensor | None = None,
+    num_time_samples: int,
+    num_replicates: int = 4,
+    generator: torch.Generator,
+    t_min: float = 0.0,
+) -> ScoreEntropyBound:
+    """:func:`score_entropy_nelbo` for a model bound to its method, or one
+    made by hand."""
     from dlmkit.samplers.base import sampling_mode
 
-    process = check_score_entropy_bound(model)
+    process = _check_score_entropy_bound(model)
     num_time_samples = _positive_int("num_time_samples", num_time_samples)
     num_replicates = _positive_int("num_replicates", num_replicates)
     if isinstance(t_min, bool) or not 0.0 <= float(t_min) < 1.0:

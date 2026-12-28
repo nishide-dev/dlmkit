@@ -375,8 +375,9 @@ def _draws(
         mask = target_mask[begin : begin + batch_size].to(device)
         with _precision(precision, device):
             bound = masked_diffusion_nelbo(
-                model,
+                model.model,
                 ids,
+                method=model.method,
                 target_mask=mask,
                 num_time_samples=num_time_samples,
                 num_replicates=num_replicates,

@@ -376,6 +376,7 @@ PUBLIC = {
         "discrete_time_nelbo",
         "equivalence_verdict",
         "evaluate",
+        "evaluate_bound",
         "frequent_word_share",
         "generate_sudoku",
         "generative_perplexity",

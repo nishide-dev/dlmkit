@@ -590,8 +590,9 @@ def test_the_likelihood_bound_is_that_over_the_ddit_model(
     ) -> tuple[ScoreEntropyBound, Tensor]:
         generator = procedures.seeded(67)
         bound = score_entropy_nelbo(
-            model,
+            model.model,
             own[0],
+            method=model.method,
             target_mask=own[1],
             num_time_samples=3,
             num_replicates=2,

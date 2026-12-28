@@ -19,7 +19,7 @@ from dlmkit.evaluation import (
     SudokuInfilling,
     TaskScores,
     UnconditionalGeneration,
-    evaluate,
+    evaluate_bound,
     generate_sudoku,
 )
 from dlmkit.evaluation._records import (
@@ -344,8 +344,8 @@ class Plain1(GenerationTask):
 torch.manual_seed(0)
 network = DDiTModel(DDiTConfig(vocab_size=11, hidden_size=16, num_layers=1,
     num_heads=2, cond_dim=8))
-model = mdlm_method(mask_token_id=10).bind(network)
-result = evaluate(model, Plain1(), sampler=Plain(), generator=torch.Generator())
+result = evaluate(network, Plain1(), method=mdlm_method(mask_token_id=10),
+    sampler=Plain(), generator=torch.Generator())
 record = result.to_dict()
 del record["conditions"]["environment"]
 print(json.dumps(record, sort_keys=True))
@@ -450,7 +450,7 @@ def test_every_task_s_record_holds_the_components() -> None:
 
 
 def _run_sudoku(task: SudokuInfilling, **kwargs: Any) -> Any:
-    return evaluate(
+    return evaluate_bound(
         _tiny(),
         task,
         sampler=MaskedAncestralSampler(LinearTimeGrid(2), final_step="argmax"),
@@ -548,7 +548,7 @@ class Mixed(GenerationTask):
 def test_a_request_the_sampler_cannot_take_fails_before_sampling() -> None:
     sampler = Counting()
     with pytest.raises(IncompatibleComponentsError, match="does not take a prompt"):
-        evaluate(
+        evaluate_bound(
             _tiny(), Mixed(), sampler=sampler, generator=torch.Generator(), batch_size=1
         )
     assert sampler.calls == 0
@@ -559,7 +559,7 @@ def test_a_canvas_longer_than_the_network_fails_before_sampling() -> None:
     model.config.max_position_embeddings = 8
     sampler = Counting()
     with pytest.raises(ValueError, match="max_position_embeddings"):
-        evaluate(
+        evaluate_bound(
             model,
             UnconditionalGeneration(2, 12),
             sampler=sampler,
@@ -571,7 +571,7 @@ def test_a_canvas_longer_than_the_network_fails_before_sampling() -> None:
 def test_a_generator_on_another_device_fails_before_sampling() -> None:
     sampler = Counting()
     with pytest.raises(ValueError, match="generator is on"):
-        evaluate(
+        evaluate_bound(
             _tiny(),
             UnconditionalGeneration(1, 4),
             sampler=sampler,
@@ -630,7 +630,7 @@ def test_a_prompted_task_through_the_generic_loop() -> None:
         )
     )
     assert loop.supports_prompt
-    result = evaluate(
+    result = evaluate_bound(
         model,
         SudokuInfilling(puzzles, solutions),
         sampler=loop,
@@ -665,7 +665,7 @@ def test_an_incompatible_scheduler_fails_before_sampling(
     loop = StepSampler(MaskedAncestralSampler(LinearTimeGrid(2)).scheduler_bound(other))
     predictions = _count_predictions(monkeypatch)
     with pytest.raises(ValueError, match="built for another model"):
-        evaluate(
+        evaluate_bound(
             model,
             UnconditionalGeneration(2, 4),
             sampler=loop,
@@ -674,7 +674,7 @@ def test_an_incompatible_scheduler_fails_before_sampling(
     assert predictions == []
     # The count sees the predictions of a run that does start.
     fits = StepSampler(MaskedAncestralSampler(LinearTimeGrid(2)).scheduler_bound(model))
-    evaluate(
+    evaluate_bound(
         model,
         UnconditionalGeneration(2, 4),
         sampler=fits,
@@ -706,7 +706,7 @@ def test_a_scheduler_without_prompt_support_fails_before_sampling() -> None:
     assert not loop.supports_prompt
     puzzles, solutions = generate_sudoku(1, blanks=10, generator=torch.Generator())
     with pytest.raises(IncompatibleComponentsError, match="does not take a prompt"):
-        evaluate(
+        evaluate_bound(
             _tiny(),
             SudokuInfilling(puzzles, solutions),
             sampler=loop,
@@ -751,7 +751,7 @@ def test_a_later_batch_breaking_the_samplers_rule_fails_before_sampling(
     # The first batch (8 free positions, two blocks) fits; the second (6)
     # is not a whole number of blocks of 4.
     with pytest.raises(ValueError, match="block_length"):
-        evaluate(model, _TwoLengths(), sampler=runner, generator=generator)
+        evaluate_bound(model, _TwoLengths(), sampler=runner, generator=generator)
     assert predictions == []
     assert torch.equal(generator.get_state(), state)
 
@@ -822,7 +822,7 @@ class _Prompts(GenerationTask):
 def test_requests_with_padding_reach_the_sampler() -> None:
     model = _tiny()
     sampler = _Recording(MaskedAncestralSampler(LinearTimeGrid(2), final_step="argmax"))
-    result = evaluate(
+    result = evaluate_bound(
         model,
         _Prompts(),
         sampler=sampler,
@@ -850,7 +850,7 @@ def test_requests_with_padding_reach_the_sampler() -> None:
 def test_requests_of_different_lengths_are_padded_into_one_batch() -> None:
     model = _tiny()
     sampler = _Recording(MaskedAncestralSampler(LinearTimeGrid(2), final_step="argmax"))
-    result = evaluate(
+    result = evaluate_bound(
         model,
         _Prompts(),
         sampler=sampler,
@@ -884,7 +884,7 @@ def test_requests_of_different_lengths_are_padded_into_one_batch() -> None:
 
 def test_a_sampler_without_prompts_is_not_given_padding() -> None:
     sampler = Counting()
-    result = evaluate(
+    result = evaluate_bound(
         _tiny(),
         UnconditionalGeneration(2, 4),
         sampler=sampler,
@@ -918,7 +918,7 @@ def test_a_model_scoring_task_takes_no_pad_token() -> None:
     from dlmkit.evaluation import MaskedLikelihoodBound
 
     with pytest.raises(ValueError, match="pad_token_id"):
-        evaluate(
+        evaluate_bound(
             _tiny(),
             MaskedLikelihoodBound([[0, 1]], num_time_samples=1),
             generator=torch.Generator(),
@@ -956,7 +956,9 @@ def test_a_padded_batch_for_a_sampler_without_padding_fails_before_sampling() ->
     # the task's own padding, which this sampler cannot take.
     sampler = _PromptsWithoutPadding()
     with pytest.raises(IncompatibleComponentsError, match="padding"):
-        evaluate(_tiny(), _Prompts(), sampler=sampler, generator=torch.Generator())
+        evaluate_bound(
+            _tiny(), _Prompts(), sampler=sampler, generator=torch.Generator()
+        )
     assert sampler.calls == 0
 
 
@@ -977,7 +979,7 @@ def test_the_runner_pads_only_for_a_sampler_that_declares_padding() -> None:
             return TaskScores(per_example=[{"x": 1.0} for _ in examples])
 
     sampler = _PromptsWithoutPadding()
-    result = evaluate(
+    result = evaluate_bound(
         _tiny(),
         Unpadded(),
         sampler=sampler,

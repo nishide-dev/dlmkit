@@ -372,18 +372,20 @@ def test_the_autoregressive_term_uses_one_forward_pass(
 def test_the_block_bound_refuses_a_causal_clean_stream() -> None:
     model = _model(clean_stream="causal")
     with pytest.raises(IncompatibleComponentsError, match="causal"):
-        check_masked_bound(model, block_size=S)
+        check_masked_bound(model.model, method=model.method, block_size=S)
     with pytest.raises(IncompatibleComponentsError, match="causal"):
         masked_diffusion_nelbo(
-            model,
+            model.model,
             _tokens(),
+            method=model.method,
             num_time_samples=1,
             num_replicates=2,
             generator=torch.Generator().manual_seed(0),
             block_size=S,
         )
     # The block-causal clean stream, with a time per row, is accepted.
-    check_masked_bound(_model(time_per="row"), block_size=S)
+    model = _model(time_per="row")
+    check_masked_bound(model.model, method=model.method, block_size=S)
 
 
 # --- saving and reading back ----------------------------------------------------------

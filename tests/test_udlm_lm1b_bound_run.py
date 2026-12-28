@@ -131,8 +131,9 @@ def test_with_every_position_scored_the_sums_are_the_librarys_bound(
         run, model, rows, torch.ones_like(rows, dtype=torch.bool), 7
     )
     bound = score_entropy_nelbo(
-        model,
+        model.model,
         rows,
+        method=model.method,
         num_time_samples=2,
         num_replicates=1,
         generator=torch.Generator().manual_seed(7),

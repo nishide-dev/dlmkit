@@ -129,8 +129,9 @@ def test_evaluating_a_training_model_runs_in_eval_mode_and_restores_modes() -> N
 
     def bound_of(model: Any) -> Tensor:
         return masked_diffusion_nelbo(
-            model,
+            model.model,
             ids,
+            method=model.method,
             num_time_samples=2,
             num_replicates=2,
             generator=torch.Generator().manual_seed(7),
@@ -175,8 +176,9 @@ def test_sampling_and_evaluating_an_eval_model_restore_every_mode() -> None:
     sample(bound)
     assert modes(bound) == before
     masked_diffusion_nelbo(
-        bound,
+        bound.model,
         inputs.tokens(3, 8, seed=6),
+        method=bound.method,
         num_time_samples=2,
         num_replicates=2,
         generator=torch.Generator().manual_seed(7),

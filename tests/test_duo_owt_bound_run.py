@@ -132,8 +132,9 @@ def test_the_values_are_the_librarys_bound_per_row(run: ModuleType) -> None:
     with torch.no_grad():
         for start in (0, 2):
             bound = score_entropy_nelbo(
-                model,
+                model.model,
                 _rows()[start : start + 2].long(),
+                method=model.method,
                 num_time_samples=2,
                 num_replicates=1,
                 generator=generator,

@@ -16,11 +16,13 @@ from dlmkit.evaluation import (
     MaskedLikelihoodBound,
     TaskScores,
     UnconditionalGeneration,
-    check_masked_bound,
-    evaluate,
-    masked_diffusion_nelbo,
+    evaluate_bound,
 )
-from dlmkit.evaluation.metrics.likelihood import stratified_times
+from dlmkit.evaluation.metrics.likelihood import (
+    _check_masked_bound,
+    _masked_diffusion_nelbo,
+    stratified_times,
+)
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods import (
     BoundMethod,
@@ -193,7 +195,7 @@ def test_the_estimators_draws_are_the_enumerated_integrand() -> None:
     x0 = torch.tensor([[0, 0, 1], [1, 1, 2], [2, 0, 0]])
     valid = torch.ones_like(x0, dtype=torch.bool)
     target = torch.tensor([[True, True, True], [False, True, True], [True, True, True]])
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         model,
         x0,
         valid,
@@ -229,7 +231,7 @@ def test_the_draws_of_a_tiny_network_are_the_enumerated_integrand() -> None:
     mask = 4
     x0 = torch.tensor([[0, 1, 2, 3], [3, 3, 0, 1]])
     valid = torch.ones_like(x0, dtype=torch.bool)
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         model,
         x0,
         num_time_samples=6,
@@ -296,7 +298,7 @@ def test_the_stratified_estimator_converges_to_the_exact_bound() -> None:
     s2 = sum(c**2 - (k * c * (b * b - a * a) / 2) ** 2 for a, b in edges) / k**2
     tolerance = math.sqrt(s2 / (4 * batch * replicates) / 1e-3)
     x0 = torch.tensor([[0, 0], [1, 1]]).repeat(batch // 2, 1)
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         Pairs(),
         x0,
         num_time_samples=k,
@@ -317,7 +319,7 @@ def test_a_cut_off_estimates_less_than_the_bound() -> None:
     # tolerance at delta = 1e-3 follows.
     k, batch, replicates = 32, 8192, 4
     x0 = torch.tensor([[0, 0], [1, 1]]).repeat(batch // 2, 1)
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         Pairs(),
         x0,
         num_time_samples=k,
@@ -341,7 +343,7 @@ def test_a_cut_off_estimates_less_than_the_bound() -> None:
 
 
 def test_replicates_and_their_standard_error() -> None:
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         ExactPosterior(P0),
         torch.tensor([[0, 0, 1], [1, 1, 2]]),
         num_time_samples=4,
@@ -360,7 +362,7 @@ def test_replicates_and_their_standard_error() -> None:
     assert bound.perplexity_bound == pytest.approx(math.exp(bound.nelbo))
     record = bound.to_dict()
     assert record["num_replicates"] == 5 and record["num_time_samples"] == 4
-    one = masked_diffusion_nelbo(
+    one = _masked_diffusion_nelbo(
         ExactPosterior(P0),
         torch.tensor([[0, 0, 1]]),
         num_time_samples=2,
@@ -375,15 +377,15 @@ def test_every_random_number_comes_from_the_generator() -> None:
     ids = torch.tensor([[0, 0, 1], [0, 1, 1]])
     torch.manual_seed(0)
     state = torch.get_rng_state()
-    first = masked_diffusion_nelbo(
+    first = _masked_diffusion_nelbo(
         model, ids, num_time_samples=3, generator=torch.Generator().manual_seed(4)
     )
     assert torch.equal(torch.get_rng_state(), state)
     torch.manual_seed(123)
-    second = masked_diffusion_nelbo(
+    second = _masked_diffusion_nelbo(
         model, ids, num_time_samples=3, generator=torch.Generator().manual_seed(4)
     )
-    other = masked_diffusion_nelbo(
+    other = _masked_diffusion_nelbo(
         model, ids, num_time_samples=3, generator=torch.Generator().manual_seed(5)
     )
     assert torch.equal(first.sequence_nll, second.sequence_nll)
@@ -394,7 +396,7 @@ def test_rows_without_a_target_are_refused() -> None:
     model = ExactPosterior(P0)
     ids = torch.tensor([[0, 0, 1], [0, 1, 1]])
     with pytest.raises(ValueError, match=r"row\(s\) \[1\] have no target"):
-        masked_diffusion_nelbo(
+        _masked_diffusion_nelbo(
             model,
             ids,
             torch.tensor([[True, True, True], [False, False, False]]),
@@ -402,7 +404,7 @@ def test_rows_without_a_target_are_refused() -> None:
             generator=torch.Generator(),
         )
     with pytest.raises(ValueError, match=r"row\(s\) \[0\] have no target"):
-        masked_diffusion_nelbo(
+        _masked_diffusion_nelbo(
             model,
             ids,
             target_mask=torch.tensor([[False, False, False], [True, True, True]]),
@@ -425,7 +427,7 @@ def test_a_bound_model_keeps_its_mode() -> None:
     model = _tiny(LogLinearInterpolatingSchedule(eps=0.0))
     model.train()
     ids = torch.randint(0, 8, (3, 6), generator=torch.Generator().manual_seed(0))
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         model, ids, num_time_samples=4, generator=torch.Generator().manual_seed(0)
     )
     assert math.isfinite(bound.nelbo) and bound.nelbo > 0
@@ -480,7 +482,7 @@ def test_schedules_outside_the_assumptions_are_refused(
     model = ExactPosterior(P0)
     model.process = MaskedDiffusion(schedule, MASK)
     with pytest.raises(IncompatibleComponentsError, match=message):
-        check_masked_bound(model)
+        _check_masked_bound(model)
 
 
 @pytest.mark.parametrize(
@@ -497,7 +499,7 @@ def test_conforming_schedules_of_any_class_are_accepted(
 ) -> None:
     model = ExactPosterior(P0)
     model.process = MaskedDiffusion(schedule, MASK)
-    check_masked_bound(model)
+    _check_masked_bound(model)
 
 
 def test_a_process_without_the_all_mask_prior_is_refused() -> None:
@@ -508,14 +510,14 @@ def test_a_process_without_the_all_mask_prior_is_refused() -> None:
     model = ExactPosterior(P0)
     model.process = Leaky(LogLinearInterpolatingSchedule(eps=0.0), MASK)
     with pytest.raises(IncompatibleComponentsError, match="all masks"):
-        check_masked_bound(model)
+        _check_masked_bound(model)
 
 
 def test_the_draws_under_another_schedule_are_the_enumerated_integrand() -> None:
     model = ExactPosterior(P0, Sine())
     x0 = torch.tensor([[0, 0, 1], [1, 1, 2]])
     valid = torch.ones_like(x0, dtype=torch.bool)
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         model,
         x0,
         num_time_samples=5,
@@ -550,7 +552,7 @@ def test_the_estimator_converges_under_another_schedule() -> None:
     c = 2 * math.log(2)
     tolerance = math.sqrt(c**2 * math.pi**2 / (8 * k * 4 * batch * replicates) / 1e-3)
     x0 = torch.tensor([[0, 0], [1, 1]]).repeat(batch // 2, 1)
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         Pairs(Sine()),
         x0,
         num_time_samples=k,
@@ -580,14 +582,14 @@ def test_sedd_is_refused(graph: Literal["absorbing", "uniform"]) -> None:
     )
     model = method.bind(network)
     with pytest.raises(IncompatibleComponentsError):
-        check_masked_bound(model)
+        _check_masked_bound(model)
 
 
 def test_uniform_diffusion_is_refused() -> None:
     model = ExactPosterior(P0)
     model.process = UniformDiffusion(LogLinearInterpolatingSchedule(0.0), V)  # ty: ignore[invalid-assignment]  # the refused case
     with pytest.raises(IncompatibleComponentsError, match="HasMaskingSchedule"):
-        check_masked_bound(model)
+        _check_masked_bound(model)
 
 
 @pytest.mark.parametrize(
@@ -609,7 +611,7 @@ def test_invalid_inputs(
     ids: list, kwargs: dict, error: type[Exception], message: str
 ) -> None:
     with pytest.raises(error, match=message):
-        masked_diffusion_nelbo(
+        _masked_diffusion_nelbo(
             ExactPosterior(P0), torch.tensor(ids), generator=torch.Generator(), **kwargs
         )
 
@@ -627,7 +629,7 @@ def test_the_likelihood_task_through_the_runner() -> None:
         num_replicates=3,
         pad_token_id=0,
     )
-    result = evaluate(
+    result = evaluate_bound(
         ExactPosterior(P0),
         task,
         generator=torch.Generator().manual_seed(7),
@@ -636,7 +638,7 @@ def test_the_likelihood_task_through_the_runner() -> None:
     padded = torch.tensor([[0, 0, 1], [1, 1, 2], [2, 0, 0]])
     valid = torch.tensor([[True] * 3, [True] * 3, [True, True, False]])
     target = torch.tensor([[True] * 3, [False, True, True], [True, True, False]])
-    direct = masked_diffusion_nelbo(
+    direct = _masked_diffusion_nelbo(
         ExactPosterior(P0),
         padded,
         valid,
@@ -661,7 +663,7 @@ def test_the_likelihood_task_through_the_runner() -> None:
 
 def test_the_likelihood_task_over_several_batches() -> None:
     task = MaskedLikelihoodBound([[0, 0, 1]] * 5, num_time_samples=2, num_replicates=2)
-    result = evaluate(
+    result = evaluate_bound(
         ExactPosterior(P0),
         task,
         generator=torch.Generator().manual_seed(0),
@@ -675,7 +677,7 @@ def test_one_replicate_has_no_standard_error() -> None:
     # One replicate is accepted; its standard error is unavailable, reported
     # as NaN in the metrics and as the string "nan" in the JSON record.
     task = MaskedLikelihoodBound([[0, 0, 1]], num_time_samples=2, num_replicates=1)
-    result = evaluate(
+    result = evaluate_bound(
         ExactPosterior(P0), task, generator=torch.Generator().manual_seed(0)
     )
     assert math.isfinite(result.metrics["nelbo"])
@@ -740,8 +742,10 @@ def test_a_device_other_than_the_generators_is_refused() -> None:
     # which the generator must be on.
     task = MaskedLikelihoodBound([[0, 0, 1]], num_time_samples=1)
     with pytest.raises(ValueError, match="generator is on"):
-        evaluate(ExactPosterior(P0), task, generator=torch.Generator(), device="meta")
-    result = evaluate(
+        evaluate_bound(
+            ExactPosterior(P0), task, generator=torch.Generator(), device="meta"
+        )
+    result = evaluate_bound(
         ExactPosterior(P0), task, generator=torch.Generator(), device="cpu"
     )
     assert result.conditions["device"] == "cpu"
@@ -750,14 +754,14 @@ def test_a_device_other_than_the_generators_is_refused() -> None:
 def test_the_runner_checks_the_kind_of_task() -> None:
     task = MaskedLikelihoodBound([[0, 0, 1]], num_time_samples=1)
     with pytest.raises(ValueError, match="takes no sampler"):
-        evaluate(
+        evaluate_bound(
             ExactPosterior(P0),
             task,
             sampler=object(),  # ty: ignore[invalid-argument-type]  # refused before use
             generator=torch.Generator(),
         )
     with pytest.raises(ValueError, match="needs a sampler"):
-        evaluate(
+        evaluate_bound(
             ExactPosterior(P0),
             UnconditionalGeneration(1, 4),
             generator=torch.Generator(),
@@ -826,7 +830,7 @@ def test_the_estimator_is_finite_with_offsets_at_one(
         return real(*size, dtype=dtype, **kwargs)  # ty: ignore[no-matching-overload]  # passes the caller's arguments through
 
     monkeypatch.setattr(torch, "rand", near_one)
-    bound = masked_diffusion_nelbo(
+    bound = _masked_diffusion_nelbo(
         ExactPosterior(P0),
         torch.tensor([[0, 0, 1], [1, 1, 2]]),
         num_time_samples=64,
@@ -838,7 +842,7 @@ def test_the_estimator_is_finite_with_offsets_at_one(
 
 def test_the_task_names_a_truncated_estimate_apart() -> None:
     task = MaskedLikelihoodBound([[0, 0, 1], [1, 1, 2]], num_time_samples=2, t_min=0.25)
-    result = evaluate(
+    result = evaluate_bound(
         ExactPosterior(P0), task, generator=torch.Generator().manual_seed(0)
     )
     assert set(result.metrics) == {

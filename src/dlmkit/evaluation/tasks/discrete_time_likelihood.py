@@ -8,12 +8,13 @@ from typing import Any
 
 import torch
 
+from dlmkit.evaluation._runner import check_bound
 from dlmkit.evaluation._tasks import ModelScoringTask, TaskScores, register_task
 from dlmkit.evaluation.metrics.discrete_time import (
     ESTIMAND,
+    _discrete_time_nelbo,
     chain_times,
     check_step_samples,
-    discrete_time_nelbo,
 )
 from dlmkit.evaluation.metrics.perplexity import perplexity
 
@@ -161,6 +162,7 @@ class DiscreteTimeLikelihoodBound(ModelScoringTask):
         *,
         generator: torch.Generator,
     ) -> TaskScores:
+        check_bound(model)
         device = generator.device
         groups: dict[int, list[int]] = {}
         for position, example in enumerate(examples):
@@ -186,7 +188,7 @@ class DiscreteTimeLikelihoodBound(ModelScoringTask):
                 dtype=torch.bool,
                 device=device,
             )
-            bound = discrete_time_nelbo(
+            bound = _discrete_time_nelbo(
                 model,
                 ids,
                 sampler=self.sampler,

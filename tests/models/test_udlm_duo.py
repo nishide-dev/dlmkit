@@ -222,8 +222,9 @@ def test_the_preset_refuses_what_it_does_not_take(preset: str) -> None:
     # the presets' default samplers end otherwise.
     with pytest.raises(IncompatibleComponentsError, match="to_zero"):
         discrete_time_nelbo(
-            model,
+            model.model,
             torch.zeros(1, 3, dtype=torch.long),
+            method=model.method,
             sampler=SAMPLERS[preset](),
             num_replicates=1,
             generator=torch.Generator().manual_seed(0),
@@ -284,15 +285,17 @@ def test_special_tokens_are_scored_by_both_bounds(preset: str) -> None:
     model = _bound(preset)
     x0 = torch.tensor([[*list(SPECIAL_TOKENS[preset]), 1, 2]])
     discrete = discrete_time_nelbo(
-        model,
+        model.model,
         x0,
+        method=model.method,
         sampler=InterpolatingAncestralSampler(LinearTimeGrid(4, t_end=0.0)),
         num_replicates=1,
         generator=torch.Generator().manual_seed(0),
     )
     continuous = score_entropy_nelbo(
-        model,
+        model.model,
         x0,
+        method=model.method,
         num_time_samples=4,
         num_replicates=1,
         generator=torch.Generator().manual_seed(0),

@@ -319,6 +319,7 @@ def test_every_test_file_is_decided_on_for_the_lower_bounds() -> None:
         "tests/test_installed_package.py",
         *LISTED_WHOLE,
         "tests/evaluation/test_evaluation.py",
+        "tests/evaluation/test_model_entries.py",
         "tests/evaluation/test_task_registry_isolation.py",
         "tests/samplers/test_model_entries.py",
         "tests/samplers/test_sampler_contracts.py",

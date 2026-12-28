@@ -23,7 +23,7 @@ from safetensors.torch import load_file
 from torch import Tensor, nn
 
 from dlmkit.data import ShuffledBatches
-from dlmkit.evaluation import evaluate
+from dlmkit.evaluation import evaluate_bound
 from dlmkit.methods.method import DiffusionMethod
 from dlmkit.methods.presets import mdlm_method
 from dlmkit.models import TransformerModel
@@ -404,7 +404,7 @@ def test_the_average_is_validated_and_evaluated_with_the_training_method(
     for label, task in inputs.training_tasks().items():
         generator = torch.Generator().manual_seed(derive_seed("evaluation", 60, label))
         sampler = inputs.ancestral_sampler() if label == "uncond" else None
-        expected = evaluate(bound, task, generator=generator, sampler=sampler)
+        expected = evaluate_bound(bound, task, generator=generator, sampler=sampler)
         assert same_values(evaluation.latest[label].metrics, expected.metrics), label
 
 

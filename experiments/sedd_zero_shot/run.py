@@ -574,7 +574,11 @@ def _score_entropy_runs(
             start = time.time()
             with _precision_context(precision):
                 result = evaluate(
-                    model, task, generator=generator, batch_size=batch_size
+                    model.model,
+                    task,
+                    method=model.method,
+                    generator=generator,
+                    batch_size=batch_size,
                 )
             torch.cuda.synchronize()
             record = result.to_dict()
@@ -642,8 +646,9 @@ def _objective_run(rows: torch.Tensor) -> dict[str, Any]:
     try:
         with _precision_context("fp32"):
             result = evaluate(
-                model,
+                model.model,
                 task,
+                method=model.method,
                 generator=generator,
                 batch_size=CONFIG["estimator"]["batch_size"],
             )

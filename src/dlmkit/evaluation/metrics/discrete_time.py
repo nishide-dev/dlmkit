@@ -4,7 +4,7 @@ chain of ``InterpolatingAncestralSampler`` (masked and uniform diffusion)."""
 import math
 import operator
 from dataclasses import dataclass
-from typing import Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import torch
 from torch import Tensor, nn
@@ -24,6 +24,9 @@ from dlmkit.processes.base import GenerativeProcess
 from dlmkit.processes.masked import MaskedDiffusion
 from dlmkit.processes.uniform import UniformDiffusion
 from dlmkit.types import DiffusionState, Prediction
+
+if TYPE_CHECKING:
+    from dlmkit.methods.method import DiffusionMethod
 
 KL_ROUNDING_TOLERANCE = 1e-10
 """The largest negative value, in nats, accepted for one position's step KL
@@ -215,9 +218,11 @@ class DiscreteTimeBound:
         }
 
 
-def check_discrete_time_bound(model: object, sampler: object) -> GenerativeProcess:
-    """Check that :func:`discrete_time_nelbo` applies to ``model`` and
-    ``sampler``.
+def check_discrete_time_bound(
+    model: nn.Module, *, sampler: object, method: "DiffusionMethod | None" = None
+) -> GenerativeProcess:
+    """Check that :func:`discrete_time_nelbo` applies to ``model`` with
+    ``method`` and ``sampler`` (all as that function takes them).
 
     The bound is derived for the chain that ``sampler`` defines with
     ``model``'s predictions; this checks, in order, and raises
@@ -264,12 +269,25 @@ def check_discrete_time_bound(model: object, sampler: object) -> GenerativeProce
     sampler does.
 
     Returns:
-        The process.
+        The method's process.
 
     Raises:
-        IncompatibleComponentsError: Naming the first violated assumption.
+        IncompatibleComponentsError: If the model and the method do not fit,
+            or naming the first violated assumption.
         ValueError: If the sampler's grid breaks its rules.
+        TypeError: For the model and the method, as
+            :func:`discrete_time_nelbo`.
     """
+    from dlmkit.methods._entry import bind_for
+
+    return _check_discrete_time_bound(
+        bind_for(model, method, entry="check_discrete_time_bound"), sampler
+    )
+
+
+def _check_discrete_time_bound(model: object, sampler: object) -> GenerativeProcess:
+    """:func:`check_discrete_time_bound` for a model bound to its method, or
+    one made by hand."""
     from dlmkit.samplers._options import grid_times
     from dlmkit.samplers.interpolating import InterpolatingAncestralSampler
 
@@ -567,10 +585,11 @@ def _check_inputs(
 
 
 def discrete_time_nelbo(
-    model: object,
+    model: nn.Module,
     input_ids: Tensor,
     *,
     sampler: object,
+    method: "DiffusionMethod | None" = None,
     target_mask: Tensor | None = None,
     num_step_samples: int | None = None,
     num_replicates: int = 4,
@@ -662,12 +681,18 @@ def discrete_time_nelbo(
     prediction is not read) contributes exactly 0.
 
     Args:
-        model: A model that :func:`check_discrete_time_bound` accepts with
-            ``sampler``.
+        model: The model, as ``method.bind`` takes it (a training wrapper
+            included). :func:`check_discrete_time_bound` must accept it with
+            the method and ``sampler``.
         input_ids: Clean tokens ``[B, L]`` long; every row is one sequence of
             length ``L`` (no padding).
         sampler: The ``InterpolatingAncestralSampler`` whose chain is bounded
-            (its grid). It is not called.
+            (its grid). It is not called, and it is required: a default
+            sampler of the model's class is not read, because the sampler
+            defines what is bounded.
+        method: The method to predict with, used as given. When it is left
+            out, the one that the model's class declares
+            (``default_method()``).
         target_mask: ``[B, L]``, True at the positions to score; the others
             are context, kept clean and not scored, which bounds ``-log
             p(targets | context)`` of the chain with the context as its
@@ -688,7 +713,10 @@ def discrete_time_nelbo(
             mask token, a generator on another device, or a prediction that
             breaks the support rules of the family.
         TypeError: For counts that are not integers, or tokens that are not
-            ``torch.long``.
+            ``torch.long``. If the model is already bound to a method or made
+            by hand (:func:`~dlmkit.evaluation.evaluate_bound` takes these,
+            with the task ``DiscreteTimeLikelihoodBound``), or ``method`` is left
+            out and the model's class declares no default.
 
     Every check of the model's components and the sampler
     (:func:`check_discrete_time_bound`, whose probe of the prior uses a fresh
@@ -700,9 +728,34 @@ def discrete_time_nelbo(
     in eval mode without gradients and its modes are restored afterwards, as
     the sampler does.
     """
+    from dlmkit.methods._entry import bind_for
+
+    return _discrete_time_nelbo(
+        bind_for(model, method, entry="discrete_time_nelbo"),
+        input_ids,
+        sampler=sampler,
+        target_mask=target_mask,
+        num_step_samples=num_step_samples,
+        num_replicates=num_replicates,
+        generator=generator,
+    )
+
+
+def _discrete_time_nelbo(
+    model: object,
+    input_ids: Tensor,
+    *,
+    sampler: object,
+    target_mask: Tensor | None = None,
+    num_step_samples: int | None = None,
+    num_replicates: int = 4,
+    generator: torch.Generator,
+) -> DiscreteTimeBound:
+    """:func:`discrete_time_nelbo` for a model bound to its method, or one
+    made by hand."""
     from dlmkit.samplers.base import sampling_mode
 
-    process = check_discrete_time_bound(model, sampler)
+    process = _check_discrete_time_bound(model, sampler)
     if isinstance(num_replicates, bool) or not isinstance(num_replicates, int):
         raise TypeError(f"num_replicates must be an integer, got {num_replicates!r}")
     if num_replicates < 1:

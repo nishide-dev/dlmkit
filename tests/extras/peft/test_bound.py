@@ -4,6 +4,7 @@ gradients reach the adapters; a reloaded adapter gives the same losses and
 samples; ``all-linear`` leaves out the output layer. Nothing here needs
 Lightning or Accelerate's trainer."""
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,14 @@ import torch
 from peft import LoraConfig, PeftModel, get_peft_model
 from torch import Tensor, nn
 
+from dlmkit.evaluation import (
+    EvaluationResult,
+    HeldOutBatchOneLoss,
+    MaskedLikelihoodBound,
+    UnconditionalGeneration,
+    evaluate,
+    evaluate_bound,
+)
 from dlmkit.methods import BoundMethod, DiffusionMethod, mdlm_method
 from dlmkit.methods.method import unwrapped
 from dlmkit.models import ELF, MDLM, DDiTConfig, DDiTModel, MDLMConfig
@@ -115,10 +124,66 @@ def test_a_reloaded_adapter_gives_the_same_losses_and_samples(tmp_path: Path) ->
 
 
 class Declaring(MDLM):
-    """A class that declares MDLM's method."""
+    """A class that declares MDLM's method and a sampler."""
 
     def default_method(self) -> DiffusionMethod:
         return mdlm_method(mask_token_id=MASK)
+
+    def default_sampler(self) -> MaskedAncestralSampler:
+        return MaskedAncestralSampler(LinearTimeGrid(num_steps=4))
+
+
+def declaring(path: Path) -> Declaring:
+    """The tiny MDLM as a class that declares its defaults."""
+    model = Declaring(base(path).config)
+    model.load_state_dict(MDLM.from_pretrained(path).state_dict())
+    return model.eval()
+
+
+def with_random_adapters(model: nn.Module) -> nn.Module:
+    adapted = get_peft_model(model, lora()).eval()
+    generator = torch.Generator().manual_seed(5)
+    with torch.no_grad():
+        for name, parameter in adapted.named_parameters():
+            if "lora_" in name:
+                parameter.add_(torch.randn(parameter.shape, generator=generator))
+    return adapted
+
+
+def test_the_evaluation_takes_a_peft_model_with_or_without_the_components(
+    tmp_path: Path,
+) -> None:
+    """The defaults are read from the base model; the calls go through the
+    ``PeftModel``, so the adapters act."""
+    model = declaring(tmp_path)
+    tasks = (
+        UnconditionalGeneration(num_samples=3, seq_len=10),
+        MaskedLikelihoodBound(batch().tolist(), num_time_samples=2),
+        HeldOutBatchOneLoss(batch().tolist(), num_replicates=2),
+    )
+
+    def record(call: Callable[..., EvaluationResult], given: Any, **options: Any):
+        seeded = torch.Generator().manual_seed(4)
+        return [
+            call(given, task, generator=seeded, **options[task.kind]) for task in tasks
+        ]
+
+    sampler = model.default_sampler()
+    chosen: dict[str, Any] = {
+        "generation": {"sampler": sampler, "keep_tokens": True},
+        "model_scoring": {},
+    }
+    plain = record(evaluate_bound, bind(model), **chosen)
+    adapted = with_random_adapters(model)
+    expected = record(evaluate_bound, bind(adapted), **chosen)
+    assert expected[0].tokens != plain[0].tokens
+    assert expected[1].metrics != plain[1].metrics
+    method = {"method": mdlm_method(mask_token_id=MASK)}
+    given = {kind: {**options, **method} for kind, options in chosen.items()}
+    declared = {"generation": {"keep_tokens": True}, "model_scoring": {}}
+    for options in (given, declared):
+        actual = record(evaluate, adapted, **options)
+        assert [r.to_json() for r in actual] == [r.to_json() for r in expected]
 
 
 def test_a_sampler_takes_a_peft_model_with_or_without_the_method(
@@ -126,15 +191,9 @@ def test_a_sampler_takes_a_peft_model_with_or_without_the_method(
 ) -> None:
     """The default is read from the base model; the calls go through the
     ``PeftModel``, so the adapters act."""
-    model = Declaring(base(tmp_path).config)
-    model.load_state_dict(MDLM.from_pretrained(tmp_path).state_dict())
-    plain = sample(bind(model.eval()))
-    adapted = get_peft_model(model, lora()).eval()
-    generator = torch.Generator().manual_seed(5)
-    with torch.no_grad():
-        for name, parameter in adapted.named_parameters():
-            if "lora_" in name:
-                parameter.add_(torch.randn(parameter.shape, generator=generator))
+    model = declaring(tmp_path)
+    plain = sample(bind(model))
+    adapted = with_random_adapters(model)
     expected = sample(bind(adapted))
     assert not torch.equal(expected, plain)
 
