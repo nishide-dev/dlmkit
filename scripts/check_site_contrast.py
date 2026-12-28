@@ -13,7 +13,13 @@ written as a value in any other rule, which may only refer to another
 property. ``rule`` is only checked as a ground: as a line it separates, and is
 below 3:1.
 
-Not covered: a colour written directly in a property such as ``color`` or in
+The value of a ``--dlm-`` property is a six-digit ``#rrggbb`` colour (only in
+``:root`` and the schemes), exactly ``var(--dlm-name)``, a ``url(...)``, or one
+number or length. Anything else is an error, since its colour would not be
+read: ``rgba()``, ``color-mix()``, a gradient, a named colour,
+``transparent``, ``currentColor``, ``inherit`` or a three-digit ``#rgb``.
+
+Not covered: a value written directly in a property such as ``color`` or in
 a property without the ``--dlm-`` prefix, the colours that are the theme's own
 (the search dialog), a colour with an opacity, and the colours of images (the
 logo and the patterns).
@@ -113,10 +119,9 @@ def _scheme_selector(scheme: str) -> str:
     return f'[data-md-color-scheme="{SCHEMES[scheme]}"]'
 
 
-def scheme_colours(css: str, scheme: str) -> dict[str, str]:
-    """Every colour that ``:root`` and a scheme declare, as ``#rrggbb`` by
-    name."""
-    values = _block(css, ":root") | _block(css, _scheme_selector(scheme))
+def _colours(values: dict[str, str], scheme: str) -> dict[str, str]:
+    """The properties that are colours, as ``#rrggbb`` by name, with the
+    references resolved."""
 
     def resolve(name: str, seen: tuple[str, ...] = ()) -> str | None:
         if name in seen:
@@ -133,6 +138,25 @@ def scheme_colours(css: str, scheme: str) -> dict[str, str]:
         raise ValueError(f"--dlm-{name}: {value} is not a #rrggbb colour")
 
     return {name: colour for name in values if (colour := resolve(name))}
+
+
+def scheme_colours(css: str, scheme: str) -> dict[str, str]:
+    """Every colour that ``:root`` and a scheme declare, as ``#rrggbb`` by
+    name. The scheme's declarations replace those of ``:root``."""
+    shared = _block(css, ":root")
+    return _colours(shared | _block(css, _scheme_selector(scheme)), scheme)
+
+
+def _shared_colours(css: str) -> set[str]:
+    """The names of the colours that ``:root`` declares, also where a scheme
+    replaces them."""
+    shared = _block(css, ":root")
+    return {
+        name
+        for scheme in SCHEMES
+        for name in _colours(_block(css, _scheme_selector(scheme)) | shared, scheme)
+        if name in shared
+    }
 
 
 def _misplaced(css: str) -> list[str]:
@@ -169,9 +193,12 @@ def check(css: str) -> tuple[list[Result], list[str]]:
     results = []
     problems = _misplaced(css)
     named = {name for ink, ground, _ in PAIRS for name in (ink, ground)}
+    shared = _shared_colours(css)
+    for name in sorted(shared - named):
+        problems.append(f"--dlm-{name} is in no pair (:root)")
     for scheme in SCHEMES:
         colours = scheme_colours(css, scheme)
-        for name in sorted(colours.keys() - named):
+        for name in sorted(colours.keys() - named - shared):
             problems.append(f"--dlm-{name} is in no pair ({scheme} scheme)")
         for ink, ground, minimum in PAIRS:
             if missing := {ink, ground} - colours.keys():

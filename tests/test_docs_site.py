@@ -500,7 +500,7 @@ def test_the_contrast_ratio_is_the_one_of_wcag() -> None:
         (
             "--dlm-red: #e8382c;",
             "--dlm-red: #e8382c; --dlm-x: #000000;",
-            "--dlm-x is in no pair (light scheme)",
+            "--dlm-x is in no pair (:root)",
         ),
         ("--dlm-red: #e8382c;", "--dlm-red: #a01010;", "ink on red is"),
         (
@@ -551,7 +551,33 @@ def test_the_contrast_check_refuses_a_second_declaring_rule(
         contrast.check(_css() + extra)
 
 
-def test_the_contrast_check_reads_one_notation() -> None:
-    css = _css().replace("--dlm-red: #e8382c;", "--dlm-red: rgb(232 56 44);")
+def test_the_contrast_check_sees_a_shared_colour_that_the_schemes_replace() -> None:
+    # What a scheme declares hides the shared value there, but not from a rule
+    # outside the schemes.
+    css = _css()
+    for old, new in (
+        ("--dlm-red: #e8382c;", "--dlm-red: #e8382c; --dlm-x: #000000;"),
+        ("--dlm-rule: #e3cba8;", "--dlm-rule: #e3cba8; --dlm-x: 0;"),
+        ("--dlm-rule: #2b3045;", "--dlm-rule: #2b3045; --dlm-x: 0;"),
+    ):
+        assert css.count(old) == 1
+        css = css.replace(old, new)
+    assert contrast.check(css)[1] == ["--dlm-x is in no pair (:root)"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "rgb(232 56 44)",
+        "#e33",
+        "red",
+        "transparent",
+        "color-mix(in srgb, var(--dlm-ink), #ffffff)",
+        "var(--dlm-ink, #000000)",
+    ],
+)
+def test_the_contrast_check_reads_one_notation(value: str) -> None:
+    css = _css()
+    assert css.count("--dlm-red: #e8382c;") == 1
     with pytest.raises(ValueError, match="is not a #rrggbb colour"):
-        contrast.check(css)
+        contrast.check(css.replace("--dlm-red: #e8382c;", f"--dlm-red: {value};"))
