@@ -22,9 +22,12 @@ from transformers.cache_utils import DynamicLayer
 
 from dlmkit.models import DiffusionNetwork
 from dlmkit.models._network import SDPAAttention
-from dlmkit.models.flung._network_call import FLUNGNetworkCall
 from dlmkit.models.flung.configuration_flung import FlungConfig
-from dlmkit.models.flung.modeling_flung import FLUNG_IGNORED_KEYS, FlungModel
+from dlmkit.models.flung.modeling_flung import (
+    FLUNG_IGNORED_KEYS,
+    FlungModel,
+    FLUNGNetworkCall,
+)
 from dlmkit.types import DiffusionState
 from tests.models.ports import flung_cases as cases
 from tests.models.ports.test_flung_published import (

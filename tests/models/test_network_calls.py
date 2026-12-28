@@ -4,9 +4,10 @@ Nemotron-Labs-Diffusion, and the public ``DreamModel`` and
 
 ``capabilities`` and ``forward`` are in each public class's own namespace (the
 capability rule reads the class that declares them for its own ``forward``,
-and names it in its message); they are the mixin's objects. The source of the
-mixins' code is pinned below by digest: that of the networks it was moved
-from, but for the listed edits.
+and names it in its message); they are the mixin's objects. Dream's mixin is in
+the module of its public class. Nemotron-Labs-Diffusion's is in a module of its
+own, and the source of its code is pinned below by digest: that of the network
+it was moved from, but for the listed edits.
 
 The computation itself is covered by the recorded baseline
 (``tests/baseline/test_weighted_baseline.py``).
@@ -36,8 +37,7 @@ from dlmkit.models import (
     NemotronLabsDiffusionConfig,
     NemotronLabsDiffusionModel,
 )
-from dlmkit.models.dream import _network_call as dream_call
-from dlmkit.models.dream._network_call import DreamNetworkCall
+from dlmkit.models.dream.modeling_dream import DreamNetworkCall
 from dlmkit.models.nemotron_diffusion import _network_call as nemotron_call
 from dlmkit.models.nemotron_diffusion._network_call import (
     NemotronDiffusionNetworkCall,
@@ -58,7 +58,7 @@ PORTS = {
     ),
 }
 MIXIN_MODULES = {
-    "dream": "dlmkit.models.dream._network_call",
+    "dream": "dlmkit.models.dream.modeling_dream",
     "nemotron": "dlmkit.models.nemotron_diffusion._network_call",
 }
 MOVED = {
@@ -68,15 +68,6 @@ MOVED = {
 STATED_ON_THE_CLASS = ("capabilities", "forward")
 
 SOURCE_SHA256 = {
-    ("dream", "capabilities"): (
-        "312aba0679343af4b8de80c20ba25367b3a1bbc23a626bce4d26ea9d13f4607c"
-    ),
-    ("dream", "forward"): (
-        "43ebb248f8f2ab9093a5569ea6b69d3a399369bb347209f68a41b11c01930ba9"
-    ),
-    ("dream", "_run_cached"): (
-        "ff8c06d5056e18cbb172a09b5a1cc572947ae71fa2978cba7708b8dc9fe12b43"
-    ),
     ("nemotron", "capabilities"): (
         "79f6b26e55a54383bfa2061830665c3ae1bfba573861272c00dac9896944f3db"
     ),
@@ -100,31 +91,6 @@ CHECKPOINTING_ERROR = (
 drop, which the shared call of the backbone makes."""
 
 BOUND_PREDICT = {
-    "dream": (
-        (
-            """\
-                allow at least one key: :meth:`BoundMethod.predict
-                <dlmkit.methods.BoundMethod.predict>` builds the mask from
-                the state's structure and validity mask and adds each
-                query's own key; in a direct call, the output of a row
-""",
-            """\
-                allow at least one key: the model's ``predict`` builds the
-                mask from the state's structure and validity mask and adds
-                each query's own key; in a direct call, the output of a row
-""",
-        ),
-        (
-            """\
-                cache keeps what was appended (:meth:`BoundMethod.predict
-                <dlmkit.methods.BoundMethod.predict>` cuts it back).
-""",
-            """\
-                cache keeps what was appended (the model's ``predict`` cuts
-                it back).
-""",
-        ),
-    ),
     "nemotron": (
         (
             """\
@@ -143,49 +109,6 @@ BOUND_PREDICT = {
 model's (a network has none)."""
 
 SUBSTITUTIONS = {
-    # The mixin does not import the port's configuration class, which the
-    # call only named for the type checker.
-    "dream": (
-        CHECKPOINTING_ERROR,
-        *BOUND_PREDICT["dream"],
-        ("self.config.shift_logits", "cast(DreamConfig, self.config).shift_logits"),
-        # The backbone is asked for an output with names, also under a
-        # configuration with return_dict=False (it returned a tuple, and the
-        # call failed).
-        (
-            """                position_ids=positions,
-                return_dict=True,
-                **structured_backbone_arguments(self, mask, positions),
-            ).last_hidden_state""",
-            """                position_ids=positions,
-                **structured_backbone_arguments(self, mask, positions),
-            ).last_hidden_state""",
-        ),
-        (
-            """        hidden = self.model(
-            input_ids=tokens,
-            attention_mask=mask,
-            position_ids=positions,
-            return_dict=True,
-        ).last_hidden_state""",
-            """        hidden = self.model(
-            input_ids=tokens, attention_mask=mask, position_ids=positions
-        ).last_hidden_state""",
-        ),
-        (
-            """        hidden = call_backbone(
-            self.model,
-            cache,
-            input_ids=tokens,
-            position_ids=positions,
-            return_dict=True,
-            **arguments,
-        ).last_hidden_state""",
-            """        hidden = call_backbone(
-            self.model, cache, input_ids=tokens, position_ids=positions, **arguments
-        ).last_hidden_state""",
-        ),
-    ),
     "nemotron": (
         CHECKPOINTING_ERROR,
         *BOUND_PREDICT["nemotron"],
@@ -330,7 +253,7 @@ def test_the_public_class_states_the_mixin_s_call_on_itself(port: str) -> None:
     assert "reads_time" not in vars(mixin)
 
 
-@pytest.mark.parametrize("port", PORTS)
+@pytest.mark.parametrize("port", SUBSTITUTIONS)
 def test_the_moved_source_is_the_source_before_but_for_the_listed_edits(
     port: str,
 ) -> None:
@@ -392,19 +315,10 @@ def test_the_nemotron_accessors_must_be_given() -> None:
         holder._output_layer()
 
 
-# --- The mixin modules are private and import only what the call needs -------
+# --- The modules of the mixins -----------------------------------------------
 
 
 MIXIN_IMPORTS = {
-    "dream": {
-        "typing",
-        "torch",
-        "transformers",
-        "transformers.models.qwen2.modeling_qwen2",
-        "dlmkit.models._layers",
-        "dlmkit.models._network",
-        "dlmkit.models._prefix_cache",
-    },
     "nemotron": {
         "typing",
         "torch",
@@ -417,9 +331,9 @@ MIXIN_IMPORTS = {
 }
 
 
-@pytest.mark.parametrize("port", PORTS)
+@pytest.mark.parametrize("port", MIXIN_IMPORTS)
 def test_the_mixin_module_imports_only_what_the_call_needs(port: str) -> None:
-    module = {"dream": dream_call, "nemotron": nemotron_call}[port]
+    module = {"nemotron": nemotron_call}[port]
     tree = ast.parse(Path(module.__file__ or "").read_text())
     imported: set[str] = set()
     for node in ast.walk(tree):
