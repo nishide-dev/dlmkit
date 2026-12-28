@@ -4,8 +4,7 @@ DLMKit is a PyTorch library for research on diffusion language models,
 discrete (masked, uniform) and continuous (Gaussian, embedding-space) alike.
 The network is a transformers `PreTrainedModel`, and the diffusion method is an
 object outside it, composed of a forward process, a parameterization and an
-objective, so that one component can be swapped in one line while the rest
-stays fixed ([Models and methods](concepts/methods.md)). The library is built
+objective ([Models and methods](concepts/methods.md)). The library is built
 on the Hugging Face ecosystem: most published diffusion language models that it
 supports load with transformers' `AutoModel.from_pretrained`, and the models use
 transformers' saving and loading APIs and integrations, including PEFT,
@@ -92,10 +91,10 @@ and fine-tuning runs, and what is not verified.
 ## A first example
 
 MDLM at a small size: the network is a transformers model, and the method
-(masked diffusion, SUBS and the MDLM objective) an object outside it. One
-component is swapped in one line, the loss comes from the method, and a sampler
-generates from the two bound together, with every random number drawn from the
-generator given. It runs on the CPU in a few seconds, without downloads.
+(masked diffusion, SUBS and the MDLM objective) an object outside it. The loss
+comes from the method, and a sampler generates from the two bound together, with
+the random numbers of both drawn from the generator given. It runs on the CPU in
+a few seconds, without downloads.
 
 ```python
 import torch
@@ -113,27 +112,28 @@ config = MDLMConfig(
 model = MDLM(config)
 
 # The method, outside the model: masked diffusion, the SUBS parameterization
-# and the MDLM objective.
-method = mdlm_method(mask_token_id=63)
-
-# A variant: a new method with exactly one component changed (here the
-# objective's time sampler).
-method = method.swap(objective=MDLMObjective(UniformTimeSampler(low_discrepancy=False)))
+# and the MDLM objective, here with a time sampler of our own choice. Without
+# objective=, mdlm_method uses MDLM's own settings.
+time_sampler = UniformTimeSampler(low_discrepancy=False)
+objective = MDLMObjective(time_sampler)
+method = mdlm_method(mask_token_id=63, objective=objective)
 
 # One training step.
 optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
 batch = {"input_ids": torch.randint(0, 63, (4, 16))}
-method.loss(model, batch, generator=torch.Generator().manual_seed(0)).loss.backward()
+generator = torch.Generator().manual_seed(0)
+output = method.loss(model, batch, generator=generator)
+loss = output.loss
+loss.backward()
 optimizer.step()
 
 # Sample with an explicit generator; the prompt stays fixed.
+model.eval()
+bound = method.bind(model)
+sampler = ConfidenceUnmaskingSampler(num_steps=8)
 prompt = batch["input_ids"][:2, :4]
-out = ConfidenceUnmaskingSampler(num_steps=8).sample(
-    method.bind(model.eval()),
-    prompt_ids=prompt,
-    seq_len=16,
-    generator=torch.Generator().manual_seed(0),
-)
+generator = torch.Generator().manual_seed(0)
+out = sampler.sample(bound, prompt_ids=prompt, seq_len=16, generator=generator)
 assert torch.equal(out.tokens[:, :4], prompt) and out.nfe == 8
 ```
 

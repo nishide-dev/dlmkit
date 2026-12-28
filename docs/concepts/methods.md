@@ -165,7 +165,9 @@ else:
 
 # The loss binds (and checks) on every call.
 batch = {"input_ids": torch.randint(0, 63, (2, 8))}
-loss = method.loss(model, batch, generator=torch.Generator().manual_seed(0)).loss
+generator = torch.Generator().manual_seed(0)
+output = method.loss(model, batch, generator=generator)
+loss = output.loss
 assert loss.ndim == 0 and torch.isfinite(loss)
 
 # The model saves its configuration and weights only: nothing of the method.

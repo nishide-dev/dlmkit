@@ -75,10 +75,11 @@ assert prediction.logits.shape == (4, 12, 64)
 
 ```python
 model.train()
-output = method.loss(
-    model, {"input_ids": clean}, generator=torch.Generator().manual_seed(1)
-)
-output.loss.backward()
+batch = {"input_ids": clean}
+generator = torch.Generator().manual_seed(1)
+output = method.loss(model, batch, generator=generator)
+loss = output.loss
+loss.backward()
 assert model.get_input_embeddings().weight.grad is not None
 model.zero_grad()
 ```
@@ -92,13 +93,10 @@ from dlmkit.methods import llada_sampler
 from dlmkit.samplers import LLaDASampler
 
 assert llada_sampler().num_steps == 128
+sampler = LLaDASampler(num_steps=8)
 prompt = clean[:1, :4]
-out = LLaDASampler(num_steps=8).sample(
-    bound,
-    prompt_ids=prompt,
-    seq_len=12,
-    generator=torch.Generator().manual_seed(0),
-)
+generator = torch.Generator().manual_seed(0)
+out = sampler.sample(bound, prompt_ids=prompt, seq_len=12, generator=generator)
 assert out.tokens.shape == (1, 12)
 assert torch.equal(out.tokens[:, :4], prompt)
 assert not hasattr(model, "generate")

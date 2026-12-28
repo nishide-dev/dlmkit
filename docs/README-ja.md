@@ -2,14 +2,15 @@
 
 [English](../README.md)(英語版を正とする) · [ドキュメント](https://nishide-dev.github.io/dlmkit/)(英語)
 
-**Hugging Face のエコシステム上で、差し替えられる部品から拡散言語モデルを組み立てる。**
+**Hugging Face のエコシステムを土台にした、拡散言語モデルのための PyTorch ライブラリ。**
 
-DLMKit は、離散拡散(マスク型、一様型)と連続拡散(ガウス型、埋め込み空間型)の言語モデルを扱う PyTorch ライブラリである。ネットワークは transformers の `PreTrainedModel` である。拡散の手法は、前向き過程、パラメータ化、目的関数を組み合わせたオブジェクトとしてモデルの外に置き、ほかの部品はそのままに、1つの部品だけを1行で差し替えられる。モデルの保存と読み込みの API や各種の連携機能は transformers のものを使う。PEFT、量子化、`device_map` も、対応している範囲で使える。検証した内容は [Validation](validation/overview.md) を参照。
+DLMKit は、離散拡散(マスク型、一様型)と連続拡散(ガウス型、埋め込み空間型)の言語モデルを扱う。ネットワークは transformers の `PreTrainedModel` である。拡散の手法は、前向き過程、パラメータ化、目的関数を組み合わせたオブジェクトとしてモデルの外に置く。モデルの保存と読み込みの API や各種の連携機能は transformers のものを使う。PEFT、量子化、`device_map` も、対応している範囲で使える。検証した内容は [Validation](validation/overview.md) を参照。
+
 新しい手法を学習から試したい研究者と、公開されている拡散言語モデルを、再現可能なサンプリングのもとで動かし、ファインチューニングし、評価したい人に向けたライブラリである。
 
 ## 特徴
 
-- **モデルと手法を分け、部品を1つずつ差し替えられる。** 手法はモデルの外に置く。`method.swap(...)` は部品を1つ差し替え、`method.bind(model)` は手法とモデルが合うかを確かめる。[Models and methods](concepts/methods.md)
+- **モデルと手法を分けて持つ。** ネットワークは transformers のモデルである。手法はその外に置き、過程、パラメータ化、目的関数からなる。`mdlm_method` などの関数はモデルの族ごとの手法を返し、`DiffusionMethod` には3つの部品を自分で選んで渡す。[Models and methods](concepts/methods.md)
 - **リモートコードなしで公開モデルを読み込める。** LLaDA、Dream、DiffuCoder、Nemotron-Labs-Diffusion、DiffusionGemma(テキストのみ)、FLUNG 8B、BD3-LMs、Nemotron-Labs-Sigma、MDLM、SEDD、ELF、UDLM、Duo の重みを、配布元のリモートコードを実行せずに読み込む。多くは、公開されている形のまま transformers の `AutoModel.from_pretrained` で読み込める。[Ports of published models](models/index.md)
 - **サンプラーはモデルの外に置く。** 各サンプラーは自分のループを持ち、乱数はすべて渡された乱数生成器から引く。[Samplers](concepts/samplers.md)
 - **使い慣れたツールで学習できる。** 素の学習ループでは `method.loss(model, batch)` が損失になる。transformers の `Trainer` と Lightning では、`DiffusionTrainer` と `DiffusionModule` が同じモデルと手法を学習する。[Data and training](concepts/data-and-training.md)
@@ -30,7 +31,7 @@ pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit
 
 ## クイックスタート
 
-小さな MDLM のモデルと手法を作り、部品を1つ差し替えてから、1ステップ学習して1回サンプリングする例である。CPU で数秒で終わり、何もダウンロードしない。
+小さな MDLM のモデルと手法を作り、1ステップ学習して1回サンプリングする例である。CPU で数秒で終わり、何もダウンロードしない。
 
 ```python
 import torch
@@ -48,27 +49,28 @@ config = MDLMConfig(
 model = MDLM(config)
 
 # The method, outside the model: masked diffusion, the SUBS parameterization
-# and the MDLM objective.
-method = mdlm_method(mask_token_id=63)
-
-# A variant: a new method with exactly one component changed (here the
-# objective's time sampler).
-method = method.swap(objective=MDLMObjective(UniformTimeSampler(low_discrepancy=False)))
+# and the MDLM objective, here with a time sampler of our own choice. Without
+# objective=, mdlm_method uses MDLM's own settings.
+time_sampler = UniformTimeSampler(low_discrepancy=False)
+objective = MDLMObjective(time_sampler)
+method = mdlm_method(mask_token_id=63, objective=objective)
 
 # One training step.
 optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
 batch = {"input_ids": torch.randint(0, 63, (4, 16))}
-method.loss(model, batch, generator=torch.Generator().manual_seed(0)).loss.backward()
+generator = torch.Generator().manual_seed(0)
+output = method.loss(model, batch, generator=generator)
+loss = output.loss
+loss.backward()
 optimizer.step()
 
 # Sample with an explicit generator; the prompt stays fixed.
+model.eval()
+bound = method.bind(model)
+sampler = ConfidenceUnmaskingSampler(num_steps=8)
 prompt = batch["input_ids"][:2, :4]
-out = ConfidenceUnmaskingSampler(num_steps=8).sample(
-    method.bind(model.eval()),
-    prompt_ids=prompt,
-    seq_len=16,
-    generator=torch.Generator().manual_seed(0),
-)
+generator = torch.Generator().manual_seed(0)
+out = sampler.sample(bound, prompt_ids=prompt, seq_len=16, generator=generator)
 print(out.tokens.shape, out.nfe)  # torch.Size([2, 16]) 8
 ```
 
@@ -88,7 +90,8 @@ model = AutoModel.from_pretrained(
     revision="08b83a6feb34df1a6011b80c3c00c7563e963b07",
     dtype=torch.bfloat16,
 )
-bound = llada_method().bind(model)  # what a sampler and the evaluation take
+method = llada_method()
+bound = method.bind(model)  # what a sampler and the evaluation take
 ```
 
 この続きとして生成まで行う例は [Loading weights](models/loading.md#loading) にある。
@@ -108,17 +111,6 @@ bound = llada_method().bind(model)  # what a sampler and the evaluation take
 | 何を何と比較したか、何が未検証か | [Validation](validation/overview.md) |
 | DLMKit 本体と、DLMKit が読み込む重みとデータのライセンス | [Licensing](licensing.md) |
 | 各バージョンの内容 | [リリースノート](releases/README.md) |
-
-## 現状とロードマップ
-
-DLMKit はアルファ版である。現在のリリースは 0.4.0 で([リリースノート](releases/v0.4.0.md)、英語)、API は今後の 0.x のリリースでまだ変わる可能性がある。何を何と比較したか、何が未検証かは [Validation](validation/overview.md) に書いてある。
-
-今後は次の方向で進める予定である。
-
-- Nemotron-Labs-Diffusion の生成ルーチンの検証。0.3.0 からこのルーチンをサンプラー `NemotronDiffusionSampler` として実装しており、確定済みのプレフィックスのキャッシュも任意で使える。GPU の確認セットは不合格である。確認セットは、8B Instruct を1種類の GPU の bfloat16 で1行ずつ11回実行したものである。探索セットの後に決めた GPU の基準で判定したところ、主要な9つの実行について、キャッシュありとなしを合わせた18通りのうち3通りが受け入れられなかった。受け入れられなかったのは、`countdown-card-256` のキャッシュありとなしの両方と、`countdown-count-256` のキャッシュなしである。どれも、教師強制で両者の判断が分かれた箇所に、near-tie の幅に収まらない top-k の順位の判断があった。判定の後に原因を調べたが、判定は変わらない。再現した呼び出しについて、キャッシュありの違いはアテンションのカーネルの違い、つまり同じ計算を bfloat16 で丸めた違いから来ることを示した。キャッシュなしの違いは原因を切り分けておらず、bfloat16 の丸めの違いと矛盾しないことがわかっただけである([Validation](validation/published-ports.md))。確認セットの11回のうち、トークンが一致したのはキャッシュありで10回、なしで9回だった。教師強制の呼び出しにも、対応付けた呼び出しにも、ロジットがビット単位で一致したものはなかった。GPU の2つ目の確認セットは、キャッシュありの形で合格である。このセットは、アテンションの構造を transformers 自身の仕組みで渡すようにポートを変えた後に固定した。主要な12回の実行(8B Instruct を1種類の GPU の bfloat16 で1行ずつ、それまで実行していなかった3つのプロンプトで実行したもの)では、キャッシュありの形で対応付けたすべての呼び出しのロジットが配布元のルーチンとビット単位で一致し、トークンと補正後の呼び出し回数も一致した。キャッシュなしの形は判定していない。キャッシュなしでもトークンは一致したが、主要な12回のうち4回は振る舞いが一致したとは分類されなかった。また、以前の、キャッシュありとなしの両方を判定する GPU の基準をこのセットに当てはめると、1回の実行のキャッシュなしの形が受け入れられない([Validation](validation/published-ports.md))。CPU では固定した2つのセットで比べた。どちらも、8B Instruct のチェックポイントを CPU の float32 で1行ずつ16回実行したものである。1つ目のセットは不合格である。キャッシュあり・なしの両方で、トークンと補正後の呼び出し回数は配布元の出力とすべて一致したが、実行前に決めたビット単位の厳密な基準は2回で満たさなかった。その後の調査で、この不合格の原因は、両者が使った transformers の版の違いから生じる丸めの差だとわかった。記録した結果は変わらない。2つ目のセットは合格である。このセットは、すべてのキーに注意してよい1位置のキャッシュありの呼び出しをマスクなしで注意に渡すようにポートを変えた後に固定した。キャッシュありの形で対応付けたすべての呼び出しがビット単位で一致し、キャッシュあり・なしの両方で、トークンと補正後の呼び出し回数も一致した。16回のうち2回はセットの固定前に開発中に再実行しており、独立した証拠ではない。残る14回は、それまで実行していなかった4つのプロンプトによるものである([Validation](validation/published-ports.md))。GPU の探索セットは、基準を決める前に実行したもので、判定はない。11回のうち、振る舞いが一致したのはキャッシュありで7回、なしで9回だった。キャッシュありの1回は数値で説明でき、キャッシュありの3回とキャッシュなしの2回は説明できなかった。1回はトークンが異なり、教師強制の呼び出しにも、対応付けた呼び出しにも、ロジットがビット単位で一致したものはなかった。
-- 利用者が独自の構造を持つ手法を実装するための、さらなる公開部品の検討。拡散時刻を持たない手法をどう表現するかなど(一般の2ストリームの構造と状態は 0.3.0 で公開した)。
-- 学習損失を、複数のバッチにまたがってトークン単位で重み付けするオプション(検討中)。
-- リポジトリの一般公開。
 
 ## 対応バージョン
 

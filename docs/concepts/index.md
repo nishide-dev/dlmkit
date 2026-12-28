@@ -25,7 +25,7 @@ Published diffusion language models (LLaDA, Dream and others) are all distribute
 
 Status: implemented (first released in 0.1.0; later additions are noted where they are described)
 
-A method is expressed as a combination of the following components. The emphasis is on changing part of a method by swapping just one component.
+A method is expressed as a combination of the following components.
 
 | Component | Role | Location | Status |
 |---|---|---|---|
