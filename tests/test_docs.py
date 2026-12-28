@@ -428,18 +428,16 @@ def test_readmes_have_identical_code() -> None:
 
 @pytest.mark.parametrize("path", [README, README_JA], ids=lambda path: path.name)
 def test_readmes_start_with_the_logo(path: Path) -> None:
-    # One picture for each colour scheme; the last is what a renderer without
-    # <picture> shows.
-    logo = path.read_text(encoding="utf-8").partition("</picture>")[0]
-    assert logo.startswith("<picture>")
-    assert 'media="(prefers-color-scheme: dark)"' in logo
-    assert 'alt="DLMKit"' in logo
-    pictures = re.findall(r' src(?:set)?="([^"]+)"', logo)
-    assert [(path.parent / picture).resolve() for picture in pictures] == [
-        ROOT / "docs" / "assets" / "logo" / f"wordmark-{ground}.svg"
-        for ground in ("dark", "light")
-    ]
-    assert all((path.parent / picture).is_file() for picture in pictures)
+    # A plain image with a relative path: a <source> of a <picture> is not
+    # shown by every renderer of the README. The one file holds both schemes.
+    text = path.read_text(encoding="utf-8")
+    assert "<picture" not in text
+    assert "srcset" not in text
+    logo = re.match(r'<img src="([^"]+)" alt="DLMKit" width="396" height="80">\n', text)
+    assert logo is not None
+    picture = (path.parent / logo.group(1)).resolve()
+    assert picture == ROOT / "docs" / "assets" / "logo" / "wordmark.svg"
+    assert picture.is_file()
 
 
 @pytest.mark.parametrize(
@@ -471,14 +469,22 @@ PINNED_URL = re.compile(
 )
 
 
+# Sumi's skill for coding agents, copied unchanged from its release. Its links
+# also lead to anchors written in HTML (``<a id="...">``), which DLMKit's
+# documents do not use and :func:`_anchors` does not read.
+COPIED_SKILL = ".claude/skills/sumi/"
+
+
 def _documents() -> list[Path]:
     """Every tracked Markdown document except the released notes, whose links
     are absolute URLs pinned to their tags (docs/releases/README.md) and stay as
-    they were released."""
+    they were released, and those of the copied skill."""
     return [
         ROOT / path
         for path in TRACKED
-        if path.endswith(".md") and not RELEASED_NOTE.fullmatch(path)
+        if path.endswith(".md")
+        and not RELEASED_NOTE.fullmatch(path)
+        and not path.startswith(COPIED_SKILL)
     ]
 
 

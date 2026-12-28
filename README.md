@@ -1,7 +1,4 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo/wordmark-dark.svg">
-  <img src="docs/assets/logo/wordmark-light.svg" alt="DLMKit" width="396" height="80">
-</picture>
+<img src="docs/assets/logo/wordmark.svg" alt="DLMKit" width="396" height="80">
 
 # DLMKit
 
