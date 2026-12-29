@@ -73,17 +73,40 @@ There is no heading at the top. The title of the GitHub release is `DLMKit v<ver
 
 DLMKit is not on PyPI yet. `release.yml` uploads with Trusted Publishing: PyPI trusts the identity of the workflow, and no token is stored. An upload cannot be replaced: PyPI never accepts a file name again, even after the file or the project is deleted. A broken version is yanked (installers then skip it, unless a requirement pins exactly that version) and followed by a new version.
 
-If `build` or `publish` fails before anything is uploaded, re-run the failed jobs of the run. The GitHub release already exists then, so do not re-run the whole workflow. If the files themselves must change, release a new version.
+#### If the upload fails
+
+Re-run only the failed jobs ("Re-run failed jobs"), never all jobs: the GitHub release already exists by then, so a full re-run fails at the step that creates it, and nothing after it runs.
+
+- **`build` failed.** Nothing was uploaded. Re-run the failed jobs.
+- **`publish` failed.** One of the two files may be on PyPI already. Look at the files of the version on PyPI ("Download files"), and compare their SHA-256 with those of the artifact `dist` of the run.
+  - **No file is there, or one is there and its SHA-256 is the artifact's.** Re-run the failed jobs. `publish` takes the same artifact again, without building. PyPI accepts a file that is identical to the one it has without storing it again, and the missing file is added.
+  - **A file is there with another SHA-256, or the artifact has expired.** Do not upload anything more for this version. Yank it on PyPI, and release a new version.
+
+Never build files again for a version that has a file on PyPI, so do not re-run `build` then: the two files of a version must come from one checked build. Leave the action's option `skip-existing` off. It is not needed for the case above, and it would pass over a file of the same name with other contents instead of failing. PyPI takes no new file for a version more than 14 days after its first upload. If the files themselves must change, release a new version.
+
+This procedure follows PyPI's source code; it has not been tried.
 
 ### Setting it up, once
 
-- [ ] **Settle the name of the distribution.** PyPI refuses a name that reads like the name of an existing project, taking `l`, `i` and `1` as one character, `o` and `0` as one, and ignoring `-`, `_` and `.`. `dlmkit` and the existing project `dimkit` read the same under this rule, so PyPI is expected to refuse `dlmkit`. Another name changes `name` in `pyproject.toml`, the extra `eval`, the messages that name an extra (`dlmkit._optional`), the install commands, the scripts and tests that name the built files, and the URL in `release.yml`; the import name can stay `dlmkit`.
+- [ ] **Settle the name of the distribution.** PyPI refuses a name that reads like the name of an existing project, taking `l`, `i` and `1` as one character, `o` and `0` as one, and ignoring `-`, `_` and `.`. `dlmkit` and the existing project `dimkit` read the same under this rule, so PyPI is expected to refuse `dlmkit`. The import name can stay `dlmkit`; the places that another name changes are listed below.
 - [ ] Make the repository public (the checks below). The page on PyPI links to files of the repository at the version's tag, and `release.yml` does not upload from a private repository.
 - [ ] On GitHub, create the environment `pypi`, limit it to tags matching `v*`, and require the owner's approval.
 - [ ] On PyPI, with two-factor authentication on, add a pending publisher in the account's "Publishing" page: the settled name, owner `nishide-dev`, repository `dlmkit`, workflow `release.yml`, environment `pypi`. It does not reserve the name, and it expires after 30 days without an upload.
 - [ ] Set the repository variable `PYPI_PUBLISH` to `true`.
 
 Then release a new version. The tags up to `v0.5.0` hold the earlier workflow and a long description with relative links, so they are not uploaded.
+
+### Places that hold the name of the distribution
+
+With another name, change these. `import dlmkit` and the directory `src/dlmkit` stay.
+
+- `pyproject.toml`: `name`, and the extra `eval` (`dlmkit[lm-eval]`). Then run `uv lock`.
+- `src/dlmkit/_optional.py`: the message that names the extra to install. The same text is expected by `scripts/check_wheel.sh`, `tests/test_optional.py`, `tests/test_import_boundary.py` and `tests/evaluation/test_mauve_arguments.py`, and the target of the alias extra by `tests/test_packaging.py`.
+- Look-ups of the installed version, `importlib.metadata.version("dlmkit")`: `scripts/check_dist.sh`, and `scripts/check_wheel.sh` twice (the comparison with `dlmkit.__version__`, and the list of versions printed at the end).
+- Look-ups through a list of names that holds `dlmkit`, in `tests/models/ports/` (`diffusion_gemma_validation.py`, `flung_validation.py`, `sigma_validation.py`) and `experiments/` (`duo_owt_bound/run.py`, `mdlm_owt_bound/run.py`, `publisher_agreement/duo_bound/cross_check.py`, `remdm/run.py`, `sedd_zero_shot/run.py`, `zero_shot/run.py`). Most of these catch the missing distribution, so they do not fail: they record no version of DLMKit.
+- File names of the built distributions: `scripts/check_wheel.sh` (`dlmkit-*.whl`), and `tests/test_packaging.py` (`dlmkit-*.whl`, `dlmkit-*.tar.gz`, `dlmkit-<version>.dist-info/`, and the top directory of the source distribution). In these names a `-` of the distribution's name becomes `_`.
+- `.github/workflows/release.yml`: the URL of the environment `pypi`.
+- The install commands in `README.md`, `docs/README-ja.md` and `docs/index.md`, and the name of the distribution in `docs/licensing.md` and `CLAUDE.md`.
 
 ### Installation text, in the first version on PyPI
 
