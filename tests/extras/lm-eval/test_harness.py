@@ -40,6 +40,7 @@ from dlmkit.methods import (
     diffusion_gemma_method,
     dream_method,
     dream_sampler,
+    flung_method,
     llada_method,
     llada_sampler,
     mdlm_method,
@@ -53,6 +54,8 @@ from dlmkit.models import (
     BD3LMConfig,
     DreamConfig,
     DreamModel,
+    FlungConfig,
+    FlungModel,
     LLaDAModelLM,
     MDLMConfig,
     NemotronLabsDiffusionConfig,
@@ -66,6 +69,7 @@ from dlmkit.samplers import (
     BlockDiffusionSampler,
     DiffusionGemmaSampler,
     DreamSampler,
+    FLUNGBlockSampler,
     LLaDASampler,
     MaskedAncestralSampler,
     NemotronDiffusionSampler,
@@ -475,6 +479,43 @@ def test_nemotron_diffusions_own_defaults_give_what_given_ones_give() -> None:
     counted = Counter(model)
     with pytest.raises(ValueError, match="whole number of blocks"):
         declared.generate_until(GENERATE)
+    assert counted.calls == 0
+
+
+def test_flungs_own_defaults_give_what_given_ones_give() -> None:
+    """The default sampler generates its own 2048 tokens for one context: a
+    request for another number, as the adapter's own 256, is refused before the
+    model is called."""
+    torch.manual_seed(1)
+    model = FlungModel(
+        FlungConfig(vocab_size=FEW, d_model=8, depth=1, n_heads=1)
+    ).eval()
+    with torch.no_grad():
+        # One token from the first step on, so that each block stops early.
+        model.output_head.proj.bias[7] = 5.0
+    options: dict[str, Any] = {"seed": 3, "max_gen_toks": 2048}
+    given = HarnessLM(
+        model,
+        _few_words(),
+        method=flung_method(),
+        sampler=FLUNGBlockSampler(
+            64, max_new_tokens=2048, eos_token_id=151645, pad_token_id=151643
+        ),
+        **options,
+    )
+    declared = HarnessLM(model, _few_words(), **options)
+    requests = [_request("generate_until", text, {}) for text in ("1 + 2 =", "3 =")]
+    texts = declared.generate_until(requests)
+    assert texts == given.generate_until(requests)
+    assert len(texts[0].split()) == 2048
+    assert same_values(declared.get_model_info(), given.get_model_info())
+    counted = Counter(model)
+    with pytest.raises(ValueError, match="give seq_len 2052"):
+        HarnessLM(model, _few_words()).generate_until(requests[:1])
+    with pytest.raises(ValueError, match="generates one row"):
+        HarnessLM(model, _few_words(), batch_size=2, **options).generate_until(
+            [requests[0]] * 2
+        )
     assert counted.calls == 0
 
 

@@ -50,6 +50,8 @@ RECORDED = [
     "::test_sedd_in_bd3lms_layout_matches_the_weighted_baseline",
     "tests/extras/accelerate/test_trainer.py"
     "::test_the_batches_reach_the_method_as_recorded",
+    "tests/models/test_flung_generate.py"
+    "::test_the_tokens_are_those_recorded_from_the_publishers_routine",
     "tests/models/test_flung_network.py"
     "::test_the_calls_give_the_publishers_values_and_layouts",
     "tests/models/test_sigma_network.py"

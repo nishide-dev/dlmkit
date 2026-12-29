@@ -102,7 +102,7 @@ autocast and bf16 weights under the CPU bf16 autocast.
 
 import math
 import re
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import torch
 import torch.nn.functional as F
@@ -110,6 +110,8 @@ from torch import Tensor, nn
 from transformers import Cache
 from transformers import initialization as init
 
+from dlmkit._validation import positive_int
+from dlmkit.models._generate import DiffusionGenerateOutput, generate_with_defaults
 from dlmkit.models._layers import (
     SelfConditionProjection,
     ZeroLinear,
@@ -128,6 +130,10 @@ from dlmkit.models._network import (
 )
 from dlmkit.models._prefix_cache import network_prefix_length
 from dlmkit.models.flung.configuration_flung import _PUBLISHED_ROW_NORM, FlungConfig
+
+if TYPE_CHECKING:
+    from dlmkit.methods import DiffusionMethod
+    from dlmkit.samplers import FLUNGBlockSampler
 
 TIME_FEATURES = 256
 TIME_PERIOD = 10_000.0
@@ -506,9 +512,12 @@ class FlungModel(SDPAAttention, DiffusionPreTrainedModel):
     without looking at their values, and a saved model has none.
 
     The network refuses, when it is built, a configuration that
-    :meth:`FlungConfig.check` refuses (one changed after it was built). The
-    model does not generate (it has no ``generate``): sampling is a
-    sampler's.
+    :meth:`FlungConfig.check` refuses (one changed after it was built).
+
+    :meth:`generate` runs :class:`~dlmkit.samplers.FLUNGBlockSampler` with the
+    settings of the published model. It is neither the publisher's method of that
+    name nor transformers' (the class has no ``GenerationMixin``, and
+    ``can_generate()`` is false).
     """
 
     config_class = FlungConfig
@@ -583,6 +592,150 @@ class FlungModel(SDPAAttention, DiffusionPreTrainedModel):
     def resize_token_embeddings(self, *args: Any, **kwargs: Any) -> nn.Embedding:
         """Refused (:func:`~dlmkit.models._network.refuse_resizing`)."""
         refuse_resizing(self)
+
+    def default_method(self) -> "DiffusionMethod":
+        """:func:`~dlmkit.methods.flung_method`: what :meth:`generate`, DLMKit's
+        samplers and evaluation use without ``method=``. It is for inference; it
+        computes no loss."""
+        from dlmkit.methods import flung_method
+
+        return flung_method()
+
+    def default_sampler(
+        self,
+        *,
+        steps: int | None = None,
+        stable_stop: int | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
+        max_new_tokens: int | None = None,
+        eos_token_id: int | None = None,
+        pad_token_id: int | None = None,
+    ) -> "FLUNGBlockSampler":
+        """:func:`~dlmkit.methods.flung_sampler`, with the settings of
+        :meth:`generate` that are given in the place of its own: what
+        ``generate`` uses, and what evaluation uses without ``sampler=``.
+
+        The configuration is not read: its ``eos_token_id`` is not the token
+        that ends the published model's replies. The sampler holds the number
+        of tokens that it generates, 2048 by default, and takes no canvas of
+        another length."""
+        from dlmkit.methods import flung_sampler
+        from dlmkit.samplers import FLUNGBlockSampler
+
+        preset = flung_sampler()
+        return FLUNGBlockSampler(
+            preset.steps if steps is None else steps,
+            stable_stop=preset.stable_stop if stable_stop is None else stable_stop,
+            temperature=preset.temperature if temperature is None else temperature,
+            top_p=preset.top_p if top_p is None else top_p,
+            max_new_tokens=(
+                preset.max_new_tokens if max_new_tokens is None else max_new_tokens
+            ),
+            eos_token_id=preset.eos_token_id if eos_token_id is None else eos_token_id,
+            pad_token_id=preset.pad_token_id if pad_token_id is None else pad_token_id,
+        )
+
+    def generate(
+        self,
+        input_ids: Tensor,
+        attention_mask: Tensor | None = None,
+        *,
+        max_new_tokens: int = 2048,
+        generator: torch.Generator | None = None,
+        return_dict_in_generate: bool = False,
+        steps: int | None = None,
+        stable_stop: int | None = None,
+        temperature: float | None = None,
+        top_p: float | None = None,
+        eos_token_id: int | None = None,
+        pad_token_id: int | None = None,
+    ) -> Tensor | DiffusionGenerateOutput:
+        """Generate at most ``max_new_tokens`` tokens after one prompt, block by
+        block, with :meth:`default_method` and :meth:`default_sampler`: the
+        result is that of ``sampler.sample(model, ...)`` with these two, cut
+        where the row ends. For another method or sampler, call the sampler.
+
+        A setting left at ``None`` has the value of
+        :func:`~dlmkit.methods.flung_sampler`, which is the publisher's default.
+        The row ends one past its first generated end-of-sequence token, and no
+        block is generated after the one that holds it.
+
+        This is neither the publisher's ``generate`` nor transformers': the
+        publisher's draws from a fixed seed by default and returns a dictionary,
+        and other arguments (``end_id``, ``seed``; ``generation_config``,
+        ``logits_processor``, ``streamer``, ...) are a ``TypeError``.
+
+        Args:
+            input_ids: The prompt, ``[1, P]``: one row, already in the
+                publisher's chat format where that is wanted.
+            attention_mask: ``[1, P]``. Accepted when it marks no padding, which
+                the sampler does not take.
+            max_new_tokens: The most tokens to generate. As the publisher's
+                routine, no more are generated than the context of 16,384
+                positions leaves after the prompt. The sampler is built with the
+                number that results.
+            generator: The generator every random number is drawn from, on the
+                model's device; ``None`` draws from torch's default one.
+            return_dict_in_generate: Return the counts beside the tokens.
+            steps: The most denoising calls on a block, at least 2 and at least
+                ``stable_stop``; 64 by default.
+            stable_stop: End a block early when its argmax has equalled the
+                previous step's, at every position, in this many steps in a row;
+                4 by default, 0 for no early end.
+            temperature: The temperature of the distribution whose mean is the
+                estimate of the clean state, positive; 0.3 by default.
+            top_p: The probability mass kept in that distribution; 0.9 by
+                default.
+            eos_token_id: The token that ends the row. ``None`` is 151645, the
+                ``<|im_end|>`` of the published tokenizer, and not the
+                configuration's ``eos_token_id``. The rule cannot be switched
+                off; a token that the model does not generate ends nothing.
+            pad_token_id: The id that the sampler writes after the end of the
+                row; it is cut off here.
+
+        Returns:
+            The prompt and the generated tokens, ``[1, L]`` with ``L`` at most
+            ``P + max_new_tokens``; with ``return_dict_in_generate``, a
+            ``ModelOutput`` with them as ``sequences``, the number of model
+            calls ``nfe`` (those that write the prompt and the finished blocks
+            to the cache included) and ``lengths``, where the row ends (the
+            prompt included).
+
+        Raises:
+            TypeError: If the class of the model overrides ``forward`` without
+                declaring the defaults again, or declares none.
+            TypeError, ValueError, IncompatibleComponentsError: For invalid
+                arguments, more than one row, padding, or a prompt that fills
+                the context, as :class:`~dlmkit.samplers.FLUNGBlockSampler` and
+                its ``sample``; all before any random draw or model call.
+        """
+        # Imported here: the samplers and the methods' presets import the models.
+        from dlmkit.samplers.flung_block import _budget
+
+        new = positive_int("max_new_tokens", max_new_tokens)
+        if isinstance(input_ids, Tensor) and input_ids.dim() == 2:
+            # A prompt that leaves no room is the sampler's to refuse.
+            new = max(_budget(input_ids.shape[1], new), 1)
+        return generate_with_defaults(
+            self,
+            input_ids,
+            attention_mask,
+            max_new_tokens=new,
+            generator=generator,
+            return_dict_in_generate=return_dict_in_generate,
+            settings={
+                "steps": steps,
+                "stable_stop": stable_stop,
+                "temperature": temperature,
+                "top_p": top_p,
+                # The sampler generates its own number of tokens and takes no
+                # other length.
+                "max_new_tokens": new,
+                "eos_token_id": eos_token_id,
+                "pad_token_id": pad_token_id,
+            },
+        )
 
     def forward(
         self,
