@@ -15,6 +15,8 @@ Written under docs/assets/figures/:
   and Gaussian diffusion.
 - ``block-sampling.svg``: what the model calls of the block-diffusion sampler
   are given, for three blocks of four tokens.
+- ``model-method-sampler.svg``: what a model, a method and a sampler hold, and
+  which of them the loss, a generation and an evaluation are given.
 
 A page includes the SVG itself, not a link to it (a snippet, ``--8<--``, in a
 ``<figure class="dlm-figure">``): as an ``<img>`` it would have neither the
@@ -34,6 +36,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 import make_site_art as art
 
@@ -66,6 +69,15 @@ class Figure:
         self.rect(x, y + height - 1, width, 1, role)
         self.rect(x, y, 1, height, role)
         self.rect(x + width - 1, y, 1, height, role)
+
+    def arrow(self, x: int, start: int, end: int, role: str) -> None:
+        """A vertical arrow, one square wide, from row ``start`` to its tip in
+        row ``end``, above or below."""
+        back = 1 if end < start else -1
+        self.rect(x, min(start, end), 1, abs(end - start) + 1, role)
+        for distance in (1, 2, 3):
+            row = end + distance * back
+            self.rect(x - distance, row, 2 * distance + 1, 1, role)
 
     def letters(self, text: str, x: int, y: int, width: int, role: str) -> None:
         """Pixel letters from ``x`` on, which must fit into ``width``."""
@@ -264,9 +276,98 @@ def block_sampling() -> Figure:
     return figure
 
 
+# --- Model, method and sampler ---------------------------------------------
+
+
+class Part(NamedTuple):
+    """One of the three objects: its box, from the column ``x`` on."""
+
+    x: int
+    width: int
+    holds: tuple[str, ...]
+    kept: str
+
+
+PARTS = {
+    "model": Part(0, 50, ("weights", "configuration"), "saved"),
+    "method": Part(
+        54, 64, ("process", "parameterization", "objective"), "built in code"
+    ),
+    "sampler": Part(122, 50, ("sampling loop", "its settings"), "built in code"),
+}
+
+
+class Use(NamedTuple):
+    """A call, in the lines it is drawn in, and the parts it is given. The
+    ``...`` at its end stands for arguments that are not drawn."""
+
+    call: tuple[str, ...]
+    given: tuple[str, ...]
+
+
+USES = {
+    "training loss": Use(("method.loss(model, batch)",), ("model", "method")),
+    "generation": Use(
+        ("sampler.sample(model, method=method, ...)",), ("model", "method", "sampler")
+    ),
+    "evaluation": Use(
+        ("evaluate(model, task,", "method=method, sampler=sampler, ...)"),
+        ("model", "method", "sampler"),
+    ),
+}
+
+
+def model_method_sampler() -> Figure:
+    figure = Figure(
+        "The model, the method and the sampler, and the calls they are given to", 159
+    )
+    pad, line = 4, 9
+    parts, below, bottom = 35, 101, 158
+
+    def use(name: str, y: int) -> None:
+        figure.letters(name, pad, y, WIDTH - 2 * pad, "fg")
+        for index, text in enumerate(USES[name].call):
+            figure.text(text, pad, y + 10 + index * line)
+
+    def arrows(name: str, start: int, end: int) -> None:
+        for part in USES[name].given:
+            box = PARTS[part]
+            figure.arrow(box.x + box.width // 2, start, end, "fg")
+
+    # The loss is above the parts and as wide as the two it is given.
+    last = PARTS[USES["training loss"].given[-1]]
+    figure.frame(0, 0, last.x + last.width, 24, "border")
+    use("training loss", pad)
+    arrows("training loss", parts - 2, 25)
+
+    for name, part in PARTS.items():
+        # What is saved differs in the word at the foot too, not only in hue.
+        saved = part.kept == "saved"
+        role, ink = ("accent", "on-accent") if saved else ("border", "fg")
+        figure.frame(part.x, parts, part.width, below - parts - 11, role)
+        figure.rect(part.x, parts, part.width, 11, "accent" if saved else "rule")
+        figure.letters(name, part.x + pad, parts + 3, part.width - 2 * pad, ink)
+        for index, text in enumerate(part.holds):
+            figure.text(text, part.x + pad, parts + 15 + index * line)
+        figure.rect(part.x + pad, parts + 42, part.width - 2 * pad, 1, "rule")
+        figure.text(part.kept, part.x + pad, parts + 46, "muted-fg")
+
+    # Generation and evaluation are given all three, and share a box.
+    arrows("generation", below - 10, below - 2)
+    figure.frame(0, below, WIDTH, bottom - below + 1, "border")
+    use("generation", below + pad)
+    figure.rect(0, below + 24, WIDTH, 1, "border")
+    use("evaluation", below + 24 + pad)
+    return figure
+
+
 # --- Files -----------------------------------------------------------------
 
-FIGURES = {"block-sampling": block_sampling, "forward-process": forward_process}
+FIGURES = {
+    "block-sampling": block_sampling,
+    "forward-process": forward_process,
+    "model-method-sampler": model_method_sampler,
+}
 
 
 def files() -> dict[str, bytes]:

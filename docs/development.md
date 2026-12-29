@@ -299,7 +299,8 @@ hand.
   wide), and at three (516) where the window is at least 44em wide. Other widths would
   make the dither uneven, as a browser zoomed by a broken factor does a little.
 - A figure says what the code does. `tests/test_docs_site.py` compares the
-  block-sampling figure with the calls of the sampler, and checks that the committed
+  block-sampling figure with the calls of the sampler, runs the calls written in the
+  figure of the model, the method and the sampler, and checks that the committed
   files are the script's, that each is on a page with a name and a caption, and that
   it loads nothing.
 

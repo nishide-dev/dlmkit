@@ -23,9 +23,12 @@ from xml.etree import ElementTree
 import pytest
 import torch
 
-from dlmkit.samplers import BlockDiffusionSampler
+from dlmkit.evaluation import UnconditionalGeneration, evaluate
+from dlmkit.methods import mdlm_method
+from dlmkit.samplers import BlockDiffusionSampler, MaskedAncestralSampler
+from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState, Prediction
-from tests.samplers.networks import bd3lm
+from tests.samplers.networks import bd3lm, ddit
 from tests.test_docs import _anchors
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -653,6 +656,64 @@ def test_the_block_sampling_figure_shows_what_the_sampler_passes(
     for start in range(0, length, figures.BLOCK_SIZE):
         order = figures.REVEALED_BY[start : start + figures.BLOCK_SIZE]
         assert sorted(order) == [1, 2, 3, 4]
+
+
+def test_an_arrow_points_from_its_start_to_its_end() -> None:
+    up, down = figures.Figure("up", 10), figures.Figure("down", 10)
+    up.arrow(5, 8, 1, "fg")
+    down.arrow(5, 1, 8, "fg")
+    shaft = {(5, y) for y in range(1, 9)}
+    assert up.cells.keys() == shaft | {
+        (x, y)
+        for y, half in ((2, 1), (3, 2), (4, 3))
+        for x in range(5 - half, 6 + half)
+    }
+    assert down.cells.keys() == {(x, 9 - y) for x, y in up.cells}
+
+
+def test_the_model_method_sampler_figure_writes_calls_that_run() -> None:
+    model = ddit(8, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8)
+    method = mdlm_method(mask_token_id=7)
+    parts = {
+        "model": model,
+        "method": method,
+        "sampler": MaskedAncestralSampler(LinearTimeGrid(2)),
+    }
+    assert figures.PARTS.keys() == parts.keys()
+    # What the boxes say: the components of the method, and what is saved.
+    assert figures.PARTS["method"].holds == tuple(
+        name for name, _ in method.named_children()
+    )
+    for name, part in figures.PARTS.items():
+        saved = hasattr(parts[name], "save_pretrained")
+        assert (part.kept == "saved") == saved, name
+
+    # The calls run as they are written, with these arguments for the "...".
+    rest = {
+        "training loss": "",
+        "generation": "batch_size=1, seq_len=4",
+        "evaluation": "generator=torch.Generator().manual_seed(0)",
+    }
+    names = {
+        **parts,
+        "batch": {"input_ids": torch.zeros(1, 4, dtype=torch.long)},
+        "evaluate": evaluate,
+        "task": UnconditionalGeneration(num_samples=1, seq_len=4),
+        "torch": torch,
+    }
+    results = {}
+    for use, (lines, given) in figures.USES.items():
+        call = " ".join(lines)
+        assert ("..." in call) == bool(rest[use]), use
+        code = compile(call.replace("...", rest[use]), use, "eval")
+        # The arrows lead from the objects that the call names.
+        assert set(given) == parts.keys() & set(code.co_names), use
+        results[use] = eval(code, names)
+    # These two share a box, and so their arrows.
+    assert figures.USES["generation"].given == figures.USES["evaluation"].given
+    assert results["training loss"].loss.isfinite()
+    assert results["generation"].tokens.shape == (1, 4)
+    assert results["evaluation"].metrics
 
 
 def test_the_patterns_repeat_without_a_seam() -> None:
