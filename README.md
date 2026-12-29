@@ -70,17 +70,19 @@ DLMKit needs Python 3.11 or later. Install it from the Git repository at a
 release tag:
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.1"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.1"
+pip install "dlmkit-torch @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.1"
+pip install "dlmkit-torch[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.1"
 ```
 
+The distribution is named `dlmkit-torch`; the package to import is `dlmkit`.
+
 The release workflow of 0.5.1 also attempts to upload DLMKit to PyPI. Once the
-[project page](https://pypi.org/project/dlmkit/) lists it, these commands work too:
+[project page](https://pypi.org/project/dlmkit-torch/) lists it, these commands work too:
 
 ```bash
-uv add dlmkit                          # in a uv project
-pip install dlmkit                     # or with pip
-pip install "dlmkit[accelerate,peft]"  # with extras
+uv add dlmkit-torch                          # in a uv project
+pip install dlmkit-torch                     # or with pip
+pip install "dlmkit-torch[accelerate,peft]"  # with extras
 ```
 
 On Linux, PyPI's torch is a CUDA build of several gigabytes with its libraries. For

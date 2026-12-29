@@ -78,7 +78,7 @@ def test_the_modules_with_extras_exist_and_need_only_their_library() -> None:
         result = subprocess.run(
             [sys.executable, "-c", code], capture_output=True, text=True, check=True
         )
-        assert f"pip install 'dlmkit[{extra}]'" in result.stdout, result.stdout
+        assert f"pip install 'dlmkit-torch[{extra}]'" in result.stdout, result.stdout
 
 
 def test_import_dlmkit_training_needs_no_optional_library() -> None:

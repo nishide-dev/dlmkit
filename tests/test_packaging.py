@@ -19,6 +19,10 @@ from dlmkit import _optional
 
 ROOT = Path(__file__).resolve().parents[1]
 NOTICES = "THIRD_PARTY_NOTICES.md"
+# The distribution's name, and the form of it in the names of its files. The
+# package it installs is `dlmkit`.
+DISTRIBUTION = "dlmkit-torch"
+FILES = "dlmkit_torch"
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 RELEASE = ROOT / ".github" / "workflows" / "release.yml"
 
@@ -52,6 +56,7 @@ def _tested_pythons() -> set[str]:
 
 def test_metadata() -> None:
     project = _project()
+    assert project["name"] == DISTRIBUTION
 
     # The README is rewritten at the build (tested on the built metadata below).
     assert project["dynamic"] == ["readme"]
@@ -377,7 +382,7 @@ def test_an_alias_extra_installs_its_target() -> None:
     assert _optional.EXTRA_ALIASES == {"eval": "lm-eval"}
     for alias, target in _optional.EXTRA_ALIASES.items():
         assert target in extras
-        assert extras[alias] == [f"dlmkit[{target}]"]
+        assert extras[alias] == [f"{DISTRIBUTION}[{target}]"]
 
 
 def test_optional_libraries_match_the_extras() -> None:
@@ -408,7 +413,7 @@ def wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
         ["uv", "build", "--quiet", "--wheel", "--out-dir", str(out), str(ROOT)],
         check=True,
     )
-    (path,) = out.glob("dlmkit-*.whl")
+    (path,) = out.glob(f"{FILES}-*.whl")
     return path
 
 
@@ -417,10 +422,10 @@ def test_wheel_contents(wheel: Path) -> None:
     with zipfile.ZipFile(wheel) as archive:
         names = set(archive.namelist())
         metadata = Parser().parsestr(
-            archive.read(f"dlmkit-{version}.dist-info/METADATA").decode()
+            archive.read(f"{FILES}-{version}.dist-info/METADATA").decode()
         )
 
-    modules = {name for name in names if not name.startswith("dlmkit-")}
+    modules = {name for name in names if not name.startswith(f"{FILES}-")}
     assert all(name.startswith("dlmkit/") for name in modules), modules
     expected = {
         "dlmkit/__init__.py",
@@ -429,11 +434,12 @@ def test_wheel_contents(wheel: Path) -> None:
         *(f"dlmkit/{name}/__init__.py" for name in dlmkit.SUBPACKAGES),
     }
     assert expected <= modules
-    assert f"dlmkit-{version}.dist-info/licenses/LICENSE" in names
+    assert f"{FILES}-{version}.dist-info/licenses/LICENSE" in names
     # Third-party material in the package is attributed in a file that ships
     # with it, like the licence.
-    assert f"dlmkit-{version}.dist-info/licenses/{NOTICES}" in names
+    assert f"{FILES}-{version}.dist-info/licenses/{NOTICES}" in names
 
+    assert metadata["Name"] == DISTRIBUTION
     assert metadata["Version"] == version
     assert metadata["License-Expression"] == "Apache-2.0"
     required = [
@@ -454,7 +460,7 @@ def sdist(tmp_path_factory: pytest.TempPathFactory) -> Path:
         ["uv", "build", "--quiet", "--sdist", "--out-dir", str(out), str(ROOT)],
         check=True,
     )
-    (path,) = out.glob("dlmkit-*.tar.gz")
+    (path,) = out.glob(f"{FILES}-*.tar.gz")
     return path
 
 
@@ -462,7 +468,7 @@ def test_sdist_holds_the_licence_and_the_notices(sdist: Path) -> None:
     version = _project()["version"]
     with tarfile.open(sdist) as archive:
         names = set(archive.getnames())
-    top = f"dlmkit-{version}"
+    top = f"{FILES}-{version}"
     assert {f"{top}/LICENSE", f"{top}/{NOTICES}", f"{top}/pyproject.toml"} <= names
 
 
@@ -549,10 +555,10 @@ def test_no_link_or_image_of_the_long_description_is_relative(
     # the forms README.md uses; a form it does not rewrite is found here.
     version = _project()["version"]
     with zipfile.ZipFile(wheel) as archive:
-        name = f"dlmkit-{version}.dist-info/METADATA"
+        name = f"{FILES}-{version}.dist-info/METADATA"
         description = _long_description(archive.read(name).decode())
     with tarfile.open(sdist) as archive:
-        file = archive.extractfile(f"dlmkit-{version}/PKG-INFO")
+        file = archive.extractfile(f"{FILES}-{version}/PKG-INFO")
         assert file is not None
         assert _long_description(file.read().decode()) == description
 

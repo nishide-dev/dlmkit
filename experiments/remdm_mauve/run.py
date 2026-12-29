@@ -65,6 +65,8 @@ from typing import Any
 
 import torch
 
+import dlmkit
+
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 CONFIG_BYTES = (HERE / "config.json").read_bytes()
@@ -675,7 +677,10 @@ def _blocks(
                 )
             },
             **record,
-            "versions": _versions("dlmkit", "tokenizers", "pyarrow", "torch"),
+            "versions": {
+                "dlmkit": dlmkit.__version__,
+                **_versions("tokenizers", "pyarrow", "torch"),
+            },
         }
         remdm_run.write_tokens(tokens_path, torch.tensor(blocks, dtype=torch.int64))
         write_record(record_path, record)

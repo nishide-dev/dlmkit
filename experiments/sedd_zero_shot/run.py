@@ -83,6 +83,8 @@ from typing import Any
 
 import torch
 
+import dlmkit
+
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = json.loads(Path(__file__).with_name("config.json").read_text())
 # The SHA-256 of the checkpoint's config.json at the pinned revision, from which
@@ -167,8 +169,11 @@ def _commit() -> dict[str, Any]:
 def _versions() -> dict[str, Any]:
     import importlib.metadata
 
-    versions: dict[str, Any] = {"python": platform.python_version()}
-    for name in ("dlmkit", "torch", "transformers", "huggingface-hub", "pyarrow"):
+    versions: dict[str, Any] = {
+        "python": platform.python_version(),
+        "dlmkit": dlmkit.__version__,
+    }
+    for name in ("torch", "transformers", "huggingface-hub", "pyarrow"):
         try:
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:

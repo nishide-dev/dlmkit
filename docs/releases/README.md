@@ -103,26 +103,21 @@ In a PR to `main`, make the commands for PyPI the first ones in "Installation" o
 
 Replace the token of the entire account, which can upload to every project of the account, in one of two ways:
 
-- **A token for the project.** On PyPI, create a token whose scope is the project `dlmkit`, store it with the same `gh secret set` command, and delete the first token on PyPI.
+- **A token for the project.** On PyPI, create a token whose scope is the project `dlmkit-torch`, store it with the same `gh secret set` command, and delete the first token on PyPI.
 - **Trusted Publishing**, which stores no token and adds attestations. On PyPI, in the project's "Publishing" settings, add the publisher: owner `nishide-dev`, repository `dlmkit`, workflow `release.yml`, environment `pypi`. In the job `publish` of `release.yml`, remove `password` and `attestations: false`, and give the job the permission `id-token: write`; `tests/test_packaging.py` and `tests/test_workflows.py` check these lines. Then delete the secret on GitHub and the token on PyPI.
 
-### If PyPI refuses the name
+### The name of the distribution
 
-PyPI checks the name of a new project at the first upload, not before. It refuses a name that reads like the name of an existing project, taking `l`, `i` and `1` as one character, `o` and `0` as one, and ignoring `-`, `_` and `.`. `dlmkit` and the existing project `dimkit` read the same under this rule, so **a refusal is expected**: `publish` then fails with a message that the name is too similar to an existing project, and nothing is uploaded. The GitHub release exists by then.
+The distribution is named `dlmkit-torch`, and the package it installs is `dlmkit`. The name `dlmkit` is not available: PyPI refuses a name that reads like the name of an existing project, taking `l`, `i` and `1` as one character, `o` and `0` as one, and ignoring `-`, `_` and `.`, and under this rule `dlmkit` reads like the existing project `dimkit`. TestPyPI, the test instance of PyPI, refused an upload of 0.5.1 under the name `dlmkit` as too similar to an existing project. The versions up to 0.5.0, which are only in the Git repository, are named `dlmkit`.
 
-Running the job again does not help. Instead:
-
-1. On `main`, take the sentence about the attempt and the commands for PyPI out of "Installation" of `README.md`, `docs/README-ja.md` and `docs/index.md`. The commands with the Git tag stay correct, also in the documents at the tag.
-2. Add a dated remark to the note of the refused version, and to the body of its GitHub release, that PyPI refused the name.
-3. Settle another name for the distribution, and change the places listed below. The import name can stay `dlmkit`.
-4. Release a new version. The tag of the refused version is not moved.
+PyPI checks the name of a new project at the first upload, not before, so `dlmkit-torch` is settled only when that upload has succeeded.
 
 ### If the upload fails
 
 Re-run only the failed jobs ("Re-run failed jobs"), never all jobs: the GitHub release already exists by then, so a full re-run fails at the step that creates it, and nothing after it runs.
 
 - **`build` failed.** Nothing was uploaded. Re-run the failed jobs.
-- **`publish` failed because the name was refused.** See the section above.
+- **`publish` failed because the name was refused** (the message says so). Nothing was uploaded, and running the job again does not help. Settle another name, change the places listed below, and release a new version; the tag of the refused version is not moved. On `main`, take the commands for PyPI out of "Installation" of the two READMEs and `docs/index.md` until then, and add a dated remark to the note of the refused version and to the body of its GitHub release. The commands with the Git tag stay correct.
 - **`publish` failed because the token is missing or not accepted.** Nothing was uploaded. Without the secret, the action turns to Trusted Publishing, and fails because the job cannot ask for an identity. Store the token again, and re-run the failed jobs.
 - **`publish` failed otherwise.** One of the two files may be on PyPI already. Look at the files of the version on PyPI ("Download files"), and compare their SHA-256 with those of the artifact `dist` of the run.
   - **No file is there, or one is there and its SHA-256 is the artifact's.** Re-run the failed jobs. `publish` takes the same artifact again, without building. PyPI accepts a file that is identical to the one it has without storing it again, and the missing file is added.
@@ -134,21 +129,20 @@ This procedure follows the source code of PyPI and of the action; it has not bee
 
 ### Places that hold the name of the distribution
 
-The import name does not change with the name of the distribution: `import dlmkit` and the directory `src/dlmkit` stay.
+The import name does not depend on it: `import dlmkit` and the directory `src/dlmkit` stay. If the name has to change again, change these:
 
-**What must change**, because it is used or followed now:
-
-- `pyproject.toml`: `name`, and the extra `eval` (`dlmkit[lm-eval]`). Then run `uv lock`.
-- `src/dlmkit/_optional.py`: the message that names the extra to install. The same text is expected by `scripts/check_wheel.sh`, `tests/test_optional.py`, `tests/test_import_boundary.py` and `tests/evaluation/test_mauve_arguments.py`, and the target of the alias extra by `tests/test_packaging.py`.
-- Look-ups of the installed version, `importlib.metadata.version("dlmkit")`: `scripts/check_dist.sh`, and `scripts/check_wheel.sh` twice (the comparison with `dlmkit.__version__`, and the list of versions printed at the end).
-- Look-ups through a list of names that holds `dlmkit`, in `tests/models/ports/` (`diffusion_gemma_validation.py`, `flung_validation.py`, `sigma_validation.py`) and `experiments/` (`duo_owt_bound/run.py`, `mdlm_owt_bound/run.py`, `publisher_agreement/duo_bound/cross_check.py`, `remdm/run.py`, `sedd_zero_shot/run.py`, `zero_shot/run.py`). Most of these catch the missing distribution, so they do not fail: they record no version of DLMKit.
-- File names of the built distributions: `scripts/check_wheel.sh` (`dlmkit-*.whl`), and `tests/test_packaging.py` (`dlmkit-*.whl`, `dlmkit-*.tar.gz`, `dlmkit-<version>.dist-info/`, and the top directory of the source distribution). In these names a `-` of the distribution's name becomes `_`.
+- `pyproject.toml`: `name`, and the extra `eval` (`dlmkit-torch[lm-eval]`). Then run `uv lock`.
+- `src/dlmkit/_optional.py`: the message that names the extra to install. The same text is expected by `scripts/check_wheel.sh`, `tests/test_optional.py`, `tests/test_import_boundary.py` and `tests/evaluation/test_mauve_arguments.py`.
+- `tests/test_packaging.py`: `DISTRIBUTION`, and `FILES`, the form in file names, where a `-` becomes `_`.
+- `scripts/check_wheel.sh`: the file name of the wheel, the look-up of the installed version, and the list of versions printed at the end. `scripts/check_dist.sh`: the look-up of the installed version.
 - `.github/workflows/release.yml`: the URL of the environment `pypi`, which `tests/test_workflows.py` expects too.
-- The install commands, those with the Git tag included, and the link to the project page in `README.md`, `docs/README-ja.md` and `docs/index.md`, and the name of the distribution in `docs/licensing.md` and `CLAUDE.md`.
-- This page: the scope of the project's token under "After the first upload", the example of "If PyPI refuses the name", and this list.
-- `docs/releases/unreleased.md`: say under `## Changed` that the distribution has another name, and how to replace the old one.
+- The install commands, those with the Git tag included, the sentence that states the two names, and the link to the project page in `README.md`, `docs/README-ja.md` and `docs/index.md`, and the name of the distribution in `docs/licensing.md` and `CLAUDE.md`.
+- This page: the scope of the project's token under "After the first upload", "The name of the distribution", and this list.
+- `docs/releases/unreleased.md`: say under `## Changed` that the distribution has another name, and under `## Compatibility` how to replace the old one.
 
-**What stays**, because it records an earlier version: the notes `docs/releases/v*.md` of the released versions. Their install commands name the Git tag of their version, where the distribution is still called `dlmkit`, so they keep working. The commands for PyPI in `v0.5.1.md` are the exception: they would never work, which the dated remark says.
+The notes of the released versions, `docs/releases/v*.md`, stay: their install commands name the Git tag of their version, where the distribution has the name they give.
+
+The records that experiments and validation tools write have the key `dlmkit` for the version, which they read from `dlmkit.__version__`; it does not depend on the distribution's name.
 
 ## Settings of the public repository
 

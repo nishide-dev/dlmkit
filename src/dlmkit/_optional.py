@@ -93,5 +93,5 @@ def import_optional(module: str) -> ModuleType:
         raise ImportError(
             f"this feature of dlmkit needs {library.distribution}, which is not "
             f"installed; install the extra '{library.extra}': "
-            f"pip install 'dlmkit[{library.extra}]'"
+            f"pip install 'dlmkit-torch[{library.extra}]'"
         ) from error

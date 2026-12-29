@@ -44,6 +44,7 @@ import torch.nn.functional as F
 from safetensors.torch import save_file
 from torch import Tensor
 
+import dlmkit
 from tests.models.ports import diffusion_gemma_validation as common
 from tests.models.ports import flung_validation as generic
 from tests.models.ports import sigma_cases as cases
@@ -1029,7 +1030,10 @@ def environment(device: torch.device) -> dict[str, Any]:
     """The library versions, the kind of the device (``cpu`` or the GPU's
     model), CUDA and cuDNN when a GPU is used, the CPU capability and
     torch's default dtype. No host name, path or device number."""
-    versions: dict[str, Any] = {"python": platform.python_version()}
+    versions: dict[str, Any] = {
+        "python": platform.python_version(),
+        "dlmkit": dlmkit.__version__,
+    }
     for name in (
         "torch",
         "transformers",
@@ -1039,7 +1043,6 @@ def environment(device: torch.device) -> dict[str, Any]:
         "huggingface_hub",
         "accelerate",
         "kernels",
-        "dlmkit",
     ):
         try:
             versions[name] = importlib.metadata.version(name)

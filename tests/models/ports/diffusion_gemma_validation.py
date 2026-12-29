@@ -36,6 +36,8 @@ from typing import Any, Protocol
 import torch
 from torch import Tensor, nn
 
+import dlmkit
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 
@@ -1308,9 +1310,11 @@ def environment(devices: Sequence[Any]) -> dict[str, Any]:
     device given as an index, ``cuda:<index>`` or a ``torch.device``. CUDA
     and cuDNN versions are recorded when a GPU is used (``None``
     otherwise). No host name, path or device number."""
-    versions: dict[str, Any] = {"python": platform.python_version()}
+    versions: dict[str, Any] = {
+        "python": platform.python_version(),
+        "dlmkit": dlmkit.__version__,
+    }
     for name in (
-        "dlmkit",
         "torch",
         "transformers",
         "safetensors",

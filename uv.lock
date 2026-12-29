@@ -716,7 +716,7 @@ wheels = [
 ]
 
 [[package]]
-name = "dlmkit"
+name = "dlmkit-torch"
 version = "0.5.1"
 source = { editable = "." }
 dependencies = [
@@ -772,7 +772,7 @@ torchao = [
 requires-dist = [
     { name = "accelerate", marker = "extra == 'accelerate'", specifier = ">=1.15.0" },
     { name = "datasets", marker = "extra == 'datasets'", specifier = ">=5.1.0" },
-    { name = "dlmkit", extras = ["lm-eval"], marker = "extra == 'eval'" },
+    { name = "dlmkit-torch", extras = ["lm-eval"], marker = "extra == 'eval'" },
     { name = "huggingface-hub", specifier = ">=1.31.0" },
     { name = "lightning", marker = "extra == 'lightning'", specifier = ">=2.5" },
     { name = "lm-eval", marker = "extra == 'lm-eval'", specifier = ">=0.4.13" },

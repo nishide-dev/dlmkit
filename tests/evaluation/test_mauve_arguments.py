@@ -23,13 +23,13 @@ def without_mauve(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("without_mauve")
 def test_a_missing_extra_names_it() -> None:
-    with pytest.raises(ImportError, match=r"pip install 'dlmkit\[mauve\]'"):
+    with pytest.raises(ImportError, match=r"pip install 'dlmkit-torch\[mauve\]'"):
         mauve_score(_features(), _features())
 
 
 @pytest.mark.usefixtures("without_mauve")
 def test_a_missing_extra_names_it_over_seeds() -> None:
-    with pytest.raises(ImportError, match=r"pip install 'dlmkit\[mauve\]'"):
+    with pytest.raises(ImportError, match=r"pip install 'dlmkit-torch\[mauve\]'"):
         mauve_over_seeds(_features(), _features(), seeds=[0, 1])
 
 

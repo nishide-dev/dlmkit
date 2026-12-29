@@ -40,16 +40,18 @@ DLMKit は、離散拡散(マスク型、一様型)と連続拡散(ガウス型�
 Python 3.11 以上が必要である。Git リポジトリからリリースタグを指定してインストールする。
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.1"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.1"
+pip install "dlmkit-torch @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.1"
+pip install "dlmkit-torch[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.1"
 ```
 
-0.5.1 のリリースのワークフローは、PyPI へのアップロードも試みる。[プロジェクトのページ](https://pypi.org/project/dlmkit/)に DLMKit が載った後は、次のコマンドでもインストールできる。
+配布物の名前は `dlmkit-torch` で、import するときの名前は `dlmkit` である。
+
+0.5.1 のリリースのワークフローは、PyPI へのアップロードも試みる。[プロジェクトのページ](https://pypi.org/project/dlmkit-torch/)に DLMKit が載った後は、次のコマンドでもインストールできる。
 
 ```bash
-uv add dlmkit                          # in a uv project
-pip install dlmkit                     # or with pip
-pip install "dlmkit[accelerate,peft]"  # with extras
+uv add dlmkit-torch                          # in a uv project
+pip install dlmkit-torch                     # or with pip
+pip install "dlmkit-torch[accelerate,peft]"  # with extras
 ```
 
 Linux では、PyPI の torch は CUDA 版で、一緒に入るライブラリと合わせて数 GB ある。CPU 版など別のビルドを使うときは、先に [PyTorch のインデックス](https://pytorch.org/get-started/locally/)から torch を入れるか、uv のプロジェクトで [torch のインデックス](https://docs.astral.sh/uv/guides/integration/pytorch/)を設定する。

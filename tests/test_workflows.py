@@ -195,7 +195,7 @@ def _check_upload(text: str) -> None:
     }
     assert job["environment"] == {
         "name": "pypi",
-        "url": "https://pypi.org/project/dlmkit/",
+        "url": "https://pypi.org/project/dlmkit-torch/",
     }
     assert not any("run" in step for step in job["steps"])
     steps = [{**step, "uses": step["uses"].split("@")[0]} for step in job["steps"]]

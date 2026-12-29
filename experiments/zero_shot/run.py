@@ -73,6 +73,8 @@ from typing import Any
 
 import torch
 
+import dlmkit
+
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 CONFIG = json.loads((HERE / "config.json").read_text())
@@ -431,8 +433,11 @@ def _environment(device: torch.device) -> dict[str, Any]:
     """The GPU model and the library versions (no timing, no paths)."""
     import importlib.metadata
 
-    versions: dict[str, Any] = {"python": platform.python_version()}
-    for name in ("dlmkit", "torch", "transformers", "huggingface-hub", "pyarrow"):
+    versions: dict[str, Any] = {
+        "python": platform.python_version(),
+        "dlmkit": dlmkit.__version__,
+    }
+    for name in ("torch", "transformers", "huggingface-hub", "pyarrow"):
         try:
             versions[name] = importlib.metadata.version(name)
         except importlib.metadata.PackageNotFoundError:
