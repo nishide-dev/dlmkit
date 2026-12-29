@@ -291,7 +291,7 @@ def test_the_padding_token_is_the_samplers_and_never_returned() -> None:
     ids = [model.generate(PROMPT, pad_token_id=pad, **options) for pad in (0, 7)]
     assert isinstance(ids[0], Tensor) and isinstance(ids[1], Tensor)
     assert_same_bits(ids[0], ids[1], "tokens")
-    assert model.default_sampler(pad_token_id=7).pad_token_id == 7
+    assert model.default_sampler(max_new_tokens=8, pad_token_id=7).pad_token_id == 7
 
 
 def test_without_a_generator_torchs_default_one_is_drawn_from() -> None:
@@ -563,7 +563,9 @@ def test_the_ids_of_a_changed_configuration_are_not_read() -> None:
     model = _model()
     model.config.eos_token_id = EOS
     model.config.pad_token_id = PAD
-    assert to_config(model.default_sampler()) == to_config(flung_sampler())
+    assert to_config(model.default_sampler(max_new_tokens=2048)) == to_config(
+        flung_sampler()
+    )
 
 
 def test_the_declared_defaults_take_generates_settings() -> None:
@@ -573,7 +575,7 @@ def test_the_declared_defaults_take_generates_settings() -> None:
         expected = getattr(flung_method(), part)
         assert to_config(getattr(method, part)) == to_config(expected)
     declared = model.default_sampler
-    assert to_config(declared()) == to_config(flung_sampler())
+    assert to_config(declared(max_new_tokens=2048)) == to_config(flung_sampler())
     for settings, sampler in SETTINGS.values():
         assert to_config(declared(**settings)) == to_config(sampler)
     parameters = inspect.signature(declared).parameters
@@ -638,11 +640,11 @@ def test_the_tokens_are_those_recorded_from_the_publishers_routine(
 
 
 class Prompted(GenerationTask):
-    """Two prompts, 2048 tokens after each: the default sampler fills its whole
-    budget, and a run can end at its end token, so the task takes the
+    """Two prompts of two tokens, ``new`` tokens after each: the sampler fills
+    its whole budget, and a run can end at its end token, so the task takes the
     lengths."""
 
-    def __init__(self, new: int = 2048) -> None:
+    def __init__(self, new: int = 12) -> None:
         self.new = new
 
     def examples(self) -> list[dict[str, Any]]:
@@ -683,34 +685,68 @@ def _evaluated(model: nn.Module, **given: Any) -> tuple[Any, list[int]]:
 def _written() -> dict[str, Any]:
     return {
         "method": flung_method(),
-        "sampler": FLUNGBlockSampler(64, max_new_tokens=2048, **PUBLISHED),
+        "sampler": FLUNGBlockSampler(64, max_new_tokens=12, **PUBLISHED),
     }
 
 
 def test_the_record_is_that_of_the_defaults_written() -> None:
-    """The whole record, with the tokens, and the generator's state, whichever
-    is left out."""
-    model, written = _settled(), _written()
+    """The whole record, with the tokens, and the generator's state, with the
+    declared sampler built with the task's length."""
+    model, written = _model(), _written()
     expected = _evaluated(model, **written)
-    assert _evaluated(model) == expected
-    for name, value in written.items():
-        assert _evaluated(model, **{name: value}) == expected, name
+    declared = model.default_sampler(max_new_tokens=12)
+    assert _evaluated(model, sampler=declared) == expected
+    assert _evaluated(model, sampler=written["sampler"]) == expected
+    assert _evaluated(model, method=written["method"], sampler=declared) == expected
     conditions = json.loads(expected[0])["conditions"]
     recorded = json.dumps(conditions["sampler"])
     assert "flung_block" in recorded and "151645" in recorded
 
 
-def test_another_length_than_the_default_samplers_is_refused() -> None:
-    """The default sampler generates its own 2048 tokens; for another number a
-    sampler is given."""
+@pytest.mark.parametrize("new", [12, 2048])
+def test_evaluation_asks_for_the_length_where_no_sampler_is_given(new: int) -> None:
+    """The sampler generates one number of tokens, which ``evaluate`` does not
+    tell the class: it refuses in the words of ``default_sampler()``, before the
+    model is called, also when the task has the length of ``generate``."""
     model = _model()
     counted = Counter(model)
-    with pytest.raises(ValueError, match="give seq_len 2050"):
-        evaluate(model, Prompted(12), batch_size=1, generator=_generator())
+    with pytest.raises(TypeError) as wanted:
+        model.default_sampler()
+    assert "FlungModel needs max_new_tokens" in str(wanted.value)
+    assert "sampler=model.default_sampler(max_new_tokens=N)" in str(wanted.value)
+    cases: list[dict[str, Any]] = [{}, {"method": flung_method()}]
+    for given in cases:
+        with pytest.raises(TypeError) as raised:
+            evaluate(
+                model, Prompted(new), batch_size=1, generator=_generator(), **given
+            )
+        assert str(raised.value) == str(wanted.value)
+    # A setting of its own does not stand for the length.
+    with pytest.raises(TypeError, match="FlungModel needs max_new_tokens"):
+        model.default_sampler(steps=8)
     assert counted.calls == 0
-    sampler = FLUNGBlockSampler(2, stable_stop=0, max_new_tokens=12, **PUBLISHED)
-    evaluate(model, Prompted(12), sampler=sampler, batch_size=1, generator=_generator())
-    assert counted.calls == 2 * 3
+
+
+def test_the_declared_sampler_is_limited_by_the_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With a context of 16 positions in the place of 16,384, prompts of two
+    tokens leave 14. A sampler built for more generates those 14 and is refused
+    for a task that asks for the number it was built with."""
+    monkeypatch.setattr(flung_block, "CONTEXT", 16)
+    model = _model()
+    sampler = model.default_sampler(max_new_tokens=20)
+    assert sampler.max_new_tokens == 20
+    counted = Counter(model)
+    options: dict[str, Any] = {"sampler": sampler, "batch_size": 1}
+    with pytest.raises(ValueError, match="give seq_len 16 for a prompt of 2 tokens"):
+        evaluate(model, Prompted(20), generator=_generator(), **options)
+    assert counted.calls == 0
+    record = evaluate(model, Prompted(14), generator=_generator(), **options)
+    assert counted.calls > 0
+    exact = {**options, "sampler": model.default_sampler(max_new_tokens=14)}
+    again = evaluate(model, Prompted(14), generator=_generator(), **exact)
+    assert record.metrics == again.metrics
 
 
 def test_the_sweep_gives_what_it_gives_with_the_method() -> None:
@@ -792,9 +828,12 @@ def test_the_defaults_are_read_inside_a_wrapper_and_the_calls_go_through_it(
     actual = sampler.sample(wrapper, generator=_generator(), **options)
     assert_same_bits(actual.tokens, expected.tokens, "tokens")
     assert counted.calls == expected.nfe
-    record = _evaluated(wrapper)
+    record = _evaluated(wrapper, sampler=inner.default_sampler(max_new_tokens=12))
     assert counted.calls > cast(int, expected.nfe)
     assert record == _evaluated(wrapper, **_written())
+    # The declaration inside the wrapper is found, and asks for the length.
+    with pytest.raises(TypeError, match="FlungModel needs max_new_tokens"):
+        _evaluated(wrapper)
     # These wrappers pass no method on, as for any transformers model.
     assert not hasattr(wrapper, "generate")
 

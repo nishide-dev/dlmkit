@@ -612,26 +612,37 @@ class FlungModel(SDPAAttention, DiffusionPreTrainedModel):
         eos_token_id: int | None = None,
         pad_token_id: int | None = None,
     ) -> "FLUNGBlockSampler":
-        """:func:`~dlmkit.methods.flung_sampler`, with the settings of
-        :meth:`generate` that are given in the place of its own: what
-        ``generate`` uses, and what evaluation uses without ``sampler=``.
+        """:func:`~dlmkit.methods.flung_sampler` for ``max_new_tokens`` tokens,
+        with the settings of :meth:`generate` that are given in the place of its
+        own: what ``generate`` uses.
 
-        The configuration is not read: its ``eos_token_id`` is not the token
-        that ends the published model's replies. The sampler holds the number
-        of tokens that it generates, 2048 by default, and takes no canvas of
-        another length."""
+        The sampler holds the number of tokens that it generates and takes no
+        canvas of another length, except that it generates no more than the
+        context of 16,384 positions leaves after the prompt. The configuration
+        is not read: its ``eos_token_id`` is not the token that ends the
+        published model's replies.
+
+        Raises:
+            TypeError: Without ``max_new_tokens``. Evaluation calls this without
+                arguments when ``sampler=`` is left out, and so refuses.
+        """
         from dlmkit.methods import flung_sampler
         from dlmkit.samplers import FLUNGBlockSampler
 
+        if max_new_tokens is None:
+            raise TypeError(
+                "FlungModel needs max_new_tokens for its sampler, which generates "
+                "one number of tokens and takes no other length. Where a sampler "
+                "is taken, pass sampler=model.default_sampler(max_new_tokens=N), "
+                "with N the number of tokens that the task or the request generates"
+            )
         preset = flung_sampler()
         return FLUNGBlockSampler(
             preset.steps if steps is None else steps,
             stable_stop=preset.stable_stop if stable_stop is None else stable_stop,
             temperature=preset.temperature if temperature is None else temperature,
             top_p=preset.top_p if top_p is None else top_p,
-            max_new_tokens=(
-                preset.max_new_tokens if max_new_tokens is None else max_new_tokens
-            ),
+            max_new_tokens=max_new_tokens,
             eos_token_id=preset.eos_token_id if eos_token_id is None else eos_token_id,
             pad_token_id=preset.pad_token_id if pad_token_id is None else pad_token_id,
         )

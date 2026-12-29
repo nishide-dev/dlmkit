@@ -554,7 +554,7 @@ out = FLUNGBlockSampler(4, max_new_tokens=8, eos_token_id=0, pad_token_id=0).sam
 )
 assert torch.equal(out.tokens[:, :4], prompt)
 
-# The class declares this method and flung_sampler(), so generate needs neither.
+# generate runs this method and this sampler, which the class declares.
 # It returns the tokens up to the end of the row.
 ids = flung.generate(
     prompt,
