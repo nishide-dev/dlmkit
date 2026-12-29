@@ -49,7 +49,8 @@ command, started again after an interruption, judges only the others. The verdic
 ``fail`` if an item failed, ``pass`` only if every planned item passed, else
 ``not_run``; the command succeeds only on ``pass``. It refuses a tree that is not
 clean, other torch or transformers releases than the lock file's, a GPU
-or libraries other than the record's, and an output that exists. The result holds no host name, path, device number or timing.
+or libraries other than the record's, and an output that exists. The result
+holds no host name, path, device number or timing.
 """
 
 import argparse
