@@ -521,9 +521,14 @@ class NemotronLabsSigmaConfig(PreTrainedConfig):
     from it (which calls :meth:`network_config` first), since a configuration
     can be changed in between (an attribute set directly, ``update``, or the
     keyword arguments of ``from_pretrained``, which transformers sets on the
-    built configuration). Nothing is checked for a configuration changed on a
-    network already built (nor does the change reach the computation's
-    configuration), nor for a changed configuration saved without building a
+    built configuration). The fields of the computation are not checked again
+    when they are changed on a network already built, and the change does not
+    reach the network, which is not rebuilt. The generation's fields
+    (``native_family``, ``native_nfe``, ``sampling_gamma_bounds``) are read when
+    a sampler is chosen or runs, so a change of them takes effect;
+    ``default_sampler()`` of the model, and so its ``generate``, checks their
+    form first, but not that ``native_nfe`` is a published number of steps.
+    Nothing is checked for a changed configuration saved without building a
     network; such a save is refused when it is read if its fields are.
 
     transformers' logger may say that the nominal factor 16 "does not match

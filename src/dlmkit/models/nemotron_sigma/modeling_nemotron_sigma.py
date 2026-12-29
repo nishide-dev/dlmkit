@@ -516,9 +516,12 @@ class NemotronLabsSigmaModel(DiffusionPreTrainedModel, Ministral3PreTrainedModel
         Raises:
             TypeError: Without ``max_new_tokens``. Evaluation calls this without
                 arguments when ``sampler=`` is left out, and so refuses.
-            TypeError, ValueError: If ``native_family``, ``native_nfe`` or
-                ``sampling_gamma_bounds`` were changed in the configuration to
-                values it does not take, or a setting is invalid.
+            TypeError, ValueError: If a setting is invalid, or the configuration
+                was changed to an unknown ``native_family``, to a family without
+                a positive integer ``native_nfe``, to a ``native_nfe`` without a
+                family, or to ``sampling_gamma_bounds`` that are not two finite
+                ends in order. Another positive ``native_nfe`` than the
+                published ones is not refused here: it is used as given.
         """
         from dlmkit.methods import (
             nemotron_sigma_distilled_sampler,
