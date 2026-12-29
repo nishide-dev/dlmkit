@@ -15,12 +15,12 @@ releases.
 ## Installation
 
 DLMKit needs Python 3.11 or later. It is not on a package index: install it
-from the Git repository, at a release tag such as `v0.4.0` (or another tag or
+from the Git repository, at a release tag such as `v0.5.0` (or another tag or
 commit after `@`).
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.4.0"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.4.0"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
 ```
 
 The required dependencies are torch, transformers, safetensors,

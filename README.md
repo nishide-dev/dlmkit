@@ -70,8 +70,8 @@ DLMKit needs Python 3.11 or later. It is not on a package index: install it
 from the Git repository at a release tag.
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.4.0"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.4.0"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
 ```
 
 Optional features are extras: `accelerate`, `lightning`, `peft`, `datasets`,

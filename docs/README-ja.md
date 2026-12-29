@@ -40,8 +40,8 @@ DLMKit は、離散拡散(マスク型、一様型)と連続拡散(ガウス型�
 Python 3.11 以上が必要である。DLMKit はパッケージインデックスには公開していないので、Git リポジトリからリリースタグを指定してインストールする。
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.4.0"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.4.0"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
 ```
 
 オプションの機能は extra で追加する。extra には `accelerate`、`lightning`、`peft`、`datasets`、`lm-eval`、`mauve` があり、それぞれで使えるようになる機能は [Installation](index.md#installation) に書いてある。extra `mauve` が入れる `mauve-text` のライセンスは GPL-3.0 である([Licensing](licensing.md#optional-dependencies))。
