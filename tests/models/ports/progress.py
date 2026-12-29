@@ -28,7 +28,12 @@ from typing import Any
 import torch
 import transformers
 
-from tests.models.ports.published_gate import execution_error, existing_entries
+from tests.models.ports.published_gate import (
+    execution_error,
+    existing_entries,
+    partial_path,
+    write_json,
+)
 
 Item = dict[str, Any]
 
@@ -50,19 +55,24 @@ def environment_summary() -> dict[str, Any]:
     }
 
 
+def _readable(data: bytes) -> tuple[list[Any], bool]:
+    """The lines up to one that cannot be read, and whether there is none."""
+    lines = []
+    for text in data.splitlines():
+        try:
+            lines.append(json.loads(text))
+        except ValueError:
+            return lines, False
+    return lines, True
+
+
 def _attempt(number: int, log: Path) -> dict[str, Any]:
     """What the earlier log ``number`` holds, up to a line that cannot be read."""
     log = log.with_name(f"{log.name}.{number}")
     if not log.exists():
         return {"attempt": number, "log": None}
     data = log.read_bytes()
-    lines, readable = [], True
-    for text in data.splitlines():
-        try:
-            lines.append(json.loads(text))
-        except ValueError:
-            readable = False
-            break
+    lines, readable = _readable(data)
     return {
         "attempt": number,
         "log": hashlib.sha256(data).hexdigest(),
@@ -86,6 +96,7 @@ class ProgressLog:
     def __init__(
         self, output: Path | None = None, started: Mapping[str, Any] | None = None
     ) -> None:
+        self.output = output
         self.path = None if output is None else progress_path(output)
         self.attempts: list[dict[str, Any]] = []
         self._held: int | None = None
@@ -109,8 +120,8 @@ class ProgressLog:
     def _keep_the_earlier(self, output: Path, log: Path) -> None:
         present = existing_entries(output) + ([log] if log.exists() else [])
         number = 1
-        names = (output.name, log.name)
-        while any(output.with_name(f"{name}.{number}").exists() for name in names):
+        names = (output.name, partial_path(output).name, log.name)
+        while any(os.path.lexists(output.with_name(f"{n}.{number}")) for n in names):
             self.attempts.append(_attempt(number, log))
             number += 1
         for path in present:
@@ -139,6 +150,13 @@ class ProgressLog:
             *({"event": "item", "name": n, "item": item} for n, item in items.items())
         )
 
+    def items(self) -> dict[str, Item]:
+        """The items kept so far, those of every worker."""
+        if self.path is None:
+            return {}
+        lines, _ = _readable(self.path.read_bytes())
+        return {li["name"]: li["item"] for li in lines if li["event"] == "item"}
+
     def failed(
         self, phase: str, error: Mapping[str, str], names: Sequence[str] = ()
     ) -> None:
@@ -156,6 +174,14 @@ class ProgressLog:
                 self.failed(phase, execution_error(phase, error))
                 self._logged = error
             raise
+
+    def publish(self, result: Mapping[str, Any]) -> None:
+        """Write the result, and only then let another comparison have the output."""
+        try:
+            if self.output is not None:
+                write_json(self.output, result)
+        finally:
+            self.close()
 
     def close(self) -> None:
         if self._held is not None:

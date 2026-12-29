@@ -1279,7 +1279,9 @@ def test_a_verdict_of_a_worker_is_kept_before_the_parent_has_it(
         return {**generated(*args), "verdict": "fail"}
 
     def killed(_: Any) -> None:
+        deadline = time.monotonic() + 60
         while not any(name.startswith("generate/") for name in _logged(kept)):
+            assert time.monotonic() < deadline
             time.sleep(0.01)
         os.kill(os.getpid(), signal.SIGKILL)
 
@@ -1292,7 +1294,12 @@ def test_a_verdict_of_a_worker_is_kept_before_the_parent_has_it(
             kwargs={"workers": 2, "output": output},
         )
         process.start()
-        process.join()
+        try:
+            process.join(120)
+        finally:
+            # Its workers end with it.
+            process.kill()
+            process.join(10)
     assert process.exitcode == -signal.SIGKILL
 
     judged = _logged(kept)
@@ -1313,6 +1320,40 @@ def test_a_verdict_of_a_worker_is_kept_before_the_parent_has_it(
     )
     assert "loading/checkpoint" in judged and "tokenizer/chat" in judged
     assert "fail" in {v["verdict"] for n, v in judged.items() if "generate/" in n}
+
+
+@pytest.mark.parametrize(("workers", "killed"), [(1, False), (2, False), (2, True)])
+def test_a_verdict_is_kept_when_the_next_of_its_task_is_not_made(
+    nemotron: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    workers: int,
+    killed: bool,
+) -> None:
+    """The strict check raises, or its worker is killed, after a failed verdict on
+    the same run's tokens."""
+    test = os.getpid()
+
+    def ending(*_: Any, **__: Any) -> None:
+        if killed:
+            assert os.getpid() != test
+            os.kill(os.getpid(), signal.SIGKILL)
+        raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(gate.compare, "expected_nfe", lambda *_: -1)
+    monkeypatch.setattr(gate.compare, "pair_calls", ending)
+    output = tmp_path / "result.json"
+    result = _run(NEMOTRON, nemotron, workers=workers, output=output)
+    logged = _logged(progress_path(output))
+    failed = {n for n in logged if n.startswith("generation/") and "/cached" in n}
+    assert failed and {logged[name]["verdict"] for name in failed} == {"fail"}
+    found = {
+        gate._name(published_gate._key(i)): i["verdict"] for i in result["comparisons"]
+    }
+    # The report has every verdict that the log has.
+    assert found.items() >= {n: i["verdict"] for n, i in logged.items()}.items()
+    assert _verdicts(result, kind="strict") == {"not_run"}
+    assert result["verdict"] == "fail"
 
 
 @pytest.mark.parametrize("workers", [1, 2])

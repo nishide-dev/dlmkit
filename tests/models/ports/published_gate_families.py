@@ -897,9 +897,10 @@ def _sampled(
     recorded: dict[str, Any],
     compared: Any,
     form: str,
-) -> Items:
+    items: Items,
+) -> None:
     """The sampler's run in one form, and for the cached one the strict
-    check on its calls."""
+    check on its calls, each added to ``items`` as it is judged."""
     setting = cases.setting_of(run)
     prompt = torch.tensor([recorded["input_ids"]])
     with torch.no_grad():
@@ -921,16 +922,16 @@ def _sampled(
         "routine_nfe": recorded["nfe"],
         "recorded_comparison_nfe": before["dlmkit_nfe"],
     }
-    items = [
+    items.append(
         _judged(
             (entrance, "generation", run.name, form),
             tokens == cut == before["dlmkit_tokens"]
             and nfe == expected == before["dlmkit_nfe"],
             **details,
         )
-    ]
+    )
     if form != "cached":
-        return items
+        return
     pairing = compare.pair_calls(
         calls,
         routine,
@@ -951,7 +952,6 @@ def _sampled(
             routine_only_expected=pairing.publisher_only_expected,
         )
     )
-    return items
 
 
 def _forced(
@@ -1022,47 +1022,46 @@ def _generated(network: Any, run: Any, recorded: dict[str, Any]) -> dict[str, An
 
 
 def _generation_task(task: tuple[int, str]) -> Items:
-    """One task on the shared model. An exception leaves its comparisons not
-    run, with a diagnostic that holds no message."""
+    """One task on the shared model: each item is logged by this process as it is
+    judged. An exception leaves the task's other comparisons not run, with a
+    diagnostic that holds no message."""
     index, kind = task
     entrance, model = _SHARED["entrance"], _SHARED["model"]
     run = runs_of_the_set()[index]
     recorded = _SHARED["references"]["generation"]["runs"][index]
     compared = _SHARED["references"]["comparison"]["runs"][index]
     torch.set_num_threads(1)
+    items = _Logged(_SHARED["log"])
     try:
         if kind == "generate":
-            return [_generated(model.network, run, recorded)]
-        if kind == "forced":
-            return [_forced(entrance, model, run, recorded, compared)]
-        return _sampled(entrance, model, run, recorded, compared, kind)
+            items.append(_generated(model.network, run, recorded))
+        elif kind == "forced":
+            items.append(_forced(entrance, model, run, recorded, compared))
+        else:
+            _sampled(entrance, model, run, recorded, compared, kind, items)
     except Exception as error:
-        return _failed(entrance, run.name, kind, error)
+        judged = {_name(base._key(item)): item for item in items}
+        return _failed(entrance, run.name, kind, error, judged)
+    return list(items)
 
 
-def _logged_task(task: tuple[int, str]) -> Items:
-    """The task's items, logged by the process that judged them before anything
-    else can lose them."""
-    items = _generation_task(task)
-    _log(_SHARED["log"], items)
-    return items
-
-
-def _log(log: ProgressLog, items: Items) -> None:
-    names = [_name(base._key(item)) for item in items]
-    if items[0]["verdict"] == "not_run":
-        log.failed("item", items[0]["details"]["error"], names)
-    else:
-        log.judged(dict(zip(names, items, strict=True)))
-
-
-def _failed(entrance: str, name: str, kind: str, error: BaseException) -> Items:
-    details = {
-        "reason": "execution_error",
-        "error": base.execution_error(entrance, error),
-    }
+def _failed(
+    entrance: str,
+    name: str,
+    kind: str,
+    error: BaseException,
+    judged: dict[str, dict[str, Any]],
+) -> Items:
+    """The task's items: those ``judged`` as they are, the others not run."""
+    found = base.execution_error(entrance, error)
+    keys = _task_keys(entrance, name, kind)
+    left = [_name(key) for key in keys if _name(key) not in judged]
+    if left:
+        _SHARED["log"].failed("item", found, left)
     return [
-        _item(key, "not_run", **details) for key in _task_keys(entrance, name, kind)
+        judged.get(_name(key))
+        or _item(key, "not_run", reason="execution_error", error=found)
+        for key in keys
     ]
 
 
@@ -1087,22 +1086,27 @@ def _results(
     run."""
     if workers == 1:
         for task in tasks:
-            yield task, _logged_task(task)
+            yield task, _generation_task(task)
         return
     runs = runs_of_the_set()
     context = multiprocessing.get_context("fork")
+    lost = []
     with ProcessPoolExecutor(
         workers, mp_context=context, initializer=_end_with_the_parent
     ) as pool:
-        futures = {pool.submit(_logged_task, task): task for task in tasks}
+        futures = {pool.submit(_generation_task, task): task for task in tasks}
         for future in as_completed(futures):
             task = futures[future]
             try:
                 items = future.result()
             except Exception as error:
-                items = _failed(entrance, runs[task[0]].name, task[1], error)
-                _log(_SHARED["log"], items)
+                lost.append((task, error))
+                continue
             yield task, items
+    # Every worker has ended, and can have judged and logged some items before.
+    judged = _SHARED["log"].items()
+    for task, error in lost:
+        yield task, _failed(entrance, runs[task[0]].name, task[1], error, judged)
 
 
 def compare_generation_set(
@@ -1871,8 +1875,8 @@ def run_gate(
         workers: The processes of the generation runs (on the CPU).
         mode: :data:`CPU` or :data:`GPU`. With another device than its own
             only in the tests of the GPU's comparisons, which run on the CPU.
-        output: Where the result will be written, for Nemotron-Labs-Diffusion on
-            the CPU only: the log is kept beside it (``progress.py``).
+        output: Where the result is written, with the log beside it
+            (``progress.py``), for Nemotron-Labs-Diffusion on the CPU only.
     """
     if output is not None and not _keeps_a_log(name, mode):
         raise ValueError(f"no log is kept for {name} on {mode.device}")
@@ -1951,8 +1955,10 @@ def run_gate(
             }
         else:
             log.failed("preflight", {"type": result["skipped"]["reason"]})
-    finally:
+    except BaseException:
         log.close()
+        raise
+    finally:
         torch.set_num_threads(threads)
     if output is not None:
         result["attempts"] = log.attempts
@@ -1978,6 +1984,7 @@ def run_gate(
             "first_set": first_set_history(),
         }
     result["verdict"] = qualified(comparisons, reasons)
+    log.publish(result)
     return result
 
 
@@ -2058,7 +2065,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             mode=mode,
             output=output if logged else None,
         )
-        base.write_json(output, result)
+        if not logged:
+            base.write_json(output, result)
     except KeyboardInterrupt:
         state = "the result is complete" if os.path.lexists(output) else "no result"
         print(f"interrupted: {state}", file=sys.stderr, flush=True)

@@ -334,7 +334,7 @@ def run_gate(
         scratch: An empty directory for transformers' tensors.
         tiny: The tests' checkpoint: its files are not hashed, its prompts are
             short and the run is not authoritative.
-        output: Where the result will be written: the log is kept beside it
+        output: Where the result is written, with the log beside it
             (``progress.py``).
     """
     threads = torch.get_num_threads()
@@ -405,8 +405,10 @@ def run_gate(
                         compare_model(weights, scratch, reference, run, log)
 
                 run.attempt("comparison", comparison)
-    finally:
+    except BaseException:
         log.close()
+        raise
+    finally:
         torch.set_num_threads(threads)
         for path in scratch.glob("*.safetensors"):
             path.unlink()
@@ -425,6 +427,7 @@ def run_gate(
     if run.errors and verdict in ("pass", gate.NOT_AUTHORITATIVE):
         verdict = "not_run"
     result["verdict"] = verdict
+    log.publish(result)
     return result
 
 
@@ -453,7 +456,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             Path(scratch),
             output=args.output,
         )
-    base.write_json(args.output, result)
     counts: dict[str, int] = {}
     for item in result["comparisons"]:
         counts[item["verdict"]] = counts.get(item["verdict"], 0) + 1

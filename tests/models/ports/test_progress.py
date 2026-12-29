@@ -5,9 +5,11 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from tests.models.ports import progress
 from tests.models.ports.progress import ProgressLog, progress_path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -23,7 +25,9 @@ log = ProgressLog(pathlib.Path({str(output)!r}), {STARTED!r})
 log.judged({{"one": {{"verdict": "fail"}}}})
 os._exit(9)
 """
-    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, check=False)
+    done = subprocess.run(
+        [sys.executable, "-c", code], cwd=ROOT, check=False, timeout=120
+    )
     assert done.returncode == 9
     before = progress_path(output).read_bytes()
     log = ProgressLog(output, {**STARTED, "code": {"commit": "b"}})
@@ -50,6 +54,33 @@ def test_every_attempt_is_kept_with_its_result(tmp_path: Path) -> None:
         output.write_text(str(number))
     assert log.attempts[0]["log"] is None
     assert log.attempts[2]["judged"] == {"one": "pass"}
+
+
+def test_no_earlier_file_is_overwritten(tmp_path: Path) -> None:
+    output = tmp_path / "r.json"
+    kept = tmp_path / "r.json.partial.1"
+    kept.write_text("first")
+    (tmp_path / "r.json.partial").write_text("second")
+    ProgressLog(output, STARTED).close()
+    assert kept.read_text() == "first"
+    assert (tmp_path / "r.json.partial.2").read_text() == "second"
+
+
+def test_the_output_is_held_until_the_result_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    output = tmp_path / "r.json"
+    write = progress.write_json
+
+    def writing(path: Path, value: Any) -> None:
+        with pytest.raises(SystemExit, match="running comparison"):
+            ProgressLog(output, STARTED)
+        write(path, value)
+
+    monkeypatch.setattr(progress, "write_json", writing)
+    ProgressLog(output, STARTED).publish({"verdict": "pass"})
+    assert json.loads(output.read_text()) == {"verdict": "pass"}
+    ProgressLog(output, STARTED).close()
 
 
 def test_a_cut_log_is_listed_as_far_as_it_can_be_read(tmp_path: Path) -> None:

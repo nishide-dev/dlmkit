@@ -621,8 +621,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 made = run_recorded(name, args.weights, log)
             else:
                 made = run_family(args.target, args.reference, tiny, log)
-    finally:
+    except BaseException:
         log.close()
+        raise
     items = made["items"]
     verdict = verdict_of(items)
     result = {
@@ -636,7 +637,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         **made,
         "verdict": verdict,
     }
-    base.write_json(args.output, result)
+    log.publish(result)
     for item in items:
         if item["verdict"] != "pass":
             print(item["verdict"], item["item"], flush=True)
