@@ -1,6 +1,6 @@
 [project]
 name = "dlmkit"
-version = "0.5.0"
+version = "0.5.1"
 description = "Discrete and continuous diffusion language models on the Hugging Face ecosystem."
 # README.md with its relative links made absolute: see
 # [tool.hatch.metadata.hooks.fancy-pypi-readme] below.
