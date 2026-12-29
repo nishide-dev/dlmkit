@@ -15,13 +15,18 @@ releases.
 ## Installation
 
 DLMKit needs Python 3.11 or later. It is not on a package index: install it
-from the Git repository, at a release tag such as `v0.4.0` (or another tag or
+from the Git repository, at a release tag such as `v0.5.0` (or another tag or
 commit after `@`).
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.4.0"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.4.0"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
 ```
+
+**0.5.0 is not released yet:** the tag `v0.5.0` does not exist, and these
+commands fail until it does. Until then, write `v0.4.0` in its place for the
+latest release, whose documentation is the one at that tag, or `main` for the
+code that this documentation describes.
 
 The required dependencies are torch, transformers, safetensors,
 huggingface_hub and PyYAML. Optional features are extras, imported only when
@@ -65,7 +70,8 @@ print(dlmkit.__version__)
 - **CI** (CPU only, no downloads): the whole test suite with every extra,
   including the comparisons with the recorded reference outputs on tiny
   models, the documentation's examples, and the wheel checks above.
-- **Opt-in local runs** (published weights, not in CI): the comparisons with
+- **Opt-in local runs** (published weights, not in CI; made with the code of
+  0.4.0 or earlier and not repeated yet for 0.5.0): the comparisons with
   the recorded reference outputs on the mdlm-owt, sedd-small, sedd-noeos-owt and
   ELF-B weights; the ports against the publishers' networks and generation
   routines (LLaDA-8B Base and Instruct, LLaDA 1.5, Dream-v0 Base and
@@ -93,7 +99,8 @@ and fine-tuning runs, and what is not verified.
 MDLM at a small size: the network is a transformers model, and the method
 (masked diffusion, SUBS and the MDLM objective) an object outside it. The loss
 comes from the method, and a sampler generates from the two, with
-the random numbers of both drawn from the generator given. It runs on the CPU in
+the random numbers of both drawn from the generator given. Several published
+models also have a `generate` ([Loading weights](models/loading.md)). It runs on the CPU in
 a few seconds, without downloads.
 
 ```python
@@ -145,9 +152,9 @@ More examples, each on the page that describes it:
   short example of each family.
 - [Loading weights](models/loading.md): published models from their
   repository, the known checkpoints at pinned revisions, local copies, and the converted SEDD and ELF checkpoints;
-  [LLaDA and Dream](models/llada-and-dream.md): chat generation with the
-  publishers' routines, and LoRA on 4-bit weights; [FLUNG](models/flung.md):
-  chat generation with the publisher's routine.
+  [LLaDA and Dream](models/llada-and-dream.md): chat generation with
+  `generate` and with the publishers' routines as samplers, and LoRA on 4-bit
+  weights; [FLUNG](models/flung.md): the same for one prompt.
 - [Samplers](concepts/samplers.md#prompts): prompts, the step form under
   the generic loop; [Block diffusion](concepts/block-diffusion.md):
   training and sampling block by block.

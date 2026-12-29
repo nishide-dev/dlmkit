@@ -5,7 +5,8 @@ stand-in network, compared with the publisher's recorded loop
 Usage: dlmkit_duo.py trace PUB_TRACE.pt | dlmkit_duo.py dist PUB_DIST.pt
 
 Written for the API of DLMKit 0.4.0 (``sampler.sample`` takes the bound model
-there); it does not run with later versions.
+there); it does not run with later versions. Use the files of the tag
+``v0.4.0``, this one and ``dlmkit_net.py``, with that version.
 """
 
 import json

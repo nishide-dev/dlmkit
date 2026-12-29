@@ -2,7 +2,7 @@
 
 This page covers reading the published BD3-LM checkpoints: the repositories, the settings of the method stored in them, the tokenizer and the comparison with the publishers' network. It is for anyone who loads or fine-tunes these checkpoints.
 
-Status: implemented (0.2.0): reading the four published OWT checkpoints. Compared with the publishers' network, they first missed the comparison's pre-registered criterion; after the port was corrected to compute the rotary frequencies with the publishers' float32 expression, the same comparison met it in every case ([the record](../validation/bd3lm.md)). It was met again by `BD3LM`, the class of this page, and the four have the status validated ([the evidence](../validation/published-ports.md#evidence-bd3-lm)).
+Status: implemented (0.2.0): reading the four published OWT checkpoints. Compared with the publishers' network, they first missed the comparison's pre-registered criterion; after the port was corrected to compute the rotary frequencies with the publishers' float32 expression, the same comparison met it in every case ([the record](../validation/bd3lm.md)). It was met again by `BD3LM`, the class of this page, and the four have the status validated ([the evidence](../validation/published-ports.md#evidence-bd3-lm)). The results on published weights on this page are from the code of 0.4.0 or earlier and are not repeated yet for 0.5.0 ([what this means](../validation/published-ports.md#the-known-checkpoints-status-and-evidence)).
 
 ## The model
 
@@ -10,6 +10,7 @@ Status: implemented (0.2.0): reading the four published OWT checkpoints. Compare
 
 Each of the four published BD3-LM checkpoints holds two values of its method. The network computes with neither, and the method and the sampler do not look for them: the caller reads them from the model and passes them to the presets.
 
+- **No `generate`**: use a sampler.
 - **The block length** is `model.config.block_size`.
 - **The range of training times** is `model.time_range()`, the two stored float32 scalars `sampling_eps_min` and `sampling_eps_max`, each as the shortest decimal that rounds to it. It is `None` when `config.var_min` is `False`: the model then has no such scalars, and a file that holds them all the same is read with the two reported in `unexpected_keys`. The configuration's fields of the same names are not the range of a file that stores its own: they give the range of a new model.
 

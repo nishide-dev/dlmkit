@@ -52,7 +52,11 @@ from dlmkit.samplers import DreamSampler, StepSampler
 from tests.baseline import inputs, weighted
 from tests.support.bits import assert_same_bits, same_values
 from tests.support.bound_methods import Counter
-from tests.support.published_checkpoints import CHECKPOINTS, made
+from tests.support.published_checkpoints import (
+    CHECKPOINTS,
+    generate_arguments,
+    made,
+)
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -405,11 +409,6 @@ ROWS = [row for row in CHECKPOINTS if row["model"] == "DreamModel"]
 each_row = pytest.mark.parametrize("row", ROWS, ids=lambda row: row["name"])
 
 
-def _eps(row: dict[str, Any]) -> float:
-    """What the caller writes for the checkpoint, by its name."""
-    return DIFFUCODER if row["name"].startswith("diffucoder") else DREAM
-
-
 def _published_vocabulary() -> DreamModel:
     """A small random model whose other fields are the published ones."""
     torch.manual_seed(0)
@@ -427,9 +426,9 @@ def _published_vocabulary() -> DreamModel:
 def test_with_its_eps_generate_runs_the_checkpoints_row(
     row: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The method and the sampler that ``generate`` runs, against the table of
-    the known checkpoints. That the table agrees with the publisher is not
-    shown here."""
+    """The method and the sampler that ``generate`` runs with the arguments of
+    the row, against the table of the known checkpoints. That the table agrees
+    with the publisher is not shown here."""
     model = _published_vocabulary()
     ran: list[tuple[Any, Any]] = []
 
@@ -442,7 +441,7 @@ def test_with_its_eps_generate_runs_the_checkpoints_row(
 
     monkeypatch.setattr(DreamSampler, "generate", generate)
     with pytest.raises(Stopped):
-        model.generate(torch.tensor([[5, 6]]), max_new_tokens=2, eps=_eps(row))
+        model.generate(torch.tensor([[5, 6]]), **generate_arguments(row, 2))
     ((method, sampler),) = ran
     expected = made(row["method"], model)
     for part in ("process", "parameterization", "objective"):

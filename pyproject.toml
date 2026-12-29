@@ -1,6 +1,6 @@
 [project]
 name = "dlmkit"
-version = "0.4.0"
+version = "0.5.0"
 description = "Discrete and continuous diffusion language models on the Hugging Face ecosystem."
 readme = "README.md"
 license = "Apache-2.0"
@@ -133,7 +133,8 @@ extra-paths = ["tests"]
 
 [tool.ty.src]
 include = ["src", "tests", "conftest.py", "examples", "experiments"]
-# Run in other environments: the earlier implementation's (DLMKit v0.5.0),
+# Run in other environments: the earlier implementation's (DLMKit v0.5.0
+# of an earlier code base, not release 0.5.0 of this repository),
 # whose modules this environment does not have, and the publishers' pinned
 # transformers releases; see each script's docstring.
 exclude = [

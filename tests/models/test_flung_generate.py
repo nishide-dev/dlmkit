@@ -53,7 +53,11 @@ from tests.models.test_flung_network import _skip_in_another_environment
 from tests.support.bits import assert_same_bits
 from tests.support.bound_methods import Counter
 from tests.support.comparisons import assert_same_prediction
-from tests.support.published_checkpoints import CHECKPOINTS, made
+from tests.support.published_checkpoints import (
+    CHECKPOINTS,
+    generate_arguments,
+    made,
+)
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -518,7 +522,7 @@ def test_generate_runs_the_checkpoints_row(
     shown here."""
     model = _model()
     with pytest.raises(_Stopped):
-        model.generate(PROMPT)
+        model.generate(PROMPT, **generate_arguments(ROW, 2048))
     ((bound, sampler, _),) = started
     expected = made(ROW["method"], model)
     for part in ("process", "parameterization", "objective"):

@@ -76,9 +76,10 @@ loss.backward()
 
 # One block is MDLM; the network must declare the structure, positions and time.
 one_block = method.swap(objective=BlockDiffusionObjective(16))
-one_block.bind(model)  # refused here if it did not
+one_block.loss(model, {"input_ids": batch})  # refused here if it did not
 
-# Choose a clipped range by the variance of the batch loss over batches.
+# Choose a clipped range by the variance of the batch loss over batches. This
+# function takes the bound model, as an objective does.
 variances = clipped_range_variance(
     method.bind(model),
     [batch, torch.randint(0, 31, (2, 16))],

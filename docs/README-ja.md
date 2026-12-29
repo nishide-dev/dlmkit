@@ -29,7 +29,7 @@ DLMKit は、離散拡散(マスク型、一様型)と連続拡散(ガウス型�
 
 - **モデルと手法を分けて持つ。** ネットワークは transformers のモデルである。手法はその外に置き、過程、パラメータ化、目的関数からなる。`mdlm_method` などの関数はモデルの族ごとの手法を返し、`DiffusionMethod` には3つの部品を自分で選んで渡す。[Models and methods](concepts/methods.md)
 - **リモートコードなしで公開モデルを読み込める。** LLaDA、Dream、DiffuCoder、Nemotron-Labs-Diffusion、DiffusionGemma(テキストのみ)、FLUNG、BD3-LMs、Nemotron-Labs-Sigma、MDLM、SEDD、ELF、UDLM、Duo の重みを、配布元のリモートコードを実行せずに読み込む。多くは、公開されている形のまま transformers の `AutoModel.from_pretrained` で読み込める。[Ports of published models](models/index.md)
-- **サンプラーはモデルの外に置く。** 各サンプラーは自分のループを持ち、乱数はすべて渡された乱数生成器から引く。[Samplers](concepts/samplers.md)
+- **サンプラーはモデルの外に置く。** 各サンプラーは自分のループを持ち、乱数はすべて渡された乱数生成器から引く。LLaDA、Dream、Nemotron-Labs-Diffusion、Nemotron-Labs-Sigma、FLUNG のモデルには、配布元のサンプラーを動かす `generate` もある。DiffusionGemma の `generate` は transformers のものである。[Samplers](concepts/samplers.md)
 - **使い慣れたツールで学習できる。** 素の学習ループでは `method.loss(model, batch)` が損失になる。transformers の `Trainer` と Lightning では、`DiffusionTrainer` と `DiffusionModule` が同じモデルと手法を学習する。[Data and training](concepts/data-and-training.md)
 - **評価では数値の出どころを記録する。** 評価結果には、サンプラー、シード、ライブラリのバージョンなど、その結果を出したときの条件が残る。評価タスクには尤度のバウンドも含まれる。[Evaluation](concepts/evaluation/index.md)
 - **lm-evaluation-harness と連携できる。** lm-evaluation-harness で DLMKit のモデルを評価できる。[Integrations](concepts/integrations.md)
@@ -40,9 +40,11 @@ DLMKit は、離散拡散(マスク型、一様型)と連続拡散(ガウス型�
 Python 3.11 以上が必要である。DLMKit はパッケージインデックスには公開していないので、Git リポジトリからリリースタグを指定してインストールする。
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.4.0"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.4.0"
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
 ```
+
+**0.5.0 はまだリリースしていない。** タグ `v0.5.0` がまだ無いので、上のコマンドはリリースまで失敗する。それまでは、`v0.5.0` のところを、最新のリリースなら `v0.4.0`(説明はそのタグの文書を読む)、この文書が説明しているコードなら `main` に置き換える。
 
 オプションの機能は extra で追加する。extra には `accelerate`、`lightning`、`peft`、`datasets`、`lm-eval`、`mauve` があり、それぞれで使えるようになる機能は [Installation](index.md#installation) に書いてある。extra `mauve` が入れる `mauve-text` のライセンスは GPL-3.0 である([Licensing](licensing.md#optional-dependencies))。
 
@@ -96,22 +98,29 @@ print(out.tokens.shape, out.nfe)  # torch.Size([2, 16]) 8
 
 ```python downloads
 import torch
-from transformers import AutoModel
+from transformers import AutoModel, PreTrainedTokenizerFast
 
 import dlmkit.models  # registers DLMKit's classes with AutoModel
-from dlmkit.methods import llada_method
 
 # DLMKit's own LLaDAModelLM reads the published safetensors; the publisher's
 # code is not run.
-model = AutoModel.from_pretrained(
-    "GSAI-ML/LLaDA-8B-Instruct",
-    revision="08b83a6feb34df1a6011b80c3c00c7563e963b07",
-    dtype=torch.bfloat16,
-)
-method = llada_method()
+repository = "GSAI-ML/LLaDA-8B-Instruct"
+revision = "08b83a6feb34df1a6011b80c3c00c7563e963b07"
+model = AutoModel.from_pretrained(repository, revision=revision, dtype=torch.bfloat16)
+model.to("cuda").eval()
+
+tokenizer = PreTrainedTokenizerFast.from_pretrained(repository, revision=revision)
+messages = [{"role": "user", "content": "What is the capital of France?"}]
+prompt = tokenizer.apply_chat_template(
+    messages, add_generation_prompt=True, return_tensors="pt", return_dict=False
+).to(model.device)
+
+# The publisher's sampler, with its default settings.
+tokens = model.generate(prompt, max_new_tokens=128)
+print(tokenizer.decode(tokens[0, prompt.shape[1] :], skip_special_tokens=True))
 ```
 
-この続きとして生成まで行う例は [Loading weights](models/loading.md#loading) にある。
+この例には GPU が必要で、この形ではまだ実行していない。読み込める公開モデルの一覧は [Loading weights](models/loading.md#known-checkpoints) にあり、それぞれの手法、サンプラー、`generate` の呼び方を示している。`generate` のないモデルでは、サンプラーを使って生成する。
 
 ## ドキュメント
 

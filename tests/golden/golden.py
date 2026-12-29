@@ -1,4 +1,5 @@
-"""Access to the golden outputs of the earlier implementation (DLMKit v0.5.0).
+"""Access to the golden outputs of the earlier implementation (DLMKit v0.5.0
+of an earlier code base, not release 0.5.0 of this repository).
 
 Two families (``tests/golden/README.md`` describes both):
 

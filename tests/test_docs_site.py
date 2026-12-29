@@ -491,17 +491,46 @@ def test_the_badges_say_what_their_alternative_text_says() -> None:
         assert header.count(f'height="{2 * height}"') == len(named)
 
 
+PICTURE_ATTRIBUTES = {
+    "svg": {
+        "aria-label",
+        "height",
+        "role",
+        "shape-rendering",
+        "viewBox",
+        "width",
+    },
+    "title": set(),
+    "style": set(),
+    "path": {"class", "d", "fill"},
+    "text": {"fill", "text-anchor", "x", "y"},
+}
+"""The attributes that the generated pictures use, by element. None loads
+anything, runs anything or sets a style."""
+
+
+def _loads_from_css(content: bytes) -> bool:
+    """Whether a style in the picture refers to something outside it. CSS
+    names have no case."""
+    return re.search(rb"url\s*\(|@import", content, re.IGNORECASE) is not None
+
+
+@pytest.mark.parametrize(
+    "style", [b"url(a.png)", b"fill:URL (#a)", b"@import 'a.css'", b"@IMPORT 'a.css'"]
+)
+def test_a_reference_in_a_style_is_found_in_any_case(style: bytes) -> None:
+    assert _loads_from_css(style)
+
+
 def test_the_pictures_stand_alone() -> None:
     # A picture shown by an <img> loads nothing and runs nothing.
     for name, content in art.files().items():
         if name.endswith(".svg"):
-            elements = list(ElementTree.fromstring(content).iter())
-            tags = {element.tag.rpartition("}")[2] for element in elements}
-            assert tags <= {"svg", "title", "style", "path"}, name
-            attributes = {key for element in elements for key in element.attrib}
-            assert not {key for key in attributes if "href" in key}, name
-            assert b"url(" not in content, name
-            assert b"@import" not in content, name
+            for element in ElementTree.fromstring(content).iter():
+                tag = element.tag.rpartition("}")[2]
+                assert tag in {"svg", "title", "style", "path"}, name
+                assert element.attrib.keys() <= PICTURE_ATTRIBUTES[tag], name
+            assert not _loads_from_css(content), name
 
 
 def test_the_figures_are_what_the_script_draws(tmp_path: Path) -> None:
@@ -546,15 +575,12 @@ def test_the_figures_are_safe_and_follow_the_colour_scheme() -> None:
     # reaches nothing else, and its only colours are those of the stylesheet.
     colours = contrast.scheme_colours(_css(), "light").keys()
     for name, content in figures.files().items():
-        assert b"url(" not in content and b"\n\n" not in content, name
+        assert not _loads_from_css(content) and b"\n\n" not in content, name
         for element in ElementTree.fromstring(content).iter():
             tag = element.tag.rpartition("}")[2]
             assert tag in {"svg", "title", "path", "text"}, name
-            assert not {
-                key
-                for key in element.attrib
-                if "href" in key or key.startswith("on") or key in {"id", "style"}
-            }, name
+            allowed = PICTURE_ATTRIBUTES[tag] - {"class"}
+            assert element.attrib.keys() <= allowed, name
             if tag in {"path", "text"}:
                 role = re.fullmatch(r"var\(--dlm-([\w-]+)\)", element.attrib["fill"])
                 assert role is not None and role.group(1) in colours, name

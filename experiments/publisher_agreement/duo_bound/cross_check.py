@@ -49,7 +49,8 @@ the first rows used here are those of the first group of validation
 documents. The publisher's ``config.json`` is read from beside the weights.
 
 Written for the API of DLMKit 0.4.0 (``score_entropy_nelbo`` takes the bound
-model there); it does not run with later versions.
+model there); it does not run with later versions. Use the file of the tag
+``v0.4.0`` with that version.
 """
 
 import ast

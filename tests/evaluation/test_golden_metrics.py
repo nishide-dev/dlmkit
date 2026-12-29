@@ -1,5 +1,6 @@
 """The metrics, the scorer and the comparison rules give the values that the
-earlier implementation (v0.5.0) gave for the same inputs.
+earlier implementation (v0.5.0 of an earlier code base, not release 0.5.0 of
+this repository) gave for the same inputs.
 
 The values were written by ``tests/golden/generate_evaluation_v0_5_0.py`` in
 the earlier implementation's own environment. Tensors are compared under the

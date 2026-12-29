@@ -63,7 +63,7 @@ A training batch is a dict: `input_ids`, and optionally `attention_mask` and `la
 
 Further rules:
 
-- A collator batch is training input. A prediction takes a state, not a batch: `method.bind(model).predict(DiffusionState(x=..., t=...))`.
+- A collator batch is training input. A prediction takes a state, not a batch ([Prediction and loss](model.md#prediction-and-loss)).
 - The method computes the loss; it is not a loss computed from logits and labels. So `DiffusionTrainer` refuses, with `ValueError` when it is built, `TrainingArguments(label_smoothing_factor=...)` with a nonzero value, `compute_loss_func` and `compute_metrics`.
 - transformers' own `Trainer` cannot train these models: their `forward` is a prediction of the network and returns no loss.
 
