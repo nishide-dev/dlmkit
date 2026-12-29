@@ -132,7 +132,7 @@ This procedure follows the source code of PyPI and of the action; it has not bee
 The import name does not depend on it: `import dlmkit` and the directory `src/dlmkit` stay. If the name has to change again, change these:
 
 - `pyproject.toml`: `name`, and the extra `eval` (`dlmkit-torch[lm-eval]`). Then run `uv lock`.
-- `src/dlmkit/_optional.py`: the message that names the extra to install. The same text is expected by `scripts/check_wheel.sh`, `tests/test_optional.py`, `tests/test_import_boundary.py` and `tests/evaluation/test_mauve_arguments.py`.
+- `src/dlmkit/_optional.py`: the message that names the extra to install. The same text is expected by `scripts/check_wheel.sh`, `tests/test_optional.py`, `tests/test_import_boundary.py`, `tests/data/test_packing.py` and `tests/evaluation/test_mauve_arguments.py`.
 - `tests/test_packaging.py`: `DISTRIBUTION`, and `FILES`, the form in file names, where a `-` becomes `_`.
 - `scripts/check_wheel.sh`: the file name of the wheel, the look-up of the installed version, and the list of versions printed at the end. `scripts/check_dist.sh`: the look-up of the installed version.
 - `.github/workflows/release.yml`: the URL of the environment `pypi`, which `tests/test_workflows.py` expects too.
