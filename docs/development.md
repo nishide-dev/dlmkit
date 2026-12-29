@@ -152,7 +152,12 @@ environment, where a tiny model takes a training step and is sampled. It uploads
 nothing. `WORK_DIR` must not exist yet; the script leaves it in place, with the files
 in `WORK_DIR/dist`. The long description is `README.md` with its relative links
 pointed at the version's tag on GitHub (`pyproject.toml`), so links in `README.md`
-stay relative.
+stay relative. The build rewrites only two relative forms, inline
+Markdown links without a title and `<img src="path" ...>` tags; write the links and
+images of `README.md` in these forms.
+`tests/test_packaging.py` renders the built long description and fails if a link or
+image of any form is still relative. It does not open the URLs, check the section
+after `#`, or show how the package index displays the page.
 
 ## The documentation site
 

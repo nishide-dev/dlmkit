@@ -98,6 +98,11 @@ only-include = ["src", "pyproject.toml", "README.md", "LICENSE", "THIRD_PARTY_NO
 # The build points them at the version's tag, so that the page of a version
 # keeps showing the files of that version. The tag must exist, in a public
 # repository, for the links to open.
+#
+# The substitutions know only the two relative forms README.md uses:
+# `<img src="path" ...>` and `[text](path)`, without a title. They are not a
+# general rewriting of Markdown; tests/test_packaging.py fails when a relative
+# destination of another form is left in the built metadata.
 [tool.hatch.metadata.hooks.fancy-pypi-readme]
 content-type = "text/markdown"
 
@@ -109,13 +114,15 @@ path = "README.md"
 pattern = '<img src="(?!https://)([^"]+)"'
 replacement = '<img src="https://raw.githubusercontent.com/nishide-dev/dlmkit/v$HFPR_VERSION/\1"'
 
-# The links, except the absolute ones and those to a section of the README.
+# The links, except the https ones and those to a section of the README.
 [[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
 pattern = '\]\((?!https://|#)([^)\s]+)\)'
 replacement = '](https://github.com/nishide-dev/dlmkit/blob/v$HFPR_VERSION/\1)'
 
 [dependency-groups]
 dev = [
+    # Renders the long description in tests/test_packaging.py.
+    "markdown-it-py>=4.0",
     "pytest>=8.3",
     "pytest-cov>=6.0",
     "pytest-xdist>=3.6",

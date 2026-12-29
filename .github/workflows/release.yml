@@ -9,7 +9,7 @@ name: Release
 # no token is stored. The jobs `build` and `publish` are skipped until the
 # repository variable PYPI_PUBLISH is `true`, which the owner sets after
 # registering the publisher on PyPI, and while the repository is private: the
-# page on PyPI links to files of the repository.
+# page on PyPI links to files of the repository. They never run in a fork.
 on:
   push:
     tags: ["v*"]
@@ -61,7 +61,7 @@ jobs:
   # users install.
   build:
     needs: release
-    if: ${{ vars.PYPI_PUBLISH == 'true' && !github.event.repository.private }}
+    if: ${{ github.repository == 'nishide-dev/dlmkit' && vars.PYPI_PUBLISH == 'true' && !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -91,10 +91,12 @@ jobs:
   # The only job that can ask for the identity PyPI trusts. It uploads the
   # files `build` checked, with attestations (the action's default), and runs
   # no code of the repository or of its dependencies. The action supports
-  # GitHub-hosted runners; self-hosted ones are best effort.
+  # GitHub-hosted runners; self-hosted ones are best effort. Its option
+  # skip-existing stays off, so that a file that differs from the one already on
+  # PyPI under the same name fails the job.
   publish:
     needs: build
-    if: ${{ vars.PYPI_PUBLISH == 'true' && !github.event.repository.private }}
+    if: ${{ github.repository == 'nishide-dev/dlmkit' && vars.PYPI_PUBLISH == 'true' && !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
