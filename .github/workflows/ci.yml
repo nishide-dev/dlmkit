@@ -127,6 +127,14 @@ jobs:
           DLMKIT_CHECK_WHEEL_DIR: ${{ steps.temp-dir.outputs.dir }}
         run: bash scripts/check_wheel.sh --python 3.15
 
+      # The two files a release uploads to a package index: their metadata and
+      # long description, and a smoke test of each one installed.
+      - name: Source distribution and wheel
+        if: ${{ !cancelled() && steps.temp-dir.outcome == 'success' }}
+        env:
+          WORK_DIR: ${{ steps.temp-dir.outputs.dir }}/check-dist
+        run: bash scripts/check_dist.sh "${WORK_DIR}"
+
       - name: Wheel, lowest declared dependencies
         if: ${{ !cancelled() && steps.temp-dir.outcome == 'success' }}
         env:
