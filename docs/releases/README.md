@@ -74,4 +74,5 @@ Before the first publication, finish the following.
 
 - [ ] **Move CI off the self-hosted runner on the shared machine.** Move it to GitHub-hosted runners or to isolated, disposable runners, so that the code of external PRs never runs on the shared machine. The current `ci.yml` and `release.yml` run on a self-hosted runner on the shared machine (label `dlmkit-ci`).
 - [x] **Pin the workflow actions by commit SHA.** Write `actions/checkout` and `astral-sh/setup-uv` with full commit SHAs, not version tags, and keep the version in a comment, because tags can be moved.
+- [ ] **Switch on private vulnerability reporting when the repository becomes public.** `SECURITY.md` sends reports there, and they cannot be made until it is on.
 - [ ] Check that the tracked files, issues and PRs contain no records of internal work and nothing machine-specific.

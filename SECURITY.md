@@ -19,9 +19,11 @@ DLMKit is a library that runs with your privileges. It reads checkpoints with
 transformers, safetensors and torch, and adds no sandbox, scan or restriction
 of its own to what they do.
 
-- **Published models.** Once `dlmkit.models` is imported, `AutoModel` reads the
-  supported families with DLMKit's own classes, without running the
-  publisher's code. DLMKit never sets `trust_remote_code` for you.
+- **Published models.** No publisher's code runs when DLMKit's own classes read a
+  supported checkpoint. Once `dlmkit.models` is imported, `AutoModel` uses these
+  classes, with exceptions: for DiffusionGemma it uses transformers' class, and
+  DLMKit's is loaded by its own `from_pretrained`; `sedd-small` and ELF-B are
+  read by `convert_checkpoint`. DLMKit never sets `trust_remote_code` for you.
 - **Custom code.** For any other checkpoint, and for tokenizers, transformers'
   mechanism applies unchanged: if you pass `trust_remote_code=True`, or approve
   its prompt, code from the checkpoint runs with your privileges. Read it
@@ -31,6 +33,12 @@ of its own to what they do.
   that restriction. Which other files are read, and how, is decided by
   transformers, or by Lightning when a run is resumed. Prefer safetensors, and
   load checkpoints only from sources you trust.
+- **Datasets and evaluation tasks.** Trust these inputs too. DLMKit passes your
+  options on to `datasets.load_dataset`, which reads the files; the releases
+  checked, 5.1.0 and 5.2.0, refuse dataset loading scripts. A task of
+  lm-evaluation-harness can hold Python code, which the harness (0.4.13) runs
+  when it loads or scores the task; it asks for confirmation only for tasks
+  marked as unsafe.
 - **Where files come from.** `from_pretrained` does not check that the files are
   the ones you expect. Pass `revision=` with a commit to pin them.
 
