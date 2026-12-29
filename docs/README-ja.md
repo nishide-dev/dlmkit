@@ -37,16 +37,7 @@ DLMKit は、離散拡散(マスク型、一様型)と連続拡散(ガウス型�
 
 ## インストール
 
-Python 3.11 以上が必要である。Git リポジトリからリリースタグを指定してインストールする。
-
-```bash
-pip install "dlmkit-torch @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.1"
-pip install "dlmkit-torch[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.1"
-```
-
-配布物の名前は `dlmkit-torch` で、import するときの名前は `dlmkit` である。
-
-0.5.1 のリリースのワークフローは、PyPI へのアップロードも試みる。[プロジェクトのページ](https://pypi.org/project/dlmkit-torch/)に DLMKit が載った後は、次のコマンドでもインストールできる。
+Python 3.11 以上が必要である。PyPI での配布物の名前は `dlmkit-torch` で、import するときの名前は `dlmkit` である。
 
 ```bash
 uv add dlmkit-torch                          # in a uv project

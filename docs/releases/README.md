@@ -56,7 +56,7 @@ There is no heading at the top. The title of the GitHub release is `DLMKit v<ver
 
 ## Release procedure
 
-1. On a working branch, change the version in `pyproject.toml` and `src/dlmkit/__init__.py` to the version being released (such as `0.1.0`, without `.dev`), and run `uv lock`. In `README.md`, change the tag in the two install commands of "Installation" that name one; make the same change in `docs/README-ja.md`, and change the tag in "Installation" of `docs/index.md` (its text and its install commands).
+1. On a working branch, change the version in `pyproject.toml` and `src/dlmkit/__init__.py` to the version being released (such as `0.1.0`, without `.dev`), and run `uv lock`. The install commands of the documents name no version, so they stay.
 2. Rename `unreleased.md` to `v<version>.md`, and rewrite its first paragraph to describe that version. Add a row to the index above, and recreate `unreleased.md` in the starting form above.
 3. Pass the pre-commit check (the command in `CLAUDE.md`). Then run the whole suite with the comparisons that CI leaves out, in the recorded environment: `DLMKIT_BASELINE_STRICT=1 uv run pytest -n 24`, which refuses to start while `DLMKIT_GOLDEN_TOLERANT=1` is set ([Development](../development.md#continuous-integration)). Open a PR, and merge it into `main` with a merge commit.
 4. Put an annotated tag on the merge commit on `main`, and push it. Replace `0.1.0` in the following example with the version being released.
@@ -95,11 +95,9 @@ The owner does this before pushing the tag of the first version to upload. If th
   gh variable set PYPI_PUBLISH --body true --repo nishide-dev/dlmkit
   ```
 
-The first version to upload is 0.5.1. Its documents name the Git tag as the way to install, which works whether or not PyPI accepts the upload, and give the commands for PyPI for when the project is listed there. The tags up to `v0.5.0` hold the earlier workflow and a long description with relative links, so they are not uploaded.
+The first version to upload is 0.5.1. Its documents and its note say that DLMKit is on PyPI, so the upload is part of the release: before the tag, upload the two files that `scripts/check_dist.sh` built to TestPyPI by hand, which tests the name and the metadata, and do the setup above. The tags up to `v0.5.0` hold the earlier workflow and a long description with relative links, so they are not uploaded.
 
 ### After the first upload
-
-In a PR to `main`, make the commands for PyPI the first ones in "Installation" of `README.md`, `docs/README-ja.md` and `docs/index.md`, and drop the sentence about the attempt. If no command names a release tag then, take the tags out of step 1 of the release procedure too.
 
 Replace the token of the entire account, which can upload to every project of the account, in one of two ways:
 
@@ -117,13 +115,17 @@ PyPI checks the name of a new project at the first upload, not before, so `dlmki
 Re-run only the failed jobs ("Re-run failed jobs"), never all jobs: the GitHub release already exists by then, so a full re-run fails at the step that creates it, and nothing after it runs.
 
 - **`build` failed.** Nothing was uploaded. Re-run the failed jobs.
-- **`publish` failed because the name was refused** (the message says so). Nothing was uploaded, and running the job again does not help. Settle another name, change the places listed below, and release a new version; the tag of the refused version is not moved. On `main`, take the commands for PyPI out of "Installation" of the two READMEs and `docs/index.md` until then, and add a dated remark to the note of the refused version and to the body of its GitHub release. The commands with the Git tag stay correct.
+- **`publish` failed because the name was refused** (the message says so). Nothing was uploaded, and running the job again does not help. Settle another name, change the places listed below, and release a new version. Until then, do what the end of this section says for an upload that cannot be completed.
 - **`publish` failed because the token is missing or not accepted.** Nothing was uploaded. Without the secret, the action turns to Trusted Publishing, and fails because the job cannot ask for an identity. Store the token again, and re-run the failed jobs.
 - **`publish` failed otherwise.** One of the two files may be on PyPI already. Look at the files of the version on PyPI ("Download files"), and compare their SHA-256 with those of the artifact `dist` of the run.
   - **No file is there, or one is there and its SHA-256 is the artifact's.** Re-run the failed jobs. `publish` takes the same artifact again, without building. PyPI accepts a file that is identical to the one it has without storing it again, and the missing file is added.
   - **A file is there with another SHA-256, or the artifact has expired.** Do not upload anything more for this version. Yank it on PyPI, and release a new version.
 
 Never build files again for a version that has a file on PyPI, so do not re-run `build` then: the two files of a version must come from one checked build. Leave the action's option `skip-existing` off. It is not needed for the case above, and it would pass over a file of the same name with other contents instead of failing. PyPI takes no new file for a version more than 14 days after its first upload. If the files themselves must change, release a new version.
+
+Never move or replace the tag of the version, whatever failed: the GitHub release and the links of the page on PyPI name it.
+
+**If the upload cannot be completed at all**, the documents and the note name a version that PyPI does not have. On `main`, replace the commands for PyPI in "Installation" of `README.md`, `docs/README-ja.md` and `docs/index.md` (and in `tests/test_releases.py`, which expects them) with the one that installs from the tag, `pip install "dlmkit-torch @ git+https://github.com/nishide-dev/dlmkit.git@v<version>"`, if no earlier version is on PyPI. Add a dated remark with that command to the note of the version and to the body of its GitHub release. The documents at the tag cannot be changed. Undo the change of the documents when a version is on PyPI.
 
 This procedure follows the source code of PyPI and of the action; it has not been tried.
 
@@ -136,7 +138,7 @@ The import name does not depend on it: `import dlmkit` and the directory `src/dl
 - `tests/test_packaging.py`: `DISTRIBUTION`, and `FILES`, the form in file names, where a `-` becomes `_`.
 - `scripts/check_wheel.sh`: the file name of the wheel, the look-up of the installed version, and the list of versions printed at the end. `scripts/check_dist.sh`: the look-up of the installed version.
 - `.github/workflows/release.yml`: the URL of the environment `pypi`, which `tests/test_workflows.py` expects too.
-- The install commands, those with the Git tag included, the sentence that states the two names, and the link to the project page in `README.md`, `docs/README-ja.md` and `docs/index.md`, and the name of the distribution in `docs/licensing.md` and `CLAUDE.md`.
+- The install commands and the sentence that states the two names in `README.md`, `docs/README-ja.md` and `docs/index.md`, the same commands in `tests/test_releases.py`, and the name of the distribution in `docs/licensing.md` and `CLAUDE.md`.
 - This page: the scope of the project's token under "After the first upload", "The name of the distribution", and this list.
 - `docs/releases/unreleased.md`: say under `## Changed` that the distribution has another name, and under `## Compatibility` how to replace the old one.
 
