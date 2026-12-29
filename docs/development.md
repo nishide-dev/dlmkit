@@ -194,7 +194,7 @@ recorded, and not all have the same one. So CI
 - leaves out the tests marked `recorded_cpu`, most of which compare the FLUNG and
   Nemotron-Labs-Sigma networks and samplers bit for bit with outputs of their
   publishers' code;
-- skips the comparisons with the records of `tests/baseline`, which run only in the
+- skips or leaves out the comparisons with the records of `tests/baseline`, which run only in the
   recorded environment.
 
 The maintainers run all of these before a release, on a machine with the recorded
