@@ -14,7 +14,16 @@ releases.
 
 ## Installation
 
-DLMKit needs Python 3.11 or later.
+DLMKit needs Python 3.11 or later. Install it from the Git repository, at a
+release tag such as `v0.5.1`:
+
+```bash
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.1"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.1"
+```
+
+The release workflow of 0.5.1 also attempts to upload DLMKit to PyPI. Once the
+[project page](https://pypi.org/project/dlmkit/) lists it, these commands work too:
 
 ```bash
 uv add dlmkit                          # in a uv project
@@ -27,8 +36,7 @@ another build, such as CPU only, install torch from
 [PyTorch's index](https://pytorch.org/get-started/locally/) first, or in a uv
 project set [the index of torch](https://docs.astral.sh/uv/guides/integration/pytorch/).
 
-To use changes that no release contains yet, install from the Git repository: its
-`main`, or a commit after `@`.
+To use changes that no release contains yet, name `main` or a commit after `@`:
 
 ```bash
 pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@main"

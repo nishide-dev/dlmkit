@@ -37,7 +37,14 @@ DLMKit は、離散拡散(マスク型、一様型)と連続拡散(ガウス型�
 
 ## インストール
 
-Python 3.11 以上が必要である。
+Python 3.11 以上が必要である。Git リポジトリからリリースタグを指定してインストールする。
+
+```bash
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.1"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.1"
+```
+
+0.5.1 のリリースのワークフローは、PyPI へのアップロードも試みる。[プロジェクトのページ](https://pypi.org/project/dlmkit/)に DLMKit が載った後は、次のコマンドでもインストールできる。
 
 ```bash
 uv add dlmkit                          # in a uv project

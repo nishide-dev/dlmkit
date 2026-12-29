@@ -56,7 +56,7 @@ There is no heading at the top. The title of the GitHub release is `DLMKit v<ver
 
 ## Release procedure
 
-1. On a working branch, change the version in `pyproject.toml` and `src/dlmkit/__init__.py` to the version being released (such as `0.1.0`, without `.dev`), and run `uv lock`. The install commands of the documents name no version.
+1. On a working branch, change the version in `pyproject.toml` and `src/dlmkit/__init__.py` to the version being released (such as `0.1.0`, without `.dev`), and run `uv lock`. In `README.md`, change the tag in the two install commands of "Installation" that name one; make the same change in `docs/README-ja.md`, and change the tag in "Installation" of `docs/index.md` (its text and its install commands).
 2. Rename `unreleased.md` to `v<version>.md`, and rewrite its first paragraph to describe that version. Add a row to the index above, and recreate `unreleased.md` in the starting form above.
 3. Pass the pre-commit check (the command in `CLAUDE.md`). Then run the whole suite with the comparisons that CI leaves out, in the recorded environment: `DLMKIT_BASELINE_STRICT=1 uv run pytest -n 24`, which refuses to start while `DLMKIT_GOLDEN_TOLERANT=1` is set ([Development](../development.md#continuous-integration)). Open a PR, and merge it into `main` with a merge commit.
 4. Put an annotated tag on the merge commit on `main`, and push it. Replace `0.1.0` in the following example with the version being released.
@@ -95,9 +95,11 @@ The owner does this before pushing the tag of the first version to upload. If th
   gh variable set PYPI_PUBLISH --body true --repo nishide-dev/dlmkit
   ```
 
-The first version to upload is 0.5.1. Its documents give the install commands for PyPI, so merge its release PR only when all of the above is done. The tags up to `v0.5.0` hold the earlier workflow and a long description with relative links, so they are not uploaded.
+The first version to upload is 0.5.1. Its documents name the Git tag as the way to install, which works whether or not PyPI accepts the upload, and give the commands for PyPI for when the project is listed there. The tags up to `v0.5.0` hold the earlier workflow and a long description with relative links, so they are not uploaded.
 
 ### After the first upload
+
+In a PR to `main`, make the commands for PyPI the first ones in "Installation" of `README.md`, `docs/README-ja.md` and `docs/index.md`, and drop the sentence about the attempt. If no command names a release tag then, take the tags out of step 1 of the release procedure too.
 
 Replace the token of the entire account, which can upload to every project of the account, in one of two ways:
 
@@ -110,9 +112,10 @@ PyPI checks the name of a new project at the first upload, not before. It refuse
 
 Running the job again does not help. Instead:
 
-1. Put the previous installation text back in `README.md`, `docs/README-ja.md` and `docs/index.md` (install from the Git repository at the release tag), and correct the body of the GitHub release and its note.
-2. Settle another name for the distribution, and change the places listed below. The import name can stay `dlmkit`.
-3. Release a new version. The tag of the refused version is not moved.
+1. On `main`, take the sentence about the attempt and the commands for PyPI out of "Installation" of `README.md`, `docs/README-ja.md` and `docs/index.md`. The commands with the Git tag stay correct, also in the documents at the tag.
+2. Add a dated remark to the note of the refused version, and to the body of its GitHub release, that PyPI refused the name.
+3. Settle another name for the distribution, and change the places listed below. The import name can stay `dlmkit`.
+4. Release a new version. The tag of the refused version is not moved.
 
 ### If the upload fails
 
@@ -131,21 +134,40 @@ This procedure follows the source code of PyPI and of the action; it has not bee
 
 ### Places that hold the name of the distribution
 
-With another name, change these. `import dlmkit` and the directory `src/dlmkit` stay.
+The import name does not change with the name of the distribution: `import dlmkit` and the directory `src/dlmkit` stay.
+
+**What must change**, because it is used or followed now:
 
 - `pyproject.toml`: `name`, and the extra `eval` (`dlmkit[lm-eval]`). Then run `uv lock`.
 - `src/dlmkit/_optional.py`: the message that names the extra to install. The same text is expected by `scripts/check_wheel.sh`, `tests/test_optional.py`, `tests/test_import_boundary.py` and `tests/evaluation/test_mauve_arguments.py`, and the target of the alias extra by `tests/test_packaging.py`.
 - Look-ups of the installed version, `importlib.metadata.version("dlmkit")`: `scripts/check_dist.sh`, and `scripts/check_wheel.sh` twice (the comparison with `dlmkit.__version__`, and the list of versions printed at the end).
 - Look-ups through a list of names that holds `dlmkit`, in `tests/models/ports/` (`diffusion_gemma_validation.py`, `flung_validation.py`, `sigma_validation.py`) and `experiments/` (`duo_owt_bound/run.py`, `mdlm_owt_bound/run.py`, `publisher_agreement/duo_bound/cross_check.py`, `remdm/run.py`, `sedd_zero_shot/run.py`, `zero_shot/run.py`). Most of these catch the missing distribution, so they do not fail: they record no version of DLMKit.
 - File names of the built distributions: `scripts/check_wheel.sh` (`dlmkit-*.whl`), and `tests/test_packaging.py` (`dlmkit-*.whl`, `dlmkit-*.tar.gz`, `dlmkit-<version>.dist-info/`, and the top directory of the source distribution). In these names a `-` of the distribution's name becomes `_`.
-- `.github/workflows/release.yml`: the URL of the environment `pypi`.
-- The install commands in `README.md`, `docs/README-ja.md` and `docs/index.md`, and the name of the distribution in `docs/licensing.md` and `CLAUDE.md`.
+- `.github/workflows/release.yml`: the URL of the environment `pypi`, which `tests/test_workflows.py` expects too.
+- The install commands, those with the Git tag included, and the link to the project page in `README.md`, `docs/README-ja.md` and `docs/index.md`, and the name of the distribution in `docs/licensing.md` and `CLAUDE.md`.
+- This page: the scope of the project's token under "After the first upload", the example of "If PyPI refuses the name", and this list.
+- `docs/releases/unreleased.md`: say under `## Changed` that the distribution has another name, and how to replace the old one.
 
-## Checks before making the repository public
+**What stays**, because it records an earlier version: the notes `docs/releases/v*.md` of the released versions. Their install commands name the Git tag of their version, where the distribution is still called `dlmkit`, so they keep working. The commands for PyPI in `v0.5.1.md` are the exception: they would never work, which the dated remark says.
 
-Before the first publication, finish the following.
+## Settings of the public repository
 
-- [ ] **Move CI off the self-hosted runner on the shared machine.** Move it to GitHub-hosted runners or to isolated, disposable runners, so that the code of external PRs never runs on the shared machine. `ci.yml` and `release.yml` now name GitHub-hosted runners only. This is done when a run of `main` has passed there and the self-hosted runners are removed from the repository's settings: while one is registered, a PR can change the workflow to use it.
-- [x] **Pin the workflow actions by commit SHA.** Write `actions/checkout` and `astral-sh/setup-uv` with full commit SHAs, not version tags, and keep the version in a comment, because tags can be moved.
-- [ ] **Switch on private vulnerability reporting when the repository becomes public.** `SECURITY.md` sends reports there, and they cannot be made until it is on.
-- [ ] Check that the tracked files, issues and PRs contain no records of internal work and nothing machine-specific.
+The repository has been public since 2026-12-30.
+
+**Done once, before that:**
+
+- CI was moved to GitHub-hosted runners, and no self-hosted runner is registered.
+- The earlier workflow runs were deleted.
+
+**To keep as they are.** The first two are in files of the repository, and `tests/test_workflows.py` checks them. The others are settings on GitHub, which no test sees; look at them again when the settings of the repository change.
+
+- The workflows run on GitHub-hosted runners only. Never register a self-hosted runner: while one is registered, a PR can change a workflow to use it, and run its code on that machine.
+- Every action is named by a full commit SHA, with its version in a comment, because tags can be moved. GitHub's setting requires the SHA too.
+- Only these actions are allowed: those owned by GitHub, `astral-sh/setup-uv` and `pypa/gh-action-pypi-publish`. A workflow that needs another one needs this setting changed first.
+- Workflows of pull requests from forks wait for approval, for all outside contributors.
+- Private vulnerability reporting is on; `SECURITY.md` sends reports there.
+- Secret scanning with push protection, and Dependabot alerts, are on.
+- `main` has a ruleset: it cannot be deleted or force-pushed, and a change needs a pull request with the check `passed`.
+- Squash and rebase merging are off, because the validation records cite commits.
+
+**For every change:** tracked files, commits, issues and PRs hold no records of internal work and nothing machine-specific. Everything in them is public as soon as it is pushed or posted.

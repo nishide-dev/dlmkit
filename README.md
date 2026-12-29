@@ -66,7 +66,16 @@ language model with reproducible sampling.
 
 ## Installation
 
-DLMKit needs Python 3.11 or later.
+DLMKit needs Python 3.11 or later. Install it from the Git repository at a
+release tag:
+
+```bash
+pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.1"
+pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.1"
+```
+
+The release workflow of 0.5.1 also attempts to upload DLMKit to PyPI. Once the
+[project page](https://pypi.org/project/dlmkit/) lists it, these commands work too:
 
 ```bash
 uv add dlmkit                          # in a uv project
