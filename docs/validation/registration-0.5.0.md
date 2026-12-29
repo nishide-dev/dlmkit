@@ -14,7 +14,7 @@ The other side of every comparison of outputs is the publisher's: its recorded o
 
     *F, G and H* write `<output>.progress.jsonl`: the start with the commit, the references, the planned items, the command and the environment; each verdict, written by the process that computed it before it does anything else; and each error. Started again with the same `--output`, they begin afresh, keep the earlier report and log with a number at the end of their names, and list in the new report what each earlier attempt judged.
 
-    *The tests (A, B, C, E) and D* have no such log. Their output is kept for each attempt (`2>&1 | tee <log>`), and an attempt has its own file names for it, for the `--junitxml` report and for the output directory of D. `pytest -v` names a test when it starts, so a test without an outcome in the log was interrupted, and may have compared some of its inputs.
+    *The tests (A, B, C, E) and D* have no such log. Their output is kept for each attempt (`2>&1 | tee <log>`), and an attempt has its own file names for it, for the `--junitxml` report and for the output directory of D. `pytest -v` names a test when it starts, so a test without an outcome in the log was interrupted, and may have compared some of its inputs. The tests of A and B that go through several inputs or runs print each mismatch when they find it (`mismatch: ...`; `-s` lets it through to the log), so those of an interrupted test are in the log; those of C and E end at the first.
 
 4. **A mismatch is never dropped.** An item that was judged `fail` is reported with its counts, and the later attempts and candidates beside it. The status follows the evidence as a whole: a mismatch that a repeat does not reproduce is described as such and looked into, and is not replaced by the pass.
 5. **Not run is not passed.** A skipped test, an item not reached, an inconclusive item, and a tool that refuses to start all count as not run. Not run is not neutral: what it was to show is not confirmed, and the status follows the table below as for a failure.
@@ -84,10 +84,10 @@ Revisions are those of [the known checkpoints](../models/loading.md#known-checkp
 
 ```bash
 CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 DLMKIT_PORT_WEIGHTS=<directory> \
-    uv run --locked --all-extras pytest -v --junitxml=outputs/registered/a-logits.xml \
+    uv run --locked --all-extras pytest -v -s --junitxml=outputs/registered/a-logits.xml \
     tests/models/ports/test_published_ports.py::test_bf16_logits_on_the_gpu_match_the_publishers
 CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 DLMKIT_PORT_WEIGHTS=<directory> \
-    uv run --locked --all-extras pytest -v --junitxml=outputs/registered/a-generation.xml \
+    uv run --locked --all-extras pytest -v -s --junitxml=outputs/registered/a-generation.xml \
     tests/models/ports/test_published_generation.py::test_the_samplers_give_the_routines_tokens
 ```
 
@@ -102,7 +102,7 @@ CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 DLMKIT_PORT_WEIGHTS=<director
 
 ```bash
 CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 DLMKIT_PORT_WEIGHTS=<directory> \
-    uv run --locked --all-extras pytest -v --junitxml=outputs/registered/b.xml \
+    uv run --locked --all-extras pytest -v -s --junitxml=outputs/registered/b.xml \
     tests/models/ports/test_published_ports.py::test_float32_logits_on_the_cpu_match_the_publishers \
     tests/models/ports/test_published_ports.py::test_the_tokenizer_class_and_chat_template_give_the_publishers_ids
 ```

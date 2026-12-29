@@ -280,6 +280,7 @@ def test_the_sampler_gives_the_compared_tokens_and_nfe(
                 found["dlmkit_nfe"],
             ):
                 failures.append(f"{run.name} {form}: not the compared run")
+                print("mismatch:", failures[-1], flush=True)
             behaviour = found["behaviour"]
             if behaviour["classification"] == "match" and (
                 tokens
@@ -291,6 +292,7 @@ def test_the_sampler_gives_the_compared_tokens_and_nfe(
                 or int(output.nfe) != behaviour["nfe_correspondence"]["expected"]
             ):
                 failures.append(f"{run.name} {form}: not the routine's run")
+                print("mismatch:", failures[-1], flush=True)
     assert not failures, "\n".join(failures)
 
 

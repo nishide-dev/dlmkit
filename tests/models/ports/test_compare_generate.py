@@ -8,6 +8,7 @@ import copy
 import json
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -505,3 +506,29 @@ def test_other_releases_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(base, "locked_versions", lambda: {"torch": "0.0.1"})
     with pytest.raises(SystemExit, match="torch"):
         tool.check_versions()
+
+
+def test_a_mismatch_is_printed_before_a_later_run_ends_the_test(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """In ``differing_runs``, for the log of an interrupted comparison."""
+
+    class Fixed:
+        def sample(self, *_: Any, prompt_ids: Any, **__: Any) -> Any:
+            return SimpleNamespace(tokens=prompt_ids + 1, num_masked=torch.tensor([0]))
+
+    def build(options: dict[str, Any]) -> Any:
+        if options["interrupted"]:
+            raise KeyboardInterrupt
+        return Fixed(), 0
+
+    run = {"input_ids": [[1]], "attention_mask": [[1]], "output_ids": [[1]], "seed": 0}
+    runs = [
+        {**run, "name": "first", "options": {"interrupted": False}},
+        {**run, "name": "second", "options": {"interrupted": True}},
+    ]
+    network: Any = SimpleNamespace(config=SimpleNamespace(mask_token_id=9))
+    method: Any = None
+    with pytest.raises(KeyboardInterrupt):
+        samplers.differing_runs(network, method, runs, build, "loop", "cpu")
+    assert "mismatch: loop first: tokens differ" in capsys.readouterr().out

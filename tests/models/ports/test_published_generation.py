@@ -162,6 +162,8 @@ def differing_runs(
             expected = torch.tensor(run["output_ids"])
             agree = (out.tokens.cpu() == expected).float().mean().item()
             failures.append(f"{run['name']}: tokens differ (agreement {agree:.4f})")
+            # At once, for the log of a run that is interrupted later.
+            print("mismatch:", form, failures[-1], flush=True)
     return failures
 
 

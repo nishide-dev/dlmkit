@@ -135,6 +135,8 @@ def _compare(network: Any, reference: dict[str, Any], device: str) -> None:
                 f"{case}: logits differ (argmax equal: {argmax}, largest "
                 f"difference at the sampled coordinates: {max(differences)})"
             )
+            # At once, for the log of a run that is interrupted later.
+            print("mismatch:", failures[-1], flush=True)
     assert not failures, "\n".join(failures)
 
 
