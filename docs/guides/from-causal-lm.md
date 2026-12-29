@@ -42,9 +42,7 @@ from pathlib import Path
 import torch
 from transformers import PreTrainedModel, Qwen2Config, Qwen2ForCausalLM
 
-from dlmkit.methods import dream_method
 from dlmkit.models import DreamConfig, DreamModel
-from dlmkit.types import DiffusionState
 
 VOCAB, MASK = 64, 63  # the tiny models' vocabulary; the last id is the mask token
 NOT_NETWORK = ("model_type", "architectures", "transformers_version", "dtype")
@@ -102,12 +100,11 @@ def causal_logits(model: PreTrainedModel, ids: torch.Tensor) -> torch.Tensor:
     """The network's logits with every position attending to itself and the
     positions before it."""
     length = ids.shape[1]
-    causal = torch.ones(length, length, dtype=torch.bool).tril()[None, None]
-    state = DiffusionState(
-        x=ids, t=torch.zeros(ids.shape[0]), attention_structure=causal
-    )
+    causal = torch.ones(length, length, dtype=torch.bool).tril()
+    causal = causal.expand(ids.shape[0], 1, length, length)
+    time = torch.zeros(ids.shape[0])  # required by the call; not read here
     with torch.no_grad():
-        return dream_method(mask_token_id=MASK).bind(model).predict(state).logits
+        return model(input_ids=ids, timestep=time, attention_mask=causal).logits
 
 
 with torch.no_grad():
@@ -379,6 +376,7 @@ page linked above gives which positions the term counts and how it is
 averaged.
 
 ```python
+from dlmkit.methods import dream_method
 from dlmkit.objectives import BlockDiffusionObjective
 from dlmkit.schedules import UniformTimeSampler
 

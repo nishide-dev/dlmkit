@@ -2,7 +2,7 @@
 
 This page covers DiffusionGemma (`google/diffusiongemma-26B-A4B-it`): DLMKit's class, which extends transformers' own, the form of state its call computes, saving and adapters, and what is not refused. Text only, and for inference only.
 
-Status: implemented (since 0.4.0; the class that extends transformers' is on `main` and in no release yet).
+Status: implemented (since 0.4.0; the class that extends transformers' since 0.5.0, where it replaced the wrapper of 0.4.0).
 
 ## The class
 

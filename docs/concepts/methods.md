@@ -14,9 +14,10 @@ Up to 0.3.0, one `DiffusionLanguageModel` held the network and the components to
 | The process, the parameterization, the objective, and what the network is conditioned on | A `DiffusionMethod`, built in code | Not with the model |
 | The sampling loop and its settings | A sampler, built in code | Not with the model |
 
-- `method.bind(model)` checks that the two fit and returns the object that predicts, which objectives read and the evaluation takes; a sampler takes the model and the method and binds them itself. `method.loss(model, batch)` is the training loss, `method.bind(model).predict(state)` a prediction, and `sampler.sample(model, method=method, ...)` generates.
-- **No method is saved with the model.** The caller builds the method in code each time, or leaves it out where the model's class declares a [default](samplers.md#the-defaults-of-a-class) (`LLaDAModelLM`, `DreamModel`, `NemotronLabsDiffusionModel`, `NemotronLabsSigmaModel`, `FlungModel` and `DiffusionGemmaForBlockDiffusion` do). A class default is not read from the weights and may not be the method they were trained with. A checkpoint may still hold values that belong to its method, which the caller reads from the model and passes to a preset: a published BD3-LM checkpoint holds its block length and its range of training times ([BD3-LMs](../models/bd3lm.md#the-model)), the published `sedd-noeos-owt` a range of training times ([SEDD](../models/mdlm-and-sedd.md#sedd)), and a distilled Nemotron-Labs-Sigma checkpoint its number of steps.
-- **Samplers generate.** There is no `generate` on the method, on the bound object, or on any model but six: `LLaDAModelLM`, whose `generate` runs the default method and sampler of its class ([LLaDA's `generate`](../models/llada-and-dream.md#lladas-generate)); `DreamModel`, whose `generate` does the same but asks for the setting in which Dream and DiffuCoder differ ([Dream's `generate`](../models/llada-and-dream.md#dreams-generate)); `NemotronLabsDiffusionModel`, whose `generate` runs the default method and sampler of its class and cuts the output where the longest row ends ([`generate`](../models/nemotron-labs-diffusion.md#generate)); `NemotronLabsSigmaModel`, whose `generate` runs the default method of its class and the sampler of its configuration, distilled or not ([`generate`](../models/nemotron-labs-sigma.md#generate)); `FlungModel`, whose `generate` runs the default method and sampler of its class on one prompt and cuts the output where the row ends ([`generate`](../models/flung.md#generate)); and transformers' DiffusionGemma model, whose `generate` is transformers' own and does not go through DLMKit.
+- **What takes what.** `method.loss(model, batch)` is the training loss. `sampler.sample(model, method=method, ...)` generates, and `evaluate(model, task, method=method, ...)` evaluates. `DiffusionTrainer(model, method, ...)` and `DiffusionModule(model, method, ...)` train. Each checks that the model fits the method ([Binding](#binding)).
+- **No method is saved with the model.** The caller builds the method in code each time. Samplers and the evaluation can do without `method=` where the model's class declares a [default method](samplers.md#the-defaults-of-a-class), as `LLaDAModelLM`, `DreamModel`, `NemotronLabsDiffusionModel`, `NemotronLabsSigmaModel`, `FlungModel` and `DiffusionGemmaForBlockDiffusion` do. The default belongs to the class: it is not read from the weights, and weights trained with another method need theirs passed. The loss and the training always take the method.
+- **Values of the method in a checkpoint.** Some checkpoints hold values that belong to their method, which the caller reads from the model and passes to a preset: a published BD3-LM checkpoint holds its block length and its range of training times ([BD3-LMs](../models/bd3lm.md#the-model)), the published `sedd-noeos-owt` a range of training times ([SEDD](../models/mdlm-and-sedd.md#sedd)), and a distilled Nemotron-Labs-Sigma checkpoint its number of steps.
+- **`generate`.** The same six classes have a `generate`. Those of `LLaDAModelLM` ([LLaDA](../models/llada-and-dream.md#lladas-generate)), `DreamModel` ([Dream](../models/llada-and-dream.md#dreams-generate)), `NemotronLabsDiffusionModel` ([Nemotron-Labs-Diffusion](../models/nemotron-labs-diffusion.md#generate)), `NemotronLabsSigmaModel` ([Nemotron-Labs-Sigma](../models/nemotron-labs-sigma.md#generate)) and `FlungModel` ([FLUNG](../models/flung.md#generate)) run the default method and the default sampler of the class, and take neither as an argument. That of `DiffusionGemmaForBlockDiffusion` is transformers' own and does not go through DLMKit's method and sampler. The other classes, and methods, have none: call a sampler.
 
 ## The method
 
@@ -100,9 +101,9 @@ assert not variant.objective.time_sampler.low_discrepancy
 
 ## Binding
 
-`method.bind(model)` checks the model against the method and returns a `BoundMethod`. `method.loss(model, batch, generator=None)` is `method.bind(model)(**batch, generator=generator)`: the training loss.
+`method.bind(model)` checks the model against the method and returns a `BoundMethod`, the object that predicts. The loss, the samplers, the evaluation and the training bind the model they are given, so using a model takes no call of `bind`. It is for code that extends DLMKit: a prediction outside a sampler, a sampling loop or an objective of your own ([Write a new method](../guides/new-method.md)). `method.loss(model, batch, generator=None)` is `method.bind(model)(**batch, generator=generator)`.
 
-The checks run at every bind, and so at every loss, in this order; a mismatch raises `IncompatibleComponentsError`:
+The checks run at every bind, and so at every loss and every run of a sampler, in this order; a mismatch raises `IncompatibleComponentsError`:
 
 1. When the model declares a representation (its `token_representation`) or the objective requires one, the components are checked with the declared one (`dlmkit.protocols.check_components`). A model that declares none is refused with `<objective> requires a representation satisfying <protocol>, but the model has none`. Otherwise the check at construction, made without a representation, is not repeated.
 2. The network's `vocab_size` equals the process's `vocab_size` and contains its `mask_token_id`.
@@ -136,6 +137,7 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods import llada_method, mdlm_method
 from dlmkit.models import LLaDAConfig, LLaDAModelLM
 from dlmkit.objectives import D3PMObjective
+from dlmkit.types import DiffusionState
 
 config = LLaDAConfig(
     d_model=32,
@@ -169,7 +171,7 @@ except IncompatibleComponentsError as error:
 else:
     raise AssertionError("the binding should have been refused")
 
-# The loss binds (and checks) on every call.
+# The loss binds, and so checks, on every call.
 batch = {"input_ids": torch.randint(0, 63, (2, 8))}
 generator = torch.Generator().manual_seed(0)
 output = method.loss(model, batch, generator=generator)
@@ -182,7 +184,14 @@ with tempfile.TemporaryDirectory() as directory:
     saved = json.loads((Path(directory) / "config.json").read_text())
 assert saved["model_type"] == "llada"
 assert not {"process", "parameterization", "objective", "sampler"} & set(saved)
-assert not hasattr(method.bind(model), "generate")
+
+# In an extension: the bound object holds the objects given, and predicts.
+bound = method.bind(model)
+assert bound.model is model and bound.method is method
+state = DiffusionState(x=torch.full((2, 8), 63), t=torch.ones(2))
+with torch.no_grad():
+    prediction = bound.predict(state)
+assert prediction.logits.shape == (2, 8, 64)
 ```
 
 ## Saving and loading
@@ -246,7 +255,7 @@ Both entry points train the families of [the table above](#the-families) that ha
 
 ## Evaluation
 
-`evaluate(model, task, method=method, ...)` and `sweep_samplers` bind the model once and evaluate it with the method; without `method=`, with the [default method of the model's class](samplers.md#the-defaults-of-a-class) ([Evaluation](evaluation/index.md)). The training callbacks evaluate the model and the method being trained. In the record, `conditions["model"]` describes the model inside its wrappers (`class`, `config_sha256`, and `weights_sha256`, which is the SHA-256 of its weights with `weights_sha256=True` and `None` without), the method's components under `components`, and, under `method`, the method's `time_input` and `state_sha256`, the SHA-256 of the method's own tensors, which is `None` without `weights_sha256=True` and also when the method holds no tensor. `buffer_dtypes` counts the model's buffers, among them the tensors that the files of the five DDiT classes store and the network does not compute with. DiffusionGemma, `FlungModel` and Nemotron-Labs-Sigma run generation tasks only.
+`evaluate(model, task, method=method, ...)` and `sweep_samplers` take the model and the method; without `method=`, with the [default method of the model's class](samplers.md#the-defaults-of-a-class) ([Evaluation](evaluation/index.md)). The training callbacks evaluate the model and the method being trained. In the record, `conditions["model"]` describes the model inside its wrappers (`class`, `config_sha256`, and `weights_sha256`, which is the SHA-256 of its weights with `weights_sha256=True` and `None` without), the method's components under `components`, and, under `method`, the method's `time_input` and `state_sha256`, the SHA-256 of the method's own tensors, which is `None` without `weights_sha256=True` and also when the method holds no tensor. `buffer_dtypes` counts the model's buffers, among them the tensors that the files of the five DDiT classes store and the network does not compute with. DiffusionGemma, `FlungModel` and Nemotron-Labs-Sigma run generation tasks only.
 
 The lm-evaluation-harness adapter ([Integrations](integrations.md#the-lm-evaluation-harness-exit-extra-lm-eval)) takes the model, the method and the sampler in the same way (`HarnessLM(model, tokenizer, method=method, sampler=...)`). A model can be read quantized with `AutoModel.from_pretrained(..., quantization_config=...)`; one torchao configuration (int8, weight-only) is tested, on small Dream and Nemotron-Labs-Diffusion models.
 

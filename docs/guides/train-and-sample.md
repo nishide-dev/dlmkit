@@ -1,6 +1,6 @@
 # Train and sample a model
 
-This guide goes through DLMKit's main steps with one model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, and the diffusion method held outside it. You build and save a small network, bind it to LLaDA's method, predict, compute the loss, sample, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. The later sections do the same, where they differ, with Dream, Nemotron-Labs-Diffusion, transformers' DiffusionGemma, MDLM, BD3-LM, FLUNG and Nemotron-Labs-Sigma. SEDD, UDLM, Duo, ELF and the diffusion over an embedding table have no section here: their pages ([SEDD](../models/mdlm-and-sedd.md#sedd), [UDLM and Duo](../models/udlm-and-duo.md#the-model), [ELF](../models/elf.md#the-model), [Diffusion over an embedding table](../models/embedding-diffusion.md)) have an example each. The test-suite runs the code blocks of this page on the CPU and without downloads: the blocks of sections 1 to 6 and 9 to 15 in order, like the cells of a notebook, and each training block (sections 7 and 8, which need an extra) in a separate run after the blocks of sections 1 to 6.
+This guide goes through DLMKit's main steps with one model: a LLaDA network under the publishers' names, saved and read with transformers' Auto classes, and the diffusion method held outside it. You build and save a small network, generate with it, compute the loss, choose a sampler, swap the objective, evaluate, and train with Lightning and with transformers' `Trainer`. The later sections do the same, where they differ, with Dream, Nemotron-Labs-Diffusion, transformers' DiffusionGemma, MDLM, BD3-LM, FLUNG and Nemotron-Labs-Sigma. SEDD, UDLM, Duo, ELF and the diffusion over an embedding table have no section here: their pages ([SEDD](../models/mdlm-and-sedd.md#sedd), [UDLM and Duo](../models/udlm-and-duo.md#the-model), [ELF](../models/elf.md#the-model), [Diffusion over an embedding table](../models/embedding-diffusion.md)) have an example each. The test-suite runs the code blocks of this page on the CPU and without downloads: the blocks of sections 1 to 6 and 9 to 15 in order, like the cells of a notebook, and each training block (sections 7 and 8, which need an extra) in a separate run after the blocks of sections 1 to 6.
 
 Status: implemented (since 0.4.0). The method and its presets are imported from `dlmkit.methods`, the models from `dlmkit.models`, and the two training entry points from `dlmkit.training`. [Models and methods](../concepts/methods.md) describes the design, and [What the tests compare](../validation/models-and-methods.md) what was checked.
 
@@ -46,34 +46,30 @@ for name, value in model.state_dict().items():
 
 A published LLaDA-8B checkpoint is read the same way, with `AutoModel.from_pretrained(<its directory or repository>)`; this guide does not download one.
 
-## 2. Bind the network to a method and predict
+## 2. Generate
 
-The method is built in code: nothing about it was saved with the network. `llada_method` returns the components of LLaDA's training ([The presets](../concepts/methods.md#the-presets)); here its mask token is the small vocabulary's. `bind` checks the network against the method and returns the bound object, which predicts.
+`model.generate` returns the prompts with the generated tokens after them. LLaDA's runs the publisher's generation routine, with its defaults for every setting that is left out: 128 new tokens in 128 steps. Fewer are enough here. The weights are random, so the tokens mean nothing.
 
 ```python
-from dlmkit.methods import llada_method
-from dlmkit.types import DiffusionState
-
-method = llada_method(mask_token_id=MASK)
-bound = method.bind(model)
-# The bound object holds the objects given, not copies.
-assert bound.model is model and bound.method is method
-
 clean = torch.randint(0, MASK, (4, 12), generator=torch.Generator().manual_seed(0))
-noisy = clean.clone()
-noisy[:, 6:] = MASK
-model.eval()
-with torch.no_grad():
-    prediction = bound.predict(DiffusionState(x=noisy, t=torch.full((4,), 0.5)))
-assert prediction.logits is not None
-assert prediction.logits.shape == (4, 12, 64)
+prompt = clean[:1, :4]
+tokens = model.generate(
+    prompt, max_new_tokens=8, steps=8, generator=torch.Generator().manual_seed(0)
+)
+assert tokens.shape == (1, 12)
+assert torch.equal(tokens[:, :4], prompt)
 ```
+
+LLaDA, Dream, Nemotron-Labs-Diffusion, Nemotron-Labs-Sigma and FLUNG have a `generate` of this kind, each with the arguments of its publisher's routine, and DiffusionGemma has transformers' own. The other models are sampled with a sampler, as in section 4. [LLaDA's `generate`](../models/llada-and-dream.md#lladas-generate) describes the arguments and what was checked.
 
 ## 3. Compute the training loss
 
-`method.loss(model, batch, generator=...)` binds the model (checking it again) and returns the objective's output. The batch is a dict of the training inputs: `input_ids`, and optionally `attention_mask`, `labels` and what the objective takes besides ([Prediction and loss](../concepts/model.md#prediction-and-loss)).
+The method holds the noise process and the training objective. It is built in code: nothing about it was saved with the network. `llada_method` returns the components of LLaDA's training ([The presets](../concepts/methods.md#the-presets)); here its mask token is the small vocabulary's. `method.loss(model, batch, generator=...)` checks that the model fits the method and returns the objective's output. The batch is a dict of the training inputs: `input_ids`, and optionally `attention_mask`, `labels` and what the objective takes besides ([Prediction and loss](../concepts/model.md#prediction-and-loss)).
 
 ```python
+from dlmkit.methods import llada_method
+
+method = llada_method(mask_token_id=MASK)
 model.train()
 batch = {"input_ids": clean}
 generator = torch.Generator().manual_seed(1)
@@ -86,7 +82,7 @@ model.zero_grad()
 
 ## 4. Sample
 
-Samplers take the model and, as `method=`, the method, and bind the two themselves. `llada_sampler()` returns the publisher's generation routine with its defaults (`LLaDASampler()`, 128 steps); a shorter one is enough here.
+A sampler runs on any model whose method it fits, also on one without a `generate`, and takes the model and, as `method=`, the method. `llada_sampler()` returns the publisher's generation routine with its defaults (`LLaDASampler()`, 128 steps). `generate` runs this sampler, so the same settings and the same seed give the same tokens:
 
 ```python
 from dlmkit.methods import llada_sampler
@@ -94,14 +90,14 @@ from dlmkit.samplers import LLaDASampler
 
 assert llada_sampler().num_steps == 128
 sampler = LLaDASampler(num_steps=8)
-prompt = clean[:1, :4]
 generator = torch.Generator().manual_seed(0)
 out = sampler.sample(
     model, method=method, prompt_ids=prompt, seq_len=12, generator=generator
 )
-assert out.tokens.shape == (1, 12)
-assert torch.equal(out.tokens[:, :4], prompt)
+assert torch.equal(out.tokens, tokens)
 ```
+
+The class of the model declares LLaDA's method, so `method=` can be left out here ([The defaults of a class](../concepts/samplers.md#the-defaults-of-a-class)). Pass it when the model was trained with another one.
 
 The sampler puts the model and the method in evaluation mode while it runs and restores their modes afterwards.
 
@@ -130,23 +126,23 @@ else:
     raise AssertionError("setting a component should have been refused")
 ```
 
-A network that does not fit a method is refused when it is bound. The binding check reads declarations only: it cannot tell which method the weights were trained with.
+A model that does not fit the method is refused by the loss, the samplers and the evaluation. The check reads declarations only: it cannot tell which method the weights were trained with ([what is checked](../concepts/methods.md#binding)).
 
 ```python
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods import mdlm_method
 
 try:
-    mdlm_method(mask_token_id=100).bind(model)
+    mdlm_method(mask_token_id=100).loss(model, batch)
 except IncompatibleComponentsError as error:
     print(error)  # the mask token is outside the network's vocabulary
 else:
-    raise AssertionError("the binding should have been refused")
+    raise AssertionError("the loss should have been refused")
 ```
 
 ## 6. Evaluate
 
-`evaluate` takes the model and the method. The record describes the network (its class and the SHA-256 of its configuration; the SHA-256 of its weights only with `weights_sha256=True`, as here) and the method (its components, its time input, and the SHA-256 of its own tensors, `None` here because LLaDA's method holds none).
+`evaluate` takes the model and, as the samplers do, the method; a task that generates also takes the sampler, as `sampler=`. The record describes the network (its class and the SHA-256 of its configuration; the SHA-256 of its weights only with `weights_sha256=True`, as here) and the method (its components, its time input, and the SHA-256 of its own tensors, `None` here because LLaDA's method holds none).
 
 ```python
 from dlmkit.evaluation import HeldOutBatchOneLoss, evaluate
@@ -245,7 +241,7 @@ The trainer refuses, when it is built, `compute_metrics`, `TrainingArguments.tor
 
 ## 9. Dream and DiffuCoder
 
-`DreamConfig` takes transformers' Qwen2 field names, which the publishers use. The steps of sections 2 to 8 are the same, with `dream_method` and `dream_sampler` (`diffucoder_sampler` for DiffuCoder); training the class on a GPU or under mixed precision was not checked.
+`DreamConfig` takes transformers' Qwen2 field names, which the publishers use. The steps of sections 2 to 8 are the same, with `dream_method` and `dream_sampler` (`diffucoder_sampler` for DiffuCoder). `generate` needs two arguments: the number of new tokens, and `eps`, the one setting in which the routines of the two models differ, `1e-3` for Dream and `1e-12` for DiffuCoder ([Dream's `generate`](../models/llada-and-dream.md#dreams-generate)). Training the class on a GPU or under mixed precision was not checked.
 
 ```python
 from dlmkit.methods import dream_method, dream_sampler
@@ -274,6 +270,15 @@ loss = method.loss(
 ).loss
 assert torch.isfinite(loss)
 
+tokens = dream.generate(
+    prompt,
+    max_new_tokens=8,
+    eps=1e-3,
+    steps=8,
+    generator=torch.Generator().manual_seed(0),
+)
+
+# The same with the sampler.
 assert dream_sampler().num_steps == 512
 out = DreamSampler(8).sample(
     dream,
@@ -282,7 +287,7 @@ out = DreamSampler(8).sample(
     seq_len=12,
     generator=torch.Generator().manual_seed(0),
 )
-assert out.tokens.shape == (1, 12)
+assert torch.equal(out.tokens, tokens)
 ```
 
 Three things to know with the published files:
@@ -414,13 +419,13 @@ The two ways to generate, on the same object:
 For the published model, `diffusion_gemma_method()` and `diffusion_gemma_sampler()` have its vocabulary and generation settings. Two things to know:
 
 - The vision tower is loaded with the text network, although DLMKit does not use it.
-- Read it with DLMKit's class: `bind` does not refuse transformers' class of the same name ([why](../models/diffusiongemma.md#a-bare-transformers-model-is-not-refused-everywhere)).
+- Read it with DLMKit's class: transformers' class of the same name is not refused everywhere ([why](../models/diffusiongemma.md#a-bare-transformers-model-is-not-refused-everywhere)).
 
 With `device_map`, put the token embeddings and `lm_head` on the device the model runs on, not on `"disk"`, nor on `"cpu"` when other modules are on a GPU: predictions with a self-conditioning estimate, which the sampler makes, are otherwise refused with an `IncompatibleComponentsError` ([Known limitations](../concepts/methods.md#known-limitations)). The other models can have their token embeddings offloaded: a sampler without `device=` then takes the device from Accelerate's hooks (checked on small models on the CPU, not on a GPU or on several devices; [the rule and its limits](../concepts/methods.md#known-limitations)).
 
 ## 12. MDLM
 
-`MDLMConfig` takes the field names of the published `config.json`, and `MDLM` holds the DDiT network under the published parameter names. The steps of sections 2 to 8 are the same, with `mdlm_method` and `mdlm_sampler`. Section 8's statements on GPU training and mixed precision do not carry over: the `MDLM` class was trained in tests on the CPU in float32 only, and the GPU runs with MDLM's method used DLMKit's own networks. `mdlm_method` has no default mask token.
+`MDLMConfig` takes the field names of the published `config.json`, and `MDLM` holds the DDiT network under the published parameter names. The steps of sections 3 to 8 are the same, with `mdlm_method` and `mdlm_sampler`; the class has no `generate`. Section 8's statements on GPU training and mixed precision do not carry over: the `MDLM` class was trained in tests on the CPU in float32 only, and the GPU runs with MDLM's method used DLMKit's own networks. `mdlm_method` has no default mask token.
 
 ```python
 from dlmkit.methods import mdlm_sampler
@@ -527,7 +532,7 @@ A cast to a lower precision and back to float32 can round the range, and `time_r
 
 ## 14. FLUNG
 
-The published model is for inference only: `flung_method()`, without an objective, refuses the loss. The network reads a continuous state and also holds the embedding table whose rows give the clean states; the bound object finds it through the model's own declaration, so there is nothing to pass. The preset sampler `flung_sampler()` has the published tokenizer's ids; the small vocabulary here needs its own. The model's [`generate`](../models/flung.md#generate) runs the same sampler.
+The published model is for inference only: `flung_method()`, without an objective, refuses the loss. The network reads a continuous state and also holds the embedding table whose rows give the clean states; the sampler finds it through the model's own declaration, so there is nothing to pass. The preset sampler `flung_sampler()` has the published tokenizer's ids; the small vocabulary here needs its own. The model's [`generate`](../models/flung.md#generate) runs the same sampler.
 
 ```python
 from dlmkit.methods import flung_method, flung_sampler
@@ -541,9 +546,6 @@ with tempfile.TemporaryDirectory() as directory:
 assert type(flung) is FlungModel
 
 method = flung_method()
-bound = method.bind(flung)
-assert bound.representation.embedding is flung.embed_table
-
 assert flung_sampler().eos_token_id == 151645
 out = FLUNGBlockSampler(4, max_new_tokens=8, eos_token_id=0, pad_token_id=0).sample(
     flung,
@@ -630,7 +632,9 @@ ids = sigma.generate(
 assert torch.equal(ids, out.tokens)
 
 try:
-    NemotronSigmaSampler(8, method="fresh_x0", **settings).check(method.bind(sigma))
+    NemotronSigmaSampler(8, method="fresh_x0", **settings).sample(
+        sigma, method=method, prompt_ids=prompt, seq_len=prompt.shape[1] + 8
+    )
 except IncompatibleComponentsError as error:
     print(error)  # this checkpoint takes exactly 4 steps
 else:

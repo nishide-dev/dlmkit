@@ -65,18 +65,25 @@ assert output.nfe == 9
 | `duo` | `s-sahoo/duo` | `ef8ad7a25a4bf9624306230913dd7ae5cb2a00bd` | `duo_method(vocab_size=50258)`, `duo_sampler()` | 678,522,728, `c9e98629579f5dc7c7fcf15cd10c66f585fd6cfa31a9ce4ac09255bc84ec9ad3` |
 | `duo-distilled` | `s-sahoo/duo-distilled` | `08ee71faabfc0e2eaaa6cb1833ed3a486931ef2b` | `duo_method(vocab_size=50258)`, `duo_distilled_sampler()` | 678,522,728, `c4b66c48780483f7079e47b1a56e6245a12d83057533455f447e822ef20fe93f` |
 
-The revisions, sizes and hashes are read from the Hub's metadata of each repository (the hash is the one the Hub records for the file). Read a repository at its revision and bind the network to the method:
+The revisions, sizes and hashes are read from the Hub's metadata of each repository (the hash is the one the Hub records for the file). Read a repository at its revision, and give the sampler the model and the method (this example has not been run):
 
 ```python downloads
+import torch
 from transformers import AutoModel
 
 import dlmkit.models  # registers DUO and UDLM with AutoModel
-from dlmkit.methods import duo_method
+from dlmkit.methods import duo_method, duo_sampler
 
 model = AutoModel.from_pretrained(
     "s-sahoo/duo", revision="ef8ad7a25a4bf9624306230913dd7ae5cb2a00bd"
 )
-bound = duo_method(vocab_size=model.config.vocab_size).bind(model)
+output = duo_sampler().sample(
+    model.eval(),
+    method=duo_method(vocab_size=model.config.vocab_size),
+    batch_size=1,
+    seq_len=1024,
+    generator=torch.Generator().manual_seed(0),
+)
 ```
 
 `duo-distilled` holds weights only: its model card does not say which distillation round or which algorithm produced them, and DLMKit does not know either. The paper reports five rounds of its distillation (Section 5.2 and its tables); which of them, if any, these weights are is not known. No result of the distilled model is compared here or planned in this form.

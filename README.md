@@ -45,11 +45,15 @@ language model with reproducible sampling.
   `AutoModel.from_pretrained` as they are published.
   [Ports of published models](docs/models/index.md)
 - **Samplers outside the model.** Each sampler owns its loop and draws every
-  random number from the generator it is given.
+  random number from the generator it is given. LLaDA, Dream,
+  Nemotron-Labs-Diffusion, Nemotron-Labs-Sigma and FLUNG models also have a
+  `generate` that runs their publisher's sampler, and DiffusionGemma has
+  transformers' own.
   [Samplers](docs/concepts/samplers.md)
 - **Training with the tools you already use.** `method.loss(model, batch)`
   is the loss of a plain loop, and transformers' `Trainer` and Lightning train
-  the same model and method through `DiffusionTrainer` and `DiffusionModule`. [Data and training](docs/concepts/data-and-training.md)
+  the same model and method through `DiffusionTrainer` and `DiffusionModule`.
+  [Data and training](docs/concepts/data-and-training.md)
 - **Evaluation that records how each number was produced.** Each result
   keeps the conditions that produced it, such as the sampler, the seed and
   the library versions, and the tasks include likelihood bounds.
@@ -128,22 +132,32 @@ weights for LLaDA-8B-Instruct in bfloat16:
 
 ```python downloads
 import torch
-from transformers import AutoModel
+from transformers import AutoModel, PreTrainedTokenizerFast
 
 import dlmkit.models  # registers DLMKit's classes with AutoModel
-from dlmkit.methods import llada_method
 
 # DLMKit's own LLaDAModelLM reads the published safetensors; the publisher's
 # code is not run.
-model = AutoModel.from_pretrained(
-    "GSAI-ML/LLaDA-8B-Instruct",
-    revision="08b83a6feb34df1a6011b80c3c00c7563e963b07",
-    dtype=torch.bfloat16,
-)
-method = llada_method()
+repository = "GSAI-ML/LLaDA-8B-Instruct"
+revision = "08b83a6feb34df1a6011b80c3c00c7563e963b07"
+model = AutoModel.from_pretrained(repository, revision=revision, dtype=torch.bfloat16)
+model.to("cuda").eval()
+
+tokenizer = PreTrainedTokenizerFast.from_pretrained(repository, revision=revision)
+messages = [{"role": "user", "content": "What is the capital of France?"}]
+prompt = tokenizer.apply_chat_template(
+    messages, add_generation_prompt=True, return_tensors="pt", return_dict=False
+).to(model.device)
+
+# The publisher's sampler, with its default settings.
+tokens = model.generate(prompt, max_new_tokens=128)
+print(tokenizer.decode(tokens[0, prompt.shape[1] :], skip_special_tokens=True))
 ```
 
-[Loading weights](docs/models/loading.md#loading) continues it up to generation.
+This example needs a GPU and was not run in this form.
+[Loading weights](docs/models/loading.md#known-checkpoints) lists the
+published checkpoints, each with its method, its sampler and its call of
+`generate`; models without a `generate` are sampled with a sampler.
 
 ## Documentation
 

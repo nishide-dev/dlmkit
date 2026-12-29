@@ -6,7 +6,7 @@ Status: implemented; the models under the publishers' names, used with a method,
 
 ## What a port is
 
-A port is the network of a published diffusion language model, written on DLMKit's side as a `PreTrainedModel` with the publisher's configuration fields and parameter names. It reads the published safetensors as they are, and `save_pretrained` writes the same names; the publisher's code (remote code) is not run, and `trust_remote_code` is not used. A port has the same call as the other networks ([Calling a network](../concepts/model.md#calling-a-network)), and a [method](../concepts/methods.md) from `dlmkit.methods` is bound to it. DiffusionGemma is the exception: its class extends transformers' own and adds the same call.
+A port is the network of a published diffusion language model, written on DLMKit's side as a `PreTrainedModel` with the publisher's configuration fields and parameter names. It reads the published safetensors as they are, and `save_pretrained` writes the same names; the publisher's code (remote code) is not run, and `trust_remote_code` is not used. A port has the same call as the other networks ([Calling a network](../concepts/model.md#calling-a-network)), and a [method](../concepts/methods.md) from `dlmkit.methods` is used with it. DiffusionGemma is the exception: its class extends transformers' own and adds the same call.
 
 The table lists the ports whose publishers' numerical conventions needed care. MDLM, BD3-LM, SEDD, UDLM, Duo (one DDiT) and ELF are on their own pages: [MDLM and SEDD](mdlm-and-sedd.md), [BD3-LMs](bd3lm.md), [UDLM and Duo](udlm-and-duo.md), [ELF](elf.md).
 

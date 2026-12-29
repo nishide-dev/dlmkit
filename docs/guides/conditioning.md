@@ -196,7 +196,7 @@ and a valid position that holds the mask token.
 ## Assemble and train
 
 The built-in `MDLMObjective` builds `DiffusionState`s, which this network
-cannot read, so the pair is refused when the method is bound to it:
+cannot read, so the loss refuses the pair:
 
 ```python
 from dlmkit.exceptions import IncompatibleComponentsError
@@ -205,7 +205,8 @@ from dlmkit.methods import mdlm_method
 torch.manual_seed(0)  # the network's initial weights
 model = LabelNet(LabelNetConfig())
 try:
-    mdlm_method(mask_token_id=LETTERS).bind(model)
+    ids = torch.zeros(1, LENGTH, dtype=torch.long)
+    mdlm_method(mask_token_id=LETTERS).loss(model, {"input_ids": ids})
 except IncompatibleComponentsError as error:
     refusal = str(error)
 else:
@@ -242,7 +243,9 @@ assert "ClassConditionalMDLM.forward does not take 'guidance'" in refusal
 
 ## Predict with the label
 
-The bound method's `predict` takes a `LabeledState`. Given only the first
+A prediction outside a sampler comes from the bound method,
+`method.bind(model)` ([Binding](../concepts/methods.md#binding)). Its
+`predict` takes a `LabeledState`. Given only the first
 letter, the trained model predicts the second from the label, and the other
 label gives the other direction:
 

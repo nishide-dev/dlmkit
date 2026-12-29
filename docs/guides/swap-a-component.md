@@ -191,8 +191,8 @@ At the swap, before a method is returned:
   the components ask for;
 - each component's own checks (the D3PM check above).
 
-When the method meets the model, at every `method.bind(model)` and so at
-every loss: the settings the network and the process share (`vocab_size`, the
+When the method meets the model, at every loss, every evaluation and every
+run of a sampler: the settings the network and the process share (`vocab_size`, the
 mask token), and the capabilities the objective requires of the network and
 the process.
 
@@ -238,7 +238,7 @@ assert torch.equal(loss_of(reloaded, d3pm), loss_of(model, d3pm))
 ```
 
 Nothing compares a method with the one the weights were trained with: the
-first method would bind to this model too, without an error. To write down
+first method would be accepted with this model too, without an error. To write down
 which components were used, turn each one into its registered name and
 arguments; evaluation records hold the same
 ([Evaluation](../concepts/evaluation/index.md)).
@@ -261,7 +261,7 @@ that points to `swap`.
 - **What the network is conditioned on** (`time_input`). Build a new
   `DiffusionMethod(process, parameterization, objective, time_input=...)`.
 - **The network, and the embedding table or the encoder it holds.** They are
-  the model: bind the method to another one. `swap` refuses them with
+  the model: use the method with another one. `swap` refuses them with
   `TypeError`.
 
 ## 6. Compare two variants fairly

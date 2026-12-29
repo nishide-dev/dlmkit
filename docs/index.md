@@ -93,7 +93,8 @@ and fine-tuning runs, and what is not verified.
 MDLM at a small size: the network is a transformers model, and the method
 (masked diffusion, SUBS and the MDLM objective) an object outside it. The loss
 comes from the method, and a sampler generates from the two, with
-the random numbers of both drawn from the generator given. It runs on the CPU in
+the random numbers of both drawn from the generator given. Several published
+models also have a `generate` ([Loading weights](models/loading.md)). It runs on the CPU in
 a few seconds, without downloads.
 
 ```python
@@ -145,9 +146,9 @@ More examples, each on the page that describes it:
   short example of each family.
 - [Loading weights](models/loading.md): published models from their
   repository, the known checkpoints at pinned revisions, local copies, and the converted SEDD and ELF checkpoints;
-  [LLaDA and Dream](models/llada-and-dream.md): chat generation with the
-  publishers' routines, and LoRA on 4-bit weights; [FLUNG](models/flung.md):
-  chat generation with the publisher's routine.
+  [LLaDA and Dream](models/llada-and-dream.md): chat generation with
+  `generate` and with the publishers' routines as samplers, and LoRA on 4-bit
+  weights; [FLUNG](models/flung.md): the same for one prompt.
 - [Samplers](concepts/samplers.md#prompts): prompts, the step form under
   the generic loop; [Block diffusion](concepts/block-diffusion.md):
   training and sampling block by block.
