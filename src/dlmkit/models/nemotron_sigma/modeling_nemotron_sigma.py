@@ -116,7 +116,8 @@ import contextlib
 import math
 import operator
 import re
-from typing import Any
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 
 import torch
 import torch.nn.functional as F
@@ -131,6 +132,7 @@ from transformers.models.ministral3.modeling_ministral3 import (
 
 from dlmkit._time_shapes import classify_time
 from dlmkit.exceptions import IncompatibleComponentsError
+from dlmkit.models._generate import DiffusionGenerateOutput, generate_with_defaults
 from dlmkit.models._layers import (
     checked_attention_mask,
     checked_position_ids,
@@ -148,6 +150,10 @@ from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
     NemotronLabsSigmaConfig,
     NemotronSigmaNetworkConfig,
 )
+
+if TYPE_CHECKING:
+    from dlmkit.methods import DiffusionMethod
+    from dlmkit.samplers import NemotronSigmaSampler
 
 NEMOTRON_SIGMA_IGNORED_KEYS = ("noise_schedule.increment_values", "ar_head.weight")
 """The publisher's tensors that are not part of the network: the increments
@@ -362,8 +368,13 @@ class NemotronLabsSigmaModel(DiffusionPreTrainedModel, Ministral3PreTrainedModel
     ``encoder.config``, the computation's own
     (:meth:`NemotronLabsSigmaConfig.network_config`), made when the network is
     built; that is also when a configuration changed into a refused state is
-    refused. The model does not generate (it has no ``generate``): sampling is
-    a sampler's.
+    refused.
+
+    The class declares its default method and sampler
+    (:meth:`default_method`, :meth:`default_sampler`), which
+    :meth:`generate`, the samplers and the evaluation use. ``generate`` is not
+    transformers': ``can_generate()`` is false, and no generation configuration
+    is read or saved.
     """
 
     config_class = NemotronLabsSigmaConfig
@@ -466,6 +477,159 @@ class NemotronLabsSigmaModel(DiffusionPreTrainedModel, Ministral3PreTrainedModel
     def resize_token_embeddings(self, *args: Any, **kwargs: Any) -> nn.Embedding:
         """Refused (:func:`~dlmkit.models._network.refuse_resizing`)."""
         refuse_resizing(self)
+
+    def default_method(self) -> "DiffusionMethod":
+        """:func:`~dlmkit.methods.nemotron_sigma_method`: what :meth:`generate`,
+        DLMKit's samplers and evaluation use without ``method=``. The class gives
+        it; the checkpoint is not asked how it was trained."""
+        from dlmkit.methods import nemotron_sigma_method
+
+        return nemotron_sigma_method()
+
+    def default_sampler(
+        self,
+        *,
+        steps: int | None = None,
+        transition: str | None = None,
+        block_length: int | None = None,
+        score_temp: float | None = None,
+        guidance_scale: float | None = None,
+        sampling_gamma_bounds: Sequence[float] | None = None,
+        max_new_tokens: int | None = None,
+    ) -> "NemotronSigmaSampler":
+        """The sampler of this model's configuration, with the settings of
+        :meth:`generate` that are given in the place of its own: what
+        ``generate`` uses, and what evaluation uses without ``sampler=``.
+
+        Without ``native_family`` in the configuration it is
+        :func:`~dlmkit.methods.nemotron_sigma_sampler`; with it, a distilled
+        checkpoint, :func:`~dlmkit.methods.nemotron_sigma_distilled_sampler` for
+        the configuration's number of steps (``native_nfe``) and block length
+        (``block_size``). The sampler itself refuses other ``steps`` for a
+        distilled checkpoint when it runs. It generates ``max_new_tokens``
+        tokens, 128 unless given, after one prompt."""
+        from dlmkit.methods import (
+            nemotron_sigma_distilled_sampler,
+            nemotron_sigma_sampler,
+        )
+        from dlmkit.samplers import NemotronSigmaSampler
+
+        if self.config.native_family is None:
+            preset = nemotron_sigma_sampler()
+        else:
+            preset = nemotron_sigma_distilled_sampler(self.config.native_nfe)
+            if block_length is None:
+                block_length = self.config.block_size
+        given = {
+            "steps": steps,
+            "method": transition,
+            "block_length": block_length,
+            "score_temp": score_temp,
+            "guidance_scale": guidance_scale,
+            "sampling_gamma_bounds": sampling_gamma_bounds,
+            "max_new_tokens": max_new_tokens,
+        }
+        settings: dict[str, Any] = {
+            name: getattr(preset, name) if value is None else value
+            for name, value in given.items()
+        }
+        return NemotronSigmaSampler(**settings)
+
+    def generate(
+        self,
+        input_ids: Tensor,
+        attention_mask: Tensor | None = None,
+        *,
+        max_new_tokens: int = 128,
+        generator: torch.Generator | None = None,
+        return_dict_in_generate: bool = False,
+        steps: int | None = None,
+        transition: str | None = None,
+        block_length: int | None = None,
+        score_temp: float | None = None,
+        guidance_scale: float | None = None,
+        sampling_gamma_bounds: Sequence[float] | None = None,
+    ) -> Tensor | DiffusionGenerateOutput:
+        """Generate ``max_new_tokens`` tokens after one prompt, with
+        :meth:`default_method` and :meth:`default_sampler`: the result is that
+        of ``sampler.sample(model, ...)`` with these two. For another method or
+        sampler, call the sampler.
+
+        A setting left at ``None`` has the default of the publisher's routine,
+        which depends on the configuration: whether the checkpoint is distilled
+        (``native_family``) and for how many steps (``native_nfe``). The settings
+        that the publisher's model card recommends for the checkpoints that are
+        not distilled are others: ``transition="ddim"``, ``steps=32``,
+        ``block_length=32``, ``guidance_scale=3.0``, ``score_temp=0.3``.
+
+        The output always has the full length: the generation does not stop at an
+        end-of-sequence token, and the tokens after one are returned. This is
+        neither the publisher's ``generate`` nor transformers': their other
+        arguments (``sampler``, ``time_schedule``, ``stop_strings``;
+        ``generation_config``, ``eos_token_id``, ``streamer``, ...) are a
+        ``TypeError``.
+
+        Args:
+            input_ids: The prompt, ``[1, P]`` with ``P >= 1``.
+            attention_mask: ``[1, P]``. Accepted when it marks no padding, which
+                the sampler does not take.
+            max_new_tokens: How many tokens to generate. The default, 128, is
+                that of the publisher's routine. It need not be a whole number
+                of blocks: the last block is cut.
+            generator: The generator every random number is drawn from, on the
+                model's device; ``None`` draws from torch's default one.
+            return_dict_in_generate: Return the count beside the tokens.
+            steps: Transitions per block, 32 by default. A distilled checkpoint
+                takes only the number it was distilled for, its default.
+            transition: The transition between two noise levels (``method`` of
+                :class:`~dlmkit.samplers.NemotronSigmaSampler`, ``sampler`` of
+                the publisher's routine): ``"ddpm"``, the default, ``"ddim"``, or
+                ``"fresh_x0"``, the default of a distilled checkpoint, which no
+                other takes.
+            block_length: Positions per block: 64 by default, 32 for a distilled
+                checkpoint.
+            score_temp: The divisor of the noise estimate: 0.75 by default, 1
+                (without) for a distilled checkpoint.
+            guidance_scale: The scale of the guidance; 1, the default, is
+                without.
+            sampling_gamma_bounds: The clean and the noisy end of the noise
+                levels; by default the configuration's, or, when it has none,
+                the network's learned ends.
+
+        Returns:
+            The prompt and the generated tokens, ``[1, P + max_new_tokens]``;
+            with ``return_dict_in_generate``, a ``ModelOutput`` with them as
+            ``sequences`` and the number of model calls ``nfe`` (those that write
+            the prompt and the blocks to the cache included); ``lengths`` and
+            ``num_masked`` are ``None``.
+
+        Raises:
+            TypeError: If the class of the model overrides ``forward`` without
+                declaring the defaults again, or declares none.
+            TypeError, ValueError, IncompatibleComponentsError: For invalid
+                arguments, more than one row, padding, or settings that the
+                checkpoint does not take, as
+                :class:`~dlmkit.samplers.NemotronSigmaSampler` and its
+                ``sample``; all before any random draw or model call.
+        """
+        return generate_with_defaults(
+            self,
+            input_ids,
+            attention_mask,
+            max_new_tokens=max_new_tokens,
+            generator=generator,
+            return_dict_in_generate=return_dict_in_generate,
+            settings={
+                "steps": steps,
+                "transition": transition,
+                "block_length": block_length,
+                "score_temp": score_temp,
+                "guidance_scale": guidance_scale,
+                "sampling_gamma_bounds": sampling_gamma_bounds,
+                # Also the sampler's own: it generates a fixed number of tokens.
+                "max_new_tokens": max_new_tokens,
+            },
+        )
 
     def _in_place(self, name: str) -> Tensor:
         """The parameter ``name``, one that the network reads outside the call

@@ -44,6 +44,7 @@ from dlmkit.methods import (
     llada_sampler,
     mdlm_method,
     nemotron_diffusion_method,
+    nemotron_sigma_method,
     sedd_method,
 )
 from dlmkit.models import (
@@ -57,6 +58,8 @@ from dlmkit.models import (
     MDLMConfig,
     NemotronLabsDiffusionConfig,
     NemotronLabsDiffusionModel,
+    NemotronLabsSigmaConfig,
+    NemotronLabsSigmaModel,
 )
 from dlmkit.models.ddit.configuration_published_ddit import SEDDConfig
 from dlmkit.models.llada.configuration_llada import LLaDAConfig
@@ -69,6 +72,7 @@ from dlmkit.samplers import (
     LLaDASampler,
     MaskedAncestralSampler,
     NemotronDiffusionSampler,
+    NemotronSigmaSampler,
     SamplerOutput,
 )
 from dlmkit.schedules import LinearTimeGrid
@@ -475,6 +479,47 @@ def test_nemotron_diffusions_own_defaults_give_what_given_ones_give() -> None:
     counted = Counter(model)
     with pytest.raises(ValueError, match="whole number of blocks"):
         declared.generate_until(GENERATE)
+    assert counted.calls == 0
+
+
+@pytest.mark.parametrize("distilled", [False, True])
+def test_sigmas_own_defaults_give_what_given_ones_give(distilled: bool) -> None:
+    """The default sampler takes one prompt at a time and generates 128 tokens:
+    a request for another number, or a batch of several, is refused before the
+    model is called."""
+    fields: dict[str, Any] = (
+        {"native_family": "phased_dmd", "native_nfe": 2} if distilled else {}
+    )
+    config = NemotronLabsSigmaConfig(
+        vocab_size=FEW, hidden_size=16, intermediate_size=16, num_hidden_layers=1,
+        num_attention_heads=2, num_key_value_heads=1, head_dim=8, **fields,
+    )  # fmt: skip
+    torch.manual_seed(1)
+    model = NemotronLabsSigmaModel(config).eval()
+    options: dict[str, Any] = {"seed": 3, "batch_size": 1, "max_gen_toks": 128}
+    sampler = (
+        NemotronSigmaSampler(2, method="fresh_x0", block_length=32, score_temp=1.0)
+        if distilled
+        else NemotronSigmaSampler(32, method="ddpm", block_length=64, score_temp=0.75)
+    )
+    method = nemotron_sigma_method()
+    given = HarnessLM(model, _few_words(), method=method, sampler=sampler, **options)
+    declared = HarnessLM(model, _few_words(), **options)
+    requests = [
+        _request("generate_until", text, {"until": []}) for text in ("1 + 2 =", "3")
+    ]
+    texts = declared.generate_until(requests)
+    assert texts == given.generate_until(requests)
+    assert all(texts)
+    assert same_values(declared.get_model_info(), given.get_model_info())
+    counted = Counter(model)
+    other = _request("generate_until", "3", {"max_gen_toks": 64})
+    with pytest.raises(ValueError, match="max_new_tokens positions after it"):
+        declared.generate_until([other])
+    batched = HarnessLM(model, _few_words(), batch_size=2, max_gen_toks=128)
+    same = [_request("generate_until", "3", {"until": []})] * 2
+    with pytest.raises(ValueError, match="generates one row"):
+        batched.generate_until(same)
     assert counted.calls == 0
 
 

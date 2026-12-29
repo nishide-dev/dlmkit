@@ -102,6 +102,7 @@ TESTS=(
     tests/models/test_sedd_loading.py
     tests/models/test_sharded_save.py
     tests/models/test_sigma_config.py
+    tests/models/test_sigma_generate.py
     tests/models/test_sigma_loading.py
     tests/models/test_sigma_network.py
     tests/models/test_udlm_duo_config.py

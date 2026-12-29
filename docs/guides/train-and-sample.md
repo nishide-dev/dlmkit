@@ -568,7 +568,7 @@ The weights are licensed for non-commercial use only ([Licence](../models/flung.
 
 ## 15. Nemotron-Labs-Sigma
 
-This model too is for inference only. A distilled checkpoint names the number of steps it was distilled for, `native_nfe`; read it from the configuration and pass it to `nemotron_sigma_distilled_sampler`, since the sampler refuses any other number. For the Base and Instruct checkpoints, which name none, use `nemotron_sigma_sampler()`.
+This model too is for inference only. A distilled checkpoint names the number of steps it was distilled for, `native_nfe`; the sampler refuses any other number. `sigma.generate(...)` reads it from the configuration and runs `nemotron_sigma_distilled_sampler` with it; for the Base and Instruct checkpoints, which name none, it runs `nemotron_sigma_sampler()` ([`generate`](../models/nemotron-labs-sigma.md#generate)). With a sampler, read the number yourself.
 
 ```python
 from dlmkit.methods import nemotron_sigma_distilled_sampler, nemotron_sigma_method
@@ -591,7 +591,7 @@ sigma = NemotronLabsSigmaModel(
 with tempfile.TemporaryDirectory() as directory:
     sigma.save_pretrained(directory)
     sigma = AutoModel.from_pretrained(directory)
-assert type(sigma) is NemotronLabsSigmaModel and not hasattr(sigma, "generate")
+assert type(sigma) is NemotronLabsSigmaModel
 
 method = nemotron_sigma_method()
 preset = nemotron_sigma_distilled_sampler(sigma.config.native_nfe)
@@ -607,6 +607,15 @@ out = NemotronSigmaSampler(4, method="fresh_x0", **settings).sample(
     generator=torch.Generator().manual_seed(0),
 )
 assert torch.equal(out.tokens[:, :4], prompt)
+
+# The same with the model's generate, which takes the 4 steps from the configuration.
+ids = sigma.generate(
+    prompt,
+    max_new_tokens=8,
+    block_length=4,
+    generator=torch.Generator().manual_seed(0),
+)
+assert torch.equal(ids, out.tokens)
 
 try:
     NemotronSigmaSampler(8, method="fresh_x0", **settings).check(method.bind(sigma))

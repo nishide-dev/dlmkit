@@ -2,7 +2,7 @@
 
 This page covers reading the published Nemotron-Labs-Sigma weights (`nvidia/Nemotron-Labs-Sigma-*`; NVIDIA, 2026, "Large Language Continuous Diffusion Models", arXiv:2610.02665) into DLMKit's network, what the network computes, the generation, how both were compared with the publisher's code, the licence of the weights, and the limits of the port.
 
-Status: implemented (since 0.4.0): the network `NemotronLabsSigmaModel`, the inference-only method `nemotron_sigma_method()`, and the publisher's generation as the sampler `NemotronSigmaSampler` ([Generation](#generation)). The computation was compared with the publisher's code on small configurations with DLMKit's seeded weights on the CPU ([Agreement with the publisher's code](#agreement-with-the-publishers-code)). On the published weights of two of the twelve checkpoints, 8B Instruct and the distilled 8B `nfe4`, in bfloat16 on one GPU, `NemotronLabsSigmaModel` with its method passed the comparison with the publisher's code: the 39 items of the registered comparison of the earlier model, network calls and six generation runs, bit for bit ([The published weights](../validation/models-and-methods.md#the-published-weights)). The other ten checkpoints are read by the same code, but their outputs were not compared.
+Status: implemented (since 0.4.0): the network `NemotronLabsSigmaModel`, the inference-only method `nemotron_sigma_method()`, and the publisher's generation as the sampler `NemotronSigmaSampler` ([Generation](#generation)), which the model's [`generate`](#generate) runs. The computation was compared with the publisher's code on small configurations with DLMKit's seeded weights on the CPU ([Agreement with the publisher's code](#agreement-with-the-publishers-code)). On the published weights of two of the twelve checkpoints, 8B Instruct and the distilled 8B `nfe4`, in bfloat16 on one GPU, `NemotronLabsSigmaModel` with its method passed the comparison with the publisher's code: the 39 items of the registered comparison of the earlier model, network calls and six generation runs, bit for bit ([The published weights](../validation/models-and-methods.md#the-published-weights)). The other ten checkpoints are read by the same code, but their outputs were not compared.
 
 Nemotron-Labs-Sigma is continuous diffusion in a 16-dimensional space of token embeddings, generated block by block. The backbone is a Ministral 3 network run bidirectionally; for each block the network reads a Gaussian state, its noise level `gamma` (the negative log signal-to-noise ratio), an optional self-conditioning estimate and, through a cache, the clean tokens before the block, and returns logits over the vocabulary. The publisher's code is neither run nor contained by DLMKit; the layers around the backbone are written from a description of the computation, with its order of operations and casts ([Licensing](../licensing.md#reference-implementations)).
 
@@ -11,7 +11,7 @@ Nemotron-Labs-Sigma is continuous diffusion in a 16-dimensional space of token e
 `NemotronLabsSigmaConfig` (`model_type` `"nemotron_labs_sigma"`) and `NemotronLabsSigmaModel`, in `dlmkit.models`, read files in the layout of the published checkpoints as they are. The method is `nemotron_sigma_method()`. [The guide](../guides/train-and-sample.md#15-nemotron-labs-sigma) has an example.
 
 - **Inference only.** `nemotron_sigma_method()` refuses the loss with `ValueError` before anything is computed. The publisher's training is not implemented.
-- **The sampler of a distilled checkpoint.** Such a checkpoint names the number of steps it was distilled for in `config.native_nfe`. Pass that to `nemotron_sigma_distilled_sampler(steps)`: when sampling starts, `NemotronSigmaSampler` refuses any other number of steps with `IncompatibleComponentsError`, the 32 steps of `nemotron_sigma_sampler()` included. For a checkpoint that is not distilled it refuses the method `"fresh_x0"`.
+- **The sampler of a distilled checkpoint.** Such a checkpoint names the number of steps it was distilled for in `config.native_nfe`. [`generate`](#generate) and the default sampler of the class take it from there; when you build the sampler yourself, pass it to `nemotron_sigma_distilled_sampler(steps)`. When sampling starts, `NemotronSigmaSampler` refuses any other number of steps with `IncompatibleComponentsError`, the 32 steps of `nemotron_sigma_sampler()` included. For a checkpoint that is not distilled it refuses the method `"fresh_x0"`.
 - **The default precision rounds two tensors.** The published files are in bfloat16 but for three float32 tensors, of which the model holds two: the embedding table (`replaid_embedding_matrix.matrix`) and the ends of the noise level (`gamma_bounds.endpoint_values`). `from_pretrained` without `dtype=` reads everything in bfloat16 and so rounds these two, and a save of that model writes the rounded values. With `dtype=torch.float32` the model has the file's values, and a save keeps them. The tests show this on small files with the published layout and dtypes. Saving the published weights and reading them back was not verified; what was compared on them is in [The published weights](../validation/models-and-methods.md#the-published-weights).
 - **What a save holds.** The increments of the noise schedule (`noise_schedule.increment_values`) and the distilled checkpoints' autoregressive head (`ar_head.weight`) are ignored at loading, without looking at their values, and a save has neither. A distilled checkpoint's `include_ar_head: true` is kept in the saved `config.json` all the same, so there the field does not mean that the file has the head.
 - **Placement and adapters.** The network reads some weights outside their modules' own calls, where neither offloading nor a LoRA adapter acts: keep the `replaid_*` modules and `gamma_bounds` on the device the model runs on, and adapt the backbone's layers and `diffusion_head` ([Known limitations](../concepts/methods.md#known-limitations)).
@@ -63,7 +63,7 @@ The cache of a clean prefix. The network declares `"prefix_cache"`: outside the 
 
 ## Generation
 
-`NemotronSigmaSampler` is the publisher's generation (its `generate` with the grid `time_schedule="log_snr"` and the readout `last_step_sampling="argmax"`) on top of `predict` with a cache ([Samplers](../concepts/samplers.md#nemotron-labs-sigma)). Its defaults are those of the publisher's `generate` signature and of the Base and Instruct checkpoints' `generation_config.json`; for a distilled checkpoint, use `nemotron_sigma_distilled_sampler` ([Loading](#loading)):
+`NemotronSigmaSampler` is the publisher's generation (its `generate` with the grid `time_schedule="log_snr"` and the readout `last_step_sampling="argmax"`) on top of `predict` with a cache ([Samplers](../concepts/samplers.md#nemotron-labs-sigma)). Its defaults are those of the publisher's `generate` signature, which the Base and Instruct checkpoints' `generation_config.json` does not change; for a distilled checkpoint, use `nemotron_sigma_distilled_sampler` ([Loading](#loading)):
 
 ```python downloads
 from transformers import PreTrainedTokenizerFast
@@ -130,6 +130,90 @@ What the port does differently from the publisher's routine, by scope:
 - One row only, without padding; the publisher's routine takes several rows of a padded batch.
 - Not implemented: the routine's other grid (`"edm_sigma"`), the softmax readout of the last step, and the self-speculative decoding of the `distill-spec-*` checkpoints.
 - The routine fills the arguments it is not given from the checkpoint (for a distilled checkpoint, the steps, method, score temperature and block length); the sampler's arguments are always explicit, and only `sampling_gamma_bounds` falls back to the configuration.
+
+### `generate`
+
+`NemotronLabsSigmaModel.generate` runs `nemotron_sigma_method()` and the sampler that the model's configuration chooses, the defaults that the class declares. It returns the tokens of `sampler.sample(model, ...)`, with the same generator state:
+
+```python
+import torch
+
+from dlmkit.models import NemotronLabsSigmaConfig, NemotronLabsSigmaModel
+from dlmkit.samplers import NemotronSigmaSampler
+
+torch.manual_seed(0)
+model = NemotronLabsSigmaModel(
+    NemotronLabsSigmaConfig(
+        vocab_size=64,
+        hidden_size=32,
+        intermediate_size=48,
+        num_hidden_layers=1,
+        num_attention_heads=2,
+        num_key_value_heads=1,
+        head_dim=16,
+        native_family="phased_dmd",  # a distilled checkpoint's two fields
+        native_nfe=4,
+    )
+).eval()
+prompt = torch.tensor([[5, 6, 7]])  # one row
+
+output = model.generate(
+    prompt,
+    max_new_tokens=8,
+    generator=torch.Generator().manual_seed(0),
+    return_dict_in_generate=True,
+)
+assert output.sequences.shape == (1, 3 + 8)
+
+# The same with the sampler, whose method can be left out too.
+sampler = NemotronSigmaSampler(
+    4, method="fresh_x0", block_length=32, score_temp=1.0, max_new_tokens=8
+)
+sampled = sampler.sample(
+    model,
+    prompt_ids=prompt,
+    seq_len=3 + 8,
+    generator=torch.Generator().manual_seed(0),
+)
+assert torch.equal(sampled.tokens, output.sequences)
+assert sampled.nfe == output.nfe
+```
+
+Without `return_dict_in_generate`, the tokens alone are returned.
+
+The configuration of the model chooses the defaults, as in the publisher's routine:
+
+| `config.native_family` | Checkpoints | Default sampler | Its settings |
+|---|---|---|---|
+| none | Base, Instruct | `nemotron_sigma_sampler()` | 32 steps, `"ddpm"`, blocks of 64, score temperature 0.75 |
+| `"phased_dmd"` | `-distill-*-nfe{2,4,8,16}` | `nemotron_sigma_distilled_sampler(config.native_nfe)` | `native_nfe` steps, `"fresh_x0"`, blocks of `config.block_size` (32), score temperature 1 |
+
+| `generate` | `NemotronSigmaSampler` and `sample` | The publisher's `generate` | Default |
+|---|---|---|---|
+| `input_ids` | `prompt_ids` | `input_ids` | required; one row |
+| `attention_mask` | `attention_mask` | `attention_mask` | none; one that marks padding is refused |
+| `max_new_tokens` | `max_new_tokens`, and `seq_len` − prompt length | `max_new_tokens` | 128 |
+| `steps` | `steps` | `steps` | by the configuration; a distilled checkpoint takes no other |
+| `transition` | `method` | `sampler` | by the configuration: `"ddpm"` or `"fresh_x0"`; `"ddim"` |
+| `block_length` | `block_length` | `block_length` | by the configuration |
+| `score_temp` | `score_temp` | `score_temp` | by the configuration |
+| `guidance_scale` | `guidance_scale` | `guidance_scale` | 1 (none) |
+| `sampling_gamma_bounds` | `sampling_gamma_bounds` | `sampling_gamma_bounds` | the configuration's, else the network's learned ends |
+| `generator` | `generator` | `generator` | torch's default generator |
+
+- **The recommended settings are not the defaults.** The defaults are what the publisher's routine uses when it is given none. For the Base and Instruct checkpoints the model card recommends others ([above](#generation)): `model.generate(prompt, transition="ddim", steps=32, block_length=32, guidance_scale=3.0, score_temp=0.3)`.
+- **The length.** 128 is the default of the publisher's routine, the same for all twelve checkpoints; the examples of the model cards ask for 256. It need not be a whole number of blocks: the last block is cut.
+- **What it returns.** The prompt and the generated tokens. With `return_dict_in_generate=True`, a `dlmkit.models.DiffusionGenerateOutput` (a `ModelOutput`) with `sequences` and `nfe`, which counts the writes to the cache too, so it is larger than the publisher's count; `lengths` and `num_masked` are `None`.
+- **No end-of-sequence rule.** The output always has the full length, and `eos_token_id` is a `TypeError`: the publisher's routine stops at stop strings only, never at a token. To end a text yourself, note that the published files of the Instruct models disagree: `config.json` has the end-of-sequence id 2, `generation_config.json` has 11 (`<|im_end|>`), with a note that this is where a turn ends. DLMKit does not resolve this: `model.config.eos_token_id` is 2, and nothing here reads either.
+- **One row, without padding**, as the sampler takes. Everything that is refused is refused before the model is called.
+- **Not taken.** The publisher's `sampler` (it is `transition`), `time_schedule`, `time_rho`, `last_step_sampling`, `stop_strings` and `tokenizer` raise `TypeError`, whatever their value.
+- **It is not transformers' `generate`.** The model does not derive from `GenerationMixin`: `can_generate()` is false, and no `generation_config` is read, attached or saved; a `generation_config.json` beside the weights is ignored. Arguments of transformers' that are not in the table (`generation_config`, `max_length`, `do_sample`, `logits_processor`, `streamer`, ...) raise `TypeError`. The published files were read once, from local copies: the Base and Instruct ones hold token ids only (and the note), and those of the distilled `nfe4` and `nfe8` checkpoints repeat the default sampler's settings. Those of the four `nfe2` and `nfe16` checkpoints were not read.
+- **Another method or sampler.** `generate` takes neither: call `sampler.sample(model, method=method, ...)`. Whether the weights were trained with the default method is not checked.
+- **The evaluation.** `evaluate` with a generation task and `HarnessLM` use the default sampler when none is given. It generates exactly 128 tokens after one prompt: pass `batch_size=1` to `evaluate`, and `max_gen_toks=128` to `HarnessLM` (whose own default is 256; its `batch_size` is 1 already). For another length or other settings, pass `sampler=model.default_sampler(max_new_tokens=..., ...)`, which takes the settings of `generate`.
+- **Subclasses.** A subclass that overrides `forward` does not generate until it declares `default_method` and `default_sampler` again (`TypeError`). `generate` passes `max_new_tokens`, and the settings that are given, to `default_sampler` by name, so one of your own must take `max_new_tokens`.
+- **Wrapped models.** A PEFT `PeftModel` with LoRA adapters, made without a `task_type`, hands `generate` to the model inside, which has the adapters in its layers. `DataParallel` and `DistributedDataParallel` have no `generate`: call `sampler.sample(wrapper, ...)`, which goes through the wrapper; `generate` of the model inside bypasses it. Which modules can be adapted is in [The model](#the-model).
+- **Checked** on small random models on the CPU (`tests/models/test_sigma_generate.py`): the tokens, `nfe` and the generator's state are those of the sampler, bit for bit, and with the configuration values of each of the twelve checkpoints the sampler that runs is that of its [row](loading.md#known-checkpoints).
+- **Not verified:** this `generate` on published weights, on a GPU or in bfloat16.
 
 ## Agreement with the publisher's code
 
