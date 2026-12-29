@@ -205,7 +205,8 @@ recorded, and not all have the same one. So CI
   recorded environment.
 
 The maintainers run all of these before a release, on a machine with the recorded
-environment, where a comparison that does not run is a failure:
+environment. The variable makes the run fail if a required comparison with the
+records of `tests/baseline` does not run; it does not require the other two kinds:
 
 ```bash
 uv sync --all-extras
