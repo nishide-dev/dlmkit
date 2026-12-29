@@ -614,15 +614,15 @@ def test_the_package_is_published_from_a_checked_tag_without_a_token() -> None:
 
 
 def test_notices_name_each_file_with_third_party_material() -> None:
-    # Each source file that holds third-party material says so next to it, and
-    # the notices file lists it.
+    # Each file that holds third-party material says so next to it, and the
+    # notices file lists it.
     notices = (ROOT / NOTICES).read_text(encoding="utf-8")
-    # The experiment scripts are not distributed, but the licences of the
-    # material they adapt still ask for the notice.
+    # The experiment scripts and the site's templates are not distributed, but
+    # the licences of the material they adapt still ask for the notice.
     marked = sorted(
         str(path.relative_to(ROOT))
-        for top in ("src", "experiments")
-        for path in (ROOT / top).rglob("*.py")
+        for top, suffix in (("src", "py"), ("experiments", "py"), ("overrides", "html"))
+        for path in (ROOT / top).rglob(f"*.{suffix}")
         if "Third-party material:" in path.read_text(encoding="utf-8")
     )
     assert marked
