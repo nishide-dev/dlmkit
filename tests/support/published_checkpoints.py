@@ -6,7 +6,10 @@ local copy of a checkpoint as the table says.
 ``loaded_with`` is ``"AutoModel"`` (``from_pretrained`` after ``import
 dlmkit.models``), ``"convert_checkpoint"`` (with the row's name) or
 ``"DiffusionGemmaForBlockDiffusion"`` (``from_pretrained`` of DLMKit's class).
-An argument that is a string is read from the loaded model.
+An argument of a method or a sampler that is a string is read from the loaded
+model. ``generate`` holds the arguments that the model's ``generate`` is given
+besides ``input_ids``, ``"N"`` being the number of new tokens, and is null for a
+class that has no ``generate``.
 
 ``status`` says what is known of the checkpoint's published weights in the class
 of the row, and ``evidence`` is the section of the documentation that shows it,
@@ -40,6 +43,23 @@ def written(call: dict[str, Any]) -> str:
     """The Python expression of a row's method or sampler."""
     arguments = ", ".join(f"{k}={v}" for k, v in call["arguments"].items())
     return f"{call['function']}({arguments})"
+
+
+def written_generate(row: dict[str, Any]) -> str:
+    """The call of ``generate`` of a row as the table writes it."""
+    if row["generate"] is None:
+        return "none"
+    arguments = [f"{key}={value}" for key, value in row["generate"].items()]
+    return f"generate({', '.join(['input_ids', *arguments])})"
+
+
+def generate_arguments(row: dict[str, Any], new_tokens: int) -> dict[str, Any]:
+    """What ``generate`` is given for a row besides ``input_ids``, with
+    ``new_tokens`` as the table's ``N``."""
+    return {
+        key: new_tokens if value == "N" else value
+        for key, value in row["generate"].items()
+    }
 
 
 def made(call: dict[str, Any], model: Any) -> Any:

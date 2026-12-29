@@ -67,7 +67,11 @@ from tests.support.bits import assert_same_bits, same_values
 from tests.support.bound_methods import Counter
 from tests.support.comparisons import assert_same_prediction
 from tests.support.nemotron_reference import MASK, Bias, Rule
-from tests.support.published_checkpoints import CHECKPOINTS, made
+from tests.support.published_checkpoints import (
+    CHECKPOINTS,
+    generate_arguments,
+    made,
+)
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -692,7 +696,7 @@ def test_generate_runs_the_checkpoints_row(
 
     monkeypatch.setattr(NemotronDiffusionSampler, "generate", generate)
     with pytest.raises(Stopped):
-        model.generate(torch.tensor([[5, 6]]), max_new_tokens=32)
+        model.generate(torch.tensor([[5, 6]]), **generate_arguments(row, 32))
     ((method, sampler),) = ran
     expected = made(row["method"], model)
     for part in ("process", "parameterization", "objective"):

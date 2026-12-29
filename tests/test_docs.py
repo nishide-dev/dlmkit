@@ -650,6 +650,7 @@ CHECKPOINT_COLUMNS = (
     "Model",
     "Method",
     "Sampler",
+    "`generate`",
     "Status",
 )
 STATUS_CELL = re.compile(r"\[([^\[\]]+)\]\(\.\./([^()\s]+)\)")
@@ -686,7 +687,11 @@ def _checkpoint_rows(text: str) -> list[tuple[str, ...]]:
 
 
 def test_the_table_of_published_checkpoints_is_the_data() -> None:
-    from tests.support.published_checkpoints import CHECKPOINTS, written
+    from tests.support.published_checkpoints import (
+        CHECKPOINTS,
+        written,
+        written_generate,
+    )
 
     expected = [
         (
@@ -697,6 +702,7 @@ def test_the_table_of_published_checkpoints_is_the_data() -> None:
             row["model"],
             written(row["method"]),
             written(row["sampler"]),
+            written_generate(row),
             row["status"],
             row["evidence"],
         )
@@ -813,26 +819,26 @@ STATUS = " [s](../p.md#e) |"
 @pytest.mark.parametrize(
     ("separator", "row", "message"),
     [
-        ("| a |" + " b |" * 7, None, "not the separator"),
-        ("|" + "---|" * 7, None, "not the separator"),
-        (None, "| a |" + " b |" * 5 + STATUS, "7 cells, not 8"),
-        (None, "| a |" + " b |" * 7 + STATUS, "9 cells, not 8"),
-        (None, "| a |" + " b |" * 6 + STATUS[:-1], "does not end with a pipe"),
-        (None, "| a \\| a |" + " b |" * 5 + STATUS, "an escaped pipe"),
-        (None, "| [a](b) |" + " b |" * 6 + STATUS, "in the last column only"),
-        (None, "| a |" + " b |" * 7, "not one link to its evidence"),
-        (None, "| a |" + " b |" * 6 + STATUS[:-1] + "x |", "not one link"),
-        (None, "| a |" + " b |" * 6 + STATUS[:-1] + STATUS, "not one link"),
-        (None, "| a |" + " b |" * 6 + " [s](#e) |", "not one link"),
+        ("| a |" + " b |" * 8, None, "not the separator"),
+        ("|" + "---|" * 8, None, "not the separator"),
+        (None, "| a |" + " b |" * 6 + STATUS, "8 cells, not 9"),
+        (None, "| a |" + " b |" * 8 + STATUS, "10 cells, not 9"),
+        (None, "| a |" + " b |" * 7 + STATUS[:-1], "does not end with a pipe"),
+        (None, "| a \\| a |" + " b |" * 6 + STATUS, "an escaped pipe"),
+        (None, "| [a](b) |" + " b |" * 7 + STATUS, "in the last column only"),
+        (None, "| a |" + " b |" * 8, "not one link to its evidence"),
+        (None, "| a |" + " b |" * 7 + STATUS[:-1] + "x |", "not one link"),
+        (None, "| a |" + " b |" * 7 + STATUS[:-1] + STATUS, "not one link"),
+        (None, "| a |" + " b |" * 7 + " [s](#e) |", "not one link"),
     ],
 )
 def test_a_malformed_table_of_checkpoints_is_refused_with_its_line(
     separator: str | None, row: str | None, message: str
 ) -> None:
-    good = "| a |" + " b |" * 6 + STATUS
+    good = "| a |" + " b |" * 7 + STATUS
     lines = [
         f"| {' | '.join(CHECKPOINT_COLUMNS)} |",
-        separator or "|" + "---|" * 8,
+        separator or "|" + "---|" * 9,
         row or good,
     ]
     text = "### Known checkpoints\n\n" + "\n".join(lines)
@@ -844,8 +850,8 @@ def test_a_malformed_table_of_checkpoints_is_refused_with_its_line(
 def test_a_status_is_read_with_its_link() -> None:
     lines = [
         f"| {' | '.join(CHECKPOINT_COLUMNS)} |",
-        "|" + "---|" * 8,
-        "| `a` |" + " b |" * 6 + STATUS,
+        "|" + "---|" * 9,
+        "| `a` |" + " b |" * 7 + STATUS,
     ]
     rows = _checkpoint_rows("### Known checkpoints\n\n" + "\n".join(lines))
-    assert rows == [("a", *"bbbbbb", "s", "p.md#e")]
+    assert rows == [("a", *"bbbbbbb", "s", "p.md#e")]

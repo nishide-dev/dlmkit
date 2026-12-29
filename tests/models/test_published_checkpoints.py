@@ -6,7 +6,7 @@ No weights are read. For every row the class named is the one that transformers
 builds from the configuration of its family, and the method and the sampler
 named are built and accept a small random model of that class with the published
 vocabulary: the sampler runs its checks and is stopped at its first call of the
-network. This does not show that they are the publisher's settings, nor that the
+network. ``generate`` with the arguments of the row is stopped there too. This does not show that they are the publisher's settings, nor that the
 files load."""
 
 import json
@@ -28,7 +28,11 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.models import DiffusionGemmaForBlockDiffusion, convert_checkpoint
 from tests.models import test_udlm_duo
 from tests.models.ports import test_diffusion_gemma as gemma
-from tests.support.published_checkpoints import CHECKPOINTS, made
+from tests.support.published_checkpoints import (
+    CHECKPOINTS,
+    generate_arguments,
+    made,
+)
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -173,6 +177,38 @@ def test_the_method_and_the_sampler_are_built_and_accept_the_model(name: str) ->
         new = getattr(sampler, "max_new_tokens", 256)
         options = {"prompt_ids": torch.tensor([[5, 6, 7, 8]]), "seq_len": 4 + new}
     _start(sampler, bound, **options)
+
+
+@each_row
+def test_generate_takes_exactly_the_arguments_of_the_row(name: str) -> None:
+    """With them a module of the model is called; without one of them ``TypeError`` is
+    raised before. A row without a call is one whose class has no
+    ``generate``. DiffusionGemma's is transformers' own, and runs here with the
+    generation settings recorded of the published file."""
+    row, model = ROWS[name], _small_model(name)
+    if row["generate"] is None:
+        assert not hasattr(model, "generate")
+        return
+    if row["model"] == "DiffusionGemmaForBlockDiffusion":
+        recorded = row["files"]["generation_config.json"]["values"]
+        model.generation_config = type(model.generation_config).from_dict(recorded)
+    prompt = torch.tensor([[5, 6, 7, 8]])
+    arguments = generate_arguments(row, 32)
+    calls = []
+
+    def stop(module: object, arguments: object) -> None:
+        calls.append(module)
+        raise _FirstCall
+
+    for module in model.modules():  # transformers' own calls the inner ones
+        module.register_forward_pre_hook(stop)
+    for missing in arguments:
+        others = {key: arguments[key] for key in arguments if key != missing}
+        with pytest.raises(TypeError, match=missing):
+            model.generate(prompt, **others)
+    assert not calls
+    with pytest.raises(_FirstCall):
+        model.generate(prompt, **arguments)
 
 
 def test_a_sampler_of_other_checkpoints_does_not_reach_the_network() -> None:
