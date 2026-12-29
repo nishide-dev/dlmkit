@@ -212,16 +212,21 @@ class Recorder:
     def observing(self) -> Generator[None]:
         model = self.model
         network = _network(model)
-        predict = model.predict
+        # On the class: ``sampler.sample`` binds the model itself, so its calls
+        # are not those of the object ``model``.
+        predict = BoundMethod.predict
         estimates = sigma_sampler._Run._estimates
         calls, steps = self.calls, self.steps
 
         def recorded_predict(
+            bound: BoundMethod,
             state: DiffusionState,
             *,
             cache: DynamicCache | None = None,
             commit_until: int | None = None,
         ) -> Any:
+            if bound.network is not network:
+                raise SystemExit("another model was called")
             total = int(state.x.shape[1])
             if cache is None:
                 assert state.position_ids is not None
@@ -237,7 +242,7 @@ class Recorder:
                     written = state.clean_tokens[0, start:total].tolist()
                     call["ids"] = v.ids_summary(written)
             calls.append(call)
-            prediction = predict(state, cache=cache, commit_until=commit_until)
+            prediction = predict(bound, state, cache=cache, commit_until=commit_until)
             if call["kind"] == "write":
                 assert cache is not None
                 call["cache"] = v.describe_layers(_layers(cache))
@@ -278,7 +283,7 @@ class Recorder:
         ]
         try:
             with (
-                mock.patch.object(model, "predict", recorded_predict),
+                mock.patch.object(BoundMethod, "predict", recorded_predict),
                 mock.patch.object(sigma_sampler._Run, "_estimates", recorded_estimates),
             ):
                 yield
@@ -389,8 +394,9 @@ def generation_run(
     prompt = torch.tensor([ids], dtype=torch.long, device=device)
     generator = torch.Generator(device=device).manual_seed(v.SEED)
     with recorder.observing():
-        output = sampler.sample_bound(
-            model,
+        output = sampler.sample(
+            model.network,
+            method=model.method,
             prompt_ids=prompt,
             seq_len=len(ids) + new_tokens,
             generator=generator,

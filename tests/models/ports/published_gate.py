@@ -771,11 +771,12 @@ def compare_generation(
             runner = (
                 sampler
                 if form == "loop"
-                else StepSampler(sampler.scheduler_bound(model))
+                else StepSampler(sampler.scheduler(model.network, method=model.method))
             )
             with torch.no_grad():
-                out = runner.sample_bound(
-                    model,
+                out = runner.sample(
+                    model.network,
+                    method=model.method,
                     prompt_ids=prompt,
                     attention_mask=mask,
                     seq_len=prompt.shape[1] + gen_length,

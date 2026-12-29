@@ -500,11 +500,13 @@ def _compare(
     }
 
 
-def _judged(run: _Run, skipped: dict[str, Any] | None) -> gate.Items:
+def _judged(
+    run: _Run, skipped: dict[str, Any] | None, planned: list[gate.Key] | None = None
+) -> gate.Items:
     """The planned comparisons in order, each as found or not run; nothing
     found outside the plan or twice is left out silently."""
     found: dict[gate.Key, dict[str, Any]] = {}
-    planned = planned_comparisons()
+    planned = planned_comparisons() if planned is None else planned
     for item in run.items:
         if item["verdict"] is None:
             continue

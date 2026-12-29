@@ -11,12 +11,13 @@ import os
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest import mock
 
 import pytest
 import torch
 
+from dlmkit.methods import BoundMethod
 from tests.models.ports import compare_flung_8b as compare
 from tests.models.ports import flung_validation as v
 from tests.support.published_checkpoints import CHECKPOINTS
@@ -244,7 +245,9 @@ def test_determinism_probes_need_their_evidence() -> None:
     assert not all(v.probe_checks(record, "network", "sky").values())
 
 
-def test_the_ports_generation_probes_do_not_hash_the_cache() -> None:
+def test_the_ports_generation_probes_do_not_hash_the_cache(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     class Stop(Exception):
         pass
 
@@ -257,15 +260,22 @@ def test_the_ports_generation_probes_do_not_hash_the_cache() -> None:
 
     patched: list[bool] = []
 
-    def predict(state: Any, *, cache: Cache, commit_until: int | None = None) -> Any:
+    def predict(
+        self: Any, state: Any, *, cache: Cache, commit_until: int | None = None
+    ) -> Any:
         patched.append("update" in vars(cache))
         raise Stop
 
-    model: Any = SimpleNamespace(predict=predict)
-    state = SimpleNamespace(x=torch.zeros(1, 1))
+    monkeypatch.setattr(BoundMethod, "predict", predict)
+    model: Any = SimpleNamespace(network=object())
+    state: Any = SimpleNamespace(x=torch.zeros(1, 1))
+    other: Any = SimpleNamespace(network=object())
     for with_cache in (False, True):
-        with compare.probes(model, [], with_cache=with_cache), pytest.raises(Stop):
-            model.predict(state, cache=Cache())
+        with compare.probes(model, [], with_cache=with_cache):
+            with pytest.raises(Stop):
+                BoundMethod.predict(model, state, cache=cast(Any, Cache()))
+            with pytest.raises(SystemExit, match="another model"):
+                BoundMethod.predict(other, state, cache=cast(Any, Cache()))
     assert patched == [False, True]
 
 

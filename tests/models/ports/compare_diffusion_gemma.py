@@ -461,8 +461,12 @@ def compare_generation(
         sampler = sampler_for(record, run["canvases"], form == "cached")
         generator = torch.Generator(device=device).manual_seed(run["seed"])
         with torch.no_grad(), ref.decoder_calls(network(model).model.decoder) as hashes:
-            out = sampler.sample_bound(
-                model, prompt_ids=prompt, seq_len=width, generator=generator
+            out = sampler.sample(
+                model.network,
+                method=model.method,
+                prompt_ids=prompt,
+                seq_len=width,
+                generator=generator,
             )
         tokens = out.tokens.cpu().tolist()
         if out.nfe is None:

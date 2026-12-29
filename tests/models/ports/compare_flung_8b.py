@@ -209,7 +209,8 @@ class Words:
 def probes(
     model: BoundMethod, attention: list[dict[str, Any]], with_cache: bool
 ) -> Generator[dict[str, list[dict[str, Any]]]]:
-    """Record every ``model.predict`` call in the reference's form (the
+    """Record every ``predict`` call of the model, bound by the caller or by the
+    sampler's ``sample``, in the reference's form (the
     positions it computes, its inputs there as the port presents them, its
     logits, the autocast in effect inside the call, and with ``with_cache``
     the keys and values each layer computed and the attention's layouts),
@@ -219,11 +220,19 @@ def probes(
         "estimates": [],
         "tables": [],
     }
-    predict = model.predict
+    # On the class: ``sampler.sample`` binds the model itself, so its calls are
+    # not those of the object ``model``.
+    predict = BoundMethod.predict
 
     def recorded_predict(
-        state: DiffusionState, *, cache: DynamicCache, commit_until: int | None = None
+        bound: BoundMethod,
+        state: DiffusionState,
+        *,
+        cache: DynamicCache,
+        commit_until: int | None = None,
     ) -> Any:
+        if bound.network is not model.network:
+            raise SystemExit("another model was called")
         attention.clear()
         start = cache.get_seq_length()
         computed: list[dict[str, Any]] = []
@@ -244,7 +253,7 @@ def probes(
             else contextlib.nullcontext()
         )
         with patched:
-            prediction = predict(state, cache=cache, commit_until=commit_until)
+            prediction = predict(bound, state, cache=cache, commit_until=commit_until)
         if state.position_ids is None or state.self_condition is None:
             raise SystemExit(
                 "the sampler called the model without positions or condition"
@@ -291,7 +300,7 @@ def probes(
         return out
 
     with (
-        mock.patch.object(model, "predict", recorded_predict),
+        mock.patch.object(BoundMethod, "predict", recorded_predict),
         mock.patch.object(flung_block, "_expected_state", recorded_expected),
         mock.patch.object(flung_block, "_normalized_table", recorded_table),
     ):
@@ -407,8 +416,12 @@ def generation_run(
     prompt = torch.tensor(ids, dtype=torch.long, device=device)[None]
     width = len(ids) + v.budget(len(ids), sampler.max_new_tokens)
     with torch.no_grad(), probes(model, [], with_cache=False) as record:
-        output = sampler.sample_bound(
-            model, prompt_ids=prompt, seq_len=width, generator=generator
+        output = sampler.sample(
+            model.network,
+            method=model.method,
+            prompt_ids=prompt,
+            seq_len=width,
+            generator=generator,
         )
     if output.lengths is None:
         raise SystemExit("the sampler returned no lengths")

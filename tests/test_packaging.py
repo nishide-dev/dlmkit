@@ -116,6 +116,7 @@ NOT_AT_THE_LOWER_BOUNDS = {
     "tests/extras/torchao/test_torchao.py",
     "tests/models/ports/test_gate.py",
     "tests/models/ports/test_gate_diffusion_gemma.py",
+    "tests/models/ports/test_gate_diffusion_gemma_cpu.py",
     "tests/models/ports/test_gate_families.py",
     "tests/models/ports/test_gate_gpu.py",
     "tests/models/ports/test_published_ddit.py",
@@ -145,6 +146,8 @@ NOT_AT_THE_LOWER_BOUNDS = {
     # tool also refuses versions other than those of uv.lock.
     "tests/models/ports/test_flung_8b_validation.py",
     "tests/models/ports/test_sigma_8b_validation.py",
+    # It runs the tool that uses these two on the publishers' tiny outputs.
+    "tests/models/ports/test_compare_generate.py",
     # They compare bit for bit with outputs recorded from the publishers' code
     # under another torch release; some of these comparisons fail with torch 2.7.
     "tests/models/ports/test_flung.py",
