@@ -190,22 +190,20 @@ def test_what_raises_is_not_run(
     assert result["verdict"] == "not_run"
 
 
-def test_an_interrupted_comparison_keeps_what_it_judged(
+def test_an_interrupted_comparison_is_final_with_what_it_judged(
     weights: Path, run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Interrupted in the second logits case (after a failed item of the first),
-    and started again with the same progress file."""
+    """Interrupted in the second logits case, after failed items of the first."""
     del run  # for its settings
     kept = tmp_path / "progress.jsonl"
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     compare_case = compare.compare_case
     cases: list[str] = []
-    interrupt = True
 
     def case_of(model: Any, case: Any, *args: Any) -> Any:
         cases.append(case["name"])
-        if interrupt and len(cases) == 2:
+        if len(cases) == 2:
             raise KeyboardInterrupt
         return compare_case(model, case, *args)
 
@@ -217,29 +215,61 @@ def test_an_interrupted_comparison_keeps_what_it_judged(
         return out
 
     monkeypatch.setattr(compare, "compare_case", case_of)
-    with monkeypatch.context() as patched:
-        patched.setattr(OwnDiffusionGemma, "forward", moved)
-        with pytest.raises(KeyboardInterrupt):
-            entry.run_gate(weights, scratch, tiny=True, progress_file=kept)
+    monkeypatch.setattr(OwnDiffusionGemma, "forward", moved)
+    with pytest.raises(KeyboardInterrupt):
+        entry.run_gate(weights, scratch, tiny=True, progress_file=kept)
     lines = [json.loads(line) for line in kept.read_text().splitlines()]
     judged = {e["name"]: e["item"] for e in lines if e["event"] == "item"}
     assert len(judged) == 22
     assert "fail" in {item["verdict"] for item in judged.values()}
 
-    interrupt = False
-    cases.clear()
-    result = entry.run_gate(weights, scratch, tiny=True, progress_file=kept)
-    assert cases == [entry.LOGITS[1]]
-    assert result["starts"] == 2
-    assert result["execution_errors"] == {}
-    found = {entry._name(base._key(item)): item for item in result["comparisons"]}
-    assert {name: found[name] for name in judged} == judged
-    others = {item["verdict"] for name, item in found.items() if name not in judged}
-    assert others == {"pass"}
-    # The defect of the first start is not judged away by the second.
+    def never(*_: Any, **__: Any) -> None:
+        raise AssertionError("loaded")
+
+    monkeypatch.setattr(entry, "_loaded", never)
+    # The weights are not needed for the report.
+    result = entry.run_gate(None, scratch, tiny=True, progress_file=kept)
+    assert len(result["items"]) == 45
+    for item in result["items"]:
+        expected = judged.get(item["name"], {"verdict": "not_run"})
+        assert item["verdict"] == expected["verdict"]
     assert result["verdict"] == "fail"
-    scratch.rmdir()
-    kept.unlink()
+    assert any("transformers" in section for section in result["missing"])
+    _clear(tmp_path)
+
+
+def _clear(directory: Path) -> None:
+    for path in directory.iterdir():
+        path.rmdir() if path.is_dir() else path.unlink()
+
+
+def test_a_start_that_judged_nothing_is_an_attempt(
+    weights: Path, run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del run
+    kept = tmp_path / "progress.jsonl"
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+
+    def missing(*_: Any, **__: Any) -> None:
+        raise FileNotFoundError(SECRET)
+
+    def gate_of(weights: Path | None, cause: str | None = None) -> dict[str, Any]:
+        return entry.run_gate(
+            weights, scratch, tiny=True, progress_file=kept, external_failure=cause
+        )
+
+    assert gate_of(None)["skipped"]["reason"] == "weights_unavailable"
+    with monkeypatch.context() as patched:
+        patched.setattr(entry, "make_reference", missing)
+        assert gate_of(weights)["verdict"] == "not_run"
+    assert "raised an error" in gate_of(weights)["interrupted"]
+    result = gate_of(weights, "a lost mount")
+    assert {item["verdict"] for item in result["comparisons"]} == {"pass"}
+    causes = [a["named_external_by_the_operator"] for a in result["attempts"]]
+    assert causes == [[], ["a lost mount"]]
+    assert SECRET not in json.dumps(result)
+    _clear(tmp_path)
 
 
 def test_nothing_is_loaded_without_the_pinned_files(

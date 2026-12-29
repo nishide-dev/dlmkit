@@ -1233,7 +1233,12 @@ def load_record(path: Path, kind: str) -> dict[str, Any]:
     """
     if not path.is_file():
         raise SystemExit(f"no {kind} record at {path.name}")
-    record = json.loads(path.read_text())
+    return parse_record(path.read_bytes(), kind)
+
+
+def parse_record(data: bytes, kind: str) -> dict[str, Any]:
+    """As :func:`load_record`, from the bytes of the file."""
+    record = json.loads(data)
     schema = record.get("schema") if isinstance(record, dict) else None
     if schema != SCHEMA:
         raise SystemExit(

@@ -41,9 +41,10 @@ if an item failed, ``pass`` only if every planned item passed, else
 command succeeds only on ``pass``. Whether transformers' first call repeats
 itself is recorded and not judged.
 
-Each judged item is kept in ``<output>.progress.jsonl`` before the next one. After
-an interruption the same command makes transformers' reference again and judges only
-what is not in that file.
+Each judged item is kept in ``<output>.progress.jsonl`` before the next one
+(``progress.py``). After an interruption nothing is taken over: the same command
+starts afresh if nothing was judged, and else runs nothing and writes what the log
+holds.
 """
 
 import os
@@ -78,8 +79,9 @@ from tests.models.ports import published_gate_diffusion_gemma as two  # noqa: E4
 from tests.models.ports import published_gate_families as gate  # noqa: E402
 from tests.models.ports.complete_loading import LISTS  # noqa: E402
 from tests.models.ports.progress import (  # noqa: E402
-    Progress,
-    out_of_memory,
+    EXTERNAL_HELP,
+    ProgressLog,
+    environment_summary,
     progress_path,
 )
 
@@ -88,6 +90,13 @@ THREADS = 16
 LOGITS = ("chat", "p1025")
 GENERATION = "sky-0"
 PLACED = ("cpu",)
+NOT_IN_THE_LOG = (
+    "files",
+    "transformers (the summary and the determinism of the reference)",
+    "not_judged (the observations)",
+    "imports and not_authoritative_because",
+)
+"""What a completed run reports and the log of an interrupted one lacks."""
 CRITERIA = {
     "loading": (
         "no missing, unexpected or mismatched key and no error; bfloat16; every "
@@ -213,52 +222,43 @@ def _name(key: gate.Key) -> str:
     return "/".join(part for part in (kind, case, form) if part)
 
 
-class _Kept(list[dict[str, Any]]):
-    """The items that a registered function makes, each recorded as it is added;
-    one that an earlier start has judged is left as it was."""
+class _Logged(list[dict[str, Any]]):
+    """The items that a registered function makes, in the form of the result; each
+    judged one is logged as it is added."""
 
-    def __init__(self, kind: str, progress: Progress) -> None:
+    def __init__(self, kind: str, log: ProgressLog) -> None:
         super().__init__()
-        self.kind, self.progress = kind, progress
+        self.kind, self.log = kind, log
 
     def append(self, item: dict[str, Any]) -> None:
-        super().append(item)
         (kept,) = two._kept([item], self.kind)
-        name = _name(base._key(kept))
-        if kept["verdict"] is not None and name not in self.progress.items:
-            self.progress.record(name, kept)
-
-    def observations(self) -> gate.Items:
-        return [i for i in two._kept(self, self.kind) if i["verdict"] is None]
+        if kept["verdict"] is not None:
+            self.log.judged({_name(base._key(kept)): kept})
+        super().append(kept)
 
 
 def _step(
-    run: Any, progress: Progress, kind: str, case: str, compute: Callable[[], None]
+    run: Any, log: ProgressLog, kind: str, case: str, compute: Callable[[], None]
 ) -> None:
-    """Compute one case, unless all its items are recorded. When it raises, its
-    items that are not judged are recorded as ``not_run``, but for a lack of
-    memory."""
+    """Compute one case. When it raises, its items that are not judged are
+    ``not_run`` with the error."""
     label = f"{kind}/{case}"
-    keys = [
-        key
-        for key in planned_comparisons()
-        if key[1] == kind and key[2].split("/")[0] == case
-    ]
-    if all(_name(key) in progress.items for key in keys):
-        return
     v.print_progress(f"DLMKit: {label}")
-    progress.begin(label)
     run.attempt(label, compute)
     error = run.errors.get(label)
     if error is None:
         return
-    if out_of_memory({"error": error}):
-        progress.failed(label, error)
-        return
-    for key in keys:
-        if _name(key) not in progress.items:
-            item = gate._item(key, "not_run", reason="execution_error", error=error)
-            progress.record(_name(key), item)
+    judged = {base._key(item) for item in run.items}
+    left = [
+        key
+        for key in planned_comparisons()
+        if key[1] == kind and key[2].split("/")[0] == case and key not in judged
+    ]
+    log.failed("item", error, [_name(key) for key in left])
+    for key in left:
+        run.items.append(
+            gate._item(key, "not_run", reason="execution_error", error=error)
+        )
 
 
 def compare_model(
@@ -266,43 +266,46 @@ def compare_model(
     scratch: Path,
     reference: dict[str, Any],
     run: Any,
-    progress: Progress,
+    log: ProgressLog,
 ) -> None:
-    """Load DLMKit's class and make every comparison with ``reference``: the
-    judged items go to ``progress``, the observations to ``run``."""
+    """Load DLMKit's class and make every comparison with ``reference``: the items
+    go to ``run``, the judged ones to ``log`` first."""
+
+    def keep(item: dict[str, Any]) -> None:
+        log.judged({_name(base._key(item)): item})
+        run.items.append(item)
+
     report: dict[str, Any] = {}
-    network = _loaded(weights, DiffusionGemmaForBlockDiffusion, report)
+    with log.during("loading"):
+        network = _loaded(weights, DiffusionGemmaForBlockDiffusion, report)
     loading = _loading_item(network, report, reference)
-    kept = progress.judge(_name(base._key(loading)), lambda: loading)
-    if not loading["verdict"] == kept["verdict"] == "pass":
+    keep(loading)
+    if loading["verdict"] != "pass":
         run.errors["loading"] = {"entrance": two.ENTRANCE, "description": "refused"}
         return
     expected = vars(compare.sampler_for(reference, 1, True))
     preset = vars(diffusion_gemma_sampler())
     differing = sorted(k for k in expected if preset.get(k) != expected[k])
     key = (two.ENTRANCE, "sampler", "preset", None)
-    progress.judge(
-        _name(key),
-        lambda: gate._judged(key, preset == expected, differing=differing),
-    )
+    keep(gate._judged(key, preset == expected, differing=differing))
     model = compare.bind(network).eval()
     memory = v.PeakMemory(PLACED)
 
     def logits(case: dict[str, Any]) -> None:
-        found = _Kept("logits", progress)
+        found = _Logged("logits", log)
         try:
             compare.compare_case(model, case, reference, scratch, memory, found)
         finally:
-            run.items += found.observations()
+            run.items += found
 
     def generation() -> None:
-        found = _Kept("generation", progress)
+        found = _Logged("generation", log)
         try:
             compare.compare_generation(
                 model, reference["generation"], reference, memory, found
             )
         finally:
-            run.items += found.observations()
+            run.items += found
 
     def generate() -> None:
         case, made = generation_case(), reference["generation"]
@@ -319,13 +322,12 @@ def compare_model(
             verdict = "fail"
         key = (two.ENTRANCE, "generate", case.name, None)
         nfe = {"reference": made["nfe"], "port": found["nfe"]}
-        item = gate._item(key, verdict, nfe=nfe, generated_width=width, **judged)
-        progress.record(_name(key), item)
+        keep(gate._item(key, verdict, nfe=nfe, generated_width=width, **judged))
 
     for case in reference["logits"]:
-        _step(run, progress, "logits", case["name"], functools.partial(logits, case))
-    _step(run, progress, "generation", GENERATION, generation)
-    _step(run, progress, "generate", GENERATION, generate)
+        _step(run, log, "logits", case["name"], functools.partial(logits, case))
+    _step(run, log, "generation", GENERATION, generation)
+    _step(run, log, "generate", GENERATION, generate)
 
 
 def run_gate(
@@ -334,6 +336,7 @@ def run_gate(
     *,
     tiny: bool = False,
     progress_file: Path | None = None,
+    external_failure: str | None = None,
 ) -> dict[str, Any]:
     """Make the comparison and return the result.
 
@@ -342,8 +345,9 @@ def run_gate(
         scratch: An empty directory for transformers' tensors.
         tiny: The tests' checkpoint: its files are not hashed, its prompts are
             short and the run is not authoritative.
-        progress_file: Where each judged item is kept as it is judged, and read
-            from when the comparison is started again (``progress.py``).
+        progress_file: The log (``progress.py``). When it says that an earlier start
+            is final, nothing is run and the result is what it holds.
+        external_failure: As for ``ProgressLog``.
     """
     threads = torch.get_num_threads()
     torch.set_num_threads(THREADS)
@@ -363,6 +367,25 @@ def run_gate(
         "references": {},
         "skipped": None,
     }
+    planned = planned_comparisons()
+    started = {
+        "schema": SCHEMA,
+        "name": v.NAME,
+        "code": result["code"],
+        "references": {},
+        "planned": [_name(key) for key in planned],
+        "command": {"tiny": tiny},
+        "environment": environment_summary(),
+    }
+    try:
+        log = ProgressLog(progress_file, started, external_failure)
+    except SystemExit:
+        torch.set_num_threads(threads)
+        raise
+    if log.final:
+        torch.set_num_threads(threads)
+        log.close()
+        return log.report(NOT_IN_THE_LOG)
     if weights is None:
         result["skipped"] = gate._skip("weights_unavailable", None)
     elif two._versions():
@@ -372,37 +395,34 @@ def run_gate(
         result["files"] = {"intact": integrity.intact, "files": integrity.files}
         if not integrity.intact:
             result["skipped"] = gate._skip("cache_integrity", integrity.reason)
+    if result["skipped"] is not None:
+        log.failed("preflight", {"type": result["skipped"]["reason"]})
     run = two._Run()
-    progress = Progress()
-    planned = planned_comparisons()
     try:
         if result["skipped"] is None:
-            subject = {k: result[k] for k in ("schema", "model", "revision", "code")}
-            progress = Progress(progress_file, subject)
-        complete = all(_name(key) in progress.items for key in planned)
-        if result["skipped"] is None and not complete:
             assert weights is not None
             reference = run.attempt(
                 "reference", lambda: make_reference(weights, scratch, tiny)
             )
             # transformers' model is released before DLMKit's is loaded.
             base._free()
-            if reference is not None:
+            if reference is None:
+                log.failed("reference", run.errors["reference"])
+            else:
                 generation = reference["generation"]
                 result["transformers"] = {
                     "class": reference["class"],
                     **two._upstream_summary(reference["logits"], [generation]),
                     "determinism": reference["determinism"],
                 }
-                run.attempt(
-                    "comparison",
-                    lambda: compare_model(weights, scratch, reference, run, progress),
-                )
-            for label in ("reference", "comparison"):
-                if label in run.errors:
-                    progress.failed(label, run.errors[label])
+
+                def comparison() -> None:
+                    with log.during("other"):
+                        compare_model(weights, scratch, reference, run, log)
+
+                run.attempt("comparison", comparison)
     finally:
-        progress.close()
+        log.close()
         torch.set_num_threads(threads)
         for path in scratch.glob("*.safetensors"):
             path.unlink()
@@ -413,8 +433,7 @@ def run_gate(
         reasons.append("the checkpoint is a tiny one of the tests")
     result["not_authoritative_because"] = reasons
     result["execution_errors"] = run.errors
-    result["starts"] = progress.starts
-    run.items += progress.items.values()
+    result["attempts"] = log.attempts
     comparisons = two._judged(run, result["skipped"], planned)
     result["comparisons"] = comparisons
     result["not_judged"] = [item for item in run.items if item["verdict"] is None]
@@ -428,6 +447,7 @@ def run_gate(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="DiffusionGemma on the CPU.")
     parser.add_argument("--output", type=Path, required=True, help="the result file")
+    parser.add_argument("--external-failure", metavar="CAUSE", help=EXTERNAL_HELP)
     args = parser.parse_args(argv)
     if torch.cuda.is_available():
         raise SystemExit(
@@ -448,9 +468,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         prefix="tensors-", dir=args.output.parent
     ) as scratch:
         result = run_gate(
-            weights, Path(scratch), progress_file=progress_path(args.output)
+            weights,
+            Path(scratch),
+            progress_file=progress_path(args.output),
+            external_failure=args.external_failure,
         )
     base.write_json(args.output, result)
+    if "interrupted" in result:
+        print(f"verdict: {result['verdict']} ({result['interrupted']})", flush=True)
+        return 1
     counts: dict[str, int] = {}
     for item in result["comparisons"]:
         counts[item["verdict"]] = counts.get(item["verdict"], 0) + 1

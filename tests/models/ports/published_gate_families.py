@@ -94,10 +94,10 @@ the recorded result of the first CPU set, a fail, is given beside it.
 ``observations`` are not judged: how ``AutoTokenizer`` reads the files
 beside a class of transformers named explicitly.
 
-Nemotron-Labs-Diffusion on the CPU takes long, so each judged item is kept in
-``<output>.progress.jsonl`` as it is judged (``progress.py``). After an
-interruption the same command loads the model again and judges only what is not in
-that file; ``--overwrite`` is refused beside one.
+Nemotron-Labs-Diffusion on the CPU keeps each judged item in
+``<output>.progress.jsonl`` (``progress.py``), a generation run's from the worker
+that judged it. After an interruption nothing is taken over: the same command starts
+afresh if nothing was judged, and else runs nothing and writes what the log holds.
 
 ``--device cuda`` makes the comparisons registered for the GPU, in one
 process on the one visible device, with the same checks, authority and
@@ -136,12 +136,11 @@ import sys
 import threading
 from collections.abc import Callable, Generator, Iterable, Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
-from concurrent.futures.process import BrokenProcessPool
 from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib.machinery import NamespaceLoader
 from pathlib import Path
-from typing import Any, Self
+from typing import Any
 
 import torch
 import transformers
@@ -170,8 +169,9 @@ from tests.models.ports import published_gate as base  # noqa: E402
 from tests.models.ports import weights_identity  # noqa: E402
 from tests.models.ports.generate_references import environment  # noqa: E402
 from tests.models.ports.progress import (  # noqa: E402
-    Progress,
-    out_of_memory,
+    EXTERNAL_HELP,
+    ProgressLog,
+    environment_summary,
     progress_path,
 )
 from tests.models.ports.published_files import (  # noqa: E402
@@ -490,53 +490,22 @@ def _judged(key: Key, passed: bool, **details: Any) -> dict[str, Any]:
     return _item(key, "pass" if passed else "fail", **details)
 
 
-# --- what was judged ----------------------------------------------------------------
-
-
 def _name(key: Key) -> str:
     return "/".join(part for part in key[1:] if part)
 
 
-def _may_be_computed_again(item: dict[str, Any]) -> bool:
-    """Whether ``item`` was not judged for lack of memory or because its
-    process was killed."""
-    error = item["details"].get("error") or {}
-    broken = f"{BrokenProcessPool.__module__}.{BrokenProcessPool.__qualname__}"
-    return error.get("type") == broken or out_of_memory({"error": error})
+class _Logged(list[dict[str, Any]]):
+    """The items of the process that loaded the model: ``append`` logs a judged one.
+    Those of the generation runs are added with ``+=``, since their workers have
+    logged them."""
 
-
-class _Kept(list[dict[str, Any]]):
-    """The judged items. Each is recorded in ``progress`` as it is added; one
-    that an earlier start judged stays as it was."""
-
-    def __init__(self, progress: Progress) -> None:
-        super().__init__(progress.items.values())
-        self.progress = progress
+    def __init__(self, log: ProgressLog) -> None:
+        super().__init__()
+        self.log = log
 
     def append(self, item: dict[str, Any]) -> None:
-        name = _name(base._key(item))
-        if name in self.progress.items:
-            return
-        if item["verdict"] == "not_run" and _may_be_computed_again(item):
-            self.progress.failed(name, item["details"]["error"])
-        else:
-            self.progress.record(name, item)
+        self.log.judged({_name(base._key(item)): item})
         super().append(item)
-
-    def extend(self, items: Iterable[dict[str, Any]]) -> None:
-        for item in items:
-            self.append(item)
-
-    def __iadd__(self, items: Iterable[dict[str, Any]]) -> Self:
-        self.extend(items)
-        return self
-
-    def has(self, keys: Iterable[Key]) -> bool:
-        return all(_name(key) in self.progress.items for key in keys)
-
-
-def _judged_before(items: Items, keys: Iterable[Key]) -> bool:
-    return isinstance(items, _Kept) and items.has(keys)
 
 
 # --- the references -----------------------------------------------------------------
@@ -745,11 +714,7 @@ def _cached_block(network: Any, ids: Tensor, prefix: int) -> Tensor:
 def compare_nemotron_network(
     entrance: str, network: Any, reference: dict[str, Any], items: Items
 ) -> None:
-    blocks = _block_cases()
     for case, kind in NETWORK_INPUTS.items():
-        kinds = ("block_cached", "block_one_pass") if case in blocks else ("logits",)
-        if _judged_before(items, [(entrance, k, case, None) for k in kinds]):
-            continue
         inputs, expected = reference["inputs"][case], reference["logits"][case]
         ids = torch.tensor(inputs["input_ids"], device=CPU.device)
         length = ids.shape[1]
@@ -1077,6 +1042,22 @@ def _generation_task(task: tuple[int, str]) -> Items:
         return _failed(entrance, run.name, kind, error)
 
 
+def _logged_task(task: tuple[int, str]) -> Items:
+    """The task's items, logged by the process that judged them before anything
+    else can lose them."""
+    items = _generation_task(task)
+    _log(_SHARED["log"], items)
+    return items
+
+
+def _log(log: ProgressLog, items: Items) -> None:
+    names = [_name(base._key(item)) for item in items]
+    if items[0]["verdict"] == "not_run":
+        log.failed("item", items[0]["details"]["error"], names)
+    else:
+        log.judged(dict(zip(names, items, strict=True)))
+
+
 def _failed(entrance: str, name: str, kind: str, error: BaseException) -> Items:
     details = {
         "reason": "execution_error",
@@ -1089,7 +1070,7 @@ def _failed(entrance: str, name: str, kind: str, error: BaseException) -> Items:
 
 def _end_with_the_parent() -> None:
     """Make a worker end when the comparison's process does, so that a killed
-    comparison leaves none that computes on and holds the progress file."""
+    comparison leaves none that computes on and holds the log."""
     parent = multiprocessing.parent_process()
     assert parent is not None
 
@@ -1108,25 +1089,22 @@ def _results(
     run."""
     if workers == 1:
         for task in tasks:
-            yield task, _generation_task(task)
+            yield task, _logged_task(task)
         return
     runs = runs_of_the_set()
     context = multiprocessing.get_context("fork")
     with ProcessPoolExecutor(
         workers, mp_context=context, initializer=_end_with_the_parent
     ) as pool:
-        futures = {pool.submit(_generation_task, task): task for task in tasks}
-        try:
-            for future in as_completed(futures):
-                task = futures[future]
-                try:
-                    items = future.result()
-                except Exception as error:
-                    items = _failed(entrance, runs[task[0]].name, task[1], error)
-                yield task, items
-        finally:
-            # An interruption does not wait for the tasks that have not begun.
-            pool.shutdown(cancel_futures=True)
+        futures = {pool.submit(_logged_task, task): task for task in tasks}
+        for future in as_completed(futures):
+            task = futures[future]
+            try:
+                items = future.result()
+            except Exception as error:
+                items = _failed(entrance, runs[task[0]].name, task[1], error)
+                _log(_SHARED["log"], items)
+            yield task, items
 
 
 def compare_generation_set(
@@ -1135,20 +1113,16 @@ def compare_generation_set(
     references: dict[str, dict[str, Any]],
     workers: int,
     items: Items,
+    log: ProgressLog,
 ) -> None:
-    _SHARED.update(entrance=entrance, model=model, references=references)
+    _SHARED.update(entrance=entrance, model=model, references=references, log=log)
     try:
-        runs = runs_of_the_set()
-        tasks = [
-            (index, kind)
-            for index, kind in _generation_tasks()
-            if not _judged_before(items, _task_keys(entrance, runs[index].name, kind))
-        ]
+        tasks = _generation_tasks()
         for (index, kind), found in _results(entrance, tasks, workers):
             items += found
             print(
                 entrance,
-                runs[index].name,
+                runs_of_the_set()[index].name,
                 kind,
                 [item["verdict"] for item in found],
                 flush=True,
@@ -1436,11 +1410,10 @@ def _compare(
     reference = inputs_reference(references)
     config = json.loads((weights / "config.json").read_text())
     items: Items = record["items"]
-    network, loading = _load_publisher_named(family, weights, mode)
+    log = record["log"]
+    with log.during("loading"):
+        network, loading = _load_publisher_named(family, weights, mode)
     items.append(loading)
-    kept = next(item for item in items if item["kind"] == "loading")
-    if kept["verdict"] != loading["verdict"]:
-        raise RuntimeError("the loading is another than the one that was judged")
     method = family.method(mask_token_id=network.config.mask_token_id)
     model = method.bind(network).to(mode.device)
     tokenizer = (
@@ -1483,7 +1456,9 @@ def _compare(
         items,
     )
     if family is NEMOTRON and mode.name == "cpu":
-        compare_generation_set("publisher_named", model, references, workers, items)
+        compare_generation_set(
+            "publisher_named", model, references, workers, items, log
+        )
     elif family is NEMOTRON:
         compare_confirmation_set("publisher_named", model, references, record)
     elif mode.name == "gpu":
@@ -1731,8 +1706,14 @@ def result_set_problems(results: Sequence[dict[str, Any]]) -> list[str]:
 
 # --- the run ------------------------------------------------------------------------
 
-SUBJECT = ("schema", "model", "revision", "device", "dtype", "code", "references")
-"""The fields of the result that say what a progress file is about."""
+NOT_IN_THE_LOG = (
+    "files",
+    "conditions",
+    "observations (how AutoTokenizer reads the files)",
+    "generation_set (its verdict and the required cases)",
+    "imports and authoritative",
+)
+"""What a completed run reports and the log of an interrupted one lacks."""
 
 
 def check_files(
@@ -1832,22 +1813,6 @@ def _checks(
     return None
 
 
-def _keep_the_failure(
-    progress: Progress, record: dict[str, Any], planned: Sequence[Key]
-) -> None:
-    """What an exception outside the generation runs leaves: once the model was
-    loaded, the comparisons not made are final as not run, but for a lack of
-    memory."""
-    error = record["error"]
-    progress.failed("comparison", error)
-    if not record["items"].has(planned[:1]) or out_of_memory({"error": error}):
-        return
-    for key in planned:
-        record["items"].append(
-            _item(key, "not_run", reason="execution_error", error=error)
-        )
-
-
 def _run(
     name: str,
     weights: Path,
@@ -1856,21 +1821,17 @@ def _run(
     workers: int,
     result: dict[str, Any],
     mode: Mode = CPU,
-    progress: Progress | None = None,
+    log: ProgressLog | None = None,
 ) -> dict[str, dict[str, Any]]:
-    record = base._new_record()
-    planned = planned_comparisons(CHECKPOINTS[name], mode, name)
-    if progress is not None:
-        record["items"] = _Kept(progress)
+    log = ProgressLog() if log is None else log
+    record = {**base._new_record(), "items": _Logged(log), "log": log}
     try:
-        if not _judged_before(record["items"], planned):
+        with log.during("other"):
             _compare(
                 name, weights, references, conditions, workers, result, record, mode
             )
     except Exception as error:
         record["error"] = base.execution_error("publisher_named", error)
-        if progress is not None:
-            _keep_the_failure(progress, record, planned)
     records = {"publisher_named": record}
     result["observations"] = {
         "auto_tokenizer": observe_auto_tokenizer(
@@ -1885,7 +1846,7 @@ def _run(
     return records
 
 
-def _keeps_progress(name: str, mode: Mode) -> bool:
+def _keeps_a_log(name: str, mode: Mode) -> bool:
     return CHECKPOINTS[name] is NEMOTRON and mode.name == "cpu"
 
 
@@ -1901,6 +1862,7 @@ def run_gate(
     workers: int = 1,
     mode: Mode = CPU,
     progress_file: Path | None = None,
+    external_failure: str | None = None,
 ) -> dict[str, Any]:
     """Run the entrance on the files in ``weights`` and return the result
     (the content of the result file).
@@ -1921,12 +1883,13 @@ def run_gate(
         workers: The processes of the generation runs (on the CPU).
         mode: :data:`CPU` or :data:`GPU`. With another device than its own
             only in the tests of the GPU's comparisons, which run on the CPU.
-        progress_file: Where each judged item is kept as it is judged, and read
-            from when the comparison is started again; for
-            Nemotron-Labs-Diffusion on the CPU only.
+        progress_file: The log (``progress.py``), for Nemotron-Labs-Diffusion on
+            the CPU only. When it says that an earlier start is final, nothing is
+            run and the result is what it holds.
+        external_failure: As for ``ProgressLog``.
     """
-    if progress_file is not None and not _keeps_progress(name, mode):
-        raise ValueError(f"no progress is kept for {name} on {mode.device}")
+    if progress_file is not None and not _keeps_a_log(name, mode):
+        raise ValueError(f"no log is kept for {name} on {mode.device}")
     family = CHECKPOINTS[name]
     conditions = mode.conditions if conditions is None else conditions
     injected_listing = listed is not None
@@ -1968,11 +1931,23 @@ def run_gate(
         "observations": None,
         "skipped": None,
     }
+    started = {
+        "schema": SCHEMA,
+        "name": name,
+        "code": result["code"],
+        "references": {kind: file["sha256"] for kind, file in read.items()},
+        "planned": [_name(key) for key in planned_comparisons(family, mode, name)],
+        "command": {"device": mode.device, "workers": workers, "revision": revision},
+        "environment": environment_summary(),
+    }
+    log = ProgressLog(progress_file, started, external_failure)
+    if log.final:
+        log.close()
+        return {**log.report(NOT_IN_THE_LOG), "model": name, "device": mode.device}
     threads = torch.get_num_threads()
     if torch.device(mode.device).type == "cpu":
         torch.set_num_threads(1)
     records = None
-    progress = None
     try:
         if errors:
             result["skipped"] = _skip(
@@ -1985,21 +1960,19 @@ def run_gate(
             )
         if result["skipped"] is None:
             assert weights is not None
-            if progress_file is not None:
-                subject = {k: result[k] for k in SUBJECT}
-                progress = Progress(progress_file, subject)
             records = _run(
-                name, weights, loaded, conditions, workers, result, mode, progress
+                name, weights, loaded, conditions, workers, result, mode, log
             )
             result["execution_errors"] = {
                 entrance: record["error"] for entrance, record in records.items()
             }
+        else:
+            log.failed("preflight", {"type": result["skipped"]["reason"]})
     finally:
-        if progress is not None:
-            progress.close()
+        log.close()
         torch.set_num_threads(threads)
-    if progress is not None:
-        result["starts"] = progress.starts
+    if progress_file is not None:
+        result["attempts"] = log.attempts
     others = modules_not_of_the_repository()
     result["imports"] = {
         "all_tracked_files_of_the_repository": not others,
@@ -2061,6 +2034,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="remove an existing result and partial file before the run",
     )
+    parser.add_argument("--external-failure", metavar="CAUSE", help=EXTERNAL_HELP)
     args = parser.parse_args(argv)
     if args.device == "cuda":
         if args.workers != 1:
@@ -2082,11 +2056,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     mode = MODES[args.device]
     progress_file = (
-        progress_path(output) if _keeps_progress(args.checkpoint, mode) else None
+        progress_path(output) if _keeps_a_log(args.checkpoint, mode) else None
     )
+    if args.external_failure is not None and progress_file is None:
+        raise SystemExit("--external-failure is for a comparison that keeps a log")
     if existing and progress_file is not None and os.path.lexists(progress_file):
         raise SystemExit(
-            "the judged items of this output are kept: move the result aside instead"
+            "the comparison has a log: move the result aside, do not remove it"
         )
     for path in existing:
         path.unlink()
@@ -2106,12 +2082,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             workers=args.workers,
             mode=mode,
             progress_file=progress_file,
+            external_failure=args.external_failure,
         )
         base.write_json(output, result)
     except KeyboardInterrupt:
         state = "the result is complete" if os.path.lexists(output) else "no result"
         print(f"interrupted: {state}", file=sys.stderr, flush=True)
         return base.INTERRUPTED
+    if "interrupted" in result:
+        print(f"verdict: {result['verdict']} ({result['interrupted']})", flush=True)
+        return 1
     counts: dict[str, dict[str, int]] = {name: {} for name in base.ENTRANCES}
     for item in result["comparisons"]:
         entrance = counts[item["entrance"]]

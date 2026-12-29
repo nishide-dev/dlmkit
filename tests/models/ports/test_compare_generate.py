@@ -18,7 +18,7 @@ from tests.models.ports import compare_generate as tool
 from tests.models.ports import published_gate as base
 from tests.models.ports import registered_records
 from tests.models.ports import test_published_generation as samplers
-from tests.models.ports.progress import Progress, progress_path
+from tests.models.ports.progress import ProgressLog
 from tests.models.ports.test_8b_validation import (
     FIXTURES,
     _skip_in_another_environment,
@@ -360,21 +360,21 @@ def test_a_published_run_reads_the_registered_record_only(
     monkeypatch: pytest.MonkeyPatch, family: str
 ) -> None:
     def run() -> None:
-        tool.run_family(family, FIXTURES[family], False, lambda _: Progress())
+        tool.run_family(family, FIXTURES[family], False, ProgressLog())
 
     v = tool.FAMILIES[family][0].v
-    load = v.load_record
+    parse = v.parse_record
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
 
     def of_another_commit(*args: Any) -> dict[str, Any]:
-        record = load(*args)
+        record = parse(*args)
         record["code"]["commit"] = "b" * 40
         return record
 
-    monkeypatch.setattr(v, "load_record", of_another_commit)
+    monkeypatch.setattr(v, "parse_record", of_another_commit)
     with pytest.raises(SystemExit, match="not the registered record"):
         run()
-    identity = registered_records.identity_of(FIXTURES[family])
+    identity = registered_records.identity_of(FIXTURES[family].read_bytes())
     monkeypatch.setattr(
         registered_records, "registered_reference", {v.NAME: identity}.__getitem__
     )
@@ -399,7 +399,7 @@ def test_a_failed_loading_of_the_only_checkpoint_is_reported(
     monkeypatch.setattr(tool, "read_complete", loading)
     monkeypatch.setattr(tool, "environment", lambda _: {})
     monkeypatch.setattr(tool, "check_environment", lambda *_: None)
-    made = tool.run_recorded(name, tmp_path, lambda _: Progress())
+    made = tool.run_recorded(name, tmp_path, ProgressLog())
     assert [item["item"] for item in made["items"]] == tool.recorded_plan(name)
     for items in (result["items"], made["items"]):
         assert {item["verdict"] for item in items} == {"not_run"}
@@ -408,7 +408,7 @@ def test_a_failed_loading_of_the_only_checkpoint_is_reported(
 
 
 @pytest.mark.usefixtures("offline")
-def test_an_interrupted_comparison_keeps_what_it_judged(
+def test_an_interrupted_comparison_is_final_with_what_it_judged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Interrupted in the second run, and started again with the same output."""
@@ -416,37 +416,73 @@ def test_an_interrupted_comparison_keeps_what_it_judged(
     output = tmp_path / "result.json"
     plan = tool.sigma_plan(True)
     called: list[str] = []
-    interrupt = True
 
     def item(model: Any, run: Any, *_: Any) -> dict[str, Any]:
         called.append(f"generate/{run.name}")
-        if interrupt and len(called) == 2:
+        if len(called) == 2:
             raise KeyboardInterrupt
-        return tool.judged(called[-1], {"equal": called[-1] != plan[0]})
+        return tool.judged(called[-1], {"equal": False})
 
     monkeypatch.setattr(tool, "sigma_item", item)
     with pytest.raises(KeyboardInterrupt):
         _run_tiny("sigma", FIXTURES["sigma"], output)
     assert not output.exists()
-    lines = progress_path(output).read_text().splitlines()
-    kept = [e for e in map(json.loads, lines) if e["event"] == "item"]
-    assert [(e["name"], e["item"]["verdict"]) for e in kept] == [(plan[0], "fail")]
 
-    interrupt = False
-    called.clear()
+    def never(*_: Any, **__: Any) -> None:
+        raise AssertionError("run again")
+
+    # Neither the environment nor the files are needed for the report.
+    monkeypatch.setattr(tool, "sigma_item", never)
+    monkeypatch.setattr(tool, "_sigma_model", never)
+    monkeypatch.setattr(tool, "run_family", never)
     status, result = _run_tiny("sigma", FIXTURES["sigma"], output)
-    assert called == plan[1:]
-    assert (status, result["verdict"], result["starts"]) == (1, "fail", 2)
-    assert [i["verdict"] for i in result["items"]] == ["fail", *["pass"] * 5]
+    assert (status, result["verdict"]) == (1, "fail")
+    assert "an item was judged" in result["interrupted"]
+    assert [i["name"] for i in result["items"]] == plan
+    assert [i["verdict"] for i in result["items"]] == ["fail", *["not_run"] * 5]
 
-    # The report is lost after the last item: nothing is loaded or judged.
-    def loaded(*_: Any) -> None:
-        raise AssertionError("loaded")
 
-    monkeypatch.setattr(tool, "_sigma_model", loaded)
-    output.unlink()
-    _, again = _run_tiny("sigma", FIXTURES["sigma"], output)
-    assert again["items"] == result["items"]
+@pytest.mark.usefixtures("offline")
+def test_a_start_that_judged_nothing_may_be_repeated(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tool.sigma, "check_against_reference", lambda *_: None)
+    monkeypatch.setattr(
+        tool, "sigma_item", lambda _, run, *__: tool.judged(f"generate/{run.name}", {})
+    )
+    output = tmp_path / "result.json"
+    load = tool._sigma_model
+
+    def loading(error: type[BaseException]) -> Any:
+        def raising(*_: Any) -> None:
+            raise error(SECRET)
+
+        return raising
+
+    monkeypatch.setattr(tool, "_sigma_model", loading(KeyboardInterrupt))
+    with pytest.raises(KeyboardInterrupt):
+        _run_tiny("sigma", FIXTURES["sigma"], output)
+    monkeypatch.setattr(tool, "_sigma_model", loading(torch.OutOfMemoryError))
+    _, result = _run_tiny("sigma", FIXTURES["sigma"], output)
+    assert len(result["attempts"]) == 1
+    output.rename(tmp_path / "result.1.json")
+    monkeypatch.setattr(tool, "_sigma_model", loading(OSError))
+    _run_tiny("sigma", FIXTURES["sigma"], output)
+    output.rename(tmp_path / "result.2.json")
+
+    # An error of the loading is final, unless its cause is named.
+    _, result = _run_tiny("sigma", FIXTURES["sigma"], output)
+    assert "raised an error" in result["interrupted"]
+    output.rename(tmp_path / "result.3.json")
+    monkeypatch.setattr(tool, "_sigma_model", load)
+    command = ["sigma", "--tiny", "--reference", str(FIXTURES["sigma"])]
+    command += ["--output", str(output), "--external-failure", "a lost mount"]
+    assert tool.main(command) == 1
+    result = json.loads(output.read_text())
+    assert {i["verdict"] for i in result["items"]} == {"fail"}
+    causes = [a["named_external_by_the_operator"] for a in result["attempts"]]
+    assert causes == [[], [], ["a lost mount"]]
+    assert SECRET not in json.dumps(result)
 
 
 def test_the_published_plans_are_the_registered_ones() -> None:

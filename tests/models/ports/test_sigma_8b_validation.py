@@ -1183,7 +1183,7 @@ def test_the_kept_records_give_the_manifest(
     # The judgement made again from the two sides' records. It was made when the
     # code item asked for one commit instead of the registered record, which is
     # now that of the later comparison.
-    identity = identity_of(paths["reference"])
+    identity = identity_of(paths["reference"].read_bytes())
     monkeypatch.setattr(v, "registered_reference", lambda _: identity)
     judged = v.judge(reference, port, tiny=False, identity=identity)
     for section in ("network", "generation"):

@@ -112,7 +112,7 @@ class Launch:
         arguments = ["--reference", str(record), "--output", str(self.output)]
         listed = registered_records.registered_reference
         if self.registered:
-            identity = registered_records.identity_of(record)
+            identity = registered_records.identity_of(record.read_bytes())
             listed = {self.tool.v.NAME: identity}.__getitem__
         with mock.patch.object(registered_records, "registered_reference", listed):
             return compare_8b.main(
@@ -234,6 +234,36 @@ def test_the_registered_record_is_accepted_whatever_commit_it_was_made_at(
     launch.reference["code"]["commit"] = "b" * 40
     # The refusal that comes after the record's: a published run needs a GPU.
     launch.refused("one GPU", tiny=False)
+
+
+def test_the_bytes_that_are_checked_are_those_that_are_compared_with(
+    launch: Launch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record is replaced as soon as it was read."""
+    read = Path.read_bytes
+    given = []
+
+    def replacing(path: Path) -> bytes:
+        data = read(path)
+        if path.name == "reference.json":
+            path.write_text("replaced")
+        return data
+
+    def compare(_: Any, source: Any) -> None:
+        given.append(source)
+        raise SystemExit("compared")
+
+    monkeypatch.setattr(launch.tool, "compare", compare)
+    record = launch.directory / "reference.json"
+    record.write_text(json.dumps(launch.reference))
+    identity = registered_records.identity_of(record.read_bytes())
+    monkeypatch.setattr(registered_records, "registered_reference", lambda _: identity)
+    monkeypatch.setattr(Path, "read_bytes", replacing)
+    with pytest.raises(SystemExit, match="compared"):
+        compare_8b.compare(launch.family, record, launch.output, tiny=False)
+    (source,) = given
+    assert source.record == launch.reference
+    assert source.identity == identity
 
 
 def test_a_record_that_the_manifest_does_not_list_is_refused(launch: Launch) -> None:
@@ -736,7 +766,7 @@ def passing(launch: Launch, monkeypatch: pytest.MonkeyPatch) -> Launch:
     """A launch whose registered comparison passes, without a model."""
     v = launch.tool.v
 
-    def compare(args: Any) -> Path:
+    def compare(args: Any, _: Any) -> Path:
         head = {"schema": v.SCHEMA, "name": v.NAME, "mode": "tiny"}
         v.write_json(args.output / "port.json", {**head, "kind": "port"})
         overall = {"judged": 1, "passed": 1, "registered": 1, "verdict": "pass"}

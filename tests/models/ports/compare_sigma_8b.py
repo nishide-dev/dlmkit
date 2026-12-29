@@ -98,8 +98,9 @@ from dlmkit.types import DiffusionState  # noqa: E402
 from tests.models.ports import sigma_validation as v  # noqa: E402
 from tests.models.ports.compare_flung_8b import read_network  # noqa: E402
 from tests.models.ports.registered_records import (  # noqa: E402
-    check_registered_reference,
-    identity_of,
+    Reference,
+    read_reference,
+    record_file,
 )
 
 TINY_REFERENCE = (
@@ -518,23 +519,16 @@ def run_port(tiny: bool, code: dict[str, Any], device: torch.device) -> dict[str
     }
 
 
-def compare(args: argparse.Namespace) -> Path:
+def compare(args: argparse.Namespace, source: Reference | None = None) -> Path:
+    """``source``: the record of ``args.reference``, when it was read already."""
     v.check_offline()
     v.check_no_token()
     v.check_default_dtype()
     v.check_names()
-    reference_path = (
-        args.reference
-        if args.reference.is_file()
-        else args.reference / "reference.json"
-    )
-    reference = v.load_record(reference_path, "reference")
+    if source is None:
+        source = read_reference(args.reference, v, args.tiny)
+    reference = source.record
     code = v.check_clean(args.tiny)
-    record = (
-        identity_of(reference_path)
-        if args.tiny
-        else check_registered_reference(reference_path, v.NAME)
-    )
     output = v.check_output(args.output)
     v.set_torch_settings()
     device = v.device_for(args.tiny)
@@ -543,7 +537,7 @@ def compare(args: argparse.Namespace) -> Path:
     port = run_port(args.tiny, code, device)
     port_path = output / "port.json"
     v.write_json(port_path, port)
-    judged = v.judge(reference, port, args.tiny, record)
+    judged = v.judge(reference, port, args.tiny, source.identity)
     result = {
         "schema": v.SCHEMA,
         "kind": "comparison",
@@ -552,8 +546,8 @@ def compare(args: argparse.Namespace) -> Path:
         "code": code,
         "environment": port["environment"],
         "reference": {
-            "path": shown(reference_path),
-            **record,
+            "path": shown(record_file(args.reference)),
+            **source.identity,
             "code": reference["code"],
         },
         "port": {"path": shown(port_path), "sha256": v.file_sha256(port_path)},

@@ -1,5 +1,5 @@
-"""``progress.py``: what is judged is on the disk before the next item, and a
-comparison that is started again does not judge it again."""
+"""``progress.py``: what is judged is on the disk before anything else happens, and
+only a comparison that judged nothing may start afresh."""
 
 import json
 import subprocess
@@ -8,80 +8,152 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import torch
 
-from tests.models.ports.progress import Progress, progress_path
+from tests.models.ports.progress import ProgressLog, progress_path
 
 ROOT = Path(__file__).resolve().parents[3]
-SUBJECT = {"commit": "a", "target": "b"}
+STARTED: dict[str, Any] = {
+    "schema": 1,
+    "name": "a",
+    "code": {"commit": "a", "clean": True},
+    "references": {"cpu": "b"},
+    "planned": ["one", "two", "three"],
+}
+FAILED = {"verdict": "fail"}
 
 
-def _item(verdict: str = "pass", **details: Any) -> dict[str, Any]:
-    return {"verdict": verdict, **details}
+def _events(path: Path) -> list[str]:
+    return [json.loads(line)["event"] for line in path.read_text().splitlines()]
 
 
-def _never() -> dict[str, Any]:
-    raise AssertionError("judged again")
+def _verdicts(report: dict[str, Any]) -> list[str]:
+    return [item["verdict"] for item in report["items"]]
 
 
-def test_a_killed_process_leaves_what_it_judged(tmp_path: Path) -> None:
+def test_a_killed_process_leaves_what_it_judged_and_is_final(tmp_path: Path) -> None:
     path = progress_path(tmp_path / "new" / "result.json")
     code = f"""
 import os, pathlib
-from tests.models.ports.progress import Progress
-progress = Progress(pathlib.Path({str(path)!r}), {SUBJECT!r})
-progress.judge("one", lambda: {{"verdict": "fail"}})
-progress.judge("two", lambda: os._exit(9))
+from tests.models.ports.progress import ProgressLog
+log = ProgressLog(pathlib.Path({str(path)!r}), {STARTED!r})
+log.judged({{"one": {FAILED!r}}})
+os._exit(9)
 """
     done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, check=False)
     assert done.returncode == 9
-    events = [json.loads(line) for line in path.read_text().splitlines()]
-    assert [(e["event"], e.get("name")) for e in events] == [
-        ("subject", None),
-        ("opened", None),
-        ("begun", "one"),
-        ("item", "one"),
-        ("begun", "two"),
-    ]
-    again = Progress(path, SUBJECT)
-    assert again.starts == 2
-    assert again.judge("one", _never) == _item("fail")
-    assert again.judge("two", _item) == _item()
-    again.close()
-    assert set(Progress(path, SUBJECT).items) == {"one", "two"}
+    assert _events(path) == ["started", "item"]
+    kept = path.read_bytes()
+    # Naming an external failure does not reopen it.
+    for cause in (None, "a full disk"):
+        log = ProgressLog(path, STARTED, cause)
+        log.close()
+        assert "an item was judged" in log.final
+        report = log.report(["more"])
+        assert _verdicts(report) == ["fail", "not_run", "not_run"]
+        assert report["items"][1]["reason"] == "interrupted"
+        assert (report["verdict"], report["missing"]) == ("fail", ["more"])
+    assert path.read_bytes() == kept
 
 
-def test_only_a_lack_of_memory_may_be_computed_again(tmp_path: Path) -> None:
-    path = tmp_path / "p"
-    progress = Progress(path, SUBJECT)
-    memory = _item("not_run", error={"type": "torch.OutOfMemoryError"})
-    other = _item("not_run", error={"type": "builtins.RuntimeError"})
-    assert progress.judge("memory", lambda: memory) == memory
-    assert progress.judge("other", lambda: other) == other
-    progress.close()
-    again = Progress(path, SUBJECT)
-    assert again.judge("other", _never) == other
-    assert again.judge("memory", _item) == _item()
-    with pytest.raises(RuntimeError, match="twice"):
-        again.record("memory", _item())
+def test_a_log_with_every_item_passed_does_not_make_a_pass(tmp_path: Path) -> None:
+    log = ProgressLog(tmp_path / "p.jsonl", STARTED)
+    log.judged({name: {"verdict": "pass"} for name in STARTED["planned"]})
+    log.close()
+    report = ProgressLog(tmp_path / "p.jsonl", STARTED).report([])
+    assert _verdicts(report) == ["pass"] * 3
+    assert report["verdict"] == "not_run"
 
 
-def test_a_file_that_cannot_be_trusted_is_refused(tmp_path: Path) -> None:
-    path = tmp_path / "p"
-    progress = Progress(path, SUBJECT)
-    with pytest.raises(SystemExit, match="holds it"):
-        Progress(path, SUBJECT)
-    progress.judge("one", _item)
-    progress.close()
-    with pytest.raises(SystemExit, match="another comparison"):
-        Progress(path, {**SUBJECT, "commit": "c"})
-    whole = path.read_text()
-    path.write_text(whole[:-3])
-    with pytest.raises(SystemExit, match="middle of a line"):
-        Progress(path, SUBJECT)
-    # Cut in the first line: nothing was judged.
-    path.write_text(whole[:5])
-    assert Progress(path, SUBJECT).items == {}
-    link = tmp_path / "link"
-    link.symlink_to(path)
-    with pytest.raises(SystemExit, match="cannot be opened"):
-        Progress(link, SUBJECT)
+@pytest.mark.parametrize(
+    "end",
+    [
+        lambda log: None,
+        lambda log: log.failed("item", {"type": "torch.OutOfMemoryError"}, ["one"]),
+        lambda log: log.failed("preflight", {"type": "builtins.SystemExit"}),
+    ],
+)
+def test_a_start_that_judged_nothing_is_kept_as_an_attempt(
+    tmp_path: Path, end: Any
+) -> None:
+    path = tmp_path / "r.json.progress.jsonl"
+    for number in range(3):
+        log = ProgressLog(path, STARTED)
+        end(log)
+        log.close()
+        assert not log.final
+        files = [attempt["file"] for attempt in log.attempts]
+        assert files == [f"r.json.progress.{n + 1}.jsonl" for n in range(number)]
+    assert _events(path)[0] == "started" and len(_events(path)) <= 2
+
+
+def test_an_error_of_the_code_is_final(tmp_path: Path) -> None:
+    path = tmp_path / "p.jsonl"
+    log = ProgressLog(path, STARTED)
+    # A failed allocation on the CPU is not recognised as a lack of memory.
+    with pytest.raises(RuntimeError), log.during("other"), log.during("item"):
+        raise RuntimeError("DefaultCPUAllocator: /a/path")
+    log.close()
+    assert _events(path) == ["started", "exception"]
+    assert "/a/path" not in path.read_text()
+    for cause in (None, "no memory"):
+        log = ProgressLog(path, STARTED, cause)
+        log.close()
+        assert log.final and _verdicts(log.report([])) == ["not_run"] * 3
+
+
+def test_a_lack_of_memory_is_recognised_as_it_is_raised(tmp_path: Path) -> None:
+    log = ProgressLog(tmp_path / "p.jsonl", STARTED)
+    with pytest.raises(torch.OutOfMemoryError), log.during("loading"):
+        raise torch.OutOfMemoryError
+    log.close()
+    assert not ProgressLog(tmp_path / "p.jsonl", STARTED).final
+
+
+def test_a_loading_error_is_final_unless_it_is_named_external(tmp_path: Path) -> None:
+    path = tmp_path / "p.jsonl"
+    log = ProgressLog(path, STARTED)
+    log.failed("loading", {"type": "builtins.OSError"}, ["one"])
+    log.close()
+    log = ProgressLog(path, STARTED)
+    log.close()
+    report = log.report([])
+    assert report["items"][0]["error"] == {"type": "builtins.OSError"}
+    log = ProgressLog(path, STARTED, "the disk was not mounted")
+    log.close()
+    assert not log.final
+    (attempt,) = log.attempts
+    assert attempt["named_external_by_the_operator"] == ["the disk was not mounted"]
+    assert attempt["exceptions"][0]["phase"] == "loading"
+    with pytest.raises(SystemExit, match="no loading error"):
+        ProgressLog(path, STARTED, "again")
+
+
+@pytest.mark.parametrize("left", [0, 5, -3])
+def test_a_log_that_cannot_be_read_is_final(tmp_path: Path, left: int) -> None:
+    path = tmp_path / "p.jsonl"
+    log = ProgressLog(path, STARTED)
+    log.judged({"one": FAILED})
+    log.judged({"two": FAILED})
+    log.close()
+    path.write_bytes(path.read_bytes()[:left])
+    log = ProgressLog(path, STARTED)
+    log.close()
+    assert "cannot be read" in log.final
+    first = "fail" if left < 0 else "not_run"
+    assert _verdicts(log.report([])) == [first, "not_run", "not_run"]
+
+
+def test_another_comparison_or_a_running_one_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "p.jsonl"
+    log = ProgressLog(path, STARTED)
+    with pytest.raises(SystemExit, match="holds the progress log"):
+        ProgressLog(path, STARTED)
+    log.close()
+    for field, value in (
+        ("code", {"commit": "c", "clean": True}),
+        ("references", {"cpu": "c"}),
+        ("planned", ["one"]),
+    ):
+        with pytest.raises(SystemExit, match="another comparison"):
+            ProgressLog(path, {**STARTED, field: value})

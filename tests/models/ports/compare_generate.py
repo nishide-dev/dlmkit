@@ -44,8 +44,9 @@ and Sigma the files are hashed against their pins before loading.
 
 The items come from the plan, not from what was run: one that was not reached,
 or whose run or loading raised, is ``not_run``, with the kind of the error. Each item
-is kept in ``<output>.progress.jsonl`` before the next one begins, and the same
-command, started again after an interruption, judges only the others. The verdict is
+is kept in ``<output>.progress.jsonl`` before the next one begins (``progress.py``).
+After an interruption nothing is taken over: the same command starts afresh if
+nothing was judged, and else runs nothing and writes what the log holds. The verdict is
 ``fail`` if an item failed, ``pass`` only if every planned item passed, else
 ``not_run``; the command succeeds only on ``pass``. It refuses a tree that is not
 clean, other torch or transformers releases than the lock file's, a GPU
@@ -73,9 +74,16 @@ from tests.models.ports import compare_sigma_8b as sigma  # noqa: E402
 from tests.models.ports import published_gate as base  # noqa: E402
 from tests.models.ports.complete_loading import read_complete  # noqa: E402
 from tests.models.ports.generate_references import environment  # noqa: E402
-from tests.models.ports.progress import Progress, progress_path  # noqa: E402
+from tests.models.ports.progress import (  # noqa: E402
+    EXTERNAL_HELP,
+    ProgressLog,
+    environment_summary,
+    progress_path,
+)
 from tests.models.ports.registered_records import (  # noqa: E402
-    check_registered_reference,
+    read_reference,
+    record_file,
+    registered_reference,
 )
 from tests.models.ports.test_published_generation import RUNS  # noqa: E402
 from tests.support.published_checkpoints import CHECKPOINTS  # noqa: E402
@@ -174,38 +182,34 @@ def _raised(name: str, error: BaseException) -> dict[str, Any]:
 
 
 def attempt(
-    name: str, make: Callable[[], dict[str, Any]], progress: Progress
+    name: str, make: Callable[[], dict[str, Any]], log: ProgressLog
 ) -> dict[str, Any]:
     """The item that ``make`` gives, or ``not_run`` with the kind of what it
-    raised (without its message, which can hold a path); one that an earlier
-    start has judged, as it was."""
-
-    def judge() -> dict[str, Any]:
-        try:
-            return make()
-        except (Exception, SystemExit) as error:
-            return _raised(name, error)
-
-    return progress.judge(name, judge)
+    raised (without its message, which can hold a path), logged."""
+    try:
+        item = make()
+    except (Exception, SystemExit) as error:
+        item = _raised(name, error)
+        log.failed("item", item["error"], [name])
+        return item
+    log.judged({name: item})
+    return item
 
 
 def on_loaded(
     planned: Sequence[str],
     load: Callable[[], Any],
     items_of: Callable[[Any], Items],
-    progress: Progress,
+    log: ProgressLog,
 ) -> Items:
-    """The items of the model that ``load`` gives; it is not loaded when all are
-    recorded. When it raises, or refuses the files with ``SystemExit``, the items
-    not recorded are ``not_run`` with the kind of what it raised, so that what was
-    judged on another checkpoint is still reported."""
-    if all(name in progress.items for name in planned):
-        return [progress.items[name] for name in planned]
+    """The items of the model that ``load`` gives. When it raises, or refuses the
+    files with ``SystemExit``, they are ``not_run`` with the kind of what it raised,
+    so that what was judged on another checkpoint is still reported."""
     try:
         model = load()
     except (Exception, SystemExit) as error:
-        progress.failed("loading", _raised("loading", error)["error"])
-        return [progress.items.get(name) or _raised(name, error) for name in planned]
+        log.failed("loading", _raised("loading", error)["error"], planned)
+        return [_raised(name, error) for name in planned]
     return items_of(model)
 
 
@@ -321,7 +325,7 @@ def recorded_items(
     model: Any,
     logits: Mapping[str, Any],
     generation: Mapping[str, Any],
-    progress: Progress | None = None,
+    log: ProgressLog | None = None,
 ) -> Items:
     """The items of the checkpoint ``name``; no run when the identity does
     not hold.
@@ -333,15 +337,15 @@ def recorded_items(
     runs = generation["runs"]
     if [f"generate/{run['name']}" for run in runs] != plan[1:]:
         raise SystemExit("the record does not hold the registered runs")
-    progress = Progress() if progress is None else progress
-    found = [attempt(plan[0], lambda: identity_item(model, logits), progress)]
+    log = ProgressLog() if log is None else log
+    found = [attempt(plan[0], lambda: identity_item(model, logits), log)]
     if found[0]["verdict"] == "pass":
         arguments_of = recorded_arguments(name)
         found += [
             attempt(
                 f"generate/{run['name']}",
                 functools.partial(recorded_item, model, run, arguments_of),
-                progress,
+                log,
             )
             for run in runs
         ]
@@ -388,7 +392,7 @@ def flung_item(
 
 
 def flung_items(
-    reference: Mapping[str, Any], tiny: bool, device: torch.device, progress: Progress
+    reference: Mapping[str, Any], tiny: bool, device: torch.device, log: ProgressLog
 ) -> Items:
     def load() -> Any:
         with tempfile.TemporaryDirectory() as directory:
@@ -399,12 +403,12 @@ def flung_items(
             attempt(
                 f"generate/{case.name}",
                 functools.partial(flung_item, model, case, reference, tiny),
-                progress,
+                log,
             )
             for case in flung.v.generation_cases(tiny)
         ]
 
-    return on_loaded(flung_plan(tiny), load, judge, progress)
+    return on_loaded(flung_plan(tiny), load, judge, log)
 
 
 def sigma_plan(tiny: bool) -> list[str]:
@@ -453,14 +457,14 @@ def _sigma_model(checkpoint: Any, tiny: bool, device: torch.device) -> Any:
 
 
 def sigma_items(
-    reference: Mapping[str, Any], tiny: bool, device: torch.device, progress: Progress
+    reference: Mapping[str, Any], tiny: bool, device: torch.device, log: ProgressLog
 ) -> Items:
     def judge(runs: Sequence[Any], model: Any) -> Items:
         return [
             attempt(
                 f"generate/{run.name}",
                 functools.partial(sigma_item, model, run, reference, tiny),
-                progress,
+                log,
             )
             for run in runs
         ]
@@ -472,7 +476,7 @@ def sigma_items(
             [f"generate/{run.name}" for run in runs],
             functools.partial(_sigma_model, checkpoint, tiny, device),
             functools.partial(judge, runs),
-            progress,
+            log,
         )
         sigma.v.release(device)
     return items
@@ -514,21 +518,32 @@ def check_environment(here: Mapping[str, Any], there: Mapping[str, Any]) -> None
         raise SystemExit(f"not the record's environment: {', '.join(differing)}")
 
 
-def run_recorded(
-    name: str, weights: Path, open_progress: Callable[[Mapping[str, str]], Progress]
+def reference_digests(
+    target: str, name: str, reference: Path | None, tiny: bool
 ) -> dict[str, Any]:
-    references = {
-        kind: json.loads((base.REFERENCES / f"{name}.{kind}.json").read_text())
-        for kind in ("gpu", "generation")
-    }
-    here = environment("cuda")
-    for reference in references.values():
-        check_environment(here, reference["environment"])
-    digests = {
-        kind: flung.v.file_sha256(base.REFERENCES / f"{name}.{kind}.json")
-        for kind in references
-    }
-    progress = open_progress(digests)
+    """The SHA-256 of what the target is compared with, by kind; the registered
+    record's is the manifest's, so it need not be there."""
+    if target == "recorded":
+        return {
+            kind: flung.v.file_sha256(base.REFERENCES / f"{name}.{kind}.json")
+            for kind in ("gpu", "generation")
+        }
+    if tiny and reference is not None:
+        return {"reference": flung.v.file_sha256(record_file(reference))}
+    return {"reference": registered_reference(name)["sha256"]}
+
+
+def run_recorded(name: str, weights: Path, log: ProgressLog) -> dict[str, Any]:
+    with log.during("preflight"):
+        if not weights.is_dir():
+            raise SystemExit("--weights is not a directory")
+        references = {
+            kind: json.loads((base.REFERENCES / f"{name}.{kind}.json").read_text())
+            for kind in ("gpu", "generation")
+        }
+        here = environment("cuda")
+        for reference in references.values():
+            check_environment(here, reference["environment"])
 
     def load() -> Any:
         options = base.from_pretrained_options(dtype=torch.bfloat16)
@@ -536,39 +551,27 @@ def run_recorded(
 
     def judge(model: Any) -> Items:
         logits, generation = references["gpu"], references["generation"]
-        return recorded_items(name, model, logits, generation, progress)
+        return recorded_items(name, model, logits, generation, log)
 
     return {
         "environment": here,
-        "reference": digests,
-        "items": on_loaded(recorded_plan(name), load, judge, progress),
-        "starts": progress.starts,
+        "items": on_loaded(recorded_plan(name), load, judge, log),
     }
 
 
 def run_family(
-    family: str,
-    reference_path: Path,
-    tiny: bool,
-    open_progress: Callable[[Mapping[str, str]], Progress],
+    family: str, reference_path: Path, tiny: bool, log: ProgressLog
 ) -> dict[str, Any]:
     tool, plan, items_of = FAMILIES[family]
     v = tool.v
-    if not reference_path.is_file():
-        reference_path = reference_path / "reference.json"
-    reference = v.load_record(reference_path, "reference")
-    if not tiny:
-        check_registered_reference(reference_path, v.NAME)
-    v.set_torch_settings()
-    device = v.device_for(tiny)
-    tool.check_against_reference(reference, tiny, device)
-    digests = {"reference": v.file_sha256(reference_path)}
-    progress = open_progress(digests)
+    with log.during("preflight"):
+        reference = read_reference(reference_path, v, tiny).record
+        v.set_torch_settings()
+        device = v.device_for(tiny)
+        tool.check_against_reference(reference, tiny, device)
     return {
         "environment": v.environment(device),
-        "reference": digests,
-        "items": completed(plan(tiny), items_of(reference, tiny, device, progress)),
-        "starts": progress.starts,
+        "items": completed(plan(tiny), items_of(reference, tiny, device, log)),
     }
 
 
@@ -586,6 +589,7 @@ def parser() -> argparse.ArgumentParser:
         )
     for command in commands.choices.values():
         command.add_argument("--output", type=Path, required=True)
+        command.add_argument("--external-failure", metavar="CAUSE", help=EXTERNAL_HELP)
     return made
 
 
@@ -600,31 +604,40 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise SystemExit("the output exists; a registered comparison is made once")
     code = v.check_clean(tiny)
 
-    opened: list[Progress] = []
-
-    def open_progress(references: Mapping[str, str]) -> Progress:
-        subject = {
-            "schema": SCHEMA,
-            "name": name,
-            "code": code,
-            "references": dict(references),
-        }
-        opened.append(Progress(progress_path(args.output), subject))
-        return opened[-1]
-
-    if not tiny:
-        check_versions()
     recorded = args.target == "recorded"
     name = args.checkpoint if recorded else FAMILIES[args.target][0].v.NAME
+    reference = None if recorded else args.reference
+    digests = reference_digests(args.target, name, reference, tiny)
+    started = {
+        "schema": SCHEMA,
+        "name": name,
+        "code": code,
+        "references": digests,
+        "planned": (
+            recorded_plan(name) if recorded else FAMILIES[args.target][1](tiny)
+        ),
+        "command": {"target": args.target, "tiny": tiny},
+        "environment": environment_summary(),
+    }
+    log = ProgressLog(progress_path(args.output), started, args.external_failure)
     try:
-        if recorded:
-            v.device_for(False)
-            made = run_recorded(name, args.weights, open_progress)
-        else:
-            made = run_family(args.target, args.reference, tiny, open_progress)
+        if log.final:
+            result = log.report(())
+            base.write_json(args.output, result)
+            print(f"verdict: {result['verdict']} ({log.final})", flush=True)
+            return 1
+        with log.during("other"):
+            if not tiny:
+                with log.during("preflight"):
+                    check_versions()
+                    if recorded:
+                        v.device_for(False)
+            if recorded:
+                made = run_recorded(name, args.weights, log)
+            else:
+                made = run_family(args.target, args.reference, tiny, log)
     finally:
-        for progress in opened:
-            progress.close()
+        log.close()
     items = made["items"]
     verdict = verdict_of(items)
     result = {
@@ -633,6 +646,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "name": name,
         "mode": "tiny" if tiny else "published",
         "code": code,
+        "reference": digests,
+        "attempts": log.attempts,
         **made,
         "verdict": verdict,
     }

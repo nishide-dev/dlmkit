@@ -90,6 +90,7 @@ from dlmkit.models.nemotron_sigma.modeling_nemotron_sigma import (  # noqa: E402
 from tests.models.ports import compare_flung_8b as flung  # noqa: E402
 from tests.models.ports import compare_sigma_8b as sigma  # noqa: E402
 from tests.models.ports import published_gate  # noqa: E402
+from tests.models.ports.registered_records import read_reference  # noqa: E402
 
 SCHEMA = 1
 ENTRANCE_ITEMS = ("loading", "names", "ignored_tensors")
@@ -376,9 +377,7 @@ def compare(name: str, reference_path: Path, output: Path, tiny: bool) -> str:
     returns the verdict."""
     family = FAMILIES[name]
     tool = family.tool
-    if not reference_path.is_file():
-        reference_path = reference_path / "reference.json"
-    reference = tool.v.load_record(reference_path, "reference")
+    reference = read_reference(reference_path, tool.v, tiny)
     # The whole tree, so that this file is covered too.
     code = sigma.v.check_clean(tiny)
     evidence: dict[str, Loaded] = {}
@@ -386,7 +385,7 @@ def compare(name: str, reference_path: Path, output: Path, tiny: bool) -> str:
         reference=reference_path, output=output, tiny=tiny, allow_dirty=False
     )
     with replaced(family, evidence), marking(family, evidence):
-        path = tool.compare(args)
+        path = tool.compare(args, reference)
     comparison = json.loads(path.read_text())
     items = [
         item
@@ -395,7 +394,7 @@ def compare(name: str, reference_path: Path, output: Path, tiny: bool) -> str:
             key,
             evidence.get(key),
             family.ignored,
-            family.reference_tensors(reference, key),
+            family.reference_tensors(reference.record, key),
             tiny,
         )
     ]
@@ -411,7 +410,7 @@ def compare(name: str, reference_path: Path, output: Path, tiny: bool) -> str:
         "code": code,
         "environment": comparison["environment"],
         "records": {
-            "reference": file_sha256(reference_path),
+            "reference": reference.identity["sha256"],
             "port": file_sha256(path.with_name("port.json")),
             "comparison": file_sha256(path),
         },
