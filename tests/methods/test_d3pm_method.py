@@ -469,7 +469,7 @@ def test_the_golden_losses(golden_case, graph: str, label: str, labelled: bool) 
 
 
 @pytest.mark.parametrize("form", ["loop", "step"])
-@pytest.mark.parametrize(("graph", "label"), D3PM_SAMPLES)
+@pytest.mark.parametrize(("graph", "label"), golden.confidence_marked(D3PM_SAMPLES))
 def test_the_golden_samples(golden_case, graph: str, label: str, form: str) -> None:
     case = golden_case(GOLDENS[graph])
     bound = golden_bound(graph, case)

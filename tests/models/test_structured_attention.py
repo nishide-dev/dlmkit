@@ -1216,6 +1216,7 @@ PINNED_NUMBER_TIME_OUTPUTS = {
 }
 
 
+@pytest.mark.recorded_cpu
 @pytest.mark.parametrize("name", PINNED_NUMBER_TIME_OUTPUTS)
 def test_a_number_given_as_a_tensor_time_reproduces_the_number_time_output(
     name: str,

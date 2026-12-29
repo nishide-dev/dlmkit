@@ -123,7 +123,10 @@ def _gradients(model: ComposedModel) -> list[Tensor]:
 
 
 @pytest.mark.parametrize("explicit", [False, True])
-@pytest.mark.parametrize("process", list(MODELS))
+@pytest.mark.parametrize(
+    "process",
+    ["masked", pytest.param("uniform", marks=pytest.mark.recorded_cpu)],
+)
 def test_the_default_path_is_unchanged(process: str, explicit: bool) -> None:
     objective = (
         ScoreEntropyObjective(score_from="log_probs")

@@ -135,6 +135,7 @@ def test_the_choice_is_not_saved(tmp_path: Path) -> None:
     assert _in_effect(reread) == {"grouped_mm"}
 
 
+@pytest.mark.recorded_cpu
 def test_both_implementations_give_the_same_float32_logits() -> None:
     torch.manual_seed(0)
     network = _network().eval()

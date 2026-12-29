@@ -321,6 +321,7 @@ def _relative_bound(sched: tuple[Tensor, ...]) -> Tensor:
     return 4 * U32 * (logs + 1)
 
 
+@pytest.mark.recorded_cpu
 def test_adjacent_grid_check_rejects_the_kl_from_two_logs() -> None:
     # Negative control: sum_k q_k (log q_k - log p_k), from posterior_log_probs
     # and reverse_log_probs, subtracts two nearly equal logs at x_s = m and

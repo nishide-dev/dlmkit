@@ -75,7 +75,7 @@ def _check(case: GoldenCase, label: str, result) -> None:
         assert result.generator_state_sha256 == entry["generator_state_sha256"]
 
 
-@pytest.mark.parametrize(("name", "label"), RECORDED)
+@pytest.mark.parametrize(("name", "label"), golden.confidence_marked(RECORDED))
 def test_samples_match(golden_case, name: str, label: str) -> None:
     case = golden_case(name)
     model = golden_method(case)
@@ -88,7 +88,7 @@ def test_samples_match(golden_case, name: str, label: str) -> None:
     _check(case, label, run(sampler.sample_bound, model, **options))
 
 
-@pytest.mark.parametrize(("name", "label"), RECORDED)
+@pytest.mark.parametrize(("name", "label"), golden.confidence_marked(RECORDED))
 def test_step_forms_match(golden_case, name: str, label: str) -> None:
     case = golden_case(name)
     model = golden_method(case)

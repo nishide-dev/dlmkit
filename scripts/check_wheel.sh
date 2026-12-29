@@ -20,8 +20,9 @@
 # The test run deselects the tests marked `recorded_environment`, which
 # compare bit for bit with outputs recorded in one environment (they describe
 # that environment, not the declared range, and skip elsewhere): the
-# models' comparisons with the baseline. It fails if a selected test is
-# skipped or none is selected.
+# models' comparisons with the baseline. It also deselects those marked
+# `recorded_cpu`, which hold for one kind of CPU only. It fails if a selected
+# test is skipped or none is selected.
 #
 # torch comes from PyTorch's CPU index. The work directory is created under
 # DLMKIT_CHECK_WHEEL_DIR, TMPDIR or /tmp, in that order, and removed on exit,
@@ -268,7 +269,7 @@ if [ "${tests}" = true ]; then
     env -u PYTHONPATH -u PYTHONHOME -u PYTHONSTARTUP -u PYTHONUSERBASE \
         HF_HUB_OFFLINE=1 CUDA_VISIBLE_DEVICES="" DLMKIT_TEST_INSTALLED_WHEEL=1 \
         DLMKIT_TEST_EXTRAS="${GUARDED_EXTRAS}" \
-        "${python}" -I -m pytest -n "${workers}" -m "not recorded_environment" \
+        "${python}" -I -m pytest -n "${workers}" -m "not recorded_environment and not recorded_cpu" \
         -p no:cacheprovider --basetemp="${work_dir}/pytest" --junitxml="${junit}" \
         "${TESTS[@]}"
     # pytest fails on a failed test and when it collects none; the report

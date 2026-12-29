@@ -251,6 +251,7 @@ def test_a_repeat_that_differs_is_inconclusive_for_the_publisher_only() -> None:
     assert v.probe_item("x", record, "network", "port")["verdict"] == "fail"
 
 
+@pytest.mark.recorded_cpu
 def test_out_of_memory_makes_its_material_inconclusive(tiny: dict[str, Any]) -> None:
     record = tiny["reference"]
     port = copy.deepcopy(tiny["port"])
@@ -266,6 +267,7 @@ def test_out_of_memory_makes_its_material_inconclusive(tiny: dict[str, Any]) -> 
     assert v.judge(record, port, tiny=True)["summary"]["overall"]["verdict"] == "fail"
 
 
+@pytest.mark.recorded_cpu
 def test_out_of_memory_on_loading_makes_the_checkpoints_material_inconclusive(
     tiny: dict[str, Any],
 ) -> None:
@@ -552,6 +554,7 @@ def test_the_tiny_reference_was_made_by_the_publishers_code() -> None:
     assert record["generate_defaults"] == v.SIGNATURE_DEFAULTS
 
 
+@pytest.mark.recorded_cpu
 def test_the_port_meets_the_publishers_tiny_record(tiny: dict[str, Any]) -> None:
     result = tiny["comparison"]
     v.check_result(result)
@@ -711,6 +714,7 @@ def test_a_probe_missing_on_either_side_fails(tiny: dict[str, Any]) -> None:
         assert f"checks/determinism/{side}/G3.chat" in failed
 
 
+@pytest.mark.recorded_cpu
 def test_a_changed_logit_fails_its_step(tiny: dict[str, Any]) -> None:
     reference = copy.deepcopy(tiny["reference"])
     _network(reference)["steps"][1]["logits"]["sha256"] = "0" * 64
@@ -722,6 +726,7 @@ def test_a_changed_logit_fails_its_step(tiny: dict[str, Any]) -> None:
     }
 
 
+@pytest.mark.recorded_cpu
 def test_a_changed_key_fails_its_call(tiny: dict[str, Any]) -> None:
     port = copy.deepcopy(tiny["port"])
     _network(port)["calls"][5]["cache"][1]["keys"]["sha256"] = "0" * 64
@@ -731,6 +736,7 @@ def test_a_changed_key_fails_its_call(tiny: dict[str, Any]) -> None:
     }
 
 
+@pytest.mark.recorded_cpu
 def test_an_extra_call_fails_the_trace(tiny: dict[str, Any]) -> None:
     reference = copy.deepcopy(tiny["reference"])
     calls = _network(reference)["calls"]
@@ -747,6 +753,7 @@ def _generation_item(
     return v.compare_run(reference, port, v.RUN_NAMES[name], tiny=True)
 
 
+@pytest.mark.recorded_cpu
 def test_a_changed_generation_call_is_located(tiny: dict[str, Any]) -> None:
     port = copy.deepcopy(tiny["port"])
     port["generation"]["G2.code"]["calls"][10]["backbone_output"]["sha256"] = "0" * 64
@@ -756,6 +763,7 @@ def test_a_changed_generation_call_is_located(tiny: dict[str, Any]) -> None:
     assert entry["reasons"] == ["calls_equal is false"]
 
 
+@pytest.mark.recorded_cpu
 def test_changed_tokens_fail_the_run(tiny: dict[str, Any]) -> None:
     # A token of the last block, which no write writes.
     last = v.blocks(v.TINY_MAX_NEW_TOKENS, 32) - 1
@@ -927,6 +935,7 @@ def test_equal_but_unregistered_prompts_fail(tiny: dict[str, Any]) -> None:
     assert {"checks/prompt/distilled/code", "generation/G3.code"} <= failed
 
 
+@pytest.mark.recorded_cpu
 def test_a_run_whose_prompt_is_not_its_prompt_item_fails(tiny: dict[str, Any]) -> None:
     # The run's prompt is changed on both sides, the prompt item is not.
     def change(record: dict[str, Any]) -> None:

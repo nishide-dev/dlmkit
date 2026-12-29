@@ -369,6 +369,7 @@ def test_the_references_were_recorded_from_these_weights_and_calls(
             assert entry["guidance"] == call.guidance
 
 
+@pytest.mark.recorded_cpu
 @pytest.mark.parametrize("dtype", sorted(DTYPES))
 @pytest.mark.parametrize("setting", sorted(SETTINGS))
 def test_the_publishers_calls_give_the_recorded_bits(

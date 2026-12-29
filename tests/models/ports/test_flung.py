@@ -335,6 +335,7 @@ def test_the_references_were_recorded_from_these_weights_and_calls(
         assert call.positions[0].tolist() == entry["positions"]
 
 
+@pytest.mark.recorded_cpu
 @pytest.mark.parametrize("name", sorted(DTYPES))
 @pytest.mark.parametrize("setting", sorted(SETTINGS))
 def test_every_call_gives_the_publishers_logits_keys_and_values_bit_for_bit(
@@ -354,6 +355,7 @@ def test_every_call_gives_the_publishers_logits_keys_and_values_bit_for_bit(
         assert result["attention"] == expected["attention"], call
 
 
+@pytest.mark.recorded_cpu
 @pytest.mark.parametrize("name", sorted(DTYPES))
 @pytest.mark.parametrize("setting", sorted(SETTINGS))
 def test_a_whole_state_with_one_time_per_row_gives_the_publishers_logits(

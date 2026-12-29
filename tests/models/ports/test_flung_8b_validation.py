@@ -529,6 +529,7 @@ def test_the_tiny_reference_was_made_by_the_publishers_code() -> None:
     assert record["determinism"]["generation"]["equal"]
 
 
+@pytest.mark.recorded_cpu
 def test_the_port_meets_the_publishers_tiny_record(tiny: dict[str, Any]) -> None:
     result = tiny["comparison"]
     v.check_result(result)
@@ -677,6 +678,7 @@ def test_an_autocast_off_inside_the_calls_fails(tiny: dict[str, Any]) -> None:
     assert "checks/autocast" in _verdicts(reference, port)["failed"]
 
 
+@pytest.mark.recorded_cpu
 def test_a_changed_logit_fails_its_call(tiny: dict[str, Any]) -> None:
     reference = copy.deepcopy(tiny["reference"])
     _call(reference, "sky", 2)["logits"]["sha256"] = "0" * 64
@@ -688,6 +690,7 @@ def test_a_changed_logit_fails_its_call(tiny: dict[str, Any]) -> None:
     }
 
 
+@pytest.mark.recorded_cpu
 def test_a_changed_key_fails_its_call(tiny: dict[str, Any]) -> None:
     reference = copy.deepcopy(tiny["reference"])
     _call(reference, "library-256", 0)["cache"][1]["keys"]["sha256"] = "0" * 64
@@ -696,6 +699,7 @@ def test_a_changed_key_fails_its_call(tiny: dict[str, Any]) -> None:
     }
 
 
+@pytest.mark.recorded_cpu
 def test_an_extra_call_fails_the_case(tiny: dict[str, Any]) -> None:
     reference = copy.deepcopy(tiny["reference"])
     calls = reference["network"]["sky"]["calls"]
@@ -706,6 +710,7 @@ def test_an_extra_call_fails_the_case(tiny: dict[str, Any]) -> None:
     }
 
 
+@pytest.mark.recorded_cpu
 def test_a_changed_generation_call_is_located(tiny: dict[str, Any]) -> None:
     reference = copy.deepcopy(tiny["reference"])
     run = reference["generation"]["sky.default"]

@@ -190,10 +190,18 @@ modes, which the helper chooses and names in its failure message:
   their own scale; a caller that needs them checked tightly passes `atol`, an
   absolute bound that applies in addition.
 
+The CPU matters too, and the helper does not look at it: the kernels of torch and
+MKL depend on the CPU's vector instructions and round differently. The goldens hold
+bit for bit on the maintainers' CPU, which has AVX-512. On another CPU set `DLMKIT_GOLDEN_TOLERANT=1`, which selects
+the tolerant mode, and deselect the marker `recorded_cpu`. CI does both, because its
+machines have various CPUs. The marker is on the samples of the sampler
+`confidence`, among others: which position it commits can depend on the last bits,
+and tokens are compared exactly in both modes.
+
 The fixtures `golden_case` and `published_golden` set one intra-op thread for
-the test that uses them and restore the earlier count afterwards. (The CI
-workers already run with one thread: the root `conftest.py` gives each of the
-24 workers `24 // 24 = 1`.) An unknown case or model name raises `KeyError`
+the test that uses them and restore the earlier count afterwards. (With 24
+workers each already runs with one thread: the root `conftest.py` gives it
+`24 // 24 = 1`.) An unknown case or model name raises `KeyError`
 in both fixtures. A known published model whose file is not available skips
 while `DLMKIT_GOLDEN_PUBLISHED` is unset (or the model was never generated);
 once the variable is set, a missing file fails the test.
@@ -212,6 +220,10 @@ What was measured (all on x86-64 CPUs):
   tensor's largest magnitude (logits differ by up to 1.2e-4); the non-finite
   values and every sampled token were unchanged. ELF-B was unchanged under
   torch 2.7.0, but not with 8 threads.
+- With torch and MKL restricted to AVX2 on the same CPU, the tiny family's
+  comparisons fail bit for bit and pass within the tolerance, except the
+  samples of `confidence`, whose tokens differ. CPUs that have no AVX-512, or are
+  not Intel's, were not tried.
 
 So a test runs with one thread and expects bitwise equality under the locked
 torch. When the lock moves to another torch, the
