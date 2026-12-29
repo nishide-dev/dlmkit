@@ -100,7 +100,7 @@ CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 DLMKIT_PORT_WEIGHTS=<directory> \
 ### C. BD3-LM on the CPU
 
 - **Entry.** `method.bind(model).predict(state)`. No sampler is part of the criterion.
-- **Reference.** `<checkpoint>.cpu.json`, and the publishers' full logits `<checkpoint>.cpu.pt`, which are not in the repository.
+- **Reference.** `<checkpoint>.cpu.json`, and the publishers' full logits `<checkpoint>.cpu.pt`, which are not in the repository. Before the run, the SHA-256 of each tensor in them is checked against the one in `<checkpoint>.cpu.json`.
 - **Criterion.** On the three recorded inputs, the same argmax at every position and a largest absolute difference of at most `1e-4`: the criterion registered [for the original comparison](bd3lm.md). The tests ask for more, the publishers' bit patterns, which the earlier runs gave.
 - **Expected.** 8 tests passed, none skipped, two for each checkpoint. If a test fails, the checkpoint loses `validated` even if the difference is within `1e-4`: the tolerance is not used to excuse a change of bits after the fact.
 
