@@ -70,8 +70,21 @@ print(dlmkit.__version__)
 - **CI** (CPU only, no downloads): the whole test suite with every extra,
   including the comparisons with the recorded reference outputs on tiny
   models, the documentation's examples, and the wheel checks above.
-- **Opt-in local runs** (published weights, not in CI; made with the code of
-  0.4.0 or earlier and not repeated yet for 0.5.0): the comparisons with
+- **Opt-in local runs for 0.5.0** (published weights, not in CI; registered
+  before they were run, and all passed;
+  [the results](validation/registration-0.5.0.md#the-results)): LLaDA-8B Base
+  and Instruct, LLaDA 1.5, Dream-v0 Base and Instruct and DiffuCoder-7B-cpGRPO
+  against the publishers' networks and generation routines, on a GPU, and their
+  networks on the CPU; the four BD3-LM checkpoints against the publishers'
+  network, on the CPU; FLUNG 8B, Nemotron-Labs-Sigma 8B Instruct and its
+  distilled 8B `nfe4` against recorded outputs of the publishers' code, on a
+  GPU; Nemotron-Labs-Diffusion 8B Instruct, on the CPU in float32;
+  DiffusionGemma against transformers' own class, on the CPU in bfloat16; the
+  loading of the MDLM, SEDD, UDLM, Duo and ELF-B files; and `generate` for eight
+  of these checkpoints.
+- **Earlier opt-in local runs** (published weights, not in CI; made with the
+  code of 0.4.0 or earlier; those not named above were not repeated for
+  0.5.0): the comparisons with
   the recorded reference outputs on the mdlm-owt, sedd-small, sedd-noeos-owt and
   ELF-B weights; the ports against the publishers' networks and generation
   routines (LLaDA-8B Base and Instruct, LLaDA 1.5, Dream-v0 Base and

@@ -2,7 +2,7 @@
 
 This page covers DiffusionGemma (`google/diffusiongemma-26B-A4B-it`): DLMKit's class, which extends transformers' own, the form of state its call computes, saving and adapters, and what is not refused. Text only, and for inference only.
 
-Status: implemented (since 0.4.0; the class that extends transformers' since 0.5.0, where it replaced the wrapper of 0.4.0). Its outputs on the published weights have not been compared: that comparison was of the wrapper of 0.4.0. For 0.5.0 only the reading of the published files was checked with this class ([the evidence](../validation/published-ports.md#evidence-diffusiongemma)).
+Status: implemented (since 0.4.0; the class that extends transformers' since 0.5.0, where it replaced the wrapper of 0.4.0). For 0.5.0 it was compared with transformers' own class on the published weights, in bfloat16 on the CPU: the logits of two inputs, and one generation of one canvas by the sampler and by `generate`; every judged item was equal. The checkpoint's status is loading checked, and nothing was compared on a GPU with this class: the larger comparison, on two GPUs, was of the wrapper of 0.4.0 ([the evidence](../validation/published-ports.md#evidence-diffusiongemma)).
 
 ## The class
 

@@ -17,6 +17,7 @@ so that the guard of the extras' tests covers them.
 
 import importlib
 import inspect
+import json
 import os
 import re
 import shutil
@@ -24,6 +25,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -745,6 +747,40 @@ def _evidence() -> dict[str, tuple[list[str], str, str]]:
             text,
         )
     return sections
+
+
+def test_the_records_manifest_of_the_registered_run_agrees_with_its_page() -> None:
+    """The form of the manifest, and its commit and counts against the page.
+    The records are outside the repository: their digests are not checked."""
+    page = ROOT / "docs/validation/registration-0.5.0.md"
+    manifest = json.loads(page.with_suffix(".records-manifest.json").read_text())
+    assert set(manifest) == {"code_commit", "description", "summary", "files"}
+    text = page.read_text(encoding="utf-8")
+    results = text.split("\n## The results\n")[1]
+    assert re.findall(r"commit `([0-9a-f]{40})`", results) == [manifest["code_commit"]]
+    summary = manifest["summary"]
+    assert list(summary) == list("ABCDEFGH")
+    paths = [file["path"] for file in manifest["files"]]
+    assert paths and len(set(paths)) == len(paths)
+    assert {path.split("/")[0] for path in paths} == {*"abcdefgh", "setup"}
+    for file in manifest["files"]:
+        assert set(file) == {"path", "role", "sha256", "size"}
+        assert not file["path"].startswith("/") and ".." not in file["path"]
+        assert re.fullmatch(r"[0-9a-f]{64}", file["sha256"]) and file["size"] > 0
+
+    counts: dict[str, list[tuple[int, int]]] = {}
+    for group, result in re.findall(r"^\| ([A-H]) \|.*\| ([^|]+) \|$", results, re.M):
+        found = re.findall(r"(\d+) of (\d+)", result)
+        counts.setdefault(group, []).extend((int(a), int(b)) for a, b in found)
+
+    def recorded(entry: dict[str, Any]) -> list[tuple[int, int]]:
+        if "passed" in entry:
+            assert entry["failed"] == 0 and entry.get("skipped", 0) == 0
+            return [(entry["passed"], entry.get("tests", entry.get("judged")))]
+        nested = [value for value in entry.values() if isinstance(value, dict)]
+        return [pair for value in nested for pair in recorded(value)]
+
+    assert {g: recorded(entry) for g, entry in summary.items()} == counts
 
 
 def test_the_loading_page_names_the_rows_with_a_file_that_was_not_read() -> None:

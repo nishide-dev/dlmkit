@@ -159,7 +159,10 @@ tokens = model.generate(prompt, max_new_tokens=128)
 print(tokenizer.decode(tokens[0, prompt.shape[1] :], skip_special_tokens=True))
 ```
 
-This example needs a GPU and was not run in this form.
+This example needs a GPU and was not run in this form. On LLaDA's recorded
+runs, one of them with the default settings and a similar prompt, `generate`
+gave the tokens of the publisher's routine
+([evidence](docs/validation/published-ports.md#evidence-llada-8b-instruct)).
 [Loading weights](docs/models/loading.md#known-checkpoints) lists the
 published checkpoints, each with its method, its sampler and its call of
 `generate`; models without a `generate` are sampled with a sampler.

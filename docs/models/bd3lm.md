@@ -2,7 +2,7 @@
 
 This page covers reading the published BD3-LM checkpoints: the repositories, the settings of the method stored in them, the tokenizer and the comparison with the publishers' network. It is for anyone who loads or fine-tunes these checkpoints.
 
-Status: implemented (0.2.0): reading the four published OWT checkpoints. Compared with the publishers' network, they first missed the comparison's pre-registered criterion; after the port was corrected to compute the rotary frequencies with the publishers' float32 expression, the same comparison met it in every case ([the record](../validation/bd3lm.md)). It was met again by `BD3LM`, the class of this page, and the four have the status validated ([the evidence](../validation/published-ports.md#evidence-bd3-lm)). The results on published weights on this page are from the code of 0.4.0 or earlier and are not repeated yet for 0.5.0 ([what this means](../validation/published-ports.md#the-known-checkpoints-status-and-evidence)).
+Status: implemented (0.2.0): reading the four published OWT checkpoints. Compared with the publishers' network, they first missed the comparison's pre-registered criterion; after the port was corrected to compute the rotary frequencies with the publishers' float32 expression, the same comparison met it in every case ([the record](../validation/bd3lm.md)). It was met again by `BD3LM`, the class of this page, last in the run for 0.5.0, and the four have the status validated ([the evidence](../validation/published-ports.md#evidence-bd3-lm)). The other results on published weights on this page are from the code of 0.4.0 or earlier and were not repeated for 0.5.0.
 
 ## The model
 

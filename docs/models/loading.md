@@ -31,7 +31,7 @@ tokens = model.generate(prompt, max_new_tokens=128)
 print(tokenizer.decode(tokens[0, prompt.shape[1] :], skip_special_tokens=True))
 ```
 
-This example was not run with `generate`; what was compared on the published weights is under the [status](#known-checkpoints) of each checkpoint.
+This example was not run in this form. `generate` of this model was compared on the publisher's recorded runs, one of them with the default settings and a prompt close to this one ([the evidence](../validation/published-ports.md#evidence-llada-8b-instruct)); for the other checkpoints see the [status](#known-checkpoints) of each.
 
 There are three entry points for weights:
 
@@ -128,7 +128,7 @@ output = sampler.sample(
   - **loading checked**: the files were read into the class with nothing missing, unexpected or mismatched, or converted with every tensor kept. The status says nothing about the outputs.
   - **not verified**: DLMKit claims nothing about the checkpoint with this class.
 
-  The statuses are results of 0.4.0 and are not repeated yet for 0.5.0, which changed how the samplers and the evaluation take a model ([what this means](../validation/published-ports.md#the-known-checkpoints-status-and-evidence)). No call of the column `generate` was run on published weights for 0.5.0.
+  The statuses are results of 0.5.0: the comparisons [registered for it](../validation/registration-0.5.0.md) were run on the published weights of the 22 checkpoints that are validated or loading checked, and all passed ([the evidence](../validation/published-ports.md#the-known-checkpoints-status-and-evidence)). The status is not about the column `generate`. `generate` was compared with the publisher's routine for `llada-8b-instruct`, `dream-v0-instruct-7b`, `diffucoder-7b-cpgrpo`, `flung-8b`, `nemotron-labs-sigma-8b-instruct` and `nemotron-labs-sigma-distill-8b-nfe4` on a GPU, and for `nemotron-labs-diffusion-8b-instruct` and `diffusiongemma-26b-a4b-it` on the CPU, on recorded or registered runs. For the other rows it was not.
 
   Results obtained with the `DiffusionLanguageModel` of 0.3.0 do not count. CI does not run the comparisons on published weights.
 

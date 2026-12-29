@@ -1,6 +1,8 @@
 # The comparisons registered for 0.5.0
 
-Status: **registered, not run.** This page fixes what will be compared on the published weights for 0.5.0, with which reference, by which rule and with which command, before any of it is run. The results will be written in [the evidence of each checkpoint](published-ports.md#the-known-checkpoints-status-and-evidence), not here.
+Status: **run on 29 December 2026; every registered comparison passed** ([The results](#the-results)). The page from the next paragraph to the results is as it was registered, before any of it was run.
+
+This page fixes what will be compared on the published weights for 0.5.0, with which reference, by which rule and with which command, before any of it is run. The results will be written in [the evidence of each checkpoint](published-ports.md#the-known-checkpoints-status-and-evidence), not here.
 
 0.5.0 changed how the samplers take a model and its method, and gave five classes a `generate`. The statuses of the table are results of 0.4.0 and are not carried over: a checkpoint stays `validated` only if every comparison registered for it here passes on the candidate.
 
@@ -259,3 +261,31 @@ The items, the inputs and the judgement of A to F are those of the earlier compa
 - `compare_generate.py` (H) and `published_gate_diffusion_gemma_cpu.py` (G) are new.
 
 That the tools can fail is tested on tiny models, without published weights: `test_compare_generate.py` and `test_gate_diffusion_gemma_cpu.py` change a token, a length, a count, a logit or the loading and require the comparison to fail; `test_flung_8b_validation.py`, `test_sigma_8b_validation.py`, `test_8b_validation.py`, `test_gate.py` and `test_gate_families.py` do so for the older tools. `test_progress.py` kills a process and requires that what it judged is kept and listed by the next attempt, `test_gate_families.py` kills the comparison of F when only a worker knows a verdict and requires the same, `test_published_ddit.py` requires that substituted publisher logits are refused, and `test_8b_validation.py` and `test_compare_generate.py` that a record other than the manifest's is.
+
+## The results
+
+The candidate was commit `805d988dce4b9797adc0dafe58ec15848661212d`. Each comparison was run once, from its unmodified tree, and passed. There was no second attempt, no failure, no error, no skipped test and no item that was not run. What each checkpoint's status rests on is in [the evidence](published-ports.md#the-known-checkpoints-status-and-evidence).
+
+| | Compared | Result |
+|---|---|---|
+| A | six checkpoints on one GPU: the logits; the samplers' tokens | 6 of 6 tests; 12 of 12 |
+| B | the same six on the CPU: the logits and the token ids | 12 of 12 tests |
+| C | four BD3-LM checkpoints on the CPU | 8 of 8 tests |
+| D | FLUNG 8B | 189 of 189 registered items, 3 of 3 about the loading; 8 observations, not judged |
+| D | the two Nemotron-Labs-Sigma checkpoints | 39 of 39 registered items, 6 of 6 about the loading; 1 observation, not judged |
+| E | the loading of seven checkpoints on the CPU | 7 of 7 tests |
+| F | Nemotron-Labs-Diffusion 8B Instruct on the CPU | 88 of 88 comparisons, 16 of them of `generate` |
+| G | DiffusionGemma on the CPU | 45 of 45 items, 1 of them of `generate`; 4 recorded and not judged |
+| H | `generate` of LLaDA-8B-Instruct, Dream-v0-Instruct-7B and DiffuCoder-7B-cpGRPO | 9 of 9 items, 9 of 9 and 10 of 10 |
+| H | `generate` of FLUNG 8B | 8 of 8 items |
+| H | `generate` of the two Nemotron-Labs-Sigma checkpoints | 6 of 6 items |
+
+**What follows for the table.** No status changes: 13 checkpoints stay `validated`, 9 `loading checked` and 17 `not verified`.
+
+**What was not judged.** In G, four outputs in the uncached form differ from transformers', as [the evidence](published-ports.md#evidence-diffusiongemma) describes. The report of F also repeats the verdict of an earlier record, the first CPU set of the generation routine: fail, with two of its 16 runs not passed. That set was not run here, and its fail stands.
+
+**The environment** was the registered one: Python 3.11.17, torch 2.15.0 (built for CUDA 13.2), transformers 5.26.0, safetensors 0.8.0 and tokenizers 0.23.3; for A, D and H one NVIDIA RTX 6000 Ada Generation with cuDNN 9.26.0.
+
+**The commands** were those above but for three things: the reports were written to other paths; the names of the logs, of the tests' reports and of the output directories of D have the number of the attempt; and a wrapper script set the variables with the input paths, those for offline use and those that keep a token from being read, and kept the output.
+
+**The records** are kept outside this repository. [`registration-0.5.0.records-manifest.json`](registration-0.5.0.records-manifest.json) lists each with its SHA-256 and size, and holds the counts above. It hashes the stored copies: the reports in JSON are what the tools wrote, byte for byte, and in the other files placeholders stand for what names the machine and for times.
