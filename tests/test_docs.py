@@ -480,6 +480,16 @@ def test_the_headers_of_the_readmes_are_the_same() -> None:
             ]
         )
     assert images[0] == images[1]
+    # Where each link leads. The first is the site of the documentation.
+    assert [link for link in links[0] if not link.startswith("#")] == [
+        "https://nishide-dev.github.io/dlmkit/",
+        "docs/index.md",
+        "docs/models/index.md",
+        "docs/validation/overview.md",
+        "docs/README-ja.md",
+        "LICENSE",
+        "docs/releases/README.md",
+    ]
     assert links[0][4] == "docs/README-ja.md"
     assert links[1][4] == "README.md"
     # The badges on Python and the libraries lead to a section, whose heading
