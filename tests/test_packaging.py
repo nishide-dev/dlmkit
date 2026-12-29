@@ -597,25 +597,11 @@ def test_the_package_is_published_from_a_checked_tag() -> None:
             "vars.PYPI_PUBLISH == 'true'",
             "!github.event.repository.private",
         ]
-    # The job that uploads needs no permission on the repository, and runs
-    # nothing of it.
+    # The job that uploads needs no permission on the repository. What it runs
+    # is checked in tests/test_workflows.py.
     assert workflow["permissions"] == {}
     assert jobs["build"]["permissions"] == {"contents": "read"}
     assert jobs["publish"]["permissions"] == {}
-    assert not any("run" in step for step in jobs["publish"]["steps"])
-    # It uploads with the token of the environment `pypi`. The action makes
-    # attestations with Trusted Publishing only. Its option skip-existing, which
-    # would pass over a file with other contents, is not set.
-    assert jobs["publish"]["environment"]["name"] == "pypi"
-    (upload,) = [
-        step
-        for step in jobs["publish"]["steps"]
-        if step["uses"].startswith("pypa/gh-action-pypi-publish@")
-    ]
-    assert upload["with"] == {
-        "password": "${{ secrets.PYPI_API_TOKEN }}",
-        "attestations": False,
-    }
     # The uv of CI.
     version = yaml.safe_load(CI.read_text(encoding="utf-8"))["env"]["UV_VERSION"]
     assert workflow["env"]["UV_VERSION"] == version
