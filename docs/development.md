@@ -260,9 +260,8 @@ images have the colours for the other ground, and the near-black or cream part o
 the word is hard to see.
 
 The READMEs refer to these images by relative paths. These resolve in the repository,
-but not in the sdist, which holds `README.md` without `docs/`, nor in the
-package's metadata, which holds the text of `README.md` alone. Before the
-package is published to an index, the README's images need absolute URLs.
+but not in the sdist, which holds `README.md` without `docs/`. In the package's
+metadata the build makes them absolute ([The wheel](#the-wheel)).
 
 The templates in `overrides/` hold the logo of the header, the top of the home
 page and the bands. The first lines of each say what differs from the theme.

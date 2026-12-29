@@ -32,8 +32,9 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run
 
 The tests run on the CPU. Those that need published weights, or the environment
 in which some outputs were recorded, are skipped elsewhere.
-[Development](docs/development.md) covers the tests of the extras, the check of
-the wheel, the documentation site and its figures.
+[Development](docs/development.md) covers the tests of the extras, the checks of
+the wheel and of the files that a release uploads, the documentation site and its
+figures.
 
 ## Code, tests and documents
 
