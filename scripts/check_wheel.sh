@@ -85,6 +85,7 @@ TESTS=(
     tests/models/test_embedding_diffusion_config.py
     tests/models/test_embedding_diffusion_loading.py
     tests/models/test_flung_config.py
+    tests/models/test_flung_generate.py
     tests/models/test_flung_loading.py
     tests/models/test_flung_network.py
     tests/models/test_llada_config.py
@@ -160,6 +161,7 @@ TESTS=(
     "tests/test_docs.py::test_documented_examples_run[docs/models/embedding-diffusion.md]"
     "tests/test_docs.py::test_documented_examples_run[docs/models/bd3lm.md]"
     "tests/test_docs.py::test_documented_examples_run[docs/models/udlm-and-duo.md]"
+    "tests/test_docs.py::test_documented_examples_run[docs/models/flung.md]"
     "tests/test_docs.py::test_documented_examples_run[docs/models/nemotron-labs-diffusion.md]"
 )
 # The directories of tests/extras that hold some of TESTS: the root

@@ -261,7 +261,9 @@ def test_the_declarations_of_the_network() -> None:
     assert not model.reads_tokens
     assert (model.vocab_size, model.embedding_dim) == (cases.VOCAB, cases.HIDDEN)
     assert model.config._attn_implementation == "sdpa"
-    assert not model.can_generate() and not hasattr(model, "generate")
+    # What generate computes is checked in test_flung_generate.py.
+    assert "generate" in vars(FlungModel)
+    assert not model.can_generate() and not hasattr(model, "generation_config")
 
 
 def test_the_embeddings_are_not_replaced_nor_resized() -> None:
