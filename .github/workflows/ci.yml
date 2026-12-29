@@ -122,6 +122,8 @@ jobs:
 
   # The tests of the extras. DLMKIT_TEST_EXTRAS names the extras installed: the
   # root conftest.py fails the run if one of their tests is skipped or none ran.
+  # So the comparisons that would skip here are deselected (marked
+  # recorded_environment).
   extras:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -145,7 +147,7 @@ jobs:
       - name: Pytest
         env:
           DLMKIT_TEST_EXTRAS: accelerate,datasets,lightning,lm-eval,mauve,peft
-        run: uv run --no-sync pytest -n "${TEST_WORKERS}" tests/extras
+        run: uv run --no-sync pytest -n "${TEST_WORKERS}" -m "not recorded_environment" tests/extras
 
       # Quantized loading with torchao, in its own dependency group: installed
       # after the other tests, which it would otherwise slow down (transformers
