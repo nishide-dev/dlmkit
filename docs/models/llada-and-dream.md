@@ -2,7 +2,7 @@
 
 This page covers the LLaDA and Dream ports: the models, their methods and training objective, the agreement with the publishers' networks, PEFT and quantization, and how their samplers reproduce the publishers' generation routines. It is for anyone who fine-tunes or generates with these models.
 
-Status: implemented (first released in 0.1.0; later additions are noted where they are described)
+Status: implemented (first released in 0.1.0; later additions are noted where they are described). The results on published weights on this page are from the code of 0.4.0 or earlier and are not repeated yet for 0.5.0 ([what this means](../validation/published-ports.md#the-known-checkpoints-status-and-evidence)).
 
 ## The LLaDA model
 

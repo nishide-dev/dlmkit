@@ -60,7 +60,7 @@ assert tokens.shape == (1, 12)
 assert torch.equal(tokens[:, :4], prompt)
 ```
 
-LLaDA, Dream, Nemotron-Labs-Diffusion, Nemotron-Labs-Sigma and FLUNG have a `generate` of this kind, each with the arguments of its publisher's routine, and DiffusionGemma has transformers' own. The other models are sampled with a sampler, as in section 4. [LLaDA's `generate`](../models/llada-and-dream.md#lladas-generate) describes the arguments and what was checked.
+LLaDA, Dream, Nemotron-Labs-Diffusion, Nemotron-Labs-Sigma and FLUNG have a `generate` of this kind, and DiffusionGemma has transformers' own. The other models are sampled with a sampler, as in section 4. The arguments are DLMKit's, not the publisher's: each `generate` takes a limited set of settings, some under another name than in the publisher's code, and refuses the rest (`TypeError`), so a call copied from a model card can fail. Each section has a table that sets the arguments beside the publisher's, and says what was checked: [LLaDA](../models/llada-and-dream.md#lladas-generate), [Dream and DiffuCoder](../models/llada-and-dream.md#dreams-generate), [Nemotron-Labs-Diffusion](../models/nemotron-labs-diffusion.md#generate), [Nemotron-Labs-Sigma](../models/nemotron-labs-sigma.md#generate) and [FLUNG](../models/flung.md#generate).
 
 ## 3. Compute the training loss
 
@@ -142,7 +142,7 @@ else:
 
 ## 6. Evaluate
 
-`evaluate` takes the model and, as the samplers do, the method; a task that generates also takes the sampler, as `sampler=`. The record describes the network (its class and the SHA-256 of its configuration; the SHA-256 of its weights only with `weights_sha256=True`, as here) and the method (its components, its time input, and the SHA-256 of its own tensors, `None` here because LLaDA's method holds none).
+`evaluate` takes the model and, as the samplers do, the method as `method=`; a task that generates also takes a sampler, as `sampler=`. Either may be left out when the model's class declares a default that needs no setting. Dream, Nemotron-Labs-Sigma and FLUNG declare a sampler that needs one, so a task that generates has to be given `sampler=` for them ([which, and why](../concepts/evaluation/index.md#running-and-records)). The record describes the network (its class and the SHA-256 of its configuration; the SHA-256 of its weights only with `weights_sha256=True`, as here) and the method (its components, its time input, and the SHA-256 of its own tensors, `None` here because LLaDA's method holds none).
 
 ```python
 from dlmkit.evaluation import HeldOutBatchOneLoss, evaluate
