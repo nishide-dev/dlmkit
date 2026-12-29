@@ -145,6 +145,20 @@ datasets 5.1.0, lightning 2.5.0, lm-eval 0.4.13 and peft 0.22.0. Not run at the 
   distributions, among them the guard of the lower-bound check's list of tests.
   The check does not list it.
 
+`bash scripts/check_dist.sh WORK_DIR` builds the two files that a release uploads
+to a package index, the source distribution and the wheel built from it, checks
+their metadata and long description with twine, and installs each into a fresh
+environment, where a tiny model takes a training step and is sampled. It uploads
+nothing. `WORK_DIR` must not exist yet; the script leaves it in place, with the files
+in `WORK_DIR/dist`. The long description is `README.md` with its relative links
+pointed at the version's tag on GitHub (`pyproject.toml`), so links in `README.md`
+stay relative. The build rewrites only two relative forms, inline
+Markdown links without a title and `<img src="path" ...>` tags; write the links and
+images of `README.md` in these forms.
+`tests/test_packaging.py` renders the built long description and fails if a link or
+image of any form is still relative. It does not open the URLs, check the section
+after `#`, or show how the package index displays the page.
+
 ## The documentation site
 
 The documentation site (https://nishide-dev.github.io/dlmkit/) is built with

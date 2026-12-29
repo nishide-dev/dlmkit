@@ -1,19 +1,33 @@
 name: Release
 
 # Publishes the GitHub Release of a pushed version tag, with
-# docs/releases/<tag>.md as its body (procedure: docs/releases/README.md).
+# docs/releases/<tag>.md as its body, then builds the distribution, checks it
+# and uploads it to PyPI (procedure: docs/releases/README.md).
+#
+# The upload uses Trusted Publishing: PyPI accepts the identity of this
+# workflow (this file's name, this repository and the environment `pypi`), so
+# no token is stored. The jobs `build` and `publish` are skipped until the
+# repository variable PYPI_PUBLISH is `true`, which the owner sets after
+# registering the publisher on PyPI, and while the repository is private: the
+# page on PyPI links to files of the repository. They never run in a fork.
 on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
+# Each job names the permissions it needs.
+permissions: {}
+
+env:
+  # The uv of ci.yml.
+  UV_VERSION: "0.13.9"
 
 jobs:
   release:
     # The self-hosted runner that also runs CI (label: dlmkit-ci).
     runs-on: [self-hosted, dlmkit-ci]
     timeout-minutes: 5
+    permissions:
+      contents: write
     env:
       TAG: ${{ github.ref_name }}
       NOTE: docs/releases/${{ github.ref_name }}.md
@@ -42,3 +56,58 @@ jobs:
         run: |
           gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" \
             --verify-tag --title "DLMKit ${TAG}" --notes-file "${NOTE}"
+
+  # On a GitHub-hosted runner, as `publish`: a fresh machine for the files that
+  # users install.
+  build:
+    needs: release
+    if: ${{ github.repository == 'nishide-dev/dlmkit' && vars.PYPI_PUBLISH == 'true' && !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          require-checksums: true
+          enable-cache: false
+
+      - name: Build the distribution and check it
+        env:
+          WORK_DIR: ${{ runner.temp }}/check-dist
+        run: bash scripts/check_dist.sh "${WORK_DIR}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: ${{ runner.temp }}/check-dist/dist/
+          if-no-files-found: error
+
+  # The only job that can ask for the identity PyPI trusts. It uploads the
+  # files `build` checked, with attestations (the action's default), and runs
+  # no code of the repository or of its dependencies. The action supports
+  # GitHub-hosted runners; self-hosted ones are best effort. Its option
+  # skip-existing stays off, so that a file that differs from the one already on
+  # PyPI under the same name fails the job.
+  publish:
+    needs: build
+    if: ${{ github.repository == 'nishide-dev/dlmkit' && vars.PYPI_PUBLISH == 'true' && !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+    environment:
+      name: pypi
+      url: https://pypi.org/project/dlmkit/
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
