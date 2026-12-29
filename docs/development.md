@@ -63,8 +63,8 @@ adapter's directory given to `from_pretrained`; and the evaluation callbacks of
 environment, not from `src/`, in the test process and in a process it starts
 (the run removes `PYTHONPATH` and the like from the environment). A skipped
 test, none selected, or a listed test file or directory none of whose tests
-ran fails the check (read from pytest's JUnit report). CI runs it after the
-import checks.
+ran fails the check (read from pytest's JUnit report). CI runs it in the
+job `lowest`.
 
 The marker `recorded_environment` is carried by the models' comparisons
 with the baseline of `tests/baseline`: the comparison of the models with
