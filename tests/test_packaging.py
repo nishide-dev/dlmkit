@@ -7,9 +7,12 @@ import tarfile
 import tomllib
 import zipfile
 from email.parser import Parser
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
+import yaml
+from markdown_it import MarkdownIt
 
 import dlmkit
 from dlmkit import _optional
@@ -17,6 +20,7 @@ from dlmkit import _optional
 ROOT = Path(__file__).resolve().parents[1]
 NOTICES = "THIRD_PARTY_NOTICES.md"
 CI = ROOT / ".github" / "workflows" / "ci.yml"
+RELEASE = ROOT / ".github" / "workflows" / "release.yml"
 
 
 def _pyproject() -> dict:
@@ -49,11 +53,13 @@ def _tested_pythons() -> set[str]:
 def test_metadata() -> None:
     project = _project()
 
-    assert (ROOT / project["readme"]).is_file()
-    assert set(project["urls"]) == {"Repository", "Issues", "Changelog"}
+    # The README is rewritten at the build (tested on the built metadata below).
+    assert project["dynamic"] == ["readme"]
+    urls = dict(project["urls"])
+    assert urls.pop("Documentation") == "https://nishide-dev.github.io/dlmkit/"
+    assert set(urls) == {"Repository", "Issues", "Changelog"}
     assert all(
-        url.startswith("https://github.com/nishide-dev/dlmkit")
-        for url in project["urls"].values()
+        url.startswith("https://github.com/nishide-dev/dlmkit") for url in urls.values()
     )
     pythons = {
         classifier.rsplit(" :: ", 1)[1]
@@ -461,6 +467,150 @@ def test_sdist_holds_the_licence_and_the_notices(sdist: Path) -> None:
         names = set(archive.getnames())
     top = f"dlmkit-{version}"
     assert {f"{top}/LICENSE", f"{top}/{NOTICES}", f"{top}/pyproject.toml"} <= names
+
+
+def _long_description(metadata: str) -> str:
+    message = Parser().parsestr(metadata)
+    assert message["Description-Content-Type"] == "text/markdown"
+    description = message.get_payload()
+    assert isinstance(description, str)
+    return description
+
+
+class _Destinations(HTMLParser):
+    """The destination of each link, image and other reference of a page."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.found: list[tuple[str, str]] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        for name, value in attrs:
+            if name in ("href", "src", "poster"):
+                self.found.append((tag, value or ""))
+            elif name == "srcset":
+                candidates = (value or "").split(",")
+                self.found += [
+                    (tag, one.split()[0]) for one in candidates if one.split()
+                ]
+
+
+def _destinations(markdown: str) -> list[tuple[str, str]]:
+    """(tag, destination) of every reference in the rendered Markdown, so in
+    whatever form it was written; code is text and holds none."""
+    parser = _Destinations()
+    parser.feed(MarkdownIt("commonmark").enable("table").render(markdown))
+    return parser.found
+
+
+def _relative(markdown: str) -> list[str]:
+    return [
+        target
+        for _, target in _destinations(markdown)
+        if not re.match(r"https?://|mailto:|#", target)
+    ]
+
+
+def _code(markdown: str) -> list[str]:
+    tokens = MarkdownIt("commonmark").enable("table").parse(markdown)
+    inline = [child for token in tokens for child in token.children or []]
+    return [
+        t.content for t in (*tokens, *inline) if t.type.startswith(("fence", "code"))
+    ]
+
+
+@pytest.mark.parametrize(
+    ("form", "expected"),
+    [
+        ("[a](docs/a.md)", ["docs/a.md"]),
+        ('[a](docs/a.md "title")', ["docs/a.md"]),
+        ("[a](<docs/a b.md>)", ["docs/a%20b.md"]),
+        ("[a][b]\n\n[b]: docs/a.md", ["docs/a.md"]),
+        ("![a](docs/a.svg)", ["docs/a.svg"]),
+        ('<a href="docs/a.md">a</a>', ["docs/a.md"]),
+        ("<p><img alt='' src='docs/a.svg'></p>", ["docs/a.svg"]),
+        (
+            '<source srcset="docs/a.svg 1x, docs/b.svg 2x">',
+            ["docs/a.svg", "docs/b.svg"],
+        ),
+        ("| a |\n|---|\n| [a](/a.md) |", ["/a.md"]),
+        ("[a](//host/a)", ["//host/a"]),
+        ("[a](https://host/a) [b](#b) <https://host/a>", []),
+        ("`[a](docs/a.md)`\n\n```\n[a](docs/a.md)\n```", []),
+    ],
+)
+def test_a_relative_destination_is_found_in_every_form(
+    form: str, expected: list[str]
+) -> None:
+    assert _relative(form) == expected
+
+
+def test_no_link_or_image_of_the_long_description_is_relative(
+    wheel: Path, sdist: Path
+) -> None:
+    # A package index resolves no relative link or image. The build rewrites
+    # the forms README.md uses; a form it does not rewrite is found here.
+    version = _project()["version"]
+    with zipfile.ZipFile(wheel) as archive:
+        name = f"dlmkit-{version}.dist-info/METADATA"
+        description = _long_description(archive.read(name).decode())
+    with tarfile.open(sdist) as archive:
+        file = archive.extractfile(f"dlmkit-{version}/PKG-INFO")
+        assert file is not None
+        assert _long_description(file.read().decode()) == description
+
+    assert _relative(description) == []
+
+    # The rewritten ones name files of the repository: the images on the host
+    # that serves files, the links on the one that shows pages.
+    pages = f"https://github.com/nishide-dev/dlmkit/blob/v{version}/"
+    files = f"https://raw.githubusercontent.com/nishide-dev/dlmkit/v{version}/"
+    for tag, base in (("a", pages), ("img", files)):
+        targets = [t for name, t in _destinations(description) if name == tag]
+        rewritten = [t.removeprefix(base) for t in targets if t.startswith(base)]
+        assert rewritten
+        missing = [t for t in rewritten if not (ROOT / t.partition("#")[0]).is_file()]
+        assert not missing, missing
+        other = files if tag == "a" else pages
+        assert not any(t.startswith(other) for t in targets)
+
+    # Nothing else of the README changes, its code included.
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert _code(description) == _code(readme)
+    for base in (pages, files):
+        description = description.replace(base, "")
+    assert description.strip() == readme.strip()
+
+
+def test_the_package_is_published_from_a_checked_tag_without_a_token() -> None:
+    workflow = yaml.safe_load(RELEASE.read_text(encoding="utf-8"))
+    # YAML 1.1 reads the key `on` as true.
+    assert workflow[True] == {"push": {"tags": ["v*"]}}
+    jobs = workflow["jobs"]
+    # The tag, the version and the note are checked before the files are
+    # built, and the files before they are uploaded.
+    assert jobs["build"]["needs"] == "release"
+    assert jobs["publish"]["needs"] == "build"
+    # Skipped in a fork, until the owner sets the variable, and in a private
+    # repository.
+    for name in ("build", "publish"):
+        condition = jobs[name]["if"].removeprefix("${{").removesuffix("}}")
+        assert [part.strip() for part in condition.split("&&")] == [
+            "github.repository == 'nishide-dev/dlmkit'",
+            "vars.PYPI_PUBLISH == 'true'",
+            "!github.event.repository.private",
+        ]
+    # Only the job that uploads can ask for the publisher's identity, and it
+    # runs nothing of the repository.
+    assert workflow["permissions"] == {}
+    assert jobs["build"]["permissions"] == {"contents": "read"}
+    assert jobs["publish"]["permissions"] == {"id-token": "write"}
+    assert jobs["publish"]["environment"]["name"] == "pypi"
+    assert not any("run" in step for step in jobs["publish"]["steps"])
+    assert "secrets." not in RELEASE.read_text(encoding="utf-8")
+    # The uv of CI.
+    version = yaml.safe_load(CI.read_text(encoding="utf-8"))["env"]["UV_VERSION"]
+    assert workflow["env"]["UV_VERSION"] == version
 
 
 def test_notices_name_each_file_with_third_party_material() -> None:
