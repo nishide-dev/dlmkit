@@ -51,7 +51,7 @@ The families are those of [the table](../concepts/methods.md#the-families) that 
 - **A method with weights of its own** in `DiffusionModule`: DDP, resuming and the moving average, with a component that only the tests have.
 - **LoRA**: only the adapters train, for LLaDA, Dream, Nemotron-Labs-Diffusion, MDLM, BD3-LM, SEDD, UDLM, ELF and DLMKit's Transformer; saved adapters read back to the same predictions; with the adapters disabled the outputs are the base model's, bit for bit. Merged models are compared with the adapted ones within empirical thresholds, measured on these small models and not derived from an error bound. FLUNG, Nemotron-Labs-Sigma and DiffusionGemma are tested with seeded random adapters, for inference.
 - **Evaluation.** The full record is compared with a recorded one for DLMKit's Transformer with MDLM and for LLaDA. For the other families the tests check that the tasks run and that the record names the model and the method that ran; their values are not compared with a reference.
-- **The lm-evaluation-harness adapter**: its texts and likelihoods are those of the sampler and the bound called directly, for LLaDA, Dream, Nemotron-Labs-Diffusion and MDLM; texts only for SEDD and DiffusionGemma.
+- **The lm-evaluation-harness adapter**: its texts and likelihoods are those of the sampler and the bound called directly, for LLaDA, Dream, Nemotron-Labs-Diffusion and MDLM; texts only for SEDD, DiffusionGemma and FLUNG.
 - **`device_map`** on the CPU, and with a block on the disk, against the same save read whole: every family. Nothing was run across several devices in the test suite.
 - **torchao**: int8 weight-only quantization of small Dream and Nemotron-Labs-Diffusion models, against the same models quantized with torchao directly.
 
@@ -106,7 +106,7 @@ Nothing below was run, or no agreement was judged.
 
 **MDLM and BD3-LM**: a GPU with the two classes; on the published weights, the loss and the gradients, BD3-LM's sampler, and everything else beyond the runs above; the lm-evaluation-harness adapter with BD3-LM, and with MDLM beyond the one small example; merging LoRA adapters into BD3-LM; reading BD3-LM's range of times from an offloaded scalar.
 
-**FLUNG and Nemotron-Labs-Sigma**: on the published weights, everything beyond the run above, among it another GPU model, another dtype or other releases, saving the weights and reading them back, the unrounded float32 values of Nemotron-Labs-Sigma's `noise_schedule.increment_values` (other than through the SHA-256 of the whole file), and the Nemotron-Labs-Sigma checkpoints other than those two; the lm-evaluation-harness adapter; merging LoRA adapters into FLUNG, and whether merging into Nemotron-Labs-Sigma gives the adapted model's outputs; sampling from Nemotron-Labs-Sigma dispatched with `preload_module_classes`.
+**FLUNG and Nemotron-Labs-Sigma**: on the published weights, everything beyond the run above, among it another GPU model, another dtype or other releases, saving the weights and reading them back, the unrounded float32 values of Nemotron-Labs-Sigma's `noise_schedule.increment_values` (other than through the SHA-256 of the whole file), and the Nemotron-Labs-Sigma checkpoints other than those two; the lm-evaluation-harness adapter with Nemotron-Labs-Sigma, and with FLUNG beyond the texts of one small model; merging LoRA adapters into FLUNG, and whether merging into Nemotron-Labs-Sigma gives the adapted model's outputs; sampling from Nemotron-Labs-Sigma dispatched with `preload_module_classes`.
 
 **SEDD, UDLM and Duo**
 

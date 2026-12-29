@@ -527,7 +527,7 @@ A cast to a lower precision and back to float32 can round the range, and `time_r
 
 ## 14. FLUNG
 
-The published model is for inference only: `flung_method()`, without an objective, refuses the loss. The network reads a continuous state and also holds the embedding table whose rows give the clean states; the bound object finds it through the model's own declaration, so there is nothing to pass. The preset sampler `flung_sampler()` has the published tokenizer's ids; the small vocabulary here needs its own.
+The published model is for inference only: `flung_method()`, without an objective, refuses the loss. The network reads a continuous state and also holds the embedding table whose rows give the clean states; the bound object finds it through the model's own declaration, so there is nothing to pass. The preset sampler `flung_sampler()` has the published tokenizer's ids; the small vocabulary here needs its own. The model's [`generate`](../models/flung.md#generate) runs the same sampler.
 
 ```python
 from dlmkit.methods import flung_method, flung_sampler
@@ -538,7 +538,7 @@ flung = FlungModel(FlungConfig(vocab_size=64, d_model=32, depth=2, n_heads=4))
 with tempfile.TemporaryDirectory() as directory:
     flung.save_pretrained(directory)
     flung = AutoModel.from_pretrained(directory)
-assert type(flung) is FlungModel and not hasattr(flung, "generate")
+assert type(flung) is FlungModel
 
 method = flung_method()
 bound = method.bind(flung)
@@ -553,6 +553,18 @@ out = FLUNGBlockSampler(4, max_new_tokens=8, eos_token_id=0, pad_token_id=0).sam
     generator=torch.Generator().manual_seed(0),
 )
 assert torch.equal(out.tokens[:, :4], prompt)
+
+# generate runs this method and this sampler, which the class declares.
+# It returns the tokens up to the end of the row.
+ids = flung.generate(
+    prompt,
+    max_new_tokens=8,
+    steps=4,
+    eos_token_id=0,
+    pad_token_id=0,
+    generator=torch.Generator().manual_seed(0),
+)
+assert torch.equal(ids, out.tokens[:, : out.lengths[0]])
 
 try:
     flung_method().loss(flung, {"input_ids": clean})

@@ -40,6 +40,7 @@ from dlmkit.methods import (
     diffusion_gemma_method,
     dream_method,
     dream_sampler,
+    flung_method,
     llada_method,
     llada_sampler,
     mdlm_method,
@@ -53,6 +54,8 @@ from dlmkit.models import (
     BD3LMConfig,
     DreamConfig,
     DreamModel,
+    FlungConfig,
+    FlungModel,
     LLaDAModelLM,
     MDLMConfig,
     NemotronLabsDiffusionConfig,
@@ -66,6 +69,7 @@ from dlmkit.samplers import (
     BlockDiffusionSampler,
     DiffusionGemmaSampler,
     DreamSampler,
+    FLUNGBlockSampler,
     LLaDASampler,
     MaskedAncestralSampler,
     NemotronDiffusionSampler,
@@ -476,6 +480,60 @@ def test_nemotron_diffusions_own_defaults_give_what_given_ones_give() -> None:
     with pytest.raises(ValueError, match="whole number of blocks"):
         declared.generate_until(GENERATE)
     assert counted.calls == 0
+
+
+def test_flungs_sampler_is_asked_for_with_its_length() -> None:
+    """A generation request without a sampler is refused in the words of
+    ``default_sampler()``, whatever its length, before the model is called.
+    Built with the length, the declared sampler takes requests of that length,
+    one at a time."""
+    torch.manual_seed(1)
+    model = FlungModel(
+        FlungConfig(vocab_size=FEW, d_model=8, depth=1, n_heads=1)
+    ).eval()
+    with torch.no_grad():
+        model.output_head.proj.bias[7] = 5.0  # a word, not a special token
+    counted = Counter(model)
+    with pytest.raises(TypeError, match="FlungModel needs max_new_tokens") as wanted:
+        model.default_sampler()
+    requests = [_request("generate_until", text, {}) for text in ("1 + 2 =", "3 =")]
+    for alone in (
+        HarnessLM(model, _few_words()),
+        HarnessLM(model, _few_words(), max_gen_toks=2048),
+    ):
+        for asked in (requests, GENERATE):
+            with pytest.raises(TypeError) as raised:
+                alone.generate_until(asked)
+            assert str(raised.value) == str(wanted.value)
+    # Likelihoods are refused for the method, which has no masked bound, when
+    # the adapter is built: no sampler is asked for.
+    with pytest.raises(IncompatibleComponentsError, match="HasMaskingSchedule"):
+        HarnessLM(model, _few_words(), likelihood_time_samples=2)
+    assert counted.calls == 0
+
+    options: dict[str, Any] = {"seed": 3, "max_gen_toks": 9}
+    given = HarnessLM(
+        model,
+        _few_words(),
+        method=flung_method(),
+        sampler=FLUNGBlockSampler(
+            64, max_new_tokens=9, eos_token_id=151645, pad_token_id=151643
+        ),
+        **options,
+    )
+    own = model.default_sampler(max_new_tokens=9)
+    declared = HarnessLM(model, _few_words(), sampler=own, **options)
+    texts = declared.generate_until(requests)
+    assert texts == given.generate_until(requests)
+    assert len(texts[0].split()) == 9
+    assert same_values(declared.get_model_info(), given.get_model_info())
+    calls = counted.calls
+    with pytest.raises(ValueError, match="give seq_len 13"):
+        declared.generate_until(GENERATE[:1])
+    batched = HarnessLM(model, _few_words(), sampler=own, batch_size=2, **options)
+    with pytest.raises(ValueError, match="generates one row"):
+        batched.generate_until([requests[0]] * 2)
+    assert counted.calls == calls
 
 
 def test_dreams_sampler_is_asked_for_and_its_method_is_not() -> None:

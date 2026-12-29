@@ -23,7 +23,7 @@ from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods.method import BoundMethod
 from dlmkit.methods.presets import flung_method
 from dlmkit.models.flung.modeling_flung import FlungModel
-from dlmkit.samplers import SamplerOutput
+from dlmkit.samplers import FLUNGBlockSampler, SamplerOutput
 from dlmkit.types import DiffusionState, Prediction
 from tests.baseline import inputs
 from tests.models.ports import test_flung_generation as generation
@@ -145,6 +145,34 @@ def test_the_adapters_change_the_samples(dtype: torch.dtype, tmp_path: Path) -> 
     assert not torch.equal(mine[0].tokens, base[0].tokens)
     with peft_model.disable_adapter():
         assert_same_samples(sample(bound), base)
+
+
+def test_the_adapted_model_generates_with_its_class_defaults(tmp_path: Path) -> None:
+    """Without a method, the sampler and ``generate`` (which PEFT hands to the
+    model inside) give the tokens of the method written; ``generate`` cuts them
+    where the row ends."""
+    peft_model = adapted(tmp_path)
+    prompt = inputs.tokens(1, 5, seed=33)
+    settings: dict[str, Any] = {"stable_stop": 0, "max_new_tokens": 12}
+    settings |= {"eos_token_id": 3, "pad_token_id": 0}
+    sampler = FLUNGBlockSampler(4, **settings)
+
+    def sample(**given: Any) -> tuple[SamplerOutput, Tensor]:
+        generator = torch.Generator().manual_seed(9)
+        options: dict[str, Any] = {"prompt_ids": prompt, "seq_len": 17, **given}
+        out = sampler.sample(peft_model, generator=generator, **options)
+        return out, generator.get_state()
+
+    assert_same_samples(sample(), sample(method=flung_method()))
+    declared, _ = sample()
+    assert declared.lengths is not None
+    options: dict[str, Any] = {"steps": 4, **settings}
+    options["generator"] = torch.Generator().manual_seed(9)
+    generated = peft_model.generate(prompt, **options)
+    assert_same(generated, declared.tokens[:, : int(declared.lengths[0])], "tokens")
+    with peft_model.disable_adapter():
+        options["generator"] = torch.Generator().manual_seed(9)
+        assert not torch.equal(peft_model.generate(prompt, **options), generated)
 
 
 def test_a_saved_adapter_reads_back_to_the_same_predictions(tmp_path: Path) -> None:
