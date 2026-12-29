@@ -409,22 +409,26 @@ def test_the_configuration_chooses_the_sampler(steps: int | None) -> None:
         settings["score_temp"] = 1.0
         fields = DISTILLED | {"native_nfe": steps}
     model = _model(**fields)
-    assert to_config(model.default_sampler()) == {
+    assert to_config(model.default_sampler(max_new_tokens=9)) == {
         "type": "nemotron_sigma",
         **settings,
         "guidance_scale": 1.0,
         # None: the sampler reads the configuration's, or the learned ends.
         "sampling_gamma_bounds": None,
-        "max_new_tokens": 128,
+        "max_new_tokens": 9,
     }
     assert not vars(model).keys() & {"default_sampler", "default_method"}
 
 
 def test_the_declared_sampler_takes_generates_settings() -> None:
     declared = _model().default_sampler
-    assert to_config(declared()) == to_config(nemotron_sigma_sampler())
+    assert to_config(declared(max_new_tokens=128)) == to_config(
+        nemotron_sigma_sampler()
+    )
     distilled = _model(**DISTILLED).default_sampler
-    assert to_config(distilled()) == to_config(nemotron_sigma_distilled_sampler(2))
+    assert to_config(distilled(max_new_tokens=128)) == to_config(
+        nemotron_sigma_distilled_sampler(2)
+    )
     for kind, settings, sampler in SETTINGS.values():
         build = distilled if kind else declared
         assert to_config(build(max_new_tokens=NEW, **settings)) == to_config(sampler)
@@ -449,7 +453,7 @@ def test_the_configuration_is_read_at_each_call() -> None:
     model = _model()
     model.config.native_family, model.config.native_nfe = "phased_dmd", 4
     model.config.block_size = 4
-    sampler = model.default_sampler()
+    sampler = model.default_sampler(max_new_tokens=NEW)
     assert (sampler.steps, sampler.block_length) == (4, 4)
     # The prompt's write, 4 + 1 calls on each of two blocks, the first's write.
     assert _output(model, PROMPT, max_new_tokens=NEW).nfe == 1 + 2 * 5 + 1
@@ -662,8 +666,9 @@ def test_the_record_is_that_of_the_defaults_written(distilled: bool) -> None:
     model = _model(**(DISTILLED if distilled else {}))
     written = _written(model)
     expected = _evaluated(model, **written)
-    assert _evaluated(model) == expected
-    assert _evaluated(model, method=written["method"]) == expected
+    declared = model.default_sampler(max_new_tokens=128)
+    assert _evaluated(model, sampler=declared) == expected
+    assert _evaluated(model, method=written["method"], sampler=declared) == expected
     sampler = json.dumps(json.loads(expected)["conditions"]["sampler"])
     assert "nemotron_sigma" in sampler
     assert ("fresh_x0" in sampler) is distilled
@@ -675,6 +680,31 @@ def test_the_record_is_that_of_the_defaults_written(distilled: bool) -> None:
         return result.results["a"].to_json()
 
     assert swept() == swept(method=written["method"])
+
+
+@pytest.mark.parametrize("distilled", [False, True])
+def test_the_length_is_asked_for_where_no_sampler_is_given(distilled: bool) -> None:
+    """The sampler generates one number of tokens, which these entries do not
+    tell the class: ``evaluate`` refuses in the words of ``default_sampler()``,
+    which name the way out, also for the length that ``generate`` has by
+    default; ``generate`` has its own."""
+    model = _model(**(DISTILLED if distilled else {}))
+    counted = Counter(model)
+    with pytest.raises(TypeError) as wanted:
+        model.default_sampler()
+    message = str(wanted.value)
+    assert message.startswith("NemotronLabsSigmaModel needs max_new_tokens")
+    assert "sampler=model.default_sampler(max_new_tokens=N)" in message
+    with pytest.raises(TypeError) as settings:  # no other setting stands for it
+        model.default_sampler(steps=2, block_length=4)
+    assert str(settings.value) == message
+    omitted: list[dict[str, Any]] = [{}, {"method": nemotron_sigma_method()}]
+    for given in omitted:
+        with pytest.raises(TypeError) as raised:
+            _evaluated(model, **given)
+        assert str(raised.value) == message
+    assert counted.calls == 0
+    assert _output(model, PROMPT).sequences.shape == (1, P + 128)
 
 
 IDS = [[5, 6, 7, 8], [9, 10, 11, 12]]
@@ -698,8 +728,8 @@ def test_an_entry_that_the_family_cannot_use_refuses_alike() -> None:
         (
             ValueError,
             "generates one row",
-            written,
-            lambda **given: _evaluated(model, 2, **given),
+            method,
+            lambda **given: _evaluated(model, 2, sampler=written["sampler"], **given),
         ),
         (ValueError, "for inference only", method, scored(loss)),
         (IncompatibleComponentsError, "HasMaskingSchedule", method, scored(bound)),
@@ -751,7 +781,8 @@ def test_the_defaults_are_read_inside_a_wrapper_and_the_calls_go_through_it(
     assert_same_bits(actual.tokens, expected.tokens, "tokens")
     assert counted.calls == expected.nfe
 
-    record = _evaluated(wrapper)
+    sampler = inner.default_sampler(max_new_tokens=128)
+    record = _evaluated(wrapper, sampler=sampler)
     assert counted.calls > cast(int, expected.nfe)
     assert record == _evaluated(wrapper, **_written(inner))
     # These wrappers pass no method on, as for any transformers model.
@@ -981,7 +1012,8 @@ def test_the_model_is_not_one_of_transformers_generation(tmp_path: Path) -> None
     (tmp_path / "generation_config.json").write_text(json.dumps(settings))
     again = AutoModel.from_pretrained(tmp_path)
     assert type(again) is NemotronLabsSigmaModel and isinstance(again, PreTrainedModel)
-    assert to_config(again.default_sampler()) == to_config(model.default_sampler())
+    samplers = [m.default_sampler(max_new_tokens=NEW) for m in (again, model)]
+    assert to_config(samplers[0]) == to_config(samplers[1])
     assert_same_bits(_ids(again, max_new_tokens=NEW), expected, "tokens")
 
 

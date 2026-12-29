@@ -483,10 +483,12 @@ def test_nemotron_diffusions_own_defaults_give_what_given_ones_give() -> None:
 
 
 @pytest.mark.parametrize("distilled", [False, True])
-def test_sigmas_own_defaults_give_what_given_ones_give(distilled: bool) -> None:
-    """The default sampler takes one prompt at a time and generates 128 tokens:
-    a request for another number, or a batch of several, is refused before the
-    model is called."""
+def test_sigmas_sampler_is_asked_for_with_its_length(distilled: bool) -> None:
+    """The sampler generates one number of tokens, so it is asked for with that
+    number: a generation request without one is refused in the words of
+    ``default_sampler()``, with the adapter's own default length, a request's or
+    any other, before the model is called; likelihood requests do not reach it.
+    Built with the length, it takes requests of that length, one at a time."""
     fields: dict[str, Any] = (
         {"native_family": "phased_dmd", "native_nfe": 2} if distilled else {}
     )
@@ -496,31 +498,54 @@ def test_sigmas_own_defaults_give_what_given_ones_give(distilled: bool) -> None:
     )  # fmt: skip
     torch.manual_seed(1)
     model = NemotronLabsSigmaModel(config).eval()
-    options: dict[str, Any] = {"seed": 3, "batch_size": 1, "max_gen_toks": 128}
-    sampler = (
-        NemotronSigmaSampler(2, method="fresh_x0", block_length=32, score_temp=1.0)
-        if distilled
-        else NemotronSigmaSampler(32, method="ddpm", block_length=64, score_temp=0.75)
-    )
-    method = nemotron_sigma_method()
-    given = HarnessLM(model, _few_words(), method=method, sampler=sampler, **options)
-    declared = HarnessLM(model, _few_words(), **options)
+    counted = Counter(model)
+    with pytest.raises(TypeError, match="needs max_new_tokens") as wanted:
+        model.default_sampler()
     requests = [
         _request("generate_until", text, {"until": []}) for text in ("1 + 2 =", "3")
     ]
+    short = _request("generate_until", "3", {"max_gen_toks": 9})
+    for alone in (
+        HarnessLM(model, _few_words()),
+        HarnessLM(model, _few_words(), max_gen_toks=128),
+    ):
+        for asked in (requests, [short]):
+            with pytest.raises(TypeError) as raised:
+                alone.generate_until(asked)
+            assert str(raised.value) == str(wanted.value)
+    # The method, which the class declares, has no likelihood; no sampler is
+    # asked for.
+    with pytest.raises(IncompatibleComponentsError, match="HasMaskingSchedule"):
+        HarnessLM(model, _few_words(), likelihood_time_samples=2).loglikelihood(SCORE)
+    assert counted.calls == 0
+
+    options: dict[str, Any] = {"seed": 3, "max_gen_toks": 9}
+    sampler = (
+        NemotronSigmaSampler(
+            2, method="fresh_x0", block_length=32, score_temp=1.0, max_new_tokens=9
+        )
+        if distilled
+        else NemotronSigmaSampler(
+            32, method="ddpm", block_length=64, score_temp=0.75, max_new_tokens=9
+        )
+    )
+    method = nemotron_sigma_method()
+    given = HarnessLM(model, _few_words(), method=method, sampler=sampler, **options)
+    own = model.default_sampler(max_new_tokens=9)
+    declared = HarnessLM(model, _few_words(), sampler=own, **options)
     texts = declared.generate_until(requests)
     assert texts == given.generate_until(requests)
     assert all(texts)
     assert same_values(declared.get_model_info(), given.get_model_info())
-    counted = Counter(model)
+    calls = counted.calls
     other = _request("generate_until", "3", {"max_gen_toks": 64})
     with pytest.raises(ValueError, match="max_new_tokens positions after it"):
         declared.generate_until([other])
-    batched = HarnessLM(model, _few_words(), batch_size=2, max_gen_toks=128)
+    batched = HarnessLM(model, _few_words(), sampler=own, batch_size=2, max_gen_toks=9)
     same = [_request("generate_until", "3", {"until": []})] * 2
     with pytest.raises(ValueError, match="generates one row"):
         batched.generate_until(same)
-    assert counted.calls == 0
+    assert counted.calls == calls
 
 
 def test_dreams_sampler_is_asked_for_and_its_method_is_not() -> None:

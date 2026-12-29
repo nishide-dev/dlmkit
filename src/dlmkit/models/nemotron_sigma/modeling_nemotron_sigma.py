@@ -500,15 +500,26 @@ class NemotronLabsSigmaModel(DiffusionPreTrainedModel, Ministral3PreTrainedModel
     ) -> "NemotronSigmaSampler":
         """The sampler of this model's configuration, with the settings of
         :meth:`generate` that are given in the place of its own: what
-        ``generate`` uses, and what evaluation uses without ``sampler=``.
+        ``generate`` uses.
 
         Without ``native_family`` in the configuration it is
         :func:`~dlmkit.methods.nemotron_sigma_sampler`; with it, a distilled
         checkpoint, :func:`~dlmkit.methods.nemotron_sigma_distilled_sampler` for
         the configuration's number of steps (``native_nfe``) and block length
         (``block_size``). The sampler itself refuses other ``steps`` for a
-        distilled checkpoint when it runs. It generates ``max_new_tokens``
-        tokens, 128 unless given, after one prompt."""
+        distilled checkpoint when it runs.
+
+        ``max_new_tokens`` has to be given, although it is a keyword with the
+        value ``None``: the sampler generates that number of tokens and no
+        other.
+
+        Raises:
+            TypeError: Without ``max_new_tokens``. Evaluation calls this without
+                arguments when ``sampler=`` is left out, and so refuses.
+            TypeError, ValueError: If ``native_family``, ``native_nfe`` or
+                ``sampling_gamma_bounds`` were changed in the configuration to
+                values it does not take, or a setting is invalid.
+        """
         from dlmkit.methods import (
             nemotron_sigma_distilled_sampler,
             nemotron_sigma_sampler,
@@ -527,6 +538,14 @@ class NemotronLabsSigmaModel(DiffusionPreTrainedModel, Ministral3PreTrainedModel
             preset = nemotron_sigma_distilled_sampler(native_nfe)
             if block_length is None:
                 block_length = self.config.block_size
+        if max_new_tokens is None:
+            raise TypeError(
+                "NemotronLabsSigmaModel needs max_new_tokens, the number of tokens "
+                "its sampler generates: the sampler generates that number and no "
+                "other, and the configuration does not tell it. Where a sampler is "
+                "taken, pass sampler=model.default_sampler(max_new_tokens=N), with "
+                "N the number of tokens that the task or the request generates"
+            )
         given = {
             "steps": steps,
             "method": transition,
