@@ -7,6 +7,7 @@ The changes of each version are recorded in one file per version. The body of th
 | Version | Note |
 |---|---|
 | (unreleased) | [unreleased.md](unreleased.md) |
+| 0.5.1 | [v0.5.1.md](v0.5.1.md) |
 | 0.5.0 | [v0.5.0.md](v0.5.0.md) |
 | 0.4.0 | [v0.4.0.md](v0.4.0.md) |
 | 0.3.0 | [v0.3.0.md](v0.3.0.md) |
@@ -55,7 +56,7 @@ There is no heading at the top. The title of the GitHub release is `DLMKit v<ver
 
 ## Release procedure
 
-1. On a working branch, change the version in `pyproject.toml` and `src/dlmkit/__init__.py` to the version being released (such as `0.1.0`, without `.dev`), and run `uv lock`. In `README.md`, change the tag in the two install commands of "Installation"; make the same change in `docs/README-ja.md`, and change the tag in "Installation" of `docs/index.md` (its text and its install commands).
+1. On a working branch, change the version in `pyproject.toml` and `src/dlmkit/__init__.py` to the version being released (such as `0.1.0`, without `.dev`), and run `uv lock`. The install commands of the documents name no version, so they stay.
 2. Rename `unreleased.md` to `v<version>.md`, and rewrite its first paragraph to describe that version. Add a row to the index above, and recreate `unreleased.md` in the starting form above.
 3. Pass the pre-commit check (the command in `CLAUDE.md`). Then run the whole suite with the comparisons that CI leaves out, in the recorded environment: `DLMKIT_BASELINE_STRICT=1 uv run pytest -n 24`, which refuses to start while `DLMKIT_GOLDEN_TOLERANT=1` is set ([Development](../development.md#continuous-integration)). Open a PR, and merge it into `main` with a merge commit.
 4. Put an annotated tag on the merge commit on `main`, and push it. Replace `0.1.0` in the following example with the version being released.
@@ -67,71 +68,102 @@ There is no heading at the top. The title of the GitHub release is `DLMKit v<ver
    ```
 
 5. Pushing the tag runs `.github/workflows/release.yml`, which checks that the tag matches the package version and that `docs/releases/<tag>.md` exists and is not empty, and then creates the GitHub release with that file as its body. If any of these does not hold, it fails without creating the release.
-6. Once publishing on PyPI is set up (next section), the same run then builds the source distribution and the wheel, checks them with `scripts/check_dist.sh`, and uploads them to PyPI after the approval that the environment `pypi` asks for. Until then, its jobs `build` and `publish` are skipped.
+6. The same run then builds the source distribution and the wheel, checks them with `scripts/check_dist.sh`, and uploads them to PyPI after the owner approves the deployment to the environment `pypi`. These jobs, `build` and `publish`, need the setup of the next section, and are skipped while the repository variable `PYPI_PUBLISH` is not `true`.
 
 ## Publishing on PyPI
 
-DLMKit is not on PyPI yet. `release.yml` uploads with Trusted Publishing: PyPI trusts the identity of the workflow, and no token is stored. An upload cannot be replaced: PyPI never accepts a file name again, even after the file or the project is deleted. A broken version is yanked (installers then skip it, unless a requirement pins exactly that version) and followed by a new version.
+`release.yml` uploads with an API token of PyPI. The token is the secret `PYPI_API_TOKEN` of the GitHub environment `pypi`, so only the job `publish` can read it, only for a tag matching `v*`, and only after the owner's approval. The files are uploaded without attestations, which the action makes with Trusted Publishing only.
 
-#### If the upload fails
+An upload cannot be replaced: PyPI never accepts a file name again, even after the file or the project is deleted. A broken version is yanked (installers then skip it, unless a requirement pins exactly that version) and followed by a new version.
+
+### Setting it up, once
+
+The owner does this before pushing the tag of the first version to upload. If the variable is not set when the tag is pushed, `build` and `publish` are skipped, and that version is not uploaded.
+
+- [x] Make the repository public. The page on PyPI links to files of the repository at the version's tag, and `release.yml` does not upload from a private repository.
+- [x] On GitHub, create the environment `pypi`, limit it to tags matching `v*`, and require the owner's approval.
+- [ ] On PyPI, with two-factor authentication on, create an API token whose scope is the entire account. The first upload needs this scope: the project does not exist yet, and a token can be limited only to a project that exists.
+- [ ] Store the token as a secret of the environment, not of the repository. The command asks for the value; do not write it on the command line or in a file.
+
+  ```bash
+  gh secret set PYPI_API_TOKEN --env pypi --repo nishide-dev/dlmkit
+  ```
+
+- [ ] Set the repository variable that switches the upload on.
+
+  ```bash
+  gh variable set PYPI_PUBLISH --body true --repo nishide-dev/dlmkit
+  ```
+
+The first version to upload is 0.5.1. Its documents and its note say that DLMKit is on PyPI, so the upload is part of the release: before the tag, upload the two files that `scripts/check_dist.sh` built to TestPyPI by hand, which tests the name and the metadata, and do the setup above. The tags up to `v0.5.0` hold the earlier workflow and a long description with relative links, so they are not uploaded.
+
+### After the first upload
+
+Replace the token of the entire account, which can upload to every project of the account, in one of two ways:
+
+- **A token for the project.** On PyPI, create a token whose scope is the project `dlmkit-torch`, store it with the same `gh secret set` command, and delete the first token on PyPI.
+- **Trusted Publishing**, which stores no token and adds attestations. On PyPI, in the project's "Publishing" settings, add the publisher: owner `nishide-dev`, repository `dlmkit`, workflow `release.yml`, environment `pypi`. In the job `publish` of `release.yml`, remove `password` and `attestations: false`, and give the job the permission `id-token: write`; `tests/test_packaging.py` and `tests/test_workflows.py` check these lines. Then delete the secret on GitHub and the token on PyPI.
+
+### The name of the distribution
+
+The distribution is named `dlmkit-torch`, and the package it installs is `dlmkit`. The name `dlmkit` is not available: PyPI refuses a name that reads like the name of an existing project, taking `l`, `i` and `1` as one character, `o` and `0` as one, and ignoring `-`, `_` and `.`, and under this rule `dlmkit` reads like the existing project `dimkit`. TestPyPI, the test instance of PyPI, refused an upload of 0.5.1 under the name `dlmkit` as too similar to an existing project. The versions up to 0.5.0, which are only in the Git repository, are named `dlmkit`.
+
+PyPI checks the name of a new project at the first upload, not before, so `dlmkit-torch` is settled only when that upload has succeeded.
+
+### If the upload fails
 
 Re-run only the failed jobs ("Re-run failed jobs"), never all jobs: the GitHub release already exists by then, so a full re-run fails at the step that creates it, and nothing after it runs.
 
 - **`build` failed.** Nothing was uploaded. Re-run the failed jobs.
-- **`publish` failed.** One of the two files may be on PyPI already. Look at the files of the version on PyPI ("Download files"), and compare their SHA-256 with those of the artifact `dist` of the run.
+- **`publish` failed because the name was refused** (the message says so). Nothing was uploaded, and running the job again does not help. Settle another name, change the places listed below, and release a new version. Until then, do what the end of this section says for an upload that cannot be completed.
+- **`publish` failed because the token is missing or not accepted.** Nothing was uploaded. Without the secret, the action turns to Trusted Publishing, and fails because the job cannot ask for an identity. Store the token again, and re-run the failed jobs.
+- **`publish` failed otherwise.** One of the two files may be on PyPI already. Look at the files of the version on PyPI ("Download files"), and compare their SHA-256 with those of the artifact `dist` of the run.
   - **No file is there, or one is there and its SHA-256 is the artifact's.** Re-run the failed jobs. `publish` takes the same artifact again, without building. PyPI accepts a file that is identical to the one it has without storing it again, and the missing file is added.
   - **A file is there with another SHA-256, or the artifact has expired.** Do not upload anything more for this version. Yank it on PyPI, and release a new version.
 
 Never build files again for a version that has a file on PyPI, so do not re-run `build` then: the two files of a version must come from one checked build. Leave the action's option `skip-existing` off. It is not needed for the case above, and it would pass over a file of the same name with other contents instead of failing. PyPI takes no new file for a version more than 14 days after its first upload. If the files themselves must change, release a new version.
 
-This procedure follows PyPI's source code; it has not been tried.
+Never move or replace the tag of the version, whatever failed: the GitHub release and the links of the page on PyPI name it.
 
-### Setting it up, once
+**If the upload cannot be completed at all**, the documents and the note name a version that PyPI does not have. On `main`, replace the commands for PyPI in "Installation" of `README.md`, `docs/README-ja.md` and `docs/index.md` (and in `tests/test_releases.py`, which expects them) with the one that installs from the tag, `pip install "dlmkit-torch @ git+https://github.com/nishide-dev/dlmkit.git@v<version>"`, if no earlier version is on PyPI. Add a dated remark with that command to the note of the version and to the body of its GitHub release. The documents at the tag cannot be changed. Undo the change of the documents when a version is on PyPI.
 
-- [ ] **Settle the name of the distribution.** PyPI refuses a name that reads like the name of an existing project, taking `l`, `i` and `1` as one character, `o` and `0` as one, and ignoring `-`, `_` and `.`. `dlmkit` and the existing project `dimkit` read the same under this rule, so PyPI is expected to refuse `dlmkit`. The import name can stay `dlmkit`; the places that another name changes are listed below.
-- [ ] Make the repository public (the checks below). The page on PyPI links to files of the repository at the version's tag, and `release.yml` does not upload from a private repository.
-- [ ] On GitHub, create the environment `pypi`, limit it to tags matching `v*`, and require the owner's approval.
-- [ ] On PyPI, with two-factor authentication on, add a pending publisher in the account's "Publishing" page: the settled name, owner `nishide-dev`, repository `dlmkit`, workflow `release.yml`, environment `pypi`. It does not reserve the name, and it expires after 30 days without an upload.
-- [ ] Set the repository variable `PYPI_PUBLISH` to `true`.
-
-Then release a new version. The tags up to `v0.5.0` hold the earlier workflow and a long description with relative links, so they are not uploaded.
+This procedure follows the source code of PyPI and of the action; it has not been tried.
 
 ### Places that hold the name of the distribution
 
-With another name, change these. `import dlmkit` and the directory `src/dlmkit` stay.
+The import name does not depend on it: `import dlmkit` and the directory `src/dlmkit` stay. If the name has to change again, change these:
 
-- `pyproject.toml`: `name`, and the extra `eval` (`dlmkit[lm-eval]`). Then run `uv lock`.
-- `src/dlmkit/_optional.py`: the message that names the extra to install. The same text is expected by `scripts/check_wheel.sh`, `tests/test_optional.py`, `tests/test_import_boundary.py` and `tests/evaluation/test_mauve_arguments.py`, and the target of the alias extra by `tests/test_packaging.py`.
-- Look-ups of the installed version, `importlib.metadata.version("dlmkit")`: `scripts/check_dist.sh`, and `scripts/check_wheel.sh` twice (the comparison with `dlmkit.__version__`, and the list of versions printed at the end).
-- Look-ups through a list of names that holds `dlmkit`, in `tests/models/ports/` (`diffusion_gemma_validation.py`, `flung_validation.py`, `sigma_validation.py`) and `experiments/` (`duo_owt_bound/run.py`, `mdlm_owt_bound/run.py`, `publisher_agreement/duo_bound/cross_check.py`, `remdm/run.py`, `sedd_zero_shot/run.py`, `zero_shot/run.py`). Most of these catch the missing distribution, so they do not fail: they record no version of DLMKit.
-- File names of the built distributions: `scripts/check_wheel.sh` (`dlmkit-*.whl`), and `tests/test_packaging.py` (`dlmkit-*.whl`, `dlmkit-*.tar.gz`, `dlmkit-<version>.dist-info/`, and the top directory of the source distribution). In these names a `-` of the distribution's name becomes `_`.
-- `.github/workflows/release.yml`: the URL of the environment `pypi`.
-- The install commands in `README.md`, `docs/README-ja.md` and `docs/index.md`, and the name of the distribution in `docs/licensing.md` and `CLAUDE.md`.
+- `pyproject.toml`: `name`, and the extra `eval` (`dlmkit-torch[lm-eval]`). Then run `uv lock`.
+- `src/dlmkit/_optional.py`: the message that names the extra to install. The same text is expected by `scripts/check_wheel.sh`, `tests/test_optional.py`, `tests/test_import_boundary.py`, `tests/data/test_packing.py` and `tests/evaluation/test_mauve_arguments.py`.
+- `tests/test_packaging.py`: `DISTRIBUTION`, and `FILES`, the form in file names, where a `-` becomes `_`.
+- `scripts/check_wheel.sh`: the file name of the wheel, the look-up of the installed version, and the list of versions printed at the end. `scripts/check_dist.sh`: the look-up of the installed version.
+- `.github/workflows/release.yml`: the URL of the environment `pypi`, which `tests/test_workflows.py` expects too.
+- The install commands and the sentence that states the two names in `README.md`, `docs/README-ja.md` and `docs/index.md`, the same commands in `tests/test_releases.py`, and the name of the distribution in `docs/licensing.md` and `CLAUDE.md`.
+- This page: the scope of the project's token under "After the first upload", "The name of the distribution", and this list.
+- `docs/releases/unreleased.md`: say under `## Changed` that the distribution has another name, and under `## Compatibility` how to replace the old one.
 
-### Installation text, in the first version on PyPI
+The notes of the released versions, `docs/releases/v*.md`, stay: their install commands name the Git tag of their version, where the distribution has the name they give.
 
-The documents say that DLMKit is not on a package index, which is true until the first upload. The README of the uploaded version becomes its page on PyPI, so change the text in the release PR of that version, and merge the PR only when everything above is done. If the upload fails, put the text back until it succeeds. Replace that sentence and the two commands in "Installation" of `README.md`, `docs/README-ja.md` and `docs/index.md` with the following (`<name>` is the settled name), and drop the tags from step 1 of the release procedure.
+The records that experiments and validation tools write have the key `dlmkit` for the version, which they read from `dlmkit.__version__`; it does not depend on the distribution's name.
 
-````markdown
-DLMKit needs Python 3.11 or later.
+## Settings of the public repository
 
-```bash
-uv add <name>                          # in a uv project
-pip install <name>                     # or with pip
-pip install "<name>[accelerate,peft]"  # with extras
-```
+The repository has been public since 2026-12-30.
 
-On Linux, PyPI's torch is a CUDA build of several gigabytes with its libraries. For
-another build, such as CPU only, install torch from
-[PyTorch's index](https://pytorch.org/get-started/locally/) first, or in a uv
-project set [the index of torch](https://docs.astral.sh/uv/guides/integration/pytorch/).
-````
+**Done once, before that:**
 
-## Checks before making the repository public
+- CI was moved to GitHub-hosted runners, and no self-hosted runner is registered.
+- The earlier workflow runs were deleted.
 
-Before the first publication, finish the following.
+**To keep as they are.** The first two are in files of the repository, and `tests/test_workflows.py` checks them. The others are settings on GitHub, which no test sees; look at them again when the settings of the repository change.
 
-- [ ] **Move CI off the self-hosted runner on the shared machine.** Move it to GitHub-hosted runners or to isolated, disposable runners, so that the code of external PRs never runs on the shared machine. `ci.yml` and `release.yml` now name GitHub-hosted runners only. This is done when a run of `main` has passed there and the self-hosted runners are removed from the repository's settings: while one is registered, a PR can change the workflow to use it.
-- [x] **Pin the workflow actions by commit SHA.** Write `actions/checkout` and `astral-sh/setup-uv` with full commit SHAs, not version tags, and keep the version in a comment, because tags can be moved.
-- [ ] **Switch on private vulnerability reporting when the repository becomes public.** `SECURITY.md` sends reports there, and they cannot be made until it is on.
-- [ ] Check that the tracked files, issues and PRs contain no records of internal work and nothing machine-specific.
+- The workflows run on GitHub-hosted runners only. Never register a self-hosted runner: while one is registered, a PR can change a workflow to use it, and run its code on that machine.
+- Every action is named by a full commit SHA, with its version in a comment, because tags can be moved. GitHub's setting requires the SHA too.
+- Only these actions are allowed: those owned by GitHub, `astral-sh/setup-uv` and `pypa/gh-action-pypi-publish`. A workflow that needs another one needs this setting changed first.
+- Workflows of pull requests from forks wait for approval, for all outside contributors.
+- Private vulnerability reporting is on; `SECURITY.md` sends reports there.
+- Secret scanning with push protection, and Dependabot alerts, are on.
+- `main` has a ruleset: it cannot be deleted or force-pushed, and a change needs a pull request with the check `passed`.
+- Squash and rebase merging are off, because the validation records cite commits.
+
+**For every change:** tracked files, commits, issues and PRs hold no records of internal work and nothing machine-specific. Everything in them is public as soon as it is pushed or posted.

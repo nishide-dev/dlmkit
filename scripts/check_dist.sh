@@ -55,7 +55,7 @@ from dlmkit.models import MDLM, MDLMConfig
 from dlmkit.samplers import ConfidenceUnmaskingSampler
 
 assert "site-packages" in dlmkit.__file__, dlmkit.__file__
-assert dlmkit.__version__ == importlib.metadata.version("dlmkit")
+assert dlmkit.__version__ == importlib.metadata.version("dlmkit-torch")
 
 config = MDLMConfig(
     vocab_size=64, hidden_dim=32, n_blocks=2, n_heads=2, cond_dim=16, model_length=16

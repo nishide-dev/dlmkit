@@ -10,7 +10,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
-NAMES = ["ci.yml", "release.yml"]
+NAMES = sorted(path.name for path in WORKFLOWS.iterdir())
 
 
 def _text(name: str) -> str:
@@ -100,19 +100,29 @@ def test_every_job_runs_on_a_github_hosted_runner(name: str) -> None:
     assert {job["runs-on"] for job in jobs.values()} == {"ubuntu-latest"}
 
 
-@pytest.mark.parametrize("name", NAMES)
-def test_every_action_is_pinned_by_its_commit(name: str) -> None:
-    uses = re.findall(r"^\s*(?:- )?uses: (.*)$", _text(name), re.MULTILINE)
-    assert uses
-    for line in uses:
+def _check_pins(text: str) -> None:
+    """Every action is named by a full commit, with its version in a comment."""
+    lines = re.findall(r"^\s*(?:- )?uses: (.*)$", text, re.MULTILINE)
+    for line in lines:
         assert re.fullmatch(r"[\w-]+/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+", line), (
             line
         )
+    # The lines are all there is: YAML has other ways to write the same key.
+    jobs = yaml.safe_load(text)["jobs"].values()
+    parts = [*jobs, *(step for job in jobs for step in job.get("steps", []))]
+    used = [part["uses"] for part in parts if "uses" in part]
+    assert used
+    assert sorted(used) == sorted(line.split(" # ")[0] for line in lines)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_every_action_is_pinned_by_its_commit(name: str) -> None:
+    _check_pins(_text(name))
 
 
 def test_a_pull_request_gets_no_secret_no_write_permission_and_saves_no_cache() -> None:
     text = _text("ci.yml")
-    assert not re.search(r"\$\{\{[^}]*secrets", text)
+    assert not re.search(r"\$\{\{[^}]*secrets", text, re.IGNORECASE)
     workflow = _workflow("ci.yml")
     # YAML 1.1 reads the key `on` as true.
     assert workflow[True] == {"push": {"branches": ["main"]}, "pull_request": None}
@@ -126,6 +136,131 @@ def test_a_pull_request_gets_no_secret_no_write_permission_and_saves_no_cache() 
             options = step.get("with", {})
             if options.get("enable-cache"):
                 assert options["save-cache"] in (False, f"${{{{ {on_main} }}}}")
+
+
+def _check_no_other_secret(name: str, text: str) -> None:
+    """Nothing in the workflow but the upload reads a secret or names the
+    environment that holds it."""
+    workflow = yaml.safe_load(text)
+    if name == "release.yml":
+        del workflow["jobs"]["publish"]
+    # GitHub reads the names of contexts and environments in any case.
+    assert "secrets" not in str(workflow).lower()
+    for job in workflow["jobs"].values():
+        assert "pypi" not in str(job.get("environment")).lower()
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_no_job_but_the_upload_reads_a_secret(name: str) -> None:
+    # An environment's secret reaches only a job that names the environment, and
+    # `pypi` admits only version tags, after the owner's approval.
+    _check_no_other_secret(name, _text(name))
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize(
+    "job",
+    [
+        "environment: pypi",
+        "environment: PyPI",
+        "environment: {name: PyPI}",
+        "env: {TOKEN: '${{ secrets.PYPI_API_TOKEN }}'}",
+        "env: {TOKEN: '${{ Secrets.PYPI_API_TOKEN }}'}",
+        "env: {TOKEN: '${{ toJSON(SECRETS) }}'}",
+    ],
+)
+def test_another_job_with_the_environment_or_a_secret_is_refused(
+    name: str, job: str
+) -> None:
+    text = _text(name).replace("\njobs:\n", f"\njobs:\n  other:\n    {job}\n", 1)
+    assert "other" in yaml.safe_load(text)["jobs"]
+    with pytest.raises(AssertionError):
+        _check_no_other_secret(name, text)
+
+
+def _check_upload(text: str) -> None:
+    """The job that receives the token takes the checked files and uploads them,
+    and nothing else, in actions named by their commit."""
+    _check_pins(text)
+    job = yaml.safe_load(text)["jobs"]["publish"]
+    # No variables, container or services, which other steps could be hidden in.
+    assert set(job) == {
+        "needs",
+        "if",
+        "runs-on",
+        "timeout-minutes",
+        "permissions",
+        "environment",
+        "steps",
+    }
+    assert job["environment"] == {
+        "name": "pypi",
+        "url": "https://pypi.org/project/dlmkit-torch/",
+    }
+    assert not any("run" in step for step in job["steps"])
+    steps = [{**step, "uses": step["uses"].split("@")[0]} for step in job["steps"]]
+    # The token is the password of the upload only. The action makes attestations
+    # with Trusted Publishing only. Its option skip-existing, which would pass
+    # over a file with other contents, is not set.
+    assert steps == [
+        {
+            "uses": "actions/download-artifact",
+            "with": {"name": "dist", "path": "dist/"},
+        },
+        {
+            "uses": "pypa/gh-action-pypi-publish",
+            "with": {
+                "password": "${{ secrets.PYPI_API_TOKEN }}",
+                "attestations": False,
+            },
+        },
+    ]
+
+
+def test_the_job_with_the_token_only_uploads_the_checked_files() -> None:
+    _check_upload(_text("release.yml"))
+
+
+UPLOAD = "      - uses: pypa/gh-action-pypi-publish@"
+OTHER = f"someone/other@{'0' * 40} # v1.0.0"
+
+
+@pytest.mark.parametrize(
+    ("pattern", "replacement"),
+    [
+        (r"(gh-action-pypi-publish)@.*", r"\1@main"),
+        (r"(gh-action-pypi-publish)@\S+", r"\1@v1.14.3"),
+        (r"(download-artifact)@[0-9a-f]{40}", r"\1@9000827"),
+        (UPLOAD, f"      - uses: {OTHER}\n{UPLOAD}"),
+        (UPLOAD, f"      - {{uses: someone/other@main}}\n{UPLOAD}"),
+        (UPLOAD, f"      - run: env\n{UPLOAD}"),
+        (r"pypa/gh-action-pypi-publish@", "someone/gh-action-pypi-publish@"),
+        (r"(          path: dist/)", r"\1\n          token: ${{ secrets.OTHER }}"),
+        (r"(          attestations: false)", r"\1\n          skip-existing: true"),
+        (
+            r"(    permissions: \{\}\n    environment:)",
+            r"    env: {TOKEN: '${{ secrets.PYPI_API_TOKEN }}'}\n\1",
+        ),
+    ],
+    ids=[
+        "branch",
+        "tag",
+        "short commit",
+        "another action",
+        "another action in flow style",
+        "a command",
+        "another owner",
+        "a secret for another step",
+        "skip-existing",
+        "the token in a variable",
+    ],
+)
+def test_a_weaker_upload_job_is_refused(pattern: str, replacement: str) -> None:
+    text, changed = re.subn(pattern, replacement, _text("release.yml"))
+    assert changed == 1
+    assert yaml.safe_load(text)["jobs"]["publish"]
+    with pytest.raises(AssertionError):
+        _check_upload(text)
 
 
 def test_the_last_check_waits_for_every_job() -> None:

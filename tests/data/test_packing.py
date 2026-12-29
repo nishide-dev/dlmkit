@@ -188,5 +188,5 @@ def test_without_datasets_the_error_names_the_extra(
     from dlmkit.data import load_hub_dataset
 
     monkeypatch.setitem(sys.modules, "datasets", None)
-    with pytest.raises(ImportError, match=r"dlmkit\[datasets\]"):
+    with pytest.raises(ImportError, match=r"dlmkit-torch\[datasets\]"):
         load_hub_dataset("org/name", revision="0" * 40, split="test")

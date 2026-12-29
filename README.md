@@ -66,13 +66,19 @@ language model with reproducible sampling.
 
 ## Installation
 
-DLMKit needs Python 3.11 or later. It is not on a package index: install it
-from the Git repository at a release tag.
+DLMKit needs Python 3.11 or later. The distribution on PyPI is named
+`dlmkit-torch`; the package to import is `dlmkit`.
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
+uv add dlmkit-torch                          # in a uv project
+pip install dlmkit-torch                     # or with pip
+pip install "dlmkit-torch[accelerate,peft]"  # with extras
 ```
+
+On Linux, PyPI's torch is a CUDA build of several gigabytes with its libraries. For
+another build, such as CPU only, install torch from
+[PyTorch's index](https://pytorch.org/get-started/locally/) first, or in a uv
+project set [the index of torch](https://docs.astral.sh/uv/guides/integration/pytorch/).
 
 Optional features are extras: `accelerate`, `lightning`, `peft`, `datasets`,
 `lm-eval` and `mauve`. [Installation](docs/index.md#installation)

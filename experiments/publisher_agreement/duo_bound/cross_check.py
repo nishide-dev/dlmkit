@@ -70,6 +70,7 @@ from typing import Any
 import torch
 import torch.nn.functional as F
 
+import dlmkit
 from dlmkit.evaluation import score_entropy_nelbo
 from dlmkit.functional.interpolating import score_entropy_from_log_score
 from dlmkit.functional.uniform import plug_in_log_score
@@ -198,9 +199,11 @@ def _environment(code: Path, sources: dict[str, dict[str, str]]) -> dict[str, An
     head = _git(code, "rev-parse", "HEAD").strip()
     if head != REVISION:
         raise ValueError(f"the publisher's clone is at {head}, not {REVISION}")
-    versions = {"python": platform.python_version()}
-    for name in ("dlmkit", "torch"):
-        versions[name] = importlib.metadata.version(name)
+    versions = {
+        "python": platform.python_version(),
+        "dlmkit": dlmkit.__version__,
+        "torch": importlib.metadata.version("torch"),
+    }
     return {
         "publisher_revision": head,
         "publisher_files": {file: entry["blob"] for file, entry in sources.items()},

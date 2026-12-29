@@ -183,7 +183,7 @@ uv build --quiet --wheel --out-dir "${work_dir}/dist" "${repo_root}"
 uv venv --quiet --python "${python_version}" "${work_dir}/venv"
 python="${work_dir}/venv/bin/python"
 
-wheels=("${work_dir}"/dist/dlmkit-*.whl)
+wheels=("${work_dir}"/dist/dlmkit_torch-*.whl)
 if [ "${#wheels[@]}" -ne 1 ] || [ ! -f "${wheels[0]}" ]; then
     echo "expected one wheel in ${work_dir}/dist" >&2
     exit 1
@@ -334,7 +334,7 @@ import sys
 
 import dlmkit
 
-assert dlmkit.__version__ == importlib.metadata.version("dlmkit")
+assert dlmkit.__version__ == importlib.metadata.version("dlmkit-torch")
 assert "site-packages" in dlmkit.__file__, dlmkit.__file__
 from dlmkit._optional import MODULES_WITH_EXTRAS  # noqa: E402
 for info in pkgutil.walk_packages(dlmkit.__path__, "dlmkit."):
@@ -345,7 +345,7 @@ for name, extra in MODULES_WITH_EXTRAS.items():
     try:
         importlib.import_module(name)
     except ImportError as error:
-        assert f"dlmkit[{extra}]" in str(error), error
+        assert f"dlmkit-torch[{extra}]" in str(error), error
     else:
         raise AssertionError(f"{name} imported without the extra {extra}")
 for name in ("accelerate", "lightning", "peft", "datasets"):
@@ -355,7 +355,7 @@ from transformers import AutoModel, PreTrainedModel  # noqa: E402, F401
 
 versions = {
     name: importlib.metadata.version(name)
-    for name in ("dlmkit", "torch", "transformers", "safetensors", "huggingface-hub")
+    for name in ("dlmkit-torch", "torch", "transformers", "safetensors", "huggingface-hub")
 }
 print(f"Python {sys.version.split()[0]}: {versions}")
 EOF

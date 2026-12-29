@@ -92,3 +92,21 @@ def test_documented_start_of_unreleased_is_valid() -> None:
 def test_notes_are_listed(note: Path) -> None:
     index = (RELEASES / "README.md").read_text(encoding="utf-8")
     assert f"]({note.name})" in index
+
+
+INSTALL = """```bash
+uv add dlmkit-torch                          # in a uv project
+pip install dlmkit-torch                     # or with pip
+pip install "dlmkit-torch[accelerate,peft]"  # with extras
+```
+"""
+
+
+@pytest.mark.parametrize("name", ["README.md", "docs/README-ja.md", "docs/index.md"])
+def test_the_install_commands_name_no_version(name: str) -> None:
+    # They install the latest release, so a release does not change them.
+    text = (ROOT / name).read_text(encoding="utf-8")
+    assert text.count(INSTALL) == 1
+    git = re.findall(r"git\+https://\S+?\.git(\S*)\"", text)
+    # Only the page of the site shows how to install unreleased changes.
+    assert git == (["@main"] if name == "docs/index.md" else [])

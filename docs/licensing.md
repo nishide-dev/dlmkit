@@ -2,7 +2,7 @@
 
 ## DLMKit
 
-DLMKit is licensed under the Apache License 2.0. The full text is in `LICENSE` at the root of the repository; the distribution `dlmkit` declares `license = "Apache-2.0"` and ships `LICENSE` and [THIRD_PARTY_NOTICES.md](https://github.com/nishide-dev/dlmkit/blob/main/THIRD_PARTY_NOTICES.md) in its wheel and sdist.
+DLMKit is licensed under the Apache License 2.0. The full text is in `LICENSE` at the root of the repository; the distribution `dlmkit-torch` declares `license = "Apache-2.0"` and ships `LICENSE` and [THIRD_PARTY_NOTICES.md](https://github.com/nishide-dev/dlmkit/blob/main/THIRD_PARTY_NOTICES.md) in its wheel and sdist.
 
 The distribution also contains a small amount of third-party material, listed with its source, licence and notice in [THIRD_PARTY_NOTICES.md](https://github.com/nishide-dev/dlmkit/blob/main/THIRD_PARTY_NOTICES.md) (see below). DLMKit's licence grants nothing for the weights and datasets below, which keep their own terms.
 

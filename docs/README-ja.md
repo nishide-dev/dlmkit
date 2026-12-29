@@ -37,12 +37,15 @@ DLMKit は、離散拡散(マスク型、一様型)と連続拡散(ガウス型�
 
 ## インストール
 
-Python 3.11 以上が必要である。DLMKit はパッケージインデックスには公開していないので、Git リポジトリからリリースタグを指定してインストールする。
+Python 3.11 以上が必要である。PyPI での配布物の名前は `dlmkit-torch` で、import するときの名前は `dlmkit` である。
 
 ```bash
-pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
-pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
+uv add dlmkit-torch                          # in a uv project
+pip install dlmkit-torch                     # or with pip
+pip install "dlmkit-torch[accelerate,peft]"  # with extras
 ```
+
+Linux では、PyPI の torch は CUDA 版で、一緒に入るライブラリと合わせて数 GB ある。CPU 版など別のビルドを使うときは、先に [PyTorch のインデックス](https://pytorch.org/get-started/locally/)から torch を入れるか、uv のプロジェクトで [torch のインデックス](https://docs.astral.sh/uv/guides/integration/pytorch/)を設定する。
 
 オプションの機能は extra で追加する。extra には `accelerate`、`lightning`、`peft`、`datasets`、`lm-eval`、`mauve` があり、それぞれで使えるようになる機能は [Installation](index.md#installation) に書いてある。extra `mauve` が入れる `mauve-text` のライセンスは GPL-3.0 である([Licensing](licensing.md#optional-dependencies))。
 

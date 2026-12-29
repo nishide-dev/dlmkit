@@ -40,7 +40,9 @@ def test_a_missing_library_names_its_extra(monkeypatch: pytest.MonkeyPatch) -> N
     # None in sys.modules makes the import fail as if peft were not installed.
     monkeypatch.setitem(sys.modules, "peft", None)
 
-    with pytest.raises(ImportError, match=r"pip install 'dlmkit\[peft\]'") as caught:
+    with pytest.raises(
+        ImportError, match=r"pip install 'dlmkit-torch\[peft\]'"
+    ) as caught:
         _optional.import_optional("peft")
 
     assert isinstance(caught.value.__cause__, ModuleNotFoundError)
@@ -71,5 +73,5 @@ def test_an_unregistered_library_is_refused() -> None:
 def test_lm_eval_is_named_by_its_own_extra(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "lm_eval", None)
 
-    with pytest.raises(ImportError, match=r"pip install 'dlmkit\[lm-eval\]'"):
+    with pytest.raises(ImportError, match=r"pip install 'dlmkit-torch\[lm-eval\]'"):
         _optional.import_optional("lm_eval")

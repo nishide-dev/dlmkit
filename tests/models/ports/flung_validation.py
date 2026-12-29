@@ -40,6 +40,7 @@ from safetensors.torch import save_file
 from torch import Tensor, nn
 from torch.overrides import TorchFunctionMode
 
+import dlmkit
 from tests.models.ports import diffusion_gemma_validation as common
 from tests.models.ports import flung_cases as cases
 from tests.models.ports.registered_records import (
@@ -789,7 +790,10 @@ def environment(device: torch.device) -> dict[str, Any]:
     """The library versions, the kind of the device (``cpu`` or the GPU's
     model), CUDA and cuDNN when a GPU is used, the CPU capability and
     torch's default dtype. No host name, path or device number."""
-    versions: dict[str, Any] = {"python": platform.python_version()}
+    versions: dict[str, Any] = {
+        "python": platform.python_version(),
+        "dlmkit": dlmkit.__version__,
+    }
     for name in (
         "torch",
         "transformers",
@@ -797,7 +801,6 @@ def environment(device: torch.device) -> dict[str, Any]:
         "tokenizers",
         "huggingface_hub",
         "accelerate",
-        "dlmkit",
     ):
         try:
             versions[name] = importlib.metadata.version(name)
