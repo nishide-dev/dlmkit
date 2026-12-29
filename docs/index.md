@@ -23,11 +23,6 @@ pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
 pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
 ```
 
-**0.5.0 is not released yet:** the tag `v0.5.0` does not exist, and these
-commands fail until it does. Until then, write `v0.4.0` in its place for the
-latest release, whose documentation is the one at that tag, or `main` for the
-code that this documentation describes.
-
 The required dependencies are torch, transformers, safetensors,
 huggingface_hub and PyYAML. Optional features are extras, imported only when
 used; a missing one is reported with the extra to install:
