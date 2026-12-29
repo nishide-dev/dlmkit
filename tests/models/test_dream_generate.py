@@ -427,8 +427,8 @@ def test_with_its_eps_generate_runs_the_checkpoints_row(
     row: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The method and the sampler that ``generate`` runs with the arguments of
-    the row, against the table of the known checkpoints. That the table agrees with the publisher is not
-    shown here."""
+    the row, against the table of the known checkpoints. That the table agrees
+    with the publisher is not shown here."""
     model = _published_vocabulary()
     ran: list[tuple[Any, Any]] = []
 

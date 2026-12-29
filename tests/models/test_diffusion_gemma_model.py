@@ -17,7 +17,7 @@ import pickle
 import subprocess
 import sys
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -38,7 +38,13 @@ from transformers import (
 )
 from transformers.modeling_outputs import ModelOutput
 
-from dlmkit.evaluation import UnconditionalGeneration, evaluate
+from dlmkit.evaluation import (
+    GenerationRequest,
+    GenerationTask,
+    TaskScores,
+    UnconditionalGeneration,
+    evaluate,
+)
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.methods import diffusion_gemma_method, diffusion_gemma_sampler
 from dlmkit.models import DiffusionGemmaForBlockDiffusion as OwnDiffusionGemma
@@ -523,6 +529,75 @@ def test_a_sampler_given_with_another_canvas_is_used_as_it_is() -> None:
         generator=torch.Generator().manual_seed(0),
     )
     assert out.tokens.shape == (1, 5 + C - 2)
+
+
+class _OnePrompt(GenerationTask):
+    """One prompt of five tokens and ``free`` positions after it."""
+
+    def __init__(self, free: int) -> None:
+        self.free = free
+
+    def examples(self) -> Sequence[Mapping[str, Any]]:
+        return [{"prompt": small.tokens(1, 5, seed=1)[0].tolist()}]
+
+    def request(self, example: Mapping[str, Any]) -> GenerationRequest:
+        length = 5 + self.free
+        ids = torch.tensor(example["prompt"] + example["prompt"][:1] * self.free)
+        return GenerationRequest(length, ids, torch.arange(length) < 5)
+
+    def score(
+        self,
+        examples: Sequence[Mapping[str, Any]],
+        tokens: Tensor,
+        *,
+        lengths: Tensor | None = None,
+    ) -> TaskScores:
+        return TaskScores([{"length": float(tokens.shape[1])} for _ in examples])
+
+
+def test_evaluate_uses_a_sampler_given_with_another_canvas_as_it_is() -> None:
+    """The tokens are those of the same sampler called directly, on a length
+    that its canvas divides and the configured one does not; the record holds
+    its settings."""
+    _, own = pair()
+    sampler = DiffusionGemmaSampler(2, canvas_length=C - 2)
+    task = _OnePrompt(free=C - 2)
+    result = evaluate(
+        own,
+        task,
+        sampler=sampler,
+        generator=torch.Generator().manual_seed(0),
+        keep_tokens=True,
+    )
+    request = task.request(task.examples()[0])
+    assert request.prompt_ids is not None and request.prompt_mask is not None
+    direct = sampler.sample(
+        own,
+        prompt_ids=request.prompt_ids[None],
+        prompt_mask=request.prompt_mask[None],
+        seq_len=5 + C - 2,
+        generator=torch.Generator().manual_seed(0),
+    )
+    assert result.tokens == direct.tokens.tolist()
+    assert result.conditions["sampler"]["config"] == to_config(sampler)
+    assert to_config(sampler) != to_config(own.default_sampler())
+
+
+def test_a_configuration_without_a_canvas_is_refused_before_a_model_call() -> None:
+    """transformers' configuration may leave ``canvas_length`` at ``None``; the
+    default sampler does not put another length in its place."""
+    _, own = pair()
+    own.config.canvas_length = None
+
+    def stop(*_: Any) -> None:
+        raise AssertionError("the model was called")
+
+    for module in own.modules():
+        module.register_forward_pre_hook(stop)
+    with pytest.raises(TypeError, match="canvas_length"):
+        own.default_sampler()
+    with pytest.raises(TypeError, match="canvas_length"):
+        evaluate(own, _OnePrompt(free=C), generator=torch.Generator().manual_seed(0))
 
 
 def test_the_default_sampler_agrees_with_the_recorded_published_settings() -> None:

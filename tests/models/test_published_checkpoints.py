@@ -6,8 +6,9 @@ No weights are read. For every row the class named is the one that transformers
 builds from the configuration of its family, and the method and the sampler
 named are built and accept a small random model of that class with the published
 vocabulary: the sampler runs its checks and is stopped at its first call of the
-network. ``generate`` with the arguments of the row is stopped there too. This does not show that they are the publisher's settings, nor that the
-files load."""
+network. ``generate`` with the arguments of the row is stopped there too. This
+does not show that they are the publisher's settings, nor that the files
+load."""
 
 import json
 import re
