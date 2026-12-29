@@ -277,11 +277,3 @@ def test_a_strict_run_needs_a_valid_manifest(
 def test_another_value_is_a_usage_error(tmp_path: Path) -> None:
     result = _run(tmp_path, strict="yes")
     assert result.returncode == pytest.ExitCode.USAGE_ERROR, result.stderr
-
-
-def test_the_main_test_run_of_ci_is_strict() -> None:
-    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    step = ci[
-        ci.index("      - name: Pytest\n") : ci.index("      - name: Pytest, torchao")
-    ]
-    assert 'DLMKIT_BASELINE_STRICT: "1"' in step

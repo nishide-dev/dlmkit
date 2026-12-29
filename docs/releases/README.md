@@ -57,7 +57,7 @@ There is no heading at the top. The title of the GitHub release is `DLMKit v<ver
 
 1. On a working branch, change the version in `pyproject.toml` and `src/dlmkit/__init__.py` to the version being released (such as `0.1.0`, without `.dev`), and run `uv lock`. In `README.md`, change the tag in the two install commands of "Installation"; make the same change in `docs/README-ja.md`, and change the tag in "Installation" of `docs/index.md` (its text and its install commands).
 2. Rename `unreleased.md` to `v<version>.md`, and rewrite its first paragraph to describe that version. Add a row to the index above, and recreate `unreleased.md` in the starting form above.
-3. Pass the pre-commit check (the command in `CLAUDE.md`), open a PR, and merge it into `main` with a merge commit.
+3. Pass the pre-commit check (the command in `CLAUDE.md`). Then run the whole suite with the comparisons that CI leaves out, in the recorded environment: `DLMKIT_BASELINE_STRICT=1 uv run pytest -n 24` ([Development](../development.md#continuous-integration)). Open a PR, and merge it into `main` with a merge commit.
 4. Put an annotated tag on the merge commit on `main`, and push it. Replace `0.1.0` in the following example with the version being released.
 
    ```bash
@@ -131,6 +131,6 @@ project set [the index of torch](https://docs.astral.sh/uv/guides/integration/py
 
 Before the first publication, finish the following.
 
-- [ ] **Move CI off the self-hosted runner on the shared machine.** Move it to GitHub-hosted runners or to isolated, disposable runners, so that the code of external PRs never runs on the shared machine. The current `ci.yml` and `release.yml` run on a self-hosted runner on the shared machine (label `dlmkit-ci`).
+- [ ] **Move CI off the self-hosted runner on the shared machine.** Move it to GitHub-hosted runners or to isolated, disposable runners, so that the code of external PRs never runs on the shared machine. `ci.yml` and `release.yml` now name GitHub-hosted runners only. This is done when a run of `main` has passed there and the self-hosted runners are removed from the repository's settings: while one is registered, a PR can change the workflow to use it.
 - [x] **Pin the workflow actions by commit SHA.** Write `actions/checkout` and `astral-sh/setup-uv` with full commit SHAs, not version tags, and keep the version in a comment, because tags can be moved.
 - [ ] Check that the tracked files, issues and PRs contain no records of internal work and nothing machine-specific.

@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
+  # Not pull_request_target: a pull request from a fork runs its own code here,
+  # with a read-only token and without secrets.
   pull_request:
 
 permissions:
@@ -10,172 +12,240 @@ permissions:
 
 # A new push to a pull request cancels the run of its previous push (one
 # group per pull request). A run of main has a group of its own (the run's
-# id), so runs of main never cancel or replace one another: each runs, or
-# waits for the runner, to the end. Publishing the site is serialized by the
-# `deploy` job instead.
+# id), so runs of main never cancel or replace one another. Publishing the
+# site is serialized by the `deploy` job instead.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # The uv that runs the job. setup-uv installs it only if it knows its
+  # The uv that runs the jobs. setup-uv installs it only if it knows its
   # checksum (require-checksums below), so a new uv may need a new setup-uv
   # first. How to update both: CLAUDE.md, "CI".
   UV_VERSION: "0.13.9"
-  # The runner shares its machine with other work. The tests run in
-  # TEST_WORKERS pytest-xdist workers; the repository's conftest.py lowers
-  # each worker's threads to its share of 24 (at least one), which the
-  # processes the tests start inherit.
-  OMP_NUM_THREADS: "4"
-  MKL_NUM_THREADS: "4"
-  TEST_WORKERS: "24"
+  # uv's own Python builds, whatever Python the runner's image has.
+  UV_MANAGED_PYTHON: "1"
+  # The standard runner of a public repository has 4 processors. The tests run
+  # in TEST_WORKERS pytest-xdist workers of one thread each; the repository's
+  # conftest.py passes the thread limit on to the processes that tests start.
+  TEST_WORKERS: "4"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  # The tests run on the CPU and download nothing from the Hugging Face Hub.
+  CUDA_VISIBLE_DEVICES: ""
+  HF_HUB_OFFLINE: "1"
+  # The runners have various CPUs, whose kernels round differently: the goldens
+  # are compared within their tolerance (tests/golden/README.md).
+  DLMKIT_GOLDEN_TOLERANT: "1"
 
+# Every job runs on a fresh GitHub-hosted machine and leaves nothing to clean up.
+# The uv cache is restored from the last run of main with the same uv.lock, and
+# only runs of main save it: a pull request reads it and adds nothing.
 jobs:
-  check:
-    # Self-hosted runner registered for this repository (label: dlmkit-ci).
-    runs-on: [self-hosted, dlmkit-ci]
-    timeout-minutes: 30
-    env:
-      # The tests run on CPU only.
-      CUDA_VISIBLE_DEVICES: ""
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.UV_VERSION }}
           require-checksums: true
-          # The runner keeps uv's own cache between runs, in a directory of
-          # its own: setup-uv exports it as UV_CACHE_DIR for the later steps.
-          # uv hard-links the installed files to the cache's files. When the
-          # runners shared one cache on the network file system, uv sometimes
-          # failed with "No such file or directory" although the cached file
-          # was there; each failure coincided with the other runner removing
-          # its previous environment (checkout cleans the working tree), whose
-          # files were links to the same cached files. With one cache per
-          # runner, no two runners' environments share a file, which removes
-          # that overlap, and each runner runs one job at a time.
-          # The directory is named after the runner, so each runner's name
-          # must be distinct and usable as a single path component.
-          cache-local-path: ~/.cache/uv-ci/${{ runner.name }}
-          enable-cache: false
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-suffix: project
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
 
-      # The extras too, so that their tests (tests/extras) run.
       - name: Install
-        run: uv sync --locked --all-extras
+        run: bash scripts/install_cpu.sh
 
       - name: Ruff check
-        run: uv run ruff check .
+        run: uv run --no-sync ruff check .
 
       - name: Ruff format
-        run: uv run ruff format --check .
+        if: ${{ !cancelled() }}
+        run: uv run --no-sync ruff format --check .
 
       - name: Ty
-        run: uv run ty check
+        if: ${{ !cancelled() }}
+        run: uv run --no-sync ty check
 
-      # The temporary directories of the tests and of the wheel checks go
-      # into one directory for this job, created here (it must not exist
-      # yet) and named after the run and its attempt, not into the base
-      # directory that every test run of the machine's user shares. The last
-      # step, with always(), restores write permission (tests may make
-      # directories read-only on purpose) and removes it whatever the
-      # outcome. If the runner itself is killed, the directory stays until
-      # removed by hand.
-      - name: Temporary directory
-        id: temp-dir
-        run: |
-          dir="${TMPDIR:-/tmp}/dlmkit-ci-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          mkdir -- "${dir}"
-          echo "dir=${dir}" >> "${GITHUB_OUTPUT}"
+  # The tests, in shards of about equal length by directory; `extras` below runs
+  # tests/extras. tests/test_workflows.py checks that every test file is in one
+  # shard. Left out: the tests marked recorded_cpu, which hold for one kind of
+  # CPU. Skipped: the comparisons with the records of tests/baseline, which need
+  # the recorded environment. Both run on the maintainers' machine before a
+  # release (docs/development.md, "Continuous integration").
+  test:
+    name: test (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: models
+            paths: tests/models --ignore=tests/models/ports
+          - shard: ports and repository
+            paths: tests/models/ports tests/test_*.py
+          - shard: components
+            paths: >-
+              tests/baseline tests/data tests/evaluation tests/functional
+              tests/golden tests/methods tests/objectives
+              tests/parameterizations tests/processes tests/samplers
+              tests/schedules tests/training
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      # DLMKIT_TEST_EXTRAS names the extras installed above: the root
-      # conftest.py fails the run if one of their tests is skipped or none ran.
-      # DLMKIT_BASELINE_STRICT=1 fails it, likewise, unless every comparison
-      # with the baseline recorded at the pinned commit (tests/baseline) ran and
-      # passed: the runner's environment is the recorded one, so a skip there
-      # (a changed environment) is a failure to look at, not a pass.
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          require-checksums: true
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-suffix: project
+          save-cache: false
+
+      - name: Install
+        run: bash scripts/install_cpu.sh
+
+      # PATHS is split into words and expanded by the shell on purpose.
       - name: Pytest
         env:
-          BASETEMP: ${{ steps.temp-dir.outputs.dir }}/pytest
+          PATHS: ${{ matrix.paths }}
+        run: uv run --no-sync pytest -n "${TEST_WORKERS}" -m "not recorded_cpu" ${PATHS}
+
+  # The tests of the extras. DLMKIT_TEST_EXTRAS names the extras installed: the
+  # root conftest.py fails the run if one of their tests is skipped or none ran.
+  extras:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          require-checksums: true
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-suffix: project
+          save-cache: false
+
+      - name: Install
+        run: bash scripts/install_cpu.sh
+
+      - name: Pytest
+        env:
           DLMKIT_TEST_EXTRAS: accelerate,datasets,lightning,lm-eval,mauve,peft
-          DLMKIT_BASELINE_STRICT: "1"
-        run: uv run --locked --all-extras pytest -n "${TEST_WORKERS}" --basetemp="${BASETEMP}"
+        run: uv run --no-sync pytest -n "${TEST_WORKERS}" tests/extras
 
       # Quantized loading with torchao, in its own dependency group: installed
-      # after the main test run, which it would otherwise slow down (transformers
+      # after the other tests, which it would otherwise slow down (transformers
       # imports torchao whenever it loads a model, if it is installed).
-      - name: Pytest, torchao
-        if: ${{ !cancelled() && steps.temp-dir.outcome == 'success' }}
-        env:
-          BASETEMP: ${{ steps.temp-dir.outputs.dir }}/pytest-torchao
-          DLMKIT_TEST_EXTRAS: torchao
-        run: uv run --locked --all-extras --group torchao pytest tests/extras/torchao --basetemp="${BASETEMP}"
+      - name: Install torchao
+        id: torchao
+        if: ${{ !cancelled() }}
+        run: bash scripts/install_cpu.sh torchao
 
-      # The wheel installed alone, without extras, into a fresh environment
-      # with CPU torch, and every module imported: the project environment
-      # would hide an import of a library the package does not declare. Each
-      # check runs even if an earlier step failed, so that all report.
-      - name: Wheel, Python 3.11
-        if: ${{ !cancelled() && steps.temp-dir.outcome == 'success' }}
+      - name: Pytest, torchao
+        if: ${{ !cancelled() && steps.torchao.outcome == 'success' }}
         env:
-          DLMKIT_CHECK_WHEEL_DIR: ${{ steps.temp-dir.outputs.dir }}
+          DLMKIT_TEST_EXTRAS: torchao
+        run: uv run --no-sync pytest tests/extras/torchao
+
+  # What users install. Each check runs even if an earlier one failed, so that
+  # all report. The environments are made anew by the scripts, with CPU torch.
+  wheel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          require-checksums: true
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-suffix: wheel
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+
+      # The wheel installed alone, without extras, into a fresh environment, and
+      # every module imported: the project environment would hide an import of a
+      # library the package does not declare.
+      - name: Wheel, Python 3.11
         run: bash scripts/check_wheel.sh --python 3.11
 
       - name: Wheel, Python 3.15
-        if: ${{ !cancelled() && steps.temp-dir.outcome == 'success' }}
-        env:
-          DLMKIT_CHECK_WHEEL_DIR: ${{ steps.temp-dir.outputs.dir }}
+        if: ${{ !cancelled() }}
         run: bash scripts/check_wheel.sh --python 3.15
+
+      - name: Wheel, lowest declared dependencies
+        if: ${{ !cancelled() }}
+        run: bash scripts/check_wheel.sh --lowest
 
       # The two files a release uploads to a package index: their metadata and
       # long description, and a smoke test of each one installed.
       - name: Source distribution and wheel
-        if: ${{ !cancelled() && steps.temp-dir.outcome == 'success' }}
+        if: ${{ !cancelled() }}
         env:
-          WORK_DIR: ${{ steps.temp-dir.outputs.dir }}/check-dist
+          WORK_DIR: ${{ runner.temp }}/check-dist
         run: bash scripts/check_dist.sh "${WORK_DIR}"
 
-      - name: Wheel, lowest declared dependencies
-        if: ${{ !cancelled() && steps.temp-dir.outcome == 'success' }}
-        env:
-          DLMKIT_CHECK_WHEEL_DIR: ${{ steps.temp-dir.outputs.dir }}
-        run: bash scripts/check_wheel.sh --lowest
+  # The tests of the models and methods, against the wheel installed with the
+  # extras they use, every requirement at its lowest declared bound. The
+  # comparisons with outputs recorded in one environment (the marker
+  # recorded_environment) are deselected; a skipped test, or none selected,
+  # fails the step.
+  lowest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      # The tests of the models and methods, against the wheel installed with the
-      # extras they use, every requirement at its lowest declared bound. The
-      # comparisons with outputs recorded in one environment (the marker
-      # recorded_environment) are deselected; a skipped test, or none
-      # selected, fails the step.
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: ${{ env.UV_VERSION }}
+          require-checksums: true
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-suffix: lowest
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+
       - name: Wheel, lowest declared dependencies, tests of the models and methods
-        if: ${{ !cancelled() && steps.temp-dir.outcome == 'success' }}
-        env:
-          DLMKIT_CHECK_WHEEL_DIR: ${{ steps.temp-dir.outputs.dir }}
         run: bash scripts/check_wheel.sh --lowest --tests --workers "${TEST_WORKERS}"
-
-      - name: Remove the temporary directory
-        if: ${{ always() && steps.temp-dir.outcome == 'success' }}
-        env:
-          TEMP_DIR: ${{ steps.temp-dir.outputs.dir }}
-        run: |
-          chmod -R u+rwX -- "${TEMP_DIR}" || true
-          rm -rf -- "${TEMP_DIR}"
 
   # The documentation site (zensical.toml), built for every run in strict
   # mode: a broken link, a missing anchor or an API reference that does not
   # resolve fails it. The build of a push to main is published by `deploy`.
   docs:
-    runs-on: [self-hosted, dlmkit-ci]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: ${{ env.UV_VERSION }}
           require-checksums: true
-          # The runner's own cache, as in `check`.
-          cache-local-path: ~/.cache/uv-ci/${{ runner.name }}
-          enable-cache: false
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-suffix: docs
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
 
       # Only the dependency group docs: the API reference is read from the
       # source files, without importing the package. --clean starts from an
@@ -214,6 +284,24 @@ jobs:
         with:
           path: site
 
+  # One result for all the checks above and `docs`, for the rule that protects
+  # main: a job that failed, was cancelled or was skipped fails it.
+  passed:
+    if: ${{ always() }}
+    needs: [lint, test, extras, wheel, lowest, docs]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "${RESULTS}"
+          for result in ${RESULTS}; do
+            [ "${result}" = success ] || exit 1
+          done
+
   # Publishes the site built by `docs` on GitHub Pages
   # (https://nishide-dev.github.io/dlmkit/), on a push to main only, and only
   # when the checks (among them the documentation tests) passed too.
@@ -226,16 +314,16 @@ jobs:
   # lock of the group is taken. If the head's run fails or is cancelled,
   # nothing newer is published until it is re-run (docs/development.md,
   # "The documentation site").
-  # The only job with write permissions, and only those Pages needs; reading
-  # the head of the (private) repository needs contents: read.
+  # The only job with write permissions, and only those Pages needs;
+  # contents: read is for reading the head of main.
   deploy:
-    needs: [check, docs]
+    needs: passed
     concurrency:
       group: pages
       cancel-in-progress: false
       queue: max
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    runs-on: [self-hosted, dlmkit-ci]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read

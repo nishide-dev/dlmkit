@@ -159,6 +159,64 @@ images of `README.md` in these forms.
 image of any form is still relative. It does not open the URLs, check the section
 after `#`, or show how the package index displays the page.
 
+## Continuous integration
+
+`.github/workflows/ci.yml` runs for every pull request and every push to `main`, on
+GitHub-hosted runners (`ubuntu-latest`), without a GPU, secrets or downloads from the
+Hugging Face Hub. Its jobs are independent of one another, except the last two:
+
+| Job | What it runs |
+|---|---|
+| `lint` | ruff, ruff format and ty |
+| `test` | the tests outside `tests/extras`, in three shards |
+| `extras` | `tests/extras`, then the torchao tests |
+| `wheel` | `scripts/check_wheel.sh` on Python 3.11, on Python 3.15 and with `--lowest`, and `scripts/check_dist.sh` |
+| `lowest` | `scripts/check_wheel.sh --lowest --tests` |
+| `docs` | the documentation site, built and checked |
+| `passed` | nothing of its own: it fails unless all the jobs above succeeded, so a rule for `main` needs to name only this one |
+| `deploy` | on `main` only, after `passed`: the site ([Deployment](#deployment)) |
+
+**The shards** are lists of directories in `ci.yml`, chosen so that they take about
+equally long. `tests/test_workflows.py` fails if a test file is in none of them
+or in two, so a new directory of tests must be added to one.
+
+**The environment** comes from `scripts/install_cpu.sh`: the versions of `uv.lock`,
+but the CPU build of torch, without the CUDA libraries. The script changes `.venv`;
+`uv sync --all-extras` puts the locked environment back. The tests run in 4
+workers of one thread each, the number of processors of the runner. uv's cache is
+kept between runs, one for each `uv.lock`, and only runs of `main` save it.
+
+**What CI does not check.** The runners do not have the CPU on which outputs were
+recorded, and not all have the same one. So CI
+
+- compares the goldens of `tests/golden` within their tolerance, not bit for bit
+  (`DLMKIT_GOLDEN_TOLERANT=1`);
+- leaves out the tests marked `recorded_cpu`, most of which compare the FLUNG and
+  Nemotron-Labs-Sigma networks and samplers bit for bit with outputs of their
+  publishers' code;
+- skips the comparisons with the records of `tests/baseline`, which run only in the
+  recorded environment.
+
+The maintainers run all of these before a release, on a machine with the recorded
+environment, where a comparison that does not run is a failure:
+
+```bash
+uv sync --all-extras
+DLMKIT_BASELINE_STRICT=1 uv run pytest -n 24
+```
+
+On a CPU without AVX-512, run the tests as CI does. Use as many workers as the
+machine has cores:
+
+```bash
+DLMKIT_GOLDEN_TOLERANT=1 uv run pytest -n 4 -m "not recorded_cpu"
+```
+
+**Pull requests from forks** run the workflow of the pull request with a token that
+can only read, and without secrets. They can read the caches of `main`; a cache that
+such a run saves is seen by that pull request only. They cannot publish the site or
+a release.
+
 ## The documentation site
 
 The documentation site (https://nishide-dev.github.io/dlmkit/) is built with

@@ -62,9 +62,12 @@ print(dlmkit.__version__)
 - **Extras**: accelerate 1.15.0, lightning 2.5, peft 0.22.0, datasets 5.1.0,
   lm-eval 0.4.13 and mauve-text 0.4.0 or later. lm-eval and mauve-text are
   tested with these releases only.
-- **CI** (CPU only, no downloads): the whole test suite with every extra,
-  including the comparisons with the recorded reference outputs on tiny
-  models, the documentation's examples, and the wheel checks above.
+- **CI** (CPU only, no published weights): the test suite with every extra,
+  including the documentation's examples and the comparisons with the recorded
+  reference outputs on tiny models, within a tolerance; and the wheel checks
+  above. The comparisons that hold bit for bit on one kind of CPU only are run by
+  the maintainers before a release
+  ([Development](development.md#continuous-integration)).
 - **Opt-in local runs for 0.5.0** (published weights, not in CI; registered
   before they were run, and all passed;
   [the results](validation/registration-0.5.0.md#the-results)): LLaDA-8B Base
