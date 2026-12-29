@@ -21,7 +21,7 @@
 | `src/dlmkit/` | 配布物 `dlmkit`(1つ)。サブパッケージは `functional`、`processes`、`schedules`、`parameterizations`、`objectives`、`samplers`、`models`、`data`、`evaluation`、`training`、`integrations`、`methods` |
 | `src/dlmkit/_optional.py` | 任意のライブラリと extra の表。`import_optional` |
 | `tests/` | テスト。リポジトリの検査(言語、引用、文書のコード例、リリースノート、パッケージ、import の境界)を含む |
-| `tests/golden/` | 以前の実装(v0.5.0)の固定値(ゴールデン)と、それを読む `golden_case`。作り方と一致の基準は `tests/golden/README.md` |
+| `tests/golden/` | 以前の実装(別のコードの v0.5.0。このリポジトリの 0.5.0 ではない)の固定値(ゴールデン)と、それを読む `golden_case`。作り方と一致の基準は `tests/golden/README.md` |
 | `examples/` | 公開 API だけで書く短い例(パッケージに入らない) |
 | `experiments/` | 公開の結果との比べと、その道具(パッケージに入らない)。記録は既定で git 管理外の `outputs/` に書く。利用者向けの要約は `docs/validation/` のページ |
 | `scripts/check_wheel.sh` | wheel を作り、extra なしで新しい環境に入れて import する |
@@ -34,7 +34,8 @@
 ## 設計上の約束
 
 - 配布物は1つ(`dlmkit`)。必須の依存は torch、transformers、safetensors、huggingface_hub、PyYAML。accelerate(`Trainer` と `device_map`)、Lightning、PEFT、datasets、評価のための依存は extra で、使う時に `dlmkit._optional.import_optional` で import する。`import dlmkit` は、torch、transformers、任意のライブラリのどれも import しない(サブパッケージは属性に触れた時に import する)。
-- 重みを持つものは、すべて transformers の `PreTrainedModel` である。モデルはネットワークだけを持ち(ELF と `EmbeddingDiffusionModel` は表現も持つ)、過程、パラメータ化、目的関数はモデルの外の `DiffusionMethod` が持つ。損失は `method.loss(model, batch)`、予測は `method.bind(model)` が返す `BoundMethod` の `predict` で得る。部品は `method.swap(...)` の1行で差し替えられる。手法はモデルと一緒に保存されない。
+- 重みを持つものは、すべて transformers の `PreTrainedModel` である。モデルはネットワークだけを持ち(ELF と `EmbeddingDiffusionModel` は表現も持つ。`FlungModel` は、自分の埋め込みの表の読み方を宣言する)、過程、パラメータ化、目的関数はモデルの外の `DiffusionMethod` が持つ。損失は `method.loss(model, batch)` で得る。サンプラーと評価の入口はモデルを受け取り、手法は `method=` で渡す(`sampler.sample(model, method=method, ...)`、`evaluate(model, task, method=method, ...)`)。モデルのクラスは既定の手法とサンプラーを `default_method()` と `default_sampler()` で宣言でき、宣言があれば省ける。`method.bind(model)` が返す `BoundMethod`(`predict` を持つ)と、それを受け取る `sample_bound`、`scheduler_bound`、`evaluate_bound` は、拡張を書く人の入口である。使う人の文書の例では `bind` を使わない。部品は `method.swap(...)` の1行で差し替えられる。手法はモデルと一緒に保存されない。
+- 既定の手法とサンプラーを宣言する DLMKit の5つのクラス(LLaDA、Dream、Nemotron-Labs-Diffusion、Nemotron-Labs-Sigma、FLUNG)の `generate` は、それらを動かすだけの薄い入口にする。DiffusionGemma の `generate` は transformers のもので、DLMKit のサンプラーを通らない。
 - サンプラーはモデルの外に置き、ループを自分で持ち、`torch.Generator` を明示して受け取る。それと並んで、1ステップの形の約束(Protocol)と汎用のループを置く。
 - 公開モデルは、配布元のコードを動かさず、DLMKit の側で書いたネットワークが公開の safetensors を読む。
 - 数式は `dlmkit.functional` の純関数に書き、数学的なテストを付ける。
@@ -124,7 +125,7 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
 
 手順の詳細は `docs/releases/README.md` にある。版は `0.1.0` から始まる。
 
-1. 作業ブランチで、`pyproject.toml` と `src/dlmkit/__init__.py` の版を上げ、`uv lock` を実行する。
-2. `docs/releases/unreleased.md` を `v<版>.md` にしてノートを仕上げる。
+1. 作業ブランチで、`pyproject.toml` と `src/dlmkit/__init__.py` の版を上げ、`uv lock` を実行する。2つの README と `docs/index.md` のインストールのコマンドのタグも上げる。
+2. `docs/releases/unreleased.md` を `v<版>.md` にしてノートを仕上げ、`docs/releases/README.md` の表に行を足し、`unreleased.md` を作り直す。
 3. PR をマージコミットでマージし、`main` のそのコミットに `v<版>` の注釈付きタグを付けて push する。
 4. `.github/workflows/release.yml` が、タグと版の一致とノートの存在を確かめ、ノートを本文にして GitHub のリリースを作る。
