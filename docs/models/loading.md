@@ -119,6 +119,7 @@ output = sampler.sample(
   - that a checkpoint is a DiffuCoder one: its class and the network's settings are Dream's, and only the sampler differs;
   - that `duo-distilled` is the distilled model: its class, settings and method are those of `duo`, and only the sampler differs.
 - **The end-of-sequence id** of the Nemotron-Labs-Diffusion Base models is 2, and the preset's default, 11, is that of the Instruct models ([why it matters](nemotron-labs-diffusion.md#the-end-of-sequence-id-of-the-base-models)).
+- **The generation configuration of `flung-8b`** was read, from a local copy at the pinned revision: the settings of its `generation_config.json` are those of `flung_sampler()`, apart from the seed, which a sampler does not hold. The end-of-sequence id is not in that file; the `eos_token_id` of its `config.json`, 151643, is not the token that ends the published model's replies, 151645 ([`generate`](flung.md#generate)).
 - **Status.** What is known of the row's published weights in the row's class. Each status links to its evidence: what was compared, by which test or script, at which commit, and what was not.
   - **validated**: the class met every comparison with the publisher's outputs that is registered for the checkpoint, on the recorded inputs, devices, dtypes and releases.
   - **loading checked**: the files were read into the class with nothing missing, unexpected or mismatched, or converted with every tensor kept. The status says nothing about the outputs.

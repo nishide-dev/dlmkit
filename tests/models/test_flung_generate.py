@@ -42,6 +42,7 @@ from dlmkit.methods import DiffusionMethod, flung_method, flung_sampler
 from dlmkit.models import DiffusionGenerateOutput, FlungConfig, FlungModel
 from dlmkit.registry import to_config
 from dlmkit.samplers import FLUNGBlockSampler, flung_block
+from dlmkit.types import DiffusionState
 from tests.baseline import inputs, weighted
 from tests.baseline.inputs import ABSENT, VOCAB
 from tests.baseline.procedures import one_thread as single_threaded
@@ -51,6 +52,7 @@ from tests.models.ports.test_flung_published import write_published
 from tests.models.test_flung_network import _skip_in_another_environment
 from tests.support.bits import assert_same_bits
 from tests.support.bound_methods import Counter
+from tests.support.comparisons import assert_same_prediction
 from tests.support.published_checkpoints import CHECKPOINTS, made
 
 pytestmark = pytest.mark.filterwarnings("error")
@@ -403,6 +405,31 @@ def test_generate_leaves_the_model_as_it_was(fails: bool) -> None:
     assert all(parameter.grad is None for parameter in model.parameters())
 
 
+@pytest.mark.parametrize("fails", [False, True], ids=["returns", "raises"])
+def test_the_predictions_are_the_same_before_and_after(fails: bool) -> None:
+    """Of a method bound before the generation and of one bound after it, bit
+    for bit, also when the generation raised."""
+    model = _model()
+    bound = flung_method().bind(model)
+    state = DiffusionState(
+        x=torch.randn(1, 6, model.embedding_dim, generator=_generator()),
+        t=torch.tensor([0.5]),
+        target_time=torch.tensor([0.4]),
+    )
+    options: dict[str, Any] = {"max_new_tokens": BLOCK + 5, "steps": 4}
+    with torch.no_grad():
+        before = bound.predict(state)
+        if fails:
+            handle = model.blocks[1].register_forward_hook(_raise)
+            with pytest.raises(RuntimeError, match="stopped"):
+                model.generate(PROMPT, **options)
+            handle.remove()
+        else:
+            model.generate(PROMPT, **options)
+        assert_same_prediction(bound.predict(state), before)
+        assert_same_prediction(flung_method().bind(model).predict(state), before)
+
+
 # --- the length ---------------------------------------------------------------------
 
 
@@ -508,8 +535,9 @@ def test_the_recorded_published_files_hold_the_settings_of_the_row() -> None:
     assert config["generation_defaults"] == {**settings, "seed": 1973}
     assert sampler.pad_token_id == config["pad_token_id"] == 151643
     assert sampler.eos_token_id != config["eos_token_id"] == 151643
-    tokens = files["tokenizer_config.json"]["values"]["added_tokens_decoder"]
-    assert tokens[str(sampler.eos_token_id)] == "<|im_end|>"
+    tokens = files["tokenizer_config.json"]["values"]
+    name = f"added_tokens_decoder.{sampler.eos_token_id}.content"
+    assert tokens[name] == "<|im_end|>"
 
 
 @pytest.mark.parametrize(
