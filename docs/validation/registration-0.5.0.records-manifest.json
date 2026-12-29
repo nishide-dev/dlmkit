@@ -1,0 +1,474 @@
+{
+  "code_commit": "805d988dce4b9797adc0dafe58ec15848661212d",
+  "description": "The records of the comparisons registered for 0.5.0 in registration-0.5.0.md, made on the published weights; the letters are that page's groups. code_commit is the commit whose clean tree every command ran on. summary holds the counts of the reports. files lists each record as it is stored, outside this repository, with its path in the directory of these records, its role, its SHA-256 and its size in bytes. The .json and .jsonl files are byte for byte what the tools wrote. In the logs, the JUnit reports, the notes on the conditions and the scripts, the stored copies have placeholders for the names of the machine and the account, absolute paths, the GPU's number, the time of day, durations and the progress of loading, so their SHA-256 is that of the copy. The publishers' records that D and H read are those of plain-flung-8b.records-manifest.json and plain-nemotron-labs-sigma-8b.records-manifest.json in tests/models/ports/references/ and are not listed again.",
+  "summary": {
+    "A": {
+      "logits": {
+        "tests": 6,
+        "passed": 6,
+        "failed": 0,
+        "skipped": 0
+      },
+      "generation": {
+        "tests": 12,
+        "passed": 12,
+        "failed": 0,
+        "skipped": 0
+      }
+    },
+    "B": {
+      "tests": 12,
+      "passed": 12,
+      "failed": 0,
+      "skipped": 0
+    },
+    "C": {
+      "tests": 8,
+      "passed": 8,
+      "failed": 0,
+      "skipped": 0
+    },
+    "D": {
+      "flung-8b": {
+        "registered_items": {
+          "judged": 189,
+          "passed": 189,
+          "failed": 0,
+          "observations": 8,
+          "verdict": "pass",
+          "registered": 189
+        },
+        "loading_items": {
+          "judged": 3,
+          "passed": 3,
+          "failed": 0,
+          "inconclusive": 0,
+          "observations": 0,
+          "verdict": "pass"
+        },
+        "verdict": "pass"
+      },
+      "nemotron-labs-sigma-8b": {
+        "registered_items": {
+          "judged": 39,
+          "passed": 39,
+          "failed": 0,
+          "inconclusive": 0,
+          "observations": 1,
+          "verdict": "pass",
+          "registered": 39
+        },
+        "loading_items": {
+          "judged": 6,
+          "passed": 6,
+          "failed": 0,
+          "inconclusive": 0,
+          "observations": 0,
+          "verdict": "pass"
+        },
+        "verdict": "pass"
+      }
+    },
+    "E": {
+      "tests": 7,
+      "passed": 7,
+      "failed": 0,
+      "skipped": 0
+    },
+    "F": {
+      "judged": 88,
+      "passed": 88,
+      "failed": 0,
+      "verdict": "pass"
+    },
+    "G": {
+      "judged": 45,
+      "passed": 45,
+      "failed": 0,
+      "not_judged": 4,
+      "verdict": "pass"
+    },
+    "H": {
+      "llada-8b-instruct": {
+        "judged": 9,
+        "passed": 9,
+        "failed": 0,
+        "verdict": "pass"
+      },
+      "dream-v0-instruct-7b": {
+        "judged": 9,
+        "passed": 9,
+        "failed": 0,
+        "verdict": "pass"
+      },
+      "diffucoder-7b-cpgrpo": {
+        "judged": 10,
+        "passed": 10,
+        "failed": 0,
+        "verdict": "pass"
+      },
+      "flung-8b": {
+        "judged": 8,
+        "passed": 8,
+        "failed": 0,
+        "verdict": "pass"
+      },
+      "nemotron-labs-sigma-8b": {
+        "judged": 6,
+        "passed": 6,
+        "failed": 0,
+        "verdict": "pass"
+      }
+    }
+  },
+  "files": [
+    {
+      "path": "a/a-generation.attempt-1.context.txt",
+      "role": "conditions",
+      "sha256": "fee8e36da044300d7e911656d062a167bd30799652cb8eafdc7fa5f224000abe",
+      "size": 567
+    },
+    {
+      "path": "a/a-generation.attempt-1.log",
+      "role": "log",
+      "sha256": "423fad8e2170a662feea54ffb5dabe4f68ce5f0a147e02831ce8f8f0130bc1ec",
+      "size": 2088
+    },
+    {
+      "path": "a/a-generation.attempt-1.xml",
+      "role": "JUnit report",
+      "sha256": "919beb3decc10be129fd8b0b707b75c074022a5b35e22e76103a181b39ef397d",
+      "size": 2215
+    },
+    {
+      "path": "a/a-logits.attempt-1.context.txt",
+      "role": "conditions",
+      "sha256": "772763e9bf312a9cbb8703f93fda0f200fa58d7a534bb165c2c2de335363e1cf",
+      "size": 564
+    },
+    {
+      "path": "a/a-logits.attempt-1.log",
+      "role": "log",
+      "sha256": "e98a08d39abd546ac6c405ca3777b362e92d75632c322bcc3d163602367d4738",
+      "size": 1328
+    },
+    {
+      "path": "a/a-logits.attempt-1.xml",
+      "role": "JUnit report",
+      "sha256": "c6fe390154396df80ee00422b289251be8d6e19a8de24cdd73f90abe5c38fbd6",
+      "size": 1201
+    },
+    {
+      "path": "b/b.attempt-1.context.txt",
+      "role": "conditions",
+      "sha256": "2c19951c8d7f6d77647432d53f38bae1b82c95d702c37e4b506a4952826896f8",
+      "size": 639
+    },
+    {
+      "path": "b/b.attempt-1.log",
+      "role": "log",
+      "sha256": "02dba2d042990a6dd7adfbf56614f03a08f0fec0eeacd31b48396ec874a15bda",
+      "size": 2155
+    },
+    {
+      "path": "b/b.attempt-1.xml",
+      "role": "JUnit report",
+      "sha256": "6269ccd3be2df40f70994ca9f259e496d6154e227805f5a94e137368c4b8e449",
+      "size": 2293
+    },
+    {
+      "path": "c/c.attempt-1.context.txt",
+      "role": "conditions",
+      "sha256": "6ab3b581a1e6b838b7e4f55d919608082d01ccccd2e7c64f87b32ffe9b00ff61",
+      "size": 636
+    },
+    {
+      "path": "c/c.attempt-1.log",
+      "role": "log",
+      "sha256": "8cf0f47a255e7db3188590a51060edd1ee11284e65fbf5816b393e5c81005125",
+      "size": 1602
+    },
+    {
+      "path": "c/c.attempt-1.xml",
+      "role": "JUnit report",
+      "sha256": "337d588fd329167cc5d4aecb0f2914ed4eec7d5f20f857ee14cd148727a2cb49",
+      "size": 1674
+    },
+    {
+      "path": "d/flung-8b.attempt-1/comparison.json",
+      "role": "registered items",
+      "sha256": "ae0b10aea5d3333a86a623872b11035a53e1fe928ff388513188fcbb76895502",
+      "size": 100755
+    },
+    {
+      "path": "d/flung-8b.attempt-1/port.json",
+      "role": "DLMKit's outputs",
+      "sha256": "b9fbdf13dbe4b54c88f0d46271fe4df640387933ea839fe1485badad3a1e7acb",
+      "size": 7748426
+    },
+    {
+      "path": "d/flung-8b.attempt-1/publisher_named.json",
+      "role": "result",
+      "sha256": "1197bbba423405bf0bd628d35d4df278d3efb919342596186044fbe8e69ce993",
+      "size": 3050
+    },
+    {
+      "path": "d/flung.attempt-1.context.txt",
+      "role": "conditions",
+      "sha256": "43028b67bb81cbfab4f7250e59c135e3727f71beaec1365b814f3ed0e063aaa7",
+      "size": 533
+    },
+    {
+      "path": "d/flung.attempt-1.log",
+      "role": "log",
+      "sha256": "f00fcf8c21c857da30cccb5998ceca2fa1423d0102276315dfdc14286656b136",
+      "size": 466
+    },
+    {
+      "path": "d/nemotron-labs-sigma-8b.attempt-1/comparison.json",
+      "role": "registered items",
+      "sha256": "57ec1fe66fb8cd098433d0e6c87f89201e4150d63fc0b825eb601e6a0292a2ce",
+      "size": 20791
+    },
+    {
+      "path": "d/nemotron-labs-sigma-8b.attempt-1/port.json",
+      "role": "DLMKit's outputs",
+      "sha256": "e327b511e555e7e97cd8ec9c22571d1441f8c408ab22b999a688d774dd35a4d6",
+      "size": 2913834
+    },
+    {
+      "path": "d/nemotron-labs-sigma-8b.attempt-1/publisher_named.json",
+      "role": "result",
+      "sha256": "1ddd34ce36a1b68e61cad5dbbe2396a2c017cf5520504aa7a4f5e48698389a69",
+      "size": 4687
+    },
+    {
+      "path": "d/sigma.attempt-1.context.txt",
+      "role": "conditions",
+      "sha256": "76ceae21ab2161c804dba6b1d595d9d9c893b28f0927e79c0eed5eee693a4493",
+      "size": 547
+    },
+    {
+      "path": "d/sigma.attempt-1.log",
+      "role": "log",
+      "sha256": "5aa6933ff99a84b86de494f6b1bc29b2607c1c9d0a782f0c6c288a1142946365",
+      "size": 1763
+    },
+    {
+      "path": "e/e.attempt-1.context.txt",
+      "role": "conditions",
+      "sha256": "c0e5077709c50014cc2538cf7a4284128d73313bdccd9c857938100b51f5b485",
+      "size": 708
+    },
+    {
+      "path": "e/e.attempt-1.log",
+      "role": "log",
+      "sha256": "c14d60c37cff640945a11c164f7eec2baf58fc5ee1557c0dc8f39dc446f737f8",
+      "size": 1249
+    },
+    {
+      "path": "e/e.attempt-1.xml",
+      "role": "JUnit report",
+      "sha256": "d3da2748371ac2192ed1aafb1817ecd855081b5354905308cfa718ae28af703a",
+      "size": 1284
+    },
+    {
+      "path": "f/f.attempt-1.context.txt",
+      "role": "conditions",
+      "sha256": "ccdbb9c7231a8feb01a40f62160b059739660e956f6ecb077fe25cbc02bcc225",
+      "size": 699
+    },
+    {
+      "path": "f/f.attempt-1.log",
+      "role": "log",
+      "sha256": "4bea1cc4c6f23a5307a64704755cb64550341b0e2b747ca8447a2f9a203baef3",
+      "size": 3291
+    },
+    {
+      "path": "f/nemotron-labs-diffusion-8b-instruct.cpu.json",
+      "role": "result",
+      "sha256": "f0fd2f68f66173f94b53ccd150906748bc0cd915b7d50d20fde6b8c65a5dc2f4",
+      "size": 38276
+    },
+    {
+      "path": "f/nemotron-labs-diffusion-8b-instruct.cpu.json.progress.jsonl",
+      "role": "progress",
+      "sha256": "964d670463d95c56bc172fcebfbb9f2730c12e6f038fff090081d6428759f5bb",
+      "size": 33123
+    },
+    {
+      "path": "g/diffusiongemma-26b-a4b-it.cpu.json",
+      "role": "result",
+      "sha256": "4f891067fa80abaa7cacfca097535b5baa2b8a51c62a73636515e932aa6dbf00",
+      "size": 50790
+    },
+    {
+      "path": "g/diffusiongemma-26b-a4b-it.cpu.json.progress.jsonl",
+      "role": "progress",
+      "sha256": "461de896521398cd1f25d53e6efd710fa9bb7fabd0347c90c6f83b55f16dc09f",
+      "size": 33639
+    },
+    {
+      "path": "g/g.attempt-1.context.txt",
+      "role": "conditions",
+      "sha256": "c5bf429f7cf8e6d93d0d2c6697b56c5d4869d1ed40e98a8dfb99147b5b1065fe",
+      "size": 487
+    },
+    {
+      "path": "g/g.attempt-1.log",
+      "role": "log",
+      "sha256": "af91916e9f3dff72de998130e6aee63d1b2dc6599892799a93202b1bd402033a",
+      "size": 3546
+    },
+    {
+      "path": "h/diffucoder-7b-cpgrpo.attempt-1.context.txt",
+      "role": "conditions",
+      "sha256": "bce200be611ad506e0212833db44cf919a6350d720be3a2f529bc31da5c42f55",
+      "size": 621
+    },
+    {
+      "path": "h/diffucoder-7b-cpgrpo.attempt-1.log",
+      "role": "log",
+      "sha256": "906ddc4e58ffbed14f581247a4797bb6167b607690b122c73c51a05e80ac79e5",
+      "size": 58
+    },
+    {
+      "path": "h/diffucoder-7b-cpgrpo.json",
+      "role": "result",
+      "sha256": "af56a67d70b5b3a5ceddd18813cde6ec18d94bcb486410f3804e197b30e582eb",
+      "size": 4194
+    },
+    {
+      "path": "h/diffucoder-7b-cpgrpo.json.progress.jsonl",
+      "role": "progress",
+      "sha256": "a00237f6800d1a0b0da2cf2c86f8e6deddba027cd87174f01eae8eb8b1fa6979",
+      "size": 4052
+    },
+    {
+      "path": "h/dream-v0-instruct-7b.attempt-1.context.txt",
+      "role": "conditions",
+      "sha256": "b9d92e1b950a5f11e1a70994361014e3faa2c294883a2304f37b5cb8babc1c75",
+      "size": 621
+    },
+    {
+      "path": "h/dream-v0-instruct-7b.attempt-1.log",
+      "role": "log",
+      "sha256": "d829f82d72bdcb98dbc0d22caeebf6c1e4455e4408f38c3da880c49cff02c7e8",
+      "size": 56
+    },
+    {
+      "path": "h/dream-v0-instruct-7b.json",
+      "role": "result",
+      "sha256": "c71cdb967c99a4720587eb50b20e1d6ea143da7af451ac35a6c20ae8d7ed2770",
+      "size": 3804
+    },
+    {
+      "path": "h/dream-v0-instruct-7b.json.progress.jsonl",
+      "role": "progress",
+      "sha256": "3efa6c7b4d64fcc5f3bc8414ad5fcc83aeabd20fe5da5ece2ca44c1ffe546c9d",
+      "size": 3650
+    },
+    {
+      "path": "h/flung-8b.attempt-1.context.txt",
+      "role": "conditions",
+      "sha256": "6d93e6ab80cd9a25d7eef2d0ba66fc3e9d766d4662450669ccc450e13ac3ee75",
+      "size": 534
+    },
+    {
+      "path": "h/flung-8b.attempt-1.log",
+      "role": "log",
+      "sha256": "8af9f7a4a4fd869cd2dfc5125104418e7c550f2caeb8be46955fc04658a127f8",
+      "size": 56
+    },
+    {
+      "path": "h/flung-8b.json",
+      "role": "result",
+      "sha256": "bea1eda7aea5d8add5428282843267955a7b8af95d1b90a49d74db4172f9ff75",
+      "size": 3133
+    },
+    {
+      "path": "h/flung-8b.json.progress.jsonl",
+      "role": "progress",
+      "sha256": "1a7c79d3740552116765193c172c54e159b4fa0953b00c459977754d67c3f1df",
+      "size": 3177
+    },
+    {
+      "path": "h/llada-8b-instruct.attempt-1.context.txt",
+      "role": "conditions",
+      "sha256": "c053e839f802f52369ee21f76edb581fbcd3b7c578d5e802bab34d13b7daf50c",
+      "size": 612
+    },
+    {
+      "path": "h/llada-8b-instruct.attempt-1.log",
+      "role": "log",
+      "sha256": "d829f82d72bdcb98dbc0d22caeebf6c1e4455e4408f38c3da880c49cff02c7e8",
+      "size": 56
+    },
+    {
+      "path": "h/llada-8b-instruct.json",
+      "role": "result",
+      "sha256": "e2dfdc66a15ec7209aa724bd0e549bcba1b3535c89a5d5fa85989a03a386121a",
+      "size": 3367
+    },
+    {
+      "path": "h/llada-8b-instruct.json.progress.jsonl",
+      "role": "progress",
+      "sha256": "085ca945d3df5a4561426ae0f595a647c7a041d2181a266cbff779476368472e",
+      "size": 3154
+    },
+    {
+      "path": "h/nemotron-labs-sigma-8b.json",
+      "role": "result",
+      "sha256": "6ea395c123ed22dbe197a0b667a4e3e3e5daaab9b7dd3e1bb69b02237945ec37",
+      "size": 2799
+    },
+    {
+      "path": "h/nemotron-labs-sigma-8b.json.progress.jsonl",
+      "role": "progress",
+      "sha256": "19679919faa4cdfe354c61db9017530f481220728f7e2a76dcfcb6881a268b27",
+      "size": 2439
+    },
+    {
+      "path": "h/sigma.attempt-1.context.txt",
+      "role": "conditions",
+      "sha256": "8f4e0ce0871f829f2c753229fa79bb460ab1dc3af42dbd1ba2d59651ba30472e",
+      "size": 548
+    },
+    {
+      "path": "h/sigma.attempt-1.log",
+      "role": "log",
+      "sha256": "90f99a1b03adb03940a41b3138ad48b05f61bcaa23b229feb2492856a36d1a2d",
+      "size": 1488
+    },
+    {
+      "path": "setup/env.sh",
+      "role": "script",
+      "sha256": "c0a0e17a14189c7a0b5ea0506f669a13b98c02bafdeb2f66a7a9446969b48125",
+      "size": 71
+    },
+    {
+      "path": "setup/phase1.sh",
+      "role": "script",
+      "sha256": "9b815c245fedb9741e8d34678d2ded34224b10e6315ab5701a7c8856fd628040",
+      "size": 1035
+    },
+    {
+      "path": "setup/phase2.sh",
+      "role": "script",
+      "sha256": "4a520b77e67025d15400fa981e378ed1156452d8fa82fb85f531b15ceb7a52e9",
+      "size": 1487
+    },
+    {
+      "path": "setup/phase3.sh",
+      "role": "script",
+      "sha256": "73a5434a398a0ee053a6981cb19597e247cae10aeb266f844540a4a8f72d288c",
+      "size": 633
+    },
+    {
+      "path": "setup/run.sh",
+      "role": "script",
+      "sha256": "f4ee72deb25304ce57a0a87f3157458338fb3d274777b3a800a2f61403865bd2",
+      "size": 2205
+    }
+  ]
+}

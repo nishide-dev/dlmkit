@@ -120,7 +120,7 @@ tokens = model.generate(prompt, max_new_tokens=128)
 print(tokenizer.decode(tokens[0, prompt.shape[1] :], skip_special_tokens=True))
 ```
 
-この例には GPU が必要で、この形ではまだ実行していない。読み込める公開モデルの一覧は [Loading weights](models/loading.md#known-checkpoints) にあり、それぞれの手法、サンプラー、`generate` の呼び方を示している。`generate` のないモデルでは、サンプラーを使って生成する。
+この例には GPU が必要で、この形ではまだ実行していない。記録した LLaDA の生成(その1つは既定の設定で、似たプロンプト)では、`generate` が公開元のルーチンと同じトークンを返した([根拠](validation/published-ports.md#evidence-llada-8b-instruct))。読み込める公開モデルの一覧は [Loading weights](models/loading.md#known-checkpoints) にあり、それぞれの手法、サンプラー、`generate` の呼び方を示している。`generate` のないモデルでは、サンプラーを使って生成する。
 
 ## ドキュメント
 

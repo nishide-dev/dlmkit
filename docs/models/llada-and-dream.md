@@ -2,7 +2,7 @@
 
 This page covers the LLaDA and Dream ports: the models, their methods and training objective, the agreement with the publishers' networks, PEFT and quantization, and how their samplers reproduce the publishers' generation routines. It is for anyone who fine-tunes or generates with these models.
 
-Status: implemented (first released in 0.1.0; later additions are noted where they are described). The results on published weights on this page are from the code of 0.4.0 or earlier and are not repeated yet for 0.5.0 ([what this means](../validation/published-ports.md#the-known-checkpoints-status-and-evidence)).
+Status: implemented (first released in 0.1.0; later additions are noted where they are described). For 0.5.0 the comparisons of the six checkpoints with recorded references of their publishers were repeated on the published weights and passed: the logits, the token ids of the chat template and the samplers' tokens. `generate` was compared for three of them ([the evidence](../validation/published-ports.md#the-known-checkpoints-status-and-evidence)). The other results on published weights on this page are from the code of 0.4.0 or earlier and were not repeated.
 
 ## The LLaDA model
 
@@ -238,7 +238,7 @@ ids = model.generate(
 )
 ```
 
-`generate` is described [below](#lladas-generate). This example was not run with it.
+`generate` is described [below](#lladas-generate). This example was not run with it; what `generate` was compared on is there.
 
 DiffuCoder-7B-cpGRPO with the settings of its model card:
 
@@ -299,7 +299,7 @@ ids = model.generate(
 )
 ```
 
-`generate` is described [below](#dreams-generate). This example was not run with it.
+`generate` is described [below](#dreams-generate). This example was not run with it; what `generate` was compared on is there.
 
 DiffuCoder's weights are licensed for non-commercial research only ([Licensing](../licensing.md)).
 
@@ -365,7 +365,8 @@ assert torch.equal(sampled.tokens, ids)
 - **Another method or sampler.** `generate` takes neither: call `sampler.sample(model, method=method, ...)`. A setting that is left out, or `None`, has the value of `llada_sampler()`. Whether the weights were trained with the default method is not checked.
 - **Subclasses.** A subclass that overrides `forward` does not generate until it declares `default_method` and `default_sampler` again (`TypeError`). The settings above are passed to `default_sampler` by name when they are given, so a `default_sampler` of your own that takes none works for a `generate` without settings.
 - **Wrapped models.** A PEFT `PeftModel` with LoRA adapters, made without a `task_type`, hands `generate` to the model inside, which has the adapters in its layers. Only that form was tested: PEFT's wrapper for the task type `CAUSAL_LM` expects a `prepare_inputs_for_generation`, which this model does not have. Other kinds of adapters were not tested: with one that works in the `PeftModel`'s own `forward` (prompt tuning, for example), `generate` does not go through it, so use a sampler on the `PeftModel`. `DataParallel` and `DistributedDataParallel` have no `generate`: call `sampler.sample(wrapper, ...)`, which goes through the wrapper. `generate` of the model inside bypasses it: `DataParallel` does not distribute the calls, and the wrapper's hooks do not run.
-- **Checked** on small random models on the CPU (`tests/models/test_llada_generate.py`): the tokens, `nfe`, `num_masked` and the generator's state are those of the sampler, bit for bit. The same tests, with those of the refused arguments, `can_generate()` and saving, also pass with transformers 5.24.0, the lower bound. Not verified: `generate` on published weights, on a GPU or in bfloat16.
+- **Checked** on small random models on the CPU (`tests/models/test_llada_generate.py`): the tokens, `nfe`, `num_masked` and the generator's state are those of the sampler, bit for bit. The same tests, with those of the refused arguments, `can_generate()` and saving, also pass with transformers 5.24.0, the lower bound.
+- **Compared with the publisher's routine** on the published LLaDA-8B-Instruct weights, in bfloat16 on one GPU: on the eight recorded runs the tokens and the number of mask tokens left are the routine's ([the evidence](../validation/published-ports.md#evidence-llada-8b-instruct)). Not verified: `generate` of LLaDA-8B-Base and LLaDA 1.5 on their published weights, on the CPU with published weights, and with other settings, among them `confidence_eos_token_id`.
 
 ### Dream's `generate`
 
@@ -445,4 +446,5 @@ assert (dream_sampler().eps, diffucoder_sampler().eps) == (1e-3, 1e-12)
 - **`None` is the default, also for `top_k`.** A setting that is left out, or `None`, has the value of `dream_sampler()`, which but for `eps` is that of `diffucoder_sampler()`. So `top_k=None` is 50 here, while `DreamSampler(top_k=None)` keeps all tokens; that is `top_k=0`, as in transformers' `generate`.
 - **The settings of the published files are not used.** The `config.json` and the `generation_config.json` of the five checkpoints were read once, from local copies. But for Dream-v0-Base-7B's, which has no settings, the generation configurations hold `temperature: 0.0` and `top_k: null`; the defaults here are what the routine uses when it is called without a generation configuration ([above](#generation)). To generate with the values of those files, pass `temperature=0.0, top_k=0`.
 - **As LLaDA's `generate`.** What is returned (`lengths` is `None`), the absence of an end-of-sequence rule, the arguments of transformers' that raise `TypeError`, another method or sampler, subclasses and wrapped models are as described [for LLaDA](#lladas-generate). A subclass for the models of one publisher can declare a `default_sampler` that needs no `eps`; the evaluation then needs no `sampler=`.
-- **Checked** on small random models on the CPU (`tests/models/test_dream_generate.py`), with and without the shift of the output: the tokens, `nfe`, `num_masked` and the generator's state are those of the sampler, bit for bit. Not verified: `generate` on published weights, on a GPU or in bfloat16.
+- **Checked** on small random models on the CPU (`tests/models/test_dream_generate.py`), with and without the shift of the output: the tokens, `nfe`, `num_masked` and the generator's state are those of the sampler, bit for bit.
+- **Compared with the publishers' routines** on the published weights of Dream-v0-Instruct-7B (`eps=1e-3`) and DiffuCoder-7B-cpGRPO (`eps=1e-12`), in bfloat16 on one GPU: on the eight and nine recorded runs the tokens and the number of mask tokens left are the routine's ([the evidence](../validation/published-ports.md#evidence-dream-and-diffucoder-7b-cpgrpo)). Not verified: `generate` of Dream-v0-Base-7B and of the DiffuCoder Base and Instruct models on their published weights, on the CPU with published weights, and with other settings.
