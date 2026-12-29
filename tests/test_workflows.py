@@ -122,7 +122,7 @@ def test_every_action_is_pinned_by_its_commit(name: str) -> None:
 
 def test_a_pull_request_gets_no_secret_no_write_permission_and_saves_no_cache() -> None:
     text = _text("ci.yml")
-    assert not re.search(r"\$\{\{[^}]*secrets", text)
+    assert not re.search(r"\$\{\{[^}]*secrets", text, re.IGNORECASE)
     workflow = _workflow("ci.yml")
     # YAML 1.1 reads the key `on` as true.
     assert workflow[True] == {"push": {"branches": ["main"]}, "pull_request": None}
@@ -138,16 +138,44 @@ def test_a_pull_request_gets_no_secret_no_write_permission_and_saves_no_cache() 
                 assert options["save-cache"] in (False, f"${{{{ {on_main} }}}}")
 
 
+def _check_no_other_secret(name: str, text: str) -> None:
+    """Nothing in the workflow but the upload reads a secret or names the
+    environment that holds it."""
+    workflow = yaml.safe_load(text)
+    if name == "release.yml":
+        del workflow["jobs"]["publish"]
+    # GitHub reads the names of contexts and environments in any case.
+    assert "secrets" not in str(workflow).lower()
+    for job in workflow["jobs"].values():
+        assert "pypi" not in str(job.get("environment")).lower()
+
+
 @pytest.mark.parametrize("name", NAMES)
 def test_no_job_but_the_upload_reads_a_secret(name: str) -> None:
     # An environment's secret reaches only a job that names the environment, and
     # `pypi` admits only version tags, after the owner's approval.
-    workflow = _workflow(name)
-    if name == "release.yml":
-        del workflow["jobs"]["publish"]
-    assert "secrets" not in str(workflow)
-    for job in workflow["jobs"].values():
-        assert "pypi" not in str(job.get("environment"))
+    _check_no_other_secret(name, _text(name))
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize(
+    "job",
+    [
+        "environment: pypi",
+        "environment: PyPI",
+        "environment: {name: PyPI}",
+        "env: {TOKEN: '${{ secrets.PYPI_API_TOKEN }}'}",
+        "env: {TOKEN: '${{ Secrets.PYPI_API_TOKEN }}'}",
+        "env: {TOKEN: '${{ toJSON(SECRETS) }}'}",
+    ],
+)
+def test_another_job_with_the_environment_or_a_secret_is_refused(
+    name: str, job: str
+) -> None:
+    text = _text(name).replace("\njobs:\n", f"\njobs:\n  other:\n    {job}\n", 1)
+    assert "other" in yaml.safe_load(text)["jobs"]
+    with pytest.raises(AssertionError):
+        _check_no_other_secret(name, text)
 
 
 def _check_upload(text: str) -> None:
