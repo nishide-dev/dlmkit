@@ -2,7 +2,9 @@
 name = "dlmkit"
 version = "0.5.0"
 description = "Discrete and continuous diffusion language models on the Hugging Face ecosystem."
-readme = "README.md"
+# README.md with its relative links made absolute: see
+# [tool.hatch.metadata.hooks.fancy-pypi-readme] below.
+dynamic = ["readme"]
 license = "Apache-2.0"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.11"
@@ -76,12 +78,13 @@ mauve = ["mauve-text>=0.4.0"]
 eval = ["dlmkit[lm-eval]"]
 
 [project.urls]
+Documentation = "https://nishide-dev.github.io/dlmkit/"
 Repository = "https://github.com/nishide-dev/dlmkit"
 Issues = "https://github.com/nishide-dev/dlmkit/issues"
 Changelog = "https://github.com/nishide-dev/dlmkit/tree/main/docs/releases"
 
 [build-system]
-requires = ["hatchling>=1.27"]
+requires = ["hatchling>=1.27", "hatch-fancy-pypi-readme>=25.1.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
@@ -89,6 +92,27 @@ packages = ["src/dlmkit"]
 
 [tool.hatch.build.targets.sdist]
 only-include = ["src", "pyproject.toml", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md"]
+
+# The long description of the distribution: README.md, whose links and images
+# are relative to the repository, where a package index cannot resolve them.
+# The build points them at the version's tag, so that the page of a version
+# keeps showing the files of that version. The tag must exist, in a public
+# repository, for the links to open.
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+# The images, from the host that serves the files themselves.
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '<img src="(?!https://)([^"]+)"'
+replacement = '<img src="https://raw.githubusercontent.com/nishide-dev/dlmkit/v$HFPR_VERSION/\1"'
+
+# The links, except the absolute ones and those to a section of the README.
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https://|#)([^)\s]+)\)'
+replacement = '](https://github.com/nishide-dev/dlmkit/blob/v$HFPR_VERSION/\1)'
 
 [dependency-groups]
 dev = [
