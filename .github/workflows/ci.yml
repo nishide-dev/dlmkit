@@ -219,7 +219,7 @@ jobs:
   # nothing newer is published until it is re-run (docs/development.md,
   # "The documentation site").
   # The only job with write permissions, and only those Pages needs; reading
-  # the head of the (private) repository needs contents: read.
+  # the head of main needs contents: read.
   deploy:
     needs: [check, docs]
     concurrency:
