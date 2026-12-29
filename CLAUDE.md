@@ -11,6 +11,7 @@
 | `docs/licensing.md` | ライセンス(このライブラリ、読める重みとデータ)と、参考実装の扱い。利用者向け |
 | `docs/validation/` | 何を何と比べて確かめたか、一致の程度、検証の実行の結果、確かめていないことの要約。利用者向け。詳細な記録はリポジトリの外にある |
 | `docs/releases/` | リリースノートとリリースの手順 |
+| `CONTRIBUTING.md`、`SECURITY.md` | 外部の人に向けた、貢献の手引きと、脆弱性の報告のしかた。開発の決まりやコミット前の確認を変えるときは、`CONTRIBUTING.md` も合わせる |
 
 設計判断の記録は、このリポジトリの外に置く。設計を変えるときは、実装の前に所有者に提案する。
 
@@ -24,11 +25,13 @@
 | `tests/golden/` | 以前の実装(別のコードの v0.5.0。このリポジトリの 0.5.0 ではない)の固定値(ゴールデン)と、それを読む `golden_case`。作り方と一致の基準は `tests/golden/README.md` |
 | `examples/` | 公開 API だけで書く短い例(パッケージに入らない) |
 | `experiments/` | 公開の結果との比べと、その道具(パッケージに入らない)。記録は既定で git 管理外の `outputs/` に書く。利用者向けの要約は `docs/validation/` のページ |
-| `scripts/check_wheel.sh` | wheel を作り、extra なしで新しい環境に入れて import する |
+| `scripts/check_wheel.sh` | wheel を作り、extra なしで新しい環境に入れて import する。`--tests` では、extra も入れてテストを動かす |
+| `scripts/check_dist.sh` | リリースで上げる2つのファイル(sdist と、それから作る wheel)を作って確かめる。メタデータと説明文を twine で検査し、それぞれを新しい環境に入れて、小さいモデルの学習の1ステップとサンプリングを動かす。何もアップロードしない |
+| `scripts/install_cpu.sh` | `uv.lock` の版の環境(すべての extra と `dev`)を、CPU 版の torch で `.venv` に入れる。CI が使う。torch と torchao は PyTorch の CPU 用のインデックスから取るので、ハッシュを照合しない。この後は `uv run --no-sync` で動かす(付けないと、uv が CUDA 版に戻す) |
 | `scripts/make_site_art.py` | ロゴ、ディザの模様、README のバッジと帯を描く(`docs/assets/` の下)。乱数も書体も使わず、いつも同じバイト列を書く。これらの画像は手で編集せず、スクリプトを直して描き直す(`tests/test_docs_site.py` が、ファイルがスクリプトの出力と同じことを確かめる) |
 | `scripts/make_figures.py` | 文書の図を `docs/assets/figures/` に描く。ディザ、ピクセル文字、SVG の書き出しは `make_site_art.py` のものを使い、いつも同じバイト列を書く。SVG は手で編集しない。ページへの入れ方と決まりは `docs/development.md` の「Figures」 |
 | `scripts/check_site_contrast.py` | サイトの色のコントラスト(WCAG 2)を確かめる。色は `docs/stylesheets/extra.css` の `--dlm-` のプロパティから読み、どの色がどの地に載るかは、スクリプトの一覧に手で書く。色を足したら、一覧にも足す |
-| `overrides/` | 文書のサイトで、テーマのテンプレートを置き換えるもの(`zensical.toml` の `custom_dir`)。ヘッダー(`partials/header.html`。ロゴをホームへのリンクにする)と、`main.html`(SVG のファビコン、ホームの最初の画面、ディザの帯)。もとにしたテーマの版と変えた点は、ファイルの先頭に書く |
+| `overrides/` | 文書のサイトで、テーマのテンプレートを置き換えるもの(`zensical.toml` の `custom_dir`)。ヘッダー(`partials/header.html`。ロゴをホームへのリンクにする)と、`main.html`(SVG のファビコン、ホームの最初の画面、ディザの帯)。もとにしたテーマの版と変えた点は、ファイルの先頭に書く。`partials/header.html` はテーマのファイルを写して変えたものなので、`THIRD_PARTY_NOTICES.md` に載せてある。テーマを上げるときは、そこの版とコミットも合わせる |
 | `zensical.toml` | 文書のサイト(https://nishide-dev.github.io/dlmkit/)の設定。依存のグループ `docs`。ナビゲーションは手で書き、`tests/test_docs_site.py` がすべての文書が載っていることを確かめる(日本語の README とリリースノートはサイトから外す)。色と書体は `docs/stylesheets/`、API リファレンスのページは `docs/api/` |
 
 ## 設計上の約束
@@ -54,21 +57,24 @@ bash scripts/check_wheel.sh              # wheel を extra なしで新しい環
 bash scripts/check_wheel.sh --python 3.15
 bash scripts/check_wheel.sh --lowest     # 必須の依存の下限で
 bash scripts/check_wheel.sh --lowest --tests  # 下限で wheel と extra accelerate、datasets、lightning、lm-eval、peft を入れ、スクリプトの一覧 TESTS のテストを動かす(モデルと手法、AutoModel への登録、convert_checkpoint、公開チェックポイントの表、評価、extra との連携、学習の collator、文書の例)
+bash scripts/check_dist.sh <まだ無いディレクトリ>  # リリースで上げる2つのファイルを作って確かめる(ディレクトリは残る)
+DLMKIT_BASELINE_STRICT=1 uv run pytest -n 24   # リリースの前に、記録した環境で。CI が動かさない比べを含む
+MKL_CBWR=COMPATIBLE DLMKIT_GOLDEN_TOLERANT=1 uv run pytest -n 4 -m "not recorded_cpu"   # AVX-512 のない CPU で。CI と同じ比べ方。-n はコアの数に合わせる
 ```
 
 torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group torchao pytest tests/extras/torchao` で動かす(依存のグループ `torchao` は既定の環境に入れない。入れると transformers がモデルを読むたびに torchao を import する)。終わったら `uv sync --all-extras` で外す。
 
-テストの並列は `-n 24` にする(`-n auto` にしない)。1つのファイルだけを動かすときは `OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 uv run pytest <file>`。GPU を使うときは、`CUDA_VISIBLE_DEVICES` で1枚に限る。`data/` と `outputs/` は git の管理外。
+手元のテストの並列は `-n 24` にする(`-n auto` にしない)。1つのファイルだけを動かすときは `OMP_NUM_THREADS=4 MKL_NUM_THREADS=4 uv run pytest <file>`。GPU を使うときは、`CUDA_VISIBLE_DEVICES` で1枚に限る。`data/` と `outputs/` は git の管理外。
 
 ## 開発ルール
 
 **言語**
 
 - コードと設定のファイルは、識別子、コメント、docstring、ログと出力の文字列まで英語で書く。コミットメッセージとリリースノートも英語。
-- 文書は英語で書く(`docs/` の文書、`examples/README.md`、`experiments/README.md`、`tests/golden/README.md`)。日本語で書くのは、README の日本語版 `docs/README-ja.md` と、この `CLAUDE.md` だけである。
+- 文書は英語で書く(`docs/` の文書、`CONTRIBUTING.md`、`SECURITY.md`、`examples/README.md`、`experiments/README.md`、`tests/golden/README.md`)。日本語で書くのは、README の日本語版 `docs/README-ja.md` と、この `CLAUDE.md` だけである。
 - `README.md` は英語で、これを正とする。日本語版は `docs/README-ja.md` に置き、見出しの構成とコードブロックを英語版と同じに保つ(`tests/test_docs.py` が検査する)。README を変えるときは、同じ変更で両方を直す。
 - git が管理するファイルに日本語が入ると `tests/test_language.py` が失敗する。検査しないのは、`*.md`、ライセンス文、`uv.lock`、バイナリのファイルと、このテストの `ALLOWED` に理由を付けて挙げたファイルだけ。
-- GitHub の Issue と PR は、タイトルを英語、本文を日本語で書く。
+- GitHub の Issue と PR は、タイトルを英語、本文を日本語で書く。外部の人は、英語でも日本語でも書いてよい(`CONTRIBUTING.md`)。
 - このリポジトリは公開を前提に書く。マシンに固有のもの(マウント名、アカウントを含む絶対パス、ホスト名、ユーザー名)と、内部の作業の記録を、追跡するファイル、コミット、Issue、PR に書かない。
 
 **コミットとブランチ**
@@ -97,7 +103,9 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
 - 振る舞いを変えるときは、先に失敗するテストを書く。統計的なテストは乱数を固定し、許容誤差をサンプル数から導く。
 - 警告を出さない。警告を消すフィルターを足すときは、理由を書く。今は `pyproject.toml` の `filterwarnings` に Lightning の4つ(古い `LeafSpec`、CPU で学習するときの GPU と SLURM の案内、評価のモードのモジュールの警告。理由はそこにある)があり、`scripts/check_wheel.sh` が Python 3.15 での `kernels` の `DeprecationWarning` を、決まった3つのメッセージに限って無視する(理由はスクリプトにある)。
 - extra(または依存のグループ)を要るテストは `tests/extras/<名前>/` に置き、そのディレクトリの `conftest.py` が `pytest.importorskip` で、ライブラリが無ければ飛ばす。環境変数 `DLMKIT_TEST_EXTRAS`(カンマ区切りの名前)がそのディレクトリを挙げると、ルートの `conftest.py` が、そこでの飛ばし、期待した失敗、収集の飛ばし、1つもテストが動かないことを、実行の失敗にする(xdist でも)。CI はすべてのディレクトリを挙げる(`tests/test_extras_guard.py` が確かめる)。文書の ```` ```python extra=<名前> ```` のコード例は、そのディレクトリのテストが動かす。
-- `tests/baseline/` は、固定したコミットで記録した基準(そこにある記録のファイル。作り方は `weighted.py` の docstring)と、今のクラスをビット単位で比べる。環境が記録と違えば比べは飛ばされる。要る記録の部分と場合は、手で書く目録 `tests/baseline/weighted.json` が決める(記録のファイルからは導かない)。比べが要る所(段の門と CI)では `DLMKIT_BASELINE_STRICT=1` を付け、ルートの `conftest.py` が、目録が要る記録の検査(目録と記録のファイル、場合ごとの手順のハッシュ)と比べのどれかの飛ばし、選ばれないこと、失敗を、実行の失敗にする(`tests/test_baseline_guard.py` が確かめる)。
+- `tests/baseline/` は、固定したコミットで記録した基準(そこにある記録のファイル。作り方は `weighted.py` の docstring)と、今のクラスをビット単位で比べる。環境が記録と違えば比べは飛ばされる。要る記録の部分と場合は、手で書く目録 `tests/baseline/weighted.json` が決める(記録のファイルからは導かない)。比べが要る所(段の門とリリースの前)では `DLMKIT_BASELINE_STRICT=1` を付け、ルートの `conftest.py` が、目録が要る記録の検査(目録と記録のファイル、場合ごとの手順のハッシュ)と比べのどれかの飛ばし、選ばれないこと、失敗を、実行の失敗にする(`tests/test_baseline_guard.py` が確かめる)。CI は記録した環境ではないので、この変数を付けない。
+- ゴールデンは、記録した torch の版と1スレッドではビット単位で、それ以外では許容誤差の中で比べる。`DLMKIT_GOLDEN_TOLERANT=1` は、いつも許容誤差の中で比べさせる。`DLMKIT_BASELINE_STRICT=1` と一緒に付けた実行は、始める前にエラーになる。
+- 1種類の CPU(AVX-512 のある x86-64)でだけ成り立つ比べには、印 `recorded_cpu` を付ける。CI と `scripts/check_wheel.sh --tests` は、これを外す。`DLMKIT_BASELINE_STRICT=1` が要求するのは `tests/baseline` の記録との比べだけで、ゴールデンや `recorded_cpu` のテストの飛ばしは失敗にしない。
 - テストは CPU で動く。`CUDA_VISIBLE_DEVICES` が無ければ、ルートの `conftest.py` が空にする(CPU のテストでも、最適化器のステップが見える最初の GPU に CUDA の文脈を作るため)。GPU を使うテストを意図して動かすときだけ、変数を明示する。
 - DDP のテスト(印 `ddp`)は2つのプロセスを起動する。プロセスを起動できない環境では `-m "not ddp"` で外す。
 - Lightning のような、import の時に任意のライブラリを読むモジュールは、`dlmkit._optional.MODULES_WITH_EXTRAS` に挙げ、パッケージの `__getattr__` で使う時に import する。
@@ -111,15 +119,22 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
 
 ## CI
 
-- `.github/workflows/ci.yml` は、セルフホストのランナー(ラベル `dlmkit-ci`)で動く。GitHub ホストのランナーは使えない。ジョブは3つある。
-  - `check`(下記)。
+- `.github/workflows/ci.yml` と `release.yml` は、GitHub ホストのランナー(`ubuntu-latest`)で動く。外部の PR のコードが自分たちのマシンで動かないよう、セルフホストのランナーは使わず、登録もしない(登録があると、PR がワークフローを書き換えて使える)。`tests/test_workflows.py` が、ランナー、アクションの固定、PR に秘密情報と書き込みの権限を渡さないこと、PR がキャッシュを保存しないことを確かめる。`ci.yml` のジョブは次のとおり。
+  - `lint`、`test`、`extras`、`wheel`、`lowest`(下記)。
   - `docs`: すべての実行で `uv run --locked --only-group docs zensical build --clean --strict` を動かし、mkdocstrings と griffe の警告も失敗にする。ビルドの後に `scripts/check_site_html.py` が作ったページを読み、文字として表示されたコードフェンスやリストの記号と、コードブロックと見出しの数が元の文書と違うページを失敗にする。`main` への push ではサイトを Pages の成果物として上げる。
-  - `deploy`: `main` への push でだけ、`check` と `docs` の両方が通ったときに、`docs` の成果物を GitHub Pages に公開する。権限は `contents: read`、`pages: write`、`id-token: write` だけ。デプロイは1つずつ動き、待っているものは置き換えられずに並ぶ(待てるのは100件まで)。実行のコミットが `main` の先頭でなければ、何も公開せずに成功する。
+  - `passed`: `lint`、`test`、`extras`、`wheel`、`lowest`、`docs` がすべて成功したときだけ通る。`main` を守るルールには、これだけを指定すればよい。ジョブを足したら、`needs` にも足す。
+  - `deploy`: `main` への push でだけ、`passed` が通ったときに、`docs` の成果物を GitHub Pages に公開する。権限は `contents: read`、`pages: write`、`id-token: write` だけ。デプロイは1つずつ動き、待っているものは置き換えられずに並ぶ(待てるのは100件まで)。実行のコミットが `main` の先頭でなければ、何も公開せずに成功する。
 
   PR の実行は、同じ PR の新しい push で取り消される。`main` の実行は、互いに取り消しも置き換えもしない。先頭のコミットの実行が失敗したときは、それをやり直すまでサイトは古いままになる(手順は `docs/development.md` の「The documentation site」)。
-- `check` は、`uv sync --locked --all-extras`、ruff、ruff format、ty、`DLMKIT_TEST_EXTRAS=accelerate,datasets,lightning,lm-eval,mauve,peft` と `DLMKIT_BASELINE_STRICT=1` を付けた `uv run pytest -n 24`(この実行だけの一時ディレクトリを `--basetemp` に渡し、最後に権限を戻してから消す)、依存のグループ `torchao` を足した `tests/extras/torchao`、`scripts/check_wheel.sh` を Python 3.11、Python 3.15、依存の下限(`--lowest`、Python 3.11)の3通りで実行する。全部のテストを動かすのは Python 3.11 だけで、Python 3.15 と `--lowest` では wheel の import だけを確かめる。さらに `--lowest --tests` で、wheel を5つの extra と一緒に宣言した下限で入れ、固定した版と入った版の一致を確かめ、モデルと手法のテスト(`tests/baseline`、`tests/methods`、スクリプトの一覧 TESTS が挙げる `tests/models`、`tests/samplers`、`tests/evaluation`、`tests/extras` のファイル、文書の例)、AutoModel への登録、`convert_checkpoint`、公開チェックポイントの表、ELF の設定のテスト(`tests/models/test_registration.py`、`test_convert_checkpoint.py`、`test_published_checkpoints.py`、`test_elf_configuration.py`)、補助のテスト(`tests/test_installed_package.py`、`tests/test_shortest_decimal.py`、`tests/test_copies.py`)、学習の collator のテスト(`tests/data/test_collator.py`、`tests/extras/datasets/test_collator_datasets.py`)を、入れた wheel に対して動かす。印 `recorded_environment` の比べは外す。飛ばし、選ばれたテストが0、一覧の項目で1つも動かないことは失敗にする。
+- `lint`、`test`、`extras` は、`scripts/install_cpu.sh` で環境を作る。
+  - `lint` は、ruff、ruff format、ty を動かす。
+  - `test` は、`tests/extras` のほかのテストを、`-m "not recorded_cpu"` を付けて3つに分けて動かす。分け方は `ci.yml` の `matrix` のディレクトリの一覧で、テストのディレクトリを足したら、そのどれか1つに足す(`tests/test_workflows.py` が、どのテストのファイルもちょうど1つに入ることと、コマンドがその一覧を使うことを確かめる)。
+  - `extras` は、`DLMKIT_TEST_EXTRAS=accelerate,datasets,lightning,lm-eval,mauve,peft` と `-m "not recorded_environment"` を付けた `tests/extras` と、依存のグループ `torchao` を足した `tests/extras/torchao` を動かす。
+- CI のテストは、1スレッドのワーカー4つ(`TEST_WORKERS`。torchao のテストだけは1つのプロセス)で動き、Hub から何も取らない(`HF_HUB_OFFLINE=1`)。ランナーの CPU は決まっていないので、`DLMKIT_GOLDEN_TOLERANT=1` でゴールデンを許容誤差の中で比べ、`MKL_CBWR=COMPATIBLE` で MKL の経路を1つにする(経路によっては、結果の最後のビットが、重みを置いたメモリの位置で変わるため)。`recorded_cpu` のテストと、`tests/baseline` の記録との比べは、CI では動かない。リリースの前に手元で動かす(下の「リリース」)。
+- uv のキャッシュは `uv.lock` ごとに持ち、保存するのは `main` の実行だけである。
+- `wheel` は、`scripts/check_wheel.sh` を Python 3.11、Python 3.15、依存の下限(`--lowest`、Python 3.11)の3通りで実行し、続けて `scripts/check_dist.sh` を実行する。全部のテストを動かすのは Python 3.11 だけで、Python 3.15 と `--lowest` では wheel の import だけを確かめる。`lowest` は、`--lowest --tests` で、wheel を5つの extra と一緒に宣言した下限で入れ、固定した版と入った版の一致を確かめ、モデルと手法のテスト(`tests/baseline`、`tests/methods`、スクリプトの一覧 TESTS が挙げる `tests/models`、`tests/samplers`、`tests/evaluation`、`tests/extras` のファイル、文書の例)、AutoModel への登録、`convert_checkpoint`、公開チェックポイントの表、ELF の設定のテスト(`tests/models/test_registration.py`、`test_convert_checkpoint.py`、`test_published_checkpoints.py`、`test_elf_configuration.py`)、補助のテスト(`tests/test_installed_package.py`、`tests/test_shortest_decimal.py`、`tests/test_copies.py`)、学習の collator のテスト(`tests/data/test_collator.py`、`tests/extras/datasets/test_collator_datasets.py`)を、入れた wheel に対して動かす。印 `recorded_environment` と `recorded_cpu` の比べは外す。飛ばし、選ばれたテストが0、一覧の項目で1つも動かないことは失敗にする。
 - テストする Python の版を変えるときは、`ci.yml` と `pyproject.toml` の classifiers を合わせる(`tests/test_packaging.py` が検査する)。
-- uv の版は `ci.yml` の `UV_VERSION` で固定し、setup-uv は `require-checksums: true` で動かす。uv を上げるときは、そのチェックサムが固定している setup-uv の `src/download/checksum/known-checksums.json` にあることを確かめ、無ければ setup-uv も上げる。ワークフローのアクションは、完全なコミットの SHA で書き、版(`v10.4.0` のように版まで)をコメントに残す。SHA は `gh api repos/<所有者>/<名前>/git/ref/tags/<版>` で、上流のタグと照らして確かめる。
+- uv の版は `ci.yml` と `release.yml` の `UV_VERSION` で固定し(`tests/test_packaging.py` が、同じ版であることを確かめる)、setup-uv は `require-checksums: true` で動かす。uv を上げるときは、そのチェックサムが固定している setup-uv の `src/download/checksum/known-checksums.json` にあることを確かめ、無ければ setup-uv も上げる。ワークフローのアクションは、完全なコミットの SHA で書き、版(`v10.4.0` のように版まで)をコメントに残す。SHA は `gh api repos/<所有者>/<名前>/git/ref/tags/<版>` で、上流のタグと照らして確かめる。
 
 ## リリース
 
@@ -127,5 +142,7 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
 
 1. 作業ブランチで、`pyproject.toml` と `src/dlmkit/__init__.py` の版を上げ、`uv lock` を実行する。2つの README と `docs/index.md` のインストールのコマンドのタグも上げる。
 2. `docs/releases/unreleased.md` を `v<版>.md` にしてノートを仕上げ、`docs/releases/README.md` の表に行を足し、`unreleased.md` を作り直す。
-3. PR をマージコミットでマージし、`main` のそのコミットに `v<版>` の注釈付きタグを付けて push する。
-4. `.github/workflows/release.yml` が、タグと版の一致とノートの存在を確かめ、ノートを本文にして GitHub のリリースを作る。
+3. コミット前の確認に加えて、記録した環境で `DLMKIT_BASELINE_STRICT=1 uv run pytest -n 24` を通す。CI が動かさない比べを確かめるのはここだけで、自動では強制されない。
+4. PR をマージコミットでマージし、`main` のそのコミットに `v<版>` の注釈付きタグを付けて push する。
+5. `.github/workflows/release.yml` が、タグと版の一致とノートの存在を確かめ、ノートを本文にして GitHub のリリースを作る。
+6. 同じ実行のジョブ `build` が `scripts/check_dist.sh` で sdist と wheel を作って確かめ、`publish` がそれを PyPI に上げる(Trusted Publishing。トークンは置かない)。この2つは、リポジトリの変数 `PYPI_PUBLISH` が `true` で、リポジトリが公開のときだけ動き、それまでは飛ばされる。まだ PyPI には公開していない。準備の手順と、失敗したときのやり直し方は `docs/releases/README.md` の「Publishing on PyPI」にある。
