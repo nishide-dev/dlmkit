@@ -36,7 +36,7 @@ fail on other CPUs. On a CPU without AVX-512, run the tests as CI does, with as
 many workers as the machine has cores:
 
 ```bash
-DLMKIT_GOLDEN_TOLERANT=1 uv run pytest -n 4 -m "not recorded_cpu"
+MKL_CBWR=COMPATIBLE DLMKIT_GOLDEN_TOLERANT=1 uv run pytest -n 4 -m "not recorded_cpu"
 ```
 
 The tests run on the CPU. Those that need published weights, or the whole

@@ -37,6 +37,10 @@ env:
   # The runners have various CPUs, whose kernels round differently: the goldens
   # are compared within their tolerance (tests/golden/README.md).
   DLMKIT_GOLDEN_TOLERANT: "1"
+  # One code path of MKL on every CPU. Otherwise the last bits of a result can
+  # depend on the address of the weights, and a model read back from a file
+  # would differ from the saved one.
+  MKL_CBWR: COMPATIBLE
 
 # Every job runs on a fresh GitHub-hosted machine and leaves nothing to clean up.
 # The uv cache is restored from the last run of main with the same uv.lock, and

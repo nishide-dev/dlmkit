@@ -188,6 +188,11 @@ but the CPU build of torch, without the CUDA libraries. The script changes `.ven
 workers of one thread each, the number of processors of the runner. uv's cache is
 kept between runs, one for each `uv.lock`, and only runs of `main` save it.
 
+CI sets `MKL_CBWR=COMPATIBLE`, which makes MKL use one code path on every CPU. On
+one of its other paths, probably the one that MKL chose on a runner, the last bits
+of a result depend on where the weights lie in memory, so a model read back from a
+file did not match the saved one bit for bit.
+
 **What CI does not check.** The runners do not have the CPU on which outputs were
 recorded, and not all have the same one. So CI
 
@@ -213,7 +218,7 @@ On a CPU without AVX-512, run the tests as CI does. Use as many workers as the
 machine has cores:
 
 ```bash
-DLMKIT_GOLDEN_TOLERANT=1 uv run pytest -n 4 -m "not recorded_cpu"
+MKL_CBWR=COMPATIBLE DLMKIT_GOLDEN_TOLERANT=1 uv run pytest -n 4 -m "not recorded_cpu"
 ```
 
 **Pull requests from forks** run the workflow of the pull request with a token that
