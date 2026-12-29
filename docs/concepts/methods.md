@@ -14,6 +14,11 @@ Up to 0.3.0, one `DiffusionLanguageModel` held the network and the components to
 | The process, the parameterization, the objective, and what the network is conditioned on | A `DiffusionMethod`, built in code | Not with the model |
 | The sampling loop and its settings | A sampler, built in code | Not with the model |
 
+<figure class="dlm-figure">
+--8<-- "model-method-sampler.svg"
+<figcaption>The three objects, and the calls that take them. An arrow leads from an object to the calls it is used in. Only the model is written by <code>save_pretrained</code>. Simplified: <code>...</code> stands for arguments that are not drawn; some models also hold an embedding table or an encoder; <code>evaluate</code> takes a sampler only for a task that generates; and where the model's class declares defaults, <code>method=</code> and <code>sampler=</code> can be left out, and some of these classes have a <code>model.generate(...)</code> that runs the defaults: the points below name them.</figcaption>
+</figure>
+
 - **What takes what.** `method.loss(model, batch)` is the training loss. `sampler.sample(model, method=method, ...)` generates, and `evaluate(model, task, method=method, ...)` evaluates. `DiffusionTrainer(model, method, ...)` and `DiffusionModule(model, method, ...)` train. Each checks that the model fits the method ([Binding](#binding)).
 - **No method is saved with the model.** The caller builds the method in code each time. Samplers and the evaluation can do without `method=` where the model's class declares a [default method](samplers.md#the-defaults-of-a-class), as `LLaDAModelLM`, `DreamModel`, `NemotronLabsDiffusionModel`, `NemotronLabsSigmaModel`, `FlungModel` and `DiffusionGemmaForBlockDiffusion` do. The default belongs to the class: it is not read from the weights, and weights trained with another method need theirs passed. The loss and the training always take the method.
 - **Values of the method in a checkpoint.** Some checkpoints hold values that belong to their method, which the caller reads from the model and passes to a preset: a published BD3-LM checkpoint holds its block length and its range of training times ([BD3-LMs](../models/bd3lm.md#the-model)), the published `sedd-noeos-owt` a range of training times ([SEDD](../models/mdlm-and-sedd.md#sedd)), and a distilled Nemotron-Labs-Sigma checkpoint its number of steps.
