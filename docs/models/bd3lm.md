@@ -10,6 +10,7 @@ Status: implemented (0.2.0): reading the four published OWT checkpoints. Compare
 
 Each of the four published BD3-LM checkpoints holds two values of its method. The network computes with neither, and the method and the sampler do not look for them: the caller reads them from the model and passes them to the presets.
 
+- **No `generate`**: use a sampler.
 - **The block length** is `model.config.block_size`.
 - **The range of training times** is `model.time_range()`, the two stored float32 scalars `sampling_eps_min` and `sampling_eps_max`, each as the shortest decimal that rounds to it. It is `None` when `config.var_min` is `False`: the model then has no such scalars, and a file that holds them all the same is read with the two reported in `unexpected_keys`. The configuration's fields of the same names are not the range of a file that stores its own: they give the range of a new model.
 

@@ -65,7 +65,7 @@ In runs recorded by the maintainers (not part of the test suite, and made while 
 
 ## The published weights
 
-These are records of runs made by the maintainers on local copies of the published files. CI does not run them. The status that follows from them for each checkpoint, with its evidence, is in [The known checkpoints: status and evidence](published-ports.md#the-known-checkpoints-status-and-evidence). In the pages they link to, "publisher-named" names the classes described in [Models and methods](../concepts/methods.md), and "composed" the `DiffusionLanguageModel` of the commit of the run.
+These are records of runs made by the maintainers on local copies of the published files. CI does not run them. They were made with the code of 0.4.0 or earlier and have not been repeated for 0.5.0, and no `generate` of 0.5.0 was run on published weights. The status that follows from them for each checkpoint, with its evidence, is in [The known checkpoints: status and evidence](published-ports.md#the-known-checkpoints-status-and-evidence). In the pages they link to, "publisher-named" names the classes described in [Models and methods](../concepts/methods.md), and "composed" the `DiffusionLanguageModel` of the commit of the run.
 
 The files are named here by their present names. In the commits of these runs, where they exist, they have earlier ones: `published_gate*.py` is `plain_gate*.py`, and `test_published_ddit.py`, `test_published_score_ddit.py` and `test_published_elf.py` are `test_plain_published_ddit.py`, `test_plain_published_score_ddit.py` and `test_plain_published_elf.py`.
 
@@ -102,7 +102,7 @@ Nothing below was run, or no agreement was judged.
 
 **LLaDA, Dream and Nemotron-Labs-Diffusion**: gradient checkpointing with `use_reentrant=True`; the published checkpoints not named above, among them the DiffuCoder Base and Instruct models and the other five Nemotron-Labs-Diffusion models; for LLaDA-8B-Base and LLaDA 1.5, everything beyond the replayed references above.
 
-**DiffusionGemma**: images; the outputs of the class `DiffusionGemmaForBlockDiffusion` on the published weights; PEFT configurations with a `task_type`.
+**DiffusionGemma**: images; `generate` and the outputs of the class `DiffusionGemmaForBlockDiffusion` on the published weights; PEFT configurations with a `task_type`.
 
 **MDLM and BD3-LM**: a GPU with the two classes; on the published weights, the loss and the gradients, BD3-LM's sampler, and everything else beyond the runs above; the lm-evaluation-harness adapter with BD3-LM, and with MDLM beyond the one small example; merging LoRA adapters into BD3-LM; reading BD3-LM's range of times from an offloaded scalar.
 

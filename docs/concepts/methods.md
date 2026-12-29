@@ -4,7 +4,7 @@ This page describes how DLMKit is put together: a model is a transformers model 
 
 Status: implemented (since 0.4.0). The names are public in three places: `dlmkit.methods` has `DiffusionMethod`, `BoundMethod` and the functions that return a method or a sampler, `dlmkit.models` the models, and `dlmkit.training` `DiffusionModule` and `DiffusionTrainer`.
 
-Up to 0.3.0, one `DiffusionLanguageModel` held the network and the components together. That class is removed; the release notes (`docs/releases/v0.4.0.md` in the repository) say what replaces each of its names.
+Up to 0.3.0, one `DiffusionLanguageModel` held the network and the components together. That class is removed; the release notes of 0.4.0 (`docs/releases/v0.4.0.md` in the repository) say what replaces each of its names. Those of 0.5.0 say how the calls that took a bound object changed.
 
 ## What a model holds, and what a method holds
 
