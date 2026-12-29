@@ -12,9 +12,9 @@
 #
 # uv.lock knows only PyPI's torch. Its versions are therefore exported as
 # constraints, which bind the packages that are needed and install nothing by
-# themselves; a package of PyPI is checked against its locked hash. torch has
-# its locked version, but comes from PyTorch's CPU index, whose files have
-# other hashes: it is the one package that no hash checks.
+# themselves; a package of PyPI is checked against its locked hash. torch and
+# torchao have their locked versions, but come from PyTorch's CPU index, whose
+# files have other hashes: no hash checks these two.
 set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
@@ -27,12 +27,14 @@ for group in "$@"; do
     options+=(--group "${group}")
     groups+=(--group "${group}")
 done
-uv export "${options[@]}" --no-emit-package torch --output-file "${constraints}" > /dev/null
-torch="$(uv export "${options[@]}" --no-hashes | grep -oE '^torch==[0-9.]+')"
+uv export "${options[@]}" --no-emit-package torch --no-emit-package torchao \
+    --output-file "${constraints}" > /dev/null
+versions="$(uv export "${options[@]}" --no-hashes | grep -oE '^(torch|torchao)==[0-9.]+')"
+mapfile -t pytorch <<< "${versions}"
 
 [ -d .venv ] || uv venv --quiet
 uv pip install --torch-backend cpu --constraints "${constraints}" \
     "${groups[@]}" --all-extras --requirements pyproject.toml \
-    "${torch}" --editable .
+    "${pytorch[@]}" --editable .
 rm -- "${constraints}"
 rmdir -- "${work_dir}"
