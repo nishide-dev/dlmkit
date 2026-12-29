@@ -128,6 +128,20 @@ def test_a_pull_request_gets_no_secret_no_write_permission_and_saves_no_cache() 
                 assert options["save-cache"] in (False, f"${{{{ {on_main} }}}}")
 
 
+def test_only_the_job_that_uploads_reads_a_secret() -> None:
+    # An environment's secret reaches only a job that names the environment, and
+    # `pypi` admits only version tags, after the owner's approval.
+    for path in sorted(WORKFLOWS.iterdir()):
+        workflow = _workflow(path.name)
+        jobs = workflow.pop("jobs")
+        assert "secrets" not in str(workflow), path.name
+        for name, job in jobs.items():
+            uploads = (path.name, name) == ("release.yml", "publish")
+            read = re.findall(r"\bsecrets\b[^\s}]*", str(job))
+            assert read == (["secrets.PYPI_API_TOKEN"] if uploads else []), name
+            assert ("pypi" in str(job.get("environment"))) == uploads, name
+
+
 def test_the_last_check_waits_for_every_job() -> None:
     jobs = _workflow("ci.yml")["jobs"]
     assert set(jobs["passed"]["needs"]) == set(jobs) - {"passed", "deploy"}

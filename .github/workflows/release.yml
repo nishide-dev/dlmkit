@@ -4,12 +4,13 @@ name: Release
 # docs/releases/<tag>.md as its body, then builds the distribution, checks it
 # and uploads it to PyPI (procedure: docs/releases/README.md).
 #
-# The upload uses Trusted Publishing: PyPI accepts the identity of this
-# workflow (this file's name, this repository and the environment `pypi`), so
-# no token is stored. The jobs `build` and `publish` are skipped until the
-# repository variable PYPI_PUBLISH is `true`, which the owner sets after
-# registering the publisher on PyPI, and while the repository is private: the
-# page on PyPI links to files of the repository. They never run in a fork.
+# The upload uses an API token of PyPI, the secret PYPI_API_TOKEN of the
+# environment `pypi`. The environment admits only tags `v*` and asks for the
+# owner's approval, and only the job `publish` names it. The jobs `build` and
+# `publish` are skipped unless the repository variable PYPI_PUBLISH is `true`,
+# which the owner sets after storing the token, and while the repository is
+# private: the page on PyPI links to files of the repository. They never run in
+# a fork.
 on:
   push:
     tags: ["v*"]
@@ -87,10 +88,10 @@ jobs:
           path: ${{ runner.temp }}/check-dist/dist/
           if-no-files-found: error
 
-  # The only job that can ask for the identity PyPI trusts. It uploads the
-  # files `build` checked, with attestations (the action's default), and runs
-  # no code of the repository or of its dependencies. The action supports
-  # GitHub-hosted runners; self-hosted ones are best effort. Its option
+  # The only job that reads the token. It uploads the files `build` checked, and
+  # runs no code of the repository or of its dependencies. The action supports
+  # GitHub-hosted runners; self-hosted ones are best effort. It makes
+  # attestations with Trusted Publishing only, so they are off. Its option
   # skip-existing stays off, so that a file that differs from the one already on
   # PyPI under the same name fails the job.
   publish:
@@ -98,8 +99,7 @@ jobs:
     if: ${{ github.repository == 'nishide-dev/dlmkit' && vars.PYPI_PUBLISH == 'true' && !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      id-token: write
+    permissions: {}
     environment:
       name: pypi
       url: https://pypi.org/project/dlmkit/
@@ -110,3 +110,6 @@ jobs:
           path: dist/
 
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          attestations: false

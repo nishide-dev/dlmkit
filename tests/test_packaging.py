@@ -579,7 +579,7 @@ def test_no_link_or_image_of_the_long_description_is_relative(
     assert description.strip() == readme.strip()
 
 
-def test_the_package_is_published_from_a_checked_tag_without_a_token() -> None:
+def test_the_package_is_published_from_a_checked_tag() -> None:
     workflow = yaml.safe_load(RELEASE.read_text(encoding="utf-8"))
     # YAML 1.1 reads the key `on` as true.
     assert workflow[True] == {"push": {"tags": ["v*"]}}
@@ -597,14 +597,25 @@ def test_the_package_is_published_from_a_checked_tag_without_a_token() -> None:
             "vars.PYPI_PUBLISH == 'true'",
             "!github.event.repository.private",
         ]
-    # Only the job that uploads can ask for the publisher's identity, and it
-    # runs nothing of the repository.
+    # The job that uploads needs no permission on the repository, and runs
+    # nothing of it.
     assert workflow["permissions"] == {}
     assert jobs["build"]["permissions"] == {"contents": "read"}
-    assert jobs["publish"]["permissions"] == {"id-token": "write"}
-    assert jobs["publish"]["environment"]["name"] == "pypi"
+    assert jobs["publish"]["permissions"] == {}
     assert not any("run" in step for step in jobs["publish"]["steps"])
-    assert "secrets." not in RELEASE.read_text(encoding="utf-8")
+    # It uploads with the token of the environment `pypi`. The action makes
+    # attestations with Trusted Publishing only. Its option skip-existing, which
+    # would pass over a file with other contents, is not set.
+    assert jobs["publish"]["environment"]["name"] == "pypi"
+    (upload,) = [
+        step
+        for step in jobs["publish"]["steps"]
+        if step["uses"].startswith("pypa/gh-action-pypi-publish@")
+    ]
+    assert upload["with"] == {
+        "password": "${{ secrets.PYPI_API_TOKEN }}",
+        "attestations": False,
+    }
     # The uv of CI.
     version = yaml.safe_load(CI.read_text(encoding="utf-8"))["env"]["UV_VERSION"]
     assert workflow["env"]["UV_VERSION"] == version
