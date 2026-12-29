@@ -81,8 +81,10 @@ def test_every_draw_comes_from_the_generator(
     torch.rand(1000)
     second = _sample(sample, model, seed=7)
     assert _equal(first, second)
-    # Another seed changes the sample (the comparison can fail).
-    assert not _equal(first, _sample(sample, model, seed=8))
+    # Another seed changes the sample (the comparison can fail). One seed is not
+    # enough: the small model prefers one token, so two seeds can agree.
+    others = [_sample(sample, model, seed=seed) for seed in range(8, 16)]
+    assert not all(_equal(first, other) for other in others)
 
 
 @pytest.mark.parametrize("label", ["masked_reveal", "ode_euler", "elf_preset"])
