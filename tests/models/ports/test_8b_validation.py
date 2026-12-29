@@ -18,6 +18,7 @@ import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import pytest
 import torch
@@ -25,7 +26,7 @@ from safetensors.torch import load_file, save_file
 
 from dlmkit.methods.method import BoundMethod
 from dlmkit.models import NemotronLabsSigmaModel
-from tests.models.ports import compare_8b
+from tests.models.ports import compare_8b, registered_records
 
 FAMILIES = ("flung", "sigma")
 FIXTURES = {
@@ -94,6 +95,8 @@ class Launch:
     family: str
     directory: Path
     reference: dict[str, Any]
+    registered: bool = True
+    """Whether the committed manifest lists the reference's bytes."""
 
     @property
     def tool(self) -> Any:
@@ -107,7 +110,14 @@ class Launch:
         record = self.directory / "reference.json"
         record.write_text(json.dumps(self.reference))
         arguments = ["--reference", str(record), "--output", str(self.output)]
-        return compare_8b.main([self.family, *arguments, *(["--tiny"] if tiny else [])])
+        listed = registered_records.registered_reference
+        if self.registered:
+            identity = registered_records.identity_of(record.read_bytes())
+            listed = {self.tool.v.NAME: identity}.__getitem__
+        with mock.patch.object(registered_records, "registered_reference", listed):
+            return compare_8b.main(
+                [self.family, *arguments, *(["--tiny"] if tiny else [])]
+            )
 
     def refused(self, match: str, *, tiny: bool = True) -> None:
         """The command stops with ``match`` and writes no record."""
@@ -131,8 +141,6 @@ def launch(
     state = {"commit": COMMIT, "clean": True}
     for module in (compare_8b.flung.v, compare_8b.sigma.v):
         monkeypatch.setattr(module, "code_state", lambda: dict(state))
-    # The commit of these tests is made up, so git cannot compare with it.
-    monkeypatch.setattr(compare_8b.flung.v, "check_same_code", lambda *_: None)
     # The lower-bound run has other releases than the lock file's.
     monkeypatch.setattr(compare_8b.sigma.v, "check_locked", lambda _: None)
 
@@ -214,16 +222,53 @@ def test_the_registered_tools_own_check_of_the_tree_still_runs(
         return dict(changed) if len(calls) == 1 else check(allow)
 
     monkeypatch.setattr(compare_8b.sigma.v, "check_clean", all_but_the_first)
-    # Compares the commits, and would refuse the changed tree first.
-    monkeypatch.setattr(compare_8b.sigma.v, "check_same_code", lambda _: None)
     launch.refused("differs from its commit", tiny=False)
     # The registered FLUNG tool has a function of its own.
     assert len(calls) == {"flung": 1, "sigma": 2}[launch.family]
 
 
-def test_another_commit_than_the_references_is_refused(launch: Launch) -> None:
+def test_the_registered_record_is_accepted_whatever_commit_it_was_made_at(
+    launch: Launch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     launch.reference["code"]["commit"] = "b" * 40
-    launch.refused("made at the commit b", tiny=False)
+    # The refusal that comes after the record's: a published run needs a GPU.
+    launch.refused("one GPU", tiny=False)
+
+
+def test_the_bytes_that_are_checked_are_those_that_are_compared_with(
+    launch: Launch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record is replaced as soon as it was read."""
+    read = Path.read_bytes
+    given = []
+
+    def replacing(path: Path) -> bytes:
+        data = read(path)
+        if path.name == "reference.json":
+            path.write_text("replaced")
+        return data
+
+    def compare(_: Any, source: Any) -> None:
+        given.append(source)
+        raise SystemExit("compared")
+
+    monkeypatch.setattr(launch.tool, "compare", compare)
+    record = launch.directory / "reference.json"
+    record.write_text(json.dumps(launch.reference))
+    identity = registered_records.identity_of(record.read_bytes())
+    monkeypatch.setattr(registered_records, "registered_reference", lambda _: identity)
+    monkeypatch.setattr(Path, "read_bytes", replacing)
+    with pytest.raises(SystemExit, match="compared"):
+        compare_8b.compare(launch.family, record, launch.output, tiny=False)
+    (source,) = given
+    assert source.record == launch.reference
+    assert source.identity == identity
+
+
+def test_a_record_that_the_manifest_does_not_list_is_refused(launch: Launch) -> None:
+    launch.registered = False
+    launch.refused("not the registered record", tiny=False)
 
 
 def test_an_output_directory_with_files_or_that_git_tracks_is_refused(
@@ -721,7 +766,7 @@ def passing(launch: Launch, monkeypatch: pytest.MonkeyPatch) -> Launch:
     """A launch whose registered comparison passes, without a model."""
     v = launch.tool.v
 
-    def compare(args: Any) -> Path:
+    def compare(args: Any, _: Any) -> Path:
         head = {"schema": v.SCHEMA, "name": v.NAME, "mode": "tiny"}
         v.write_json(args.output / "port.json", {**head, "kind": "port"})
         overall = {"judged": 1, "passed": 1, "registered": 1, "verdict": "pass"}

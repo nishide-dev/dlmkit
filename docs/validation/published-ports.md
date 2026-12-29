@@ -10,7 +10,7 @@
 
 Every row of the table of [known checkpoints](../models/loading.md#known-checkpoints) links to its evidence here. There are three statuses.
 
-**The statuses are results of 0.4.0.** Every run named under a status was made at a commit that 0.4.0 contains, with one exception: that `DiffusionGemmaForBlockDiffusion` reads its files was checked on the code after 0.4.0, where the class was added. 0.5.0 changed how the samplers and the evaluation take a model and its method, and gave five of the classes a `generate` of this form. The comparisons with the publishers have not been repeated since, so the table does not say that they pass with the code of 0.5.0. That the samplers' tokens and the losses stay those of the records is tested on small random models only ([What the tests compare](models-and-methods.md)).
+**The statuses are results of 0.4.0.** Every run named under a status was made at a commit that 0.4.0 contains, with one exception: that `DiffusionGemmaForBlockDiffusion` reads its files was checked on the code after 0.4.0, where the class was added. 0.5.0 changed how the samplers and the evaluation take a model and its method, and gave five of the classes a `generate` of this form. The comparisons with the publishers have not been repeated since, so the table does not say that they pass with the code of 0.5.0. That the samplers' tokens and the losses stay those of the records is tested on small random models only ([What the tests compare](models-and-methods.md)). The comparisons that will be made on a candidate of 0.5.0, and what follows from each outcome, are [registered](registration-0.5.0.md).
 
 | Status | Meaning |
 |---|---|

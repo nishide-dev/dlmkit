@@ -8,15 +8,22 @@ and the skips). The runs need a CUDA device: the references were recorded in
 bfloat16 on a GPU, with the routines drawing from torch's global CUDA
 generator seeded by ``torch.manual_seed``; the samplers draw the same numbers
 from a CUDA generator seeded with the same seed.
+
+The samplers are called as a user calls them: ``sampler.sample(model,
+method=...)``, and for the step form ``StepSampler(sampler.scheduler(model,
+method=...)).sample(model, method=...)``. ``test_compare_generate.py`` shows on
+tiny models that ``differing_runs``, which compares, finds a difference.
 """
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 import torch
 
+from dlmkit.methods import DiffusionMethod
 from dlmkit.samplers import DreamSampler, LLaDASampler, Sampler, StepSampler
 from tests.models.ports.complete_loading import read_complete
 from tests.models.ports.test_published_ports import _weights
@@ -113,38 +120,31 @@ def diffucoder_sampler(options: dict[str, Any]) -> tuple[Sampler, int]:
     return dream_sampler({**options, "eps": 1e-12})
 
 
-@pytest.fixture(scope="module", params=MODELS)
-def published(request: pytest.FixtureRequest) -> Any:
-    name = request.param
-    weights = _weights(name)
-    if not torch.cuda.is_available():
-        pytest.skip("no CUDA device")
-    network = read_complete(name, weights, dtype=torch.bfloat16)
-    model = method_of(name, network).bind(network).to("cuda")
-    yield name, model
-    del model, network
-    torch.cuda.empty_cache()
-
-
-@pytest.mark.parametrize("form", ["loop", "step"])
-def test_the_samplers_give_the_routines_tokens(published: Any, form: str) -> None:
-    name, model = published
-    reference = _reference(name)
-    build = {"llada": llada_sampler, "dream": dream_sampler}.get(
-        name.split("-")[0], diffucoder_sampler
-    )
-    assert [run["name"] for run in reference["runs"]] == RUNS[name]
+def differing_runs(
+    network: Any,
+    method: DiffusionMethod,
+    runs: list[dict[str, Any]],
+    build: Callable[[dict[str, Any]], tuple[Sampler, int]],
+    form: str,
+    device: str,
+) -> list[str]:
+    """The recorded ``runs`` whose tokens the sampler of ``build`` does not
+    give on ``network``, in the ``form`` ``"loop"`` or ``"step"``, each with the
+    share of equal tokens."""
     failures = []
-    for run in reference["runs"]:
+    for run in runs:
         sampler, gen_length = build(run["options"])
-        prompt = torch.tensor(run["input_ids"], device="cuda")
-        mask = torch.tensor(run["attention_mask"], device="cuda")
-        generator = torch.Generator(device="cuda").manual_seed(run["seed"] or 0)
+        prompt = torch.tensor(run["input_ids"], device=device)
+        mask = torch.tensor(run["attention_mask"], device=device)
+        generator = torch.Generator(device=device).manual_seed(run["seed"] or 0)
         runner = (
-            sampler if form == "loop" else StepSampler(sampler.scheduler_bound(model))
+            sampler
+            if form == "loop"
+            else StepSampler(sampler.scheduler(network, method=method))
         )
-        out = runner.sample_bound(
-            model,
+        out = runner.sample(
+            network,
+            method=method,
             prompt_ids=prompt,
             attention_mask=mask,
             seq_len=prompt.shape[1] + gen_length,
@@ -154,7 +154,7 @@ def test_the_samplers_give_the_routines_tokens(published: Any, form: str) -> Non
         assert out.num_masked is not None
         assert torch.equal(
             out.num_masked.cpu(),
-            (out.tokens[:, prompt.shape[1] :] == model.process.mask_token_id)
+            (out.tokens[:, prompt.shape[1] :] == network.config.mask_token_id)
             .sum(-1)
             .cpu(),
         )
@@ -162,4 +162,32 @@ def test_the_samplers_give_the_routines_tokens(published: Any, form: str) -> Non
             expected = torch.tensor(run["output_ids"])
             agree = (out.tokens.cpu() == expected).float().mean().item()
             failures.append(f"{run['name']}: tokens differ (agreement {agree:.4f})")
+            # At once, for the log of a run that is interrupted later.
+            print("mismatch:", form, failures[-1], flush=True)
+    return failures
+
+
+@pytest.fixture(scope="module", params=MODELS)
+def published(request: pytest.FixtureRequest) -> Any:
+    name = request.param
+    weights = _weights(name)
+    if not torch.cuda.is_available():
+        pytest.skip("no CUDA device")
+    network = read_complete(name, weights, dtype=torch.bfloat16).to("cuda")
+    yield name, network
+    del network
+    torch.cuda.empty_cache()
+
+
+@pytest.mark.parametrize("form", ["loop", "step"])
+def test_the_samplers_give_the_routines_tokens(published: Any, form: str) -> None:
+    name, network = published
+    reference = _reference(name)
+    build = {"llada": llada_sampler, "dream": dream_sampler}.get(
+        name.split("-")[0], diffucoder_sampler
+    )
+    assert [run["name"] for run in reference["runs"]] == RUNS[name]
+    failures = differing_runs(
+        network, method_of(name, network), reference["runs"], build, form, "cuda"
+    )
     assert not failures, "\n".join(failures)

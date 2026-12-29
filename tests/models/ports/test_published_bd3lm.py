@@ -63,6 +63,7 @@ from dlmkit.objectives import BlockDiffusionObjective
 from tests.models.ports.complete_loading import read_complete
 from tests.models.ports.test_published_ports import (
     REFERENCES,
+    _sha256,
     _weights,
     one_thread,  # noqa: F401 (a fixture)
 )
@@ -133,6 +134,21 @@ def _compare(name: str) -> dict[str, tuple[torch.Tensor, dict[str, Any]]]:
     return out
 
 
+def publisher_logits(directory: Path, name: str) -> dict[str, torch.Tensor]:
+    """The publishers' full logits, each the one the committed reference
+    describes: the cases, the shape, the dtype and the SHA-256."""
+    recorded = json.loads((REFERENCES / f"{name}.cpu.json").read_text())["logits"]
+    full = torch.load(directory / f"{name}.cpu.pt", weights_only=True)
+    assert set(full) == set(recorded), name
+    for case, expected in recorded.items():
+        theirs = full[case]
+        assert list(theirs.shape) == expected["shape"], case
+        assert str(theirs.dtype) == f"torch.{expected['dtype']}", case
+        found = _sha256(theirs)
+        assert found == expected["sha256"], f"{name} {case}: SHA-256 {found}"
+    return full
+
+
 @pytest.mark.parametrize("name", MODELS)
 def test_the_argmax_and_the_recorded_subset_stay_as_recorded(
     name: str,
@@ -159,7 +175,7 @@ def test_the_preregistered_criterion_over_the_full_tensors(
     directory = os.environ.get(FULL_LOGITS_VARIABLE, "")
     if not directory:
         pytest.skip(f"{FULL_LOGITS_VARIABLE} is not set (the publishers' logits)")
-    full = torch.load(Path(directory).expanduser() / f"{name}.cpu.pt")
+    full = publisher_logits(Path(directory).expanduser(), name)
     largest = {}
     for case, (logits, _) in _compare(name).items():
         theirs = full[case]

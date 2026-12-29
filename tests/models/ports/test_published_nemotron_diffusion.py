@@ -120,8 +120,13 @@ def _compare_port(
                             f"{case}: logits differ (largest difference at the "
                             f"sampled coordinates: {_differences(logits, expected)})"
                         )
+                        # At once, for the log of a run that is interrupted later.
+                        print("mismatch:", failures[-1], flush=True)
                 elif inputs["attention"] == "block":
-                    failures += _compare_cached_block(network, case, inputs, expected)
+                    found = _compare_cached_block(network, case, inputs, expected)
+                    if found:
+                        print("mismatch:", *found, flush=True)
+                    failures += found
                     continue
                 else:
                     continue
@@ -158,6 +163,8 @@ def _compare_causal(reference: dict[str, Any], device: str, dtype: Any) -> None:
                         f"{case}: logits differ (largest difference at the "
                         f"sampled coordinates: {_differences(logits, expected)})"
                     )
+                    # At once, for the log of a run that is interrupted later.
+                    print("mismatch:", failures[-1], flush=True)
     finally:
         del network
         if device == "cuda":
@@ -213,6 +220,8 @@ def test_float32_structured_mask_blocks_on_the_cpu_are_close_to_the_publishers(
                     f"{case}: argmax equal: {argmax}, largest difference at "
                     f"the sampled coordinates: {difference}"
                 )
+                # At once, for the log of a run that is interrupted later.
+                print("mismatch:", failures[-1], flush=True)
     assert not failures, "\n".join(failures)
 
 

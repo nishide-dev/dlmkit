@@ -76,6 +76,7 @@ nav = [
     { "What the tests compare" = "validation/models-and-methods.md" },
     { "Reference outputs" = "validation/reference-outputs.md" },
     { "Publishers' networks and routines" = "validation/published-ports.md" },
+    { "Registration for 0.5.0" = "validation/registration-0.5.0.md" },
     { "BD3-LMs" = "validation/bd3lm.md" },
     { "Published numbers" = "validation/published-numbers.md" },
     { "Mechanisms" = "validation/mechanisms.md" },

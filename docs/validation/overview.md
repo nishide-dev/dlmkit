@@ -14,6 +14,7 @@ The records are on these pages:
 
 - [Agreement with recorded reference outputs](reference-outputs.md)
 - [Agreement with the publishers' networks and routines](published-ports.md)
+- [The comparisons registered for 0.5.0](registration-0.5.0.md), fixed before they are run
 - [BD3-LMs](bd3lm.md)
 - [Comparisons with published numbers](published-numbers.md)
 - [Behavioural tests of the mechanisms](mechanisms.md)

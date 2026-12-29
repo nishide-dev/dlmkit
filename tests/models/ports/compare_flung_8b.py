@@ -4,12 +4,11 @@ the registry, the judgement and the guards are in ``flung_validation.py``.
 
 Not run by the test suite (its tests run the ``compare`` command in the tiny
 mode). It runs in this repository's environment, from the repository root,
-on one GPU, after the reference run (the two sides never hold the device at
-once)::
+on one GPU, with the registered record of the publisher's side::
 
     CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \\
         tests/models/ports/compare_flung_8b.py compare \\
-        --reference outputs/flung-8b/reference --output outputs/flung-8b/comparison
+        --reference <the record> --output outputs/flung-8b/comparison
 
 ``compare`` hashes the whole ``model.safetensors`` of the pinned revision in
 the local Hub cache, and the configuration and tokenizer files it reads, and
@@ -26,11 +25,12 @@ through its run's own write and call, under its autocast), recording each
 the network), with torch's default dtype other than float32, with more than
 one visible GPU, on a reference of another schema or mode, in an environment
 other than the reference's (library versions, the GPU's model, CUDA, cuDNN,
-the CPU capability) or with other torch settings, on code that differs from
-the reference's commit (unless ``--allow-dirty``, which is recorded and
-fails the registered verdict), or into an output directory that is not new
-or empty, or that git tracks. An out-of-memory error stops it with no
-record written.
+the CPU capability) or with other torch settings, on a reference whose size or
+SHA-256 is not the committed manifest's (``registered_records.py``; the commit
+it was made at does not matter), on code that differs from its commit (unless
+``--allow-dirty``, which is recorded and fails the registered verdict), or into
+an output directory that is not new or empty, or that git tracks. An
+out-of-memory error stops it with no record written.
 
 It writes ``port.json`` (what the port computed, in the reference's form)
 and ``comparison.json`` (every registered item, the observations and the
@@ -79,6 +79,11 @@ from tests.models.ports import flung_validation as v  # noqa: E402
 from tests.models.ports.complete_loading import (  # noqa: E402
     IncompleteCheckpoint,
     check_complete,
+)
+from tests.models.ports.registered_records import (  # noqa: E402
+    Reference,
+    read_reference,
+    record_file,
 )
 
 DTYPE = torch.bfloat16
@@ -209,21 +214,31 @@ class Words:
 def probes(
     model: BoundMethod, attention: list[dict[str, Any]], with_cache: bool
 ) -> Generator[dict[str, list[dict[str, Any]]]]:
-    """Record every ``model.predict`` call in the reference's form (the
+    """Record every ``predict`` call of the model, bound by the caller or by the
+    sampler's ``sample``, in the reference's form (the
     positions it computes, its inputs there as the port presents them, its
     logits, the autocast in effect inside the call, and with ``with_cache``
     the keys and values each layer computed and the attention's layouts),
-    every estimate and every table the sampler makes."""
+    every estimate and every table the sampler makes. Not safe for concurrent or
+    nested use: the method is replaced on the class, for every thread."""
     record: dict[str, list[dict[str, Any]]] = {
         "calls": [],
         "estimates": [],
         "tables": [],
     }
-    predict = model.predict
+    # On the class: ``sampler.sample`` binds the model itself, so its calls are
+    # not those of the object ``model``.
+    predict = BoundMethod.predict
 
     def recorded_predict(
-        state: DiffusionState, *, cache: DynamicCache, commit_until: int | None = None
+        bound: BoundMethod,
+        state: DiffusionState,
+        *,
+        cache: DynamicCache,
+        commit_until: int | None = None,
     ) -> Any:
+        if bound.network is not model.network:
+            raise SystemExit("another model was called")
         attention.clear()
         start = cache.get_seq_length()
         computed: list[dict[str, Any]] = []
@@ -244,7 +259,7 @@ def probes(
             else contextlib.nullcontext()
         )
         with patched:
-            prediction = predict(state, cache=cache, commit_until=commit_until)
+            prediction = predict(bound, state, cache=cache, commit_until=commit_until)
         if state.position_ids is None or state.self_condition is None:
             raise SystemExit(
                 "the sampler called the model without positions or condition"
@@ -291,7 +306,7 @@ def probes(
         return out
 
     with (
-        mock.patch.object(model, "predict", recorded_predict),
+        mock.patch.object(BoundMethod, "predict", recorded_predict),
         mock.patch.object(flung_block, "_expected_state", recorded_expected),
         mock.patch.object(flung_block, "_normalized_table", recorded_table),
     ):
@@ -407,8 +422,12 @@ def generation_run(
     prompt = torch.tensor(ids, dtype=torch.long, device=device)[None]
     width = len(ids) + v.budget(len(ids), sampler.max_new_tokens)
     with torch.no_grad(), probes(model, [], with_cache=False) as record:
-        output = sampler.sample_bound(
-            model, prompt_ids=prompt, seq_len=width, generator=generator
+        output = sampler.sample(
+            model.network,
+            method=model.method,
+            prompt_ids=prompt,
+            seq_len=width,
+            generator=generator,
         )
     if output.lengths is None:
         raise SystemExit("the sampler returned no lengths")
@@ -538,20 +557,16 @@ def run_port(tiny: bool, code: dict[str, Any], device: torch.device) -> dict[str
     return port
 
 
-def compare(args: argparse.Namespace) -> Path:
+def compare(args: argparse.Namespace, source: Reference | None = None) -> Path:
+    """``source``: the record of ``args.reference``, when it was read already."""
     v.check_offline()
     v.check_no_token()
     v.check_default_dtype()
     v.check_names()
-    reference_path = (
-        args.reference
-        if args.reference.is_file()
-        else args.reference / "reference.json"
-    )
-    reference = v.load_record(reference_path, "reference")
+    if source is None:
+        source = read_reference(args.reference, v, args.tiny)
+    reference = source.record
     code = v.check_clean(args.allow_dirty or args.tiny)
-    if not args.tiny:
-        v.check_same_code(reference["code"]["commit"], args.allow_dirty)
     output = v.check_output(args.output)
     v.set_torch_settings()
     device = v.device_for(args.tiny)
@@ -559,7 +574,7 @@ def compare(args: argparse.Namespace) -> Path:
     port = run_port(args.tiny, code, device)
     port_path = output / "port.json"
     v.write_json(port_path, port)
-    judged = v.judge(reference, port, args.tiny)
+    judged = v.judge(reference, port, args.tiny, source.identity)
     result = {
         "schema": v.SCHEMA,
         "kind": "comparison",
@@ -568,8 +583,8 @@ def compare(args: argparse.Namespace) -> Path:
         "code": code,
         "environment": port["environment"],
         "reference": {
-            "path": shown(reference_path),
-            "sha256": v.file_sha256(reference_path),
+            "path": shown(record_file(args.reference)),
+            **source.identity,
             "code": reference["code"],
             "weights": reference["weights"],
         },

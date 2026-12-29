@@ -42,6 +42,11 @@ from torch.overrides import TorchFunctionMode
 
 from tests.models.ports import diffusion_gemma_validation as common
 from tests.models.ports import flung_cases as cases
+from tests.models.ports.registered_records import (
+    Identity,
+    is_commit,
+    registered_reference,
+)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -84,8 +89,7 @@ CODE_FILES = ("configuration_flung.py", "modeling_flung.py", "generation_flung.p
 
 # The files whose content decides what the commands compute. The commands
 # refuse a working tree that differs from its commit under these paths
-# (unless told otherwise), and the port's side refuses code that differs from
-# the code the reference was made with.
+# (unless told otherwise).
 CODE_PATHS = (
     "src",
     "uv.lock",
@@ -94,6 +98,8 @@ CODE_PATHS = (
     "tests/models/ports/flung_validation.py",
     "tests/models/ports/generate_flung_8b_references.py",
     "tests/models/ports/compare_flung_8b.py",
+    "tests/models/ports/registered_records.py",
+    "tests/models/ports/references/plain-flung-8b.records-manifest.json",
 )
 
 BLOCK = cases.BLOCK
@@ -909,23 +915,6 @@ def check_clean(allow_dirty: bool) -> dict[str, Any]:
     return {**state, "allow_dirty": allow_dirty}
 
 
-def check_same_code(commit: str, allow_dirty: bool) -> None:
-    """Refuse code under :data:`CODE_PATHS` that differs from ``commit``'s
-    (the reference's), unless ``allow_dirty``.
-
-    Raises:
-        SystemExit: If it differs.
-    """
-    if allow_dirty:
-        return
-    diff = _git("diff", "--quiet", commit, "--", *CODE_PATHS)
-    if diff.returncode != 0:
-        raise SystemExit(
-            f"the code under {', '.join(CODE_PATHS)} differs from the reference's "
-            f"commit {commit}; run at that code (or pass --allow-dirty)"
-        )
-
-
 check_output = common.check_output
 PeakMemory = common.PeakMemory
 check_offline = common.check_offline
@@ -956,7 +945,12 @@ def load_record(path: Path, kind: str) -> dict[str, Any]:
     """
     if not path.is_file():
         raise SystemExit(f"no {kind} record at {path.name}")
-    record = json.loads(path.read_text())
+    return parse_record(path.read_bytes(), kind)
+
+
+def parse_record(data: bytes, kind: str) -> dict[str, Any]:
+    """As :func:`load_record`, from the bytes of the file."""
+    record = json.loads(data)
     schema = record.get("schema") if isinstance(record, dict) else None
     if schema != SCHEMA:
         raise SystemExit(
@@ -1851,7 +1845,10 @@ def _autocast_states(record: Mapping[str, Any]) -> list[Any] | None:
 
 
 def judge_checks(
-    reference: Mapping[str, Any], port: Mapping[str, Any], tiny: bool
+    reference: Mapping[str, Any],
+    port: Mapping[str, Any],
+    tiny: bool,
+    identity: Identity | None = None,
 ) -> list[dict[str, Any]]:
     """The registered checks (``check_names_of``), each from both records;
     material missing or malformed on either side fails its check."""
@@ -2001,8 +1998,8 @@ def judge_checks(
                 and ref_code.get("allow_dirty") is False,
                 "port_clean": port_code.get("clean") is True
                 and port_code.get("allow_dirty") is False,
-                "same_commit": isinstance(ref_code.get("commit"), str)
-                and ref_code.get("commit") == port_code.get("commit"),
+                "port_commit_recorded": is_commit(port_code.get("commit")),
+                "reference_registered": identity == registered_reference(NAME),
             },
         )
     return [items[name] for name in check_names_of(tiny)]
@@ -2072,12 +2069,17 @@ def summary_of(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def judge(
-    reference: Mapping[str, Any], port: Mapping[str, Any], tiny: bool
+    reference: Mapping[str, Any],
+    port: Mapping[str, Any],
+    tiny: bool,
+    identity: Identity | None = None,
 ) -> dict[str, Any]:
     """Every registered item from the two records, and the summary. The
     overall verdict is ``pass`` only if every judged item passes and their
-    number is the registered total."""
-    checks = judge_checks(reference, port, tiny)
+    number is the registered total. ``identity`` is that of the file
+    ``reference`` was read from; without it a published comparison cannot
+    pass."""
+    checks = judge_checks(reference, port, tiny, identity)
     network = judge_network(reference, port, tiny)
     generation = judge_generation(reference, port, tiny)
     overall = summary_of(checks + network + generation)

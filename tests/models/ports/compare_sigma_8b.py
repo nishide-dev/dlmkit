@@ -6,12 +6,11 @@ and the guards are in ``sigma_validation.py``.
 
 Not run by the test suite (its tests run the ``compare`` command in the tiny
 mode). It runs in this repository's environment, from the repository root,
-on one GPU, after the reference run (the two sides never hold the device at
-once)::
+on one GPU, with the registered record of the publisher's side::
 
     CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \\
         tests/models/ports/compare_sigma_8b.py compare \\
-        --reference outputs/nemotron-labs-sigma-8b/reference \\
+        --reference <the record> \\
         --output outputs/nemotron-labs-sigma-8b/comparison
 
 For each checkpoint in turn (the first freed before the second is loaded),
@@ -35,9 +34,10 @@ self-conditioning estimate and what it returns. It refuses to run without
 the network), with torch's default dtype other than float32, with more than
 one visible GPU, on a reference of another schema or mode, in an environment
 other than the reference's (library versions, the GPU's model, CUDA, cuDNN,
-the CPU capability) or with other torch settings, on a working tree that
-differs from its commit or on another commit than the reference's (under the
-code paths), or into an output directory that is not new or empty, or that
+the CPU capability) or with other torch settings, on a reference whose size or
+SHA-256 is not the committed manifest's (``registered_records.py``; the commit
+it was made at does not matter), on a working tree that differs from its
+commit, or into an output directory that is not new or empty, or that
 git tracks. When the device runs out of memory, the material in which it
 did is recorded as such (the items on it are then inconclusive) and the run
 goes on.
@@ -97,6 +97,11 @@ from dlmkit.samplers.base import Canvas  # noqa: E402
 from dlmkit.types import DiffusionState  # noqa: E402
 from tests.models.ports import sigma_validation as v  # noqa: E402
 from tests.models.ports.compare_flung_8b import read_network  # noqa: E402
+from tests.models.ports.registered_records import (  # noqa: E402
+    Reference,
+    read_reference,
+    record_file,
+)
 
 TINY_REFERENCE = (
     Path(__file__).parent / "references" / "nemotron-labs-sigma-8b-validation.tiny.json"
@@ -210,18 +215,26 @@ class Recorder:
 
     @contextlib.contextmanager
     def observing(self) -> Generator[None]:
+        """Record the model's ``predict`` calls and the sampler's estimates. Not
+        safe for concurrent or nested use: both are replaced on their classes,
+        for every thread."""
         model = self.model
         network = _network(model)
-        predict = model.predict
+        # On the class: ``sampler.sample`` binds the model itself, so its calls
+        # are not those of the object ``model``.
+        predict = BoundMethod.predict
         estimates = sigma_sampler._Run._estimates
         calls, steps = self.calls, self.steps
 
         def recorded_predict(
+            bound: BoundMethod,
             state: DiffusionState,
             *,
             cache: DynamicCache | None = None,
             commit_until: int | None = None,
         ) -> Any:
+            if bound.network is not network:
+                raise SystemExit("another model was called")
             total = int(state.x.shape[1])
             if cache is None:
                 assert state.position_ids is not None
@@ -237,7 +250,7 @@ class Recorder:
                     written = state.clean_tokens[0, start:total].tolist()
                     call["ids"] = v.ids_summary(written)
             calls.append(call)
-            prediction = predict(state, cache=cache, commit_until=commit_until)
+            prediction = predict(bound, state, cache=cache, commit_until=commit_until)
             if call["kind"] == "write":
                 assert cache is not None
                 call["cache"] = v.describe_layers(_layers(cache))
@@ -278,7 +291,7 @@ class Recorder:
         ]
         try:
             with (
-                mock.patch.object(model, "predict", recorded_predict),
+                mock.patch.object(BoundMethod, "predict", recorded_predict),
                 mock.patch.object(sigma_sampler._Run, "_estimates", recorded_estimates),
             ):
                 yield
@@ -389,8 +402,9 @@ def generation_run(
     prompt = torch.tensor([ids], dtype=torch.long, device=device)
     generator = torch.Generator(device=device).manual_seed(v.SEED)
     with recorder.observing():
-        output = sampler.sample_bound(
-            model,
+        output = sampler.sample(
+            model.network,
+            method=model.method,
             prompt_ids=prompt,
             seq_len=len(ids) + new_tokens,
             generator=generator,
@@ -505,20 +519,16 @@ def run_port(tiny: bool, code: dict[str, Any], device: torch.device) -> dict[str
     }
 
 
-def compare(args: argparse.Namespace) -> Path:
+def compare(args: argparse.Namespace, source: Reference | None = None) -> Path:
+    """``source``: the record of ``args.reference``, when it was read already."""
     v.check_offline()
     v.check_no_token()
     v.check_default_dtype()
     v.check_names()
-    reference_path = (
-        args.reference
-        if args.reference.is_file()
-        else args.reference / "reference.json"
-    )
-    reference = v.load_record(reference_path, "reference")
+    if source is None:
+        source = read_reference(args.reference, v, args.tiny)
+    reference = source.record
     code = v.check_clean(args.tiny)
-    if not args.tiny:
-        v.check_same_code(reference["code"]["commit"])
     output = v.check_output(args.output)
     v.set_torch_settings()
     device = v.device_for(args.tiny)
@@ -527,7 +537,7 @@ def compare(args: argparse.Namespace) -> Path:
     port = run_port(args.tiny, code, device)
     port_path = output / "port.json"
     v.write_json(port_path, port)
-    judged = v.judge(reference, port, args.tiny)
+    judged = v.judge(reference, port, args.tiny, source.identity)
     result = {
         "schema": v.SCHEMA,
         "kind": "comparison",
@@ -536,8 +546,8 @@ def compare(args: argparse.Namespace) -> Path:
         "code": code,
         "environment": port["environment"],
         "reference": {
-            "path": shown(reference_path),
-            "sha256": v.file_sha256(reference_path),
+            "path": shown(record_file(args.reference)),
+            **source.identity,
             "code": reference["code"],
         },
         "port": {"path": shown(port_path), "sha256": v.file_sha256(port_path)},
