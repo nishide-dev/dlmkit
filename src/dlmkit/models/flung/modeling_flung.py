@@ -703,7 +703,7 @@ class FlungModel(SDPAAttention, DiffusionPreTrainedModel):
                 configuration's ``eos_token_id``. The rule cannot be switched
                 off; a token that the model does not generate ends nothing.
             pad_token_id: The id that the sampler writes after the end of the
-                row; it is cut off here.
+                row; those positions are cut off here.
 
         Returns:
             The prompt and the generated tokens, ``[1, L]`` with ``L`` at most

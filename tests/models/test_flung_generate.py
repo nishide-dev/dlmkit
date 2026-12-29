@@ -282,8 +282,9 @@ def test_the_early_stop_ends_a_block(stable_stop: int | None, calls: int) -> Non
     assert actual.nfe == 1 + calls + 1 + calls
 
 
-def test_the_padding_token_is_the_samplers_and_never_returned() -> None:
-    """One row is cut at its own end, so no padding is left in the output."""
+def test_the_padding_after_the_end_is_cut_off() -> None:
+    """One row is cut at its own end, so the padding token changes nothing in
+    the output."""
     model = _model()
     _place(model, {2: EOS}, every=9)
     options: dict[str, Any] = {"max_new_tokens": 8, "steps": 2, "stable_stop": 0}
@@ -291,7 +292,6 @@ def test_the_padding_token_is_the_samplers_and_never_returned() -> None:
     ids = [model.generate(PROMPT, pad_token_id=pad, **options) for pad in (0, 7)]
     assert isinstance(ids[0], Tensor) and isinstance(ids[1], Tensor)
     assert_same_bits(ids[0], ids[1], "tokens")
-    assert model.default_sampler(max_new_tokens=8, pad_token_id=7).pad_token_id == 7
 
 
 def test_without_a_generator_torchs_default_one_is_drawn_from() -> None:
@@ -477,6 +477,17 @@ def test_the_length_is_the_publishers_default_within_the_context(
     ((_, sampler, canvas),) = started
     assert canvas.seq_len == prompt + new
     assert sampler.max_new_tokens == new
+
+
+@pytest.mark.parametrize(("given", "pad"), [({}, 151643), ({"pad_token_id": 7}, 7)])
+def test_the_padding_token_reaches_the_sampler(
+    given: dict[str, Any], pad: int, started: list[tuple[Any, Any, Any]]
+) -> None:
+    """The output does not show it, so it is read from the sampler that runs."""
+    with pytest.raises(_Stopped):
+        _model().generate(PROMPT, max_new_tokens=8, **given)
+    ((_, sampler, _),) = started
+    assert sampler.pad_token_id == pad
 
 
 def test_a_run_that_the_context_ends_is_the_samplers(
