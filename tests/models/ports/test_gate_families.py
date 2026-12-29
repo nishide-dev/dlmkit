@@ -27,11 +27,13 @@ import hashlib
 import importlib.machinery
 import importlib.util
 import json
+import multiprocessing
 import os
 import shutil
 import signal
 import subprocess
 import sys
+import time
 import types
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -1255,6 +1257,183 @@ def test_a_worker_that_dies_leaves_its_comparisons_not_run(
     assert result["verdict"] == "not_run"
 
 
+# --- what an interrupted comparison keeps ---------------------------------------------
+
+
+def _recorded(path: Path) -> dict[str, dict[str, Any]]:
+    lines = [json.loads(line) for line in path.read_text().splitlines()]
+    return {line["name"]: line["item"] for line in lines if line["event"] == "item"}
+
+
+def _count_tasks(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, str]]:
+    computed: list[tuple[int, str]] = []
+    task = gate._generation_task
+
+    def counting(asked: tuple[int, str]) -> Any:
+        computed.append(asked)
+        return task(asked)
+
+    monkeypatch.setattr(gate, "_generation_task", counting)
+    return computed
+
+
+def test_an_interrupted_comparison_keeps_what_it_judged(
+    nemotron: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Interrupted in the third generation task, and started again."""
+    kept = tmp_path / "progress.jsonl"
+    whole = _run(NEMOTRON, nemotron)
+    generated = gate._generated
+
+    def otherwise(*args: Any) -> dict[str, Any]:
+        return {**generated(*args), "verdict": "fail"}
+
+    with monkeypatch.context() as patch:
+        task = gate._generation_task
+        tasks = gate._generation_tasks()
+        # One comparison fails before the interruption.
+        order = [task for task in tasks if task[1] == "generate"]
+        order += [task for task in tasks if task[1] != "generate"]
+        patch.setattr(gate, "_generated", otherwise)
+        patch.setattr(gate, "_generation_tasks", lambda: order)
+        begun = []
+
+        def interrupted(asked: tuple[int, str]) -> Any:
+            begun.append(asked)
+            if len(begun) == 3:
+                raise KeyboardInterrupt
+            return task(asked)
+
+        patch.setattr(gate, "_generation_task", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            _run(NEMOTRON, nemotron, progress_file=kept)
+    before = _recorded(kept)
+    failed = {name for name, item in before.items() if item["verdict"] == "fail"}
+    done = {gate._name(gate._task_keys("", _task_run(t), t[1])[0]) for t in begun[:2]}
+    assert failed and failed <= done <= set(before)
+    assert "loading/checkpoint" in before and "tokenizer/chat" in before
+
+    computed = _count_tasks(monkeypatch)
+    result = _run(NEMOTRON, nemotron, progress_file=kept)
+    assert sorted(computed) == sorted(set(tasks) - set(begun[:2]))
+    assert (result["starts"], result["verdict"]) == (2, "fail")
+    for item, other in zip(result["comparisons"], whole["comparisons"], strict=True):
+        name = gate._name(published_gate._key(item))
+        # A recorded failure stays, though the computation now passes.
+        assert item == before.get(name, other), name
+    assert len(_recorded(kept)) == len(result["comparisons"])
+
+    # With everything judged, nothing is loaded or computed again.
+    monkeypatch.setattr(gate, "_load_publisher_named", _raising(AssertionError()))
+    again = _run(NEMOTRON, nemotron, progress_file=kept)
+    assert again["comparisons"] == result["comparisons"]
+    assert (again["starts"], again["verdict"]) == (3, "fail")
+
+
+def _task_run(task: tuple[int, str]) -> str:
+    return gate.runs_of_the_set()[task[0]].name
+
+
+def test_a_killed_comparison_with_workers_keeps_what_it_judged(
+    nemotron: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = tmp_path / "progress.jsonl"
+    record = gate.Progress.record
+
+    def killing(self: Any, name: str, item: dict[str, Any]) -> None:
+        record(self, name, item)
+        if name.startswith(("generation/", "teacher_forced/", "generate/")):
+            os.kill(os.getpid(), signal.SIGKILL)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(gate.Progress, "record", killing)
+        process = multiprocessing.get_context("fork").Process(
+            target=_run,
+            args=(NEMOTRON, nemotron),
+            kwargs={"workers": 2, "progress_file": kept},
+        )
+        process.start()
+        process.join()
+    assert process.exitcode == -signal.SIGKILL
+    before = _recorded(kept)
+    assert len(before) < len(gate.planned_comparisons(gate.NEMOTRON))
+    # The workers end with it, and then nothing holds the file.
+    deadline = time.monotonic() + 60
+    while True:
+        try:
+            result = _run(NEMOTRON, nemotron, workers=2, progress_file=kept)
+            break
+        except SystemExit:
+            assert time.monotonic() < deadline
+            time.sleep(0.1)
+    assert _not_passed(result) == []
+    assert before.items() <= _recorded(kept).items()
+
+
+def test_a_raised_error_is_final_and_a_lack_of_memory_is_not(
+    nemotron: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error, memory = tmp_path / "error.jsonl", tmp_path / "memory.jsonl"
+    for path, raised in (
+        (error, RuntimeError(SECRET)),
+        (memory, torch.OutOfMemoryError(SECRET)),
+    ):
+        with monkeypatch.context() as patch:
+            patch.setattr(NemotronLabsDiffusionModel, "generate", _raising(raised))
+            result = _run(NEMOTRON, nemotron, progress_file=path)
+        assert _verdicts(result, kind="generate") == {"not_run"}
+        assert SECRET not in path.read_text()
+    result = _run(NEMOTRON, nemotron, progress_file=error)
+    assert _verdicts(result, kind="generate") == {"not_run"}
+    assert _not_passed(_run(NEMOTRON, nemotron, progress_file=memory)) == []
+
+
+def test_an_error_after_the_loading_is_final_and_one_of_the_loading_is_reported(
+    nemotron: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept = tmp_path / "progress.jsonl"
+    with monkeypatch.context() as patch:
+        patch.setattr(gate, "_load_publisher_named", _raising(RuntimeError(SECRET)))
+        assert _verdicts(_run(NEMOTRON, nemotron, progress_file=kept)) == {"not_run"}
+    assert _recorded(kept) == {} and '"failed"' in kept.read_text()
+    with monkeypatch.context() as patch:
+        patch.setattr(gate, "compare_tokenizer", _raising(RuntimeError(SECRET)))
+        first = _run(NEMOTRON, nemotron, progress_file=kept)
+    assert _verdicts(first, kind="logits") == {"pass"}
+    second = _run(NEMOTRON, nemotron, progress_file=kept)
+    assert second["comparisons"] == first["comparisons"]
+    assert second["verdict"] == "not_run"
+    assert SECRET not in kept.read_text()
+
+
+def test_progress_is_kept_for_nemotron_on_the_cpu_only(
+    dream: Path, tmp_path: Path
+) -> None:
+    with pytest.raises(ValueError, match="no progress is kept"):
+        _run(DREAM, dream, progress_file=tmp_path / "progress.jsonl")
+
+
+def test_the_command_keeps_the_progress_and_does_not_overwrite_a_judged_result(
+    nemotron: Path, tmp_path: Path, offline: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given = {}
+
+    def run_gate(*_: Any, **options: Any) -> dict[str, Any]:
+        given.update(options)
+        return {"comparisons": [], "verdict": "fail"}
+
+    monkeypatch.setattr(gate, "run_gate", run_gate)
+    output = tmp_path / "result.json"
+    command = _command(nemotron, output, "--overwrite", name=NEMOTRON)
+    assert gate.main(command) == 1
+    kept = tmp_path / "result.json.progress.jsonl"
+    assert given["progress_file"] == kept
+    kept.write_text("")
+    with pytest.raises(SystemExit, match="move the result aside"):
+        gate.main(command)
+    assert output.exists()
+
+
 def test_a_model_that_does_not_load_is_not_run(
     dream: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1364,14 +1543,14 @@ def offline(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(published_gate, "hub_offline", lambda: True)
 
 
-def _command(root: Path, output: Path, *extra: str) -> list[str]:
+def _command(root: Path, output: Path, *extra: str, name: str = DREAM) -> list[str]:
     return [
         "--checkpoint",
-        DREAM,
+        name,
         "--model",
         str(root / "weights"),
         "--revision",
-        published_gate.KNOWN[DREAM]["revision"],
+        published_gate.KNOWN[name]["revision"],
         "--output",
         str(output),
         *extra,
