@@ -8,9 +8,9 @@ method and the sampler itself. It has two kinds of reference:
 - ``recorded``: LLaDA-8B-Instruct, Dream-v0-Instruct-7B or
   DiffuCoder-7B-cpGRPO against the runs of
   ``references/<checkpoint>.generation.json``;
-- ``flung`` and ``sigma``: against the generation runs in the record that
-  ``generate_flung_8b_references.py`` or ``generate_sigma_8b_references.py``
-  has written at the same commit (the one ``compare_8b.py`` reads).
+- ``flung`` and ``sigma``: against the generation runs in the registered record of
+  the publisher's code that ``compare_8b.py`` reads, identified by its size and
+  SHA-256 (``registered_records.py``).
 
 Nemotron-Labs-Diffusion's ``generate`` is compared by
 ``published_gate_families.py``.
@@ -25,7 +25,7 @@ GPU, in bfloat16::
         --output outputs/generate/llada-8b-instruct.json
     CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \\
         tests/models/ports/compare_generate.py flung \\
-        --reference outputs/flung-8b/reference --output outputs/generate/flung-8b.json
+        --reference <the record> --output outputs/generate/flung-8b.json
 
 The arguments ``generate`` is given are the ones the publisher's routine was
 given, by the names ``generate`` has for them (``llada_arguments``,
@@ -74,6 +74,9 @@ from tests.models.ports import published_gate as base  # noqa: E402
 from tests.models.ports.complete_loading import read_complete  # noqa: E402
 from tests.models.ports.generate_references import environment  # noqa: E402
 from tests.models.ports.progress import Progress, progress_path  # noqa: E402
+from tests.models.ports.registered_records import (  # noqa: E402
+    check_registered_reference,
+)
 from tests.models.ports.test_published_generation import RUNS  # noqa: E402
 from tests.support.published_checkpoints import CHECKPOINTS  # noqa: E402
 
@@ -555,7 +558,7 @@ def run_family(
         reference_path = reference_path / "reference.json"
     reference = v.load_record(reference_path, "reference")
     if not tiny:
-        sigma.v.check_same_code(reference["code"]["commit"])
+        check_registered_reference(reference_path, v.NAME)
     v.set_torch_settings()
     device = v.device_for(tiny)
     tool.check_against_reference(reference, tiny, device)

@@ -5,17 +5,16 @@ items about how the models were loaded.
 
 Not run by the test suite (``test_8b_validation.py`` runs it in the tiny
 mode). It runs like the registered tools: in this repository's environment,
-from the repository root, on one GPU, after the publisher's side has written
-its record (``generate_flung_8b_references.py``,
-``generate_sigma_8b_references.py``; the two sides never hold the device at
-once)::
+from the repository root, on one GPU, with the registered record of the
+publisher's side, which is kept outside the repository and identified by the
+committed manifest (``registered_records.py``)::
 
     CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \\
         tests/models/ports/compare_8b.py flung \\
-        --reference outputs/flung-8b/reference --output outputs/flung-8b/publisher-named
+        --reference <the record> --output outputs/flung-8b/publisher-named
     CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \\
         tests/models/ports/compare_8b.py sigma \\
-        --reference outputs/nemotron-labs-sigma-8b/reference \\
+        --reference <the record> \\
         --output outputs/nemotron-labs-sigma-8b/publisher-named
 
 The items, the rules and the refusals are the registered ones because the
@@ -24,9 +23,9 @@ only the function that reads the network from its files replaced while it runs
 (``REPLACED``), by one that reads it the same way and keeps what the loading
 gave. The registered
 files are not changed. One refusal is stricter: both families need the whole
-working tree clean and at the reference's commit (the registered FLUNG tool
-looks at its own code paths, which do not include this file, and has an option
-to run on a changed tree, which this one does not have).
+working tree clean (the registered FLUNG tool looks at its own code paths,
+which do not include this file, and has an option to run on a changed tree,
+which this one does not have).
 
 The registered items do not look at how the model was loaded. Three more
 items per checkpoint do (``ENTRANCE_ITEMS``):
@@ -382,8 +381,6 @@ def compare(name: str, reference_path: Path, output: Path, tiny: bool) -> str:
     reference = tool.v.load_record(reference_path, "reference")
     # The whole tree, so that this file is covered too.
     code = sigma.v.check_clean(tiny)
-    if not tiny:
-        sigma.v.check_same_code(reference["code"]["commit"])
     evidence: dict[str, Loaded] = {}
     args = argparse.Namespace(
         reference=reference_path, output=output, tiny=tiny, allow_dirty=False

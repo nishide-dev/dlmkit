@@ -6,12 +6,11 @@ and the guards are in ``sigma_validation.py``.
 
 Not run by the test suite (its tests run the ``compare`` command in the tiny
 mode). It runs in this repository's environment, from the repository root,
-on one GPU, after the reference run (the two sides never hold the device at
-once)::
+on one GPU, with the registered record of the publisher's side::
 
     CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \\
         tests/models/ports/compare_sigma_8b.py compare \\
-        --reference outputs/nemotron-labs-sigma-8b/reference \\
+        --reference <the record> \\
         --output outputs/nemotron-labs-sigma-8b/comparison
 
 For each checkpoint in turn (the first freed before the second is loaded),
@@ -35,9 +34,10 @@ self-conditioning estimate and what it returns. It refuses to run without
 the network), with torch's default dtype other than float32, with more than
 one visible GPU, on a reference of another schema or mode, in an environment
 other than the reference's (library versions, the GPU's model, CUDA, cuDNN,
-the CPU capability) or with other torch settings, on a working tree that
-differs from its commit or on another commit than the reference's (under the
-code paths), or into an output directory that is not new or empty, or that
+the CPU capability) or with other torch settings, on a reference whose size or
+SHA-256 is not the committed manifest's (``registered_records.py``; the commit
+it was made at does not matter), on a working tree that differs from its
+commit, or into an output directory that is not new or empty, or that
 git tracks. When the device runs out of memory, the material in which it
 did is recorded as such (the items on it are then inconclusive) and the run
 goes on.
@@ -97,6 +97,10 @@ from dlmkit.samplers.base import Canvas  # noqa: E402
 from dlmkit.types import DiffusionState  # noqa: E402
 from tests.models.ports import sigma_validation as v  # noqa: E402
 from tests.models.ports.compare_flung_8b import read_network  # noqa: E402
+from tests.models.ports.registered_records import (  # noqa: E402
+    check_registered_reference,
+    identity_of,
+)
 
 TINY_REFERENCE = (
     Path(__file__).parent / "references" / "nemotron-labs-sigma-8b-validation.tiny.json"
@@ -526,8 +530,11 @@ def compare(args: argparse.Namespace) -> Path:
     )
     reference = v.load_record(reference_path, "reference")
     code = v.check_clean(args.tiny)
-    if not args.tiny:
-        v.check_same_code(reference["code"]["commit"])
+    record = (
+        identity_of(reference_path)
+        if args.tiny
+        else check_registered_reference(reference_path, v.NAME)
+    )
     output = v.check_output(args.output)
     v.set_torch_settings()
     device = v.device_for(args.tiny)
@@ -536,7 +543,7 @@ def compare(args: argparse.Namespace) -> Path:
     port = run_port(args.tiny, code, device)
     port_path = output / "port.json"
     v.write_json(port_path, port)
-    judged = v.judge(reference, port, args.tiny)
+    judged = v.judge(reference, port, args.tiny, record)
     result = {
         "schema": v.SCHEMA,
         "kind": "comparison",
@@ -546,7 +553,7 @@ def compare(args: argparse.Namespace) -> Path:
         "environment": port["environment"],
         "reference": {
             "path": shown(reference_path),
-            "sha256": v.file_sha256(reference_path),
+            **record,
             "code": reference["code"],
         },
         "port": {"path": shown(port_path), "sha256": v.file_sha256(port_path)},

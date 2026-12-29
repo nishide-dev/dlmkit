@@ -20,6 +20,11 @@ import torch
 from dlmkit.methods import BoundMethod
 from tests.models.ports import compare_flung_8b as compare
 from tests.models.ports import flung_validation as v
+from tests.models.ports.registered_records import (
+    Identity,
+    identity_of,
+    registered_reference,
+)
 from tests.support.published_checkpoints import CHECKPOINTS
 
 FIXTURE = compare.TINY_REFERENCE
@@ -343,8 +348,11 @@ def test_a_run_with_allow_dirty_fails_the_registered_verdict() -> None:
     clean = {"commit": "a" * 40, "clean": True, "allow_dirty": False}
     dirty = {"commit": "a" * 40, "clean": False, "allow_dirty": True}
 
+    registered = registered_reference(v.NAME)
+    record: Identity | None = registered
+
     def clean_code(reference: dict[str, Any], port: dict[str, Any]) -> str:
-        items = v.judge_checks({"code": reference}, {"code": port}, tiny=False)
+        items = v.judge_checks({"code": reference}, {"code": port}, False, record)
         (entry,) = [e for e in items if e["item"] == "checks/clean_code"]
         return entry["verdict"]
 
@@ -352,8 +360,13 @@ def test_a_run_with_allow_dirty_fails_the_registered_verdict() -> None:
     assert clean_code(dirty, clean) == "fail"
     assert clean_code(clean, dirty) == "fail"
     assert clean_code(clean, {**clean, "allow_dirty": True}) == "fail"
-    assert clean_code(clean, {**clean, "commit": "b" * 40}) == "fail"
     assert clean_code({}, clean) == "fail"
+    # The record may come from another commit; the port must name its own.
+    assert clean_code({**clean, "commit": "b" * 40}, clean) == "pass"
+    assert clean_code(clean, {**clean, "commit": ""}) == "fail"
+    for other in (None, {**registered, "sha256": "0" * 64}, {**registered, "size": 1}):
+        record = other
+        assert clean_code(clean, clean) == "fail"
 
 
 # --- the guards ---------------------------------------------------------------------
@@ -757,7 +770,9 @@ def test_the_compared_files_are_the_ones_the_table_pins() -> None:
 
 
 @pytest.mark.experiment_records
-def test_the_kept_records_give_the_manifest() -> None:
+def test_the_kept_records_give_the_manifest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from tests.experiment_records import VARIABLE, mismatches
 
     manifest = _manifest()
@@ -771,10 +786,19 @@ def test_the_kept_records_give_the_manifest() -> None:
         files["port"],
     )
     v.check_result(comparison)
-    # The judgement made again from the two sides' records.
-    judged = v.judge(reference, port, tiny=False)
-    for section in ("checks", "network", "generation"):
+    # The judgement made again from the two sides' records. It was made when the
+    # code item asked for one commit instead of the registered record, which is
+    # now that of the later comparison.
+    identity = identity_of(paths["reference"])
+    monkeypatch.setattr(v, "registered_reference", lambda _: identity)
+    judged = v.judge(reference, port, tiny=False, identity=identity)
+    for section in ("network", "generation"):
         assert comparison[section] == judged[section]
+    for before, now in zip(comparison["checks"], judged["checks"], strict=True):
+        if before["item"] == "checks/clean_code":
+            assert before["checks"]["same_commit"] is True
+            before = {**before, "checks": now["checks"]}
+        assert before == now
     assert comparison["summary"] == judged["summary"] == manifest["summary"]
     assert comparison["reference"]["sha256"] == v.file_sha256(paths["reference"])
     assert comparison["port"]["sha256"] == v.file_sha256(paths["port"])

@@ -16,6 +16,7 @@ import torch
 from dlmkit.models import FlungModel, NemotronLabsSigmaModel
 from tests.models.ports import compare_generate as tool
 from tests.models.ports import published_gate as base
+from tests.models.ports import registered_records
 from tests.models.ports import test_published_generation as samplers
 from tests.models.ports.progress import Progress, progress_path
 from tests.models.ports.test_8b_validation import (
@@ -351,6 +352,35 @@ def test_the_items_judged_before_a_failed_loading_are_kept(
         if run.checkpoint is second:
             assert kept["error"]["type"] == f"builtins.{kind.__name__}"
     assert SECRET not in json.dumps(result)
+
+
+@pytest.mark.usefixtures("offline")
+@pytest.mark.parametrize("family", tool.FAMILIES)
+def test_a_published_run_reads_the_registered_record_only(
+    monkeypatch: pytest.MonkeyPatch, family: str
+) -> None:
+    def run() -> None:
+        tool.run_family(family, FIXTURES[family], False, lambda _: Progress())
+
+    v = tool.FAMILIES[family][0].v
+    load = v.load_record
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+
+    def of_another_commit(*args: Any) -> dict[str, Any]:
+        record = load(*args)
+        record["code"]["commit"] = "b" * 40
+        return record
+
+    monkeypatch.setattr(v, "load_record", of_another_commit)
+    with pytest.raises(SystemExit, match="not the registered record"):
+        run()
+    identity = registered_records.identity_of(FIXTURES[family])
+    monkeypatch.setattr(
+        registered_records, "registered_reference", {v.NAME: identity}.__getitem__
+    )
+    # The refusal that comes next: a published run needs a GPU.
+    with pytest.raises(SystemExit, match="one GPU"):
+        run()
 
 
 @pytest.mark.usefixtures("offline")

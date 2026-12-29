@@ -47,6 +47,11 @@ from torch import Tensor
 from tests.models.ports import diffusion_gemma_validation as common
 from tests.models.ports import flung_validation as generic
 from tests.models.ports import sigma_cases as cases
+from tests.models.ports.registered_records import (
+    Identity,
+    is_commit,
+    registered_reference,
+)
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -1138,21 +1143,6 @@ def check_clean(tiny: bool) -> dict[str, Any]:
     return state
 
 
-def check_same_code(commit: str) -> None:
-    """Refuse another commit than ``commit`` (the reference's), or a working
-    tree that is not clean (:func:`code_state`).
-
-    Raises:
-        SystemExit: Otherwise.
-    """
-    state = code_state()
-    if state["commit"] != commit or not state["clean"]:
-        raise SystemExit(
-            f"the reference was made at the commit {commit}; check it out with a "
-            "clean tree and run again"
-        )
-
-
 def check_shards(
     resolve: Callable[[str], Path], checkpoint: Checkpoint
 ) -> dict[str, Any]:
@@ -2238,7 +2228,10 @@ def _drawn(found: object) -> bool:
 
 
 def judge_checks(
-    reference: Mapping[str, Any], port: Mapping[str, Any], tiny: bool
+    reference: Mapping[str, Any],
+    port: Mapping[str, Any],
+    tiny: bool,
+    identity: Identity | None = None,
 ) -> list[dict[str, Any]]:
     """The registered checks (:func:`check_names_of`), each from both
     records; material missing or malformed on either side fails its
@@ -2290,15 +2283,13 @@ def judge_checks(
             items[name] = probe_item(name, record, probe, side)
     if not tiny:
         a_code, b_code = section(reference, "code"), section(port, "code")
-        commit = a_code.get("commit")
         items["checks/clean_code"] = item(
             "checks/clean_code",
             {
                 "reference_clean": a_code.get("clean") is True,
                 "port_clean": b_code.get("clean") is True,
-                "same_commit": isinstance(commit, str)
-                and len(commit) == 40
-                and commit == b_code.get("commit"),
+                "port_commit_recorded": is_commit(b_code.get("commit")),
+                "reference_registered": identity == registered_reference(NAME),
             },
         )
     return [items[name] for name in check_names_of(tiny)]
@@ -2328,12 +2319,17 @@ def summary_of(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 
 def judge(
-    reference: Mapping[str, Any], port: Mapping[str, Any], tiny: bool
+    reference: Mapping[str, Any],
+    port: Mapping[str, Any],
+    tiny: bool,
+    identity: Identity | None = None,
 ) -> dict[str, Any]:
     """Every registered item from the two records, and the summary. The
     overall verdict is ``pass`` only if every judged item passes and their
-    number is the registered total."""
-    checks = judge_checks(reference, port, tiny)
+    number is the registered total. ``identity`` is that of the file
+    ``reference`` was read from; without it a published comparison cannot
+    pass."""
+    checks = judge_checks(reference, port, tiny, identity)
     network = compare_network(reference, port, tiny)
     generation = [compare_run(reference, port, run, tiny) for run in RUNS]
     overall = summary_of(checks + network + generation)

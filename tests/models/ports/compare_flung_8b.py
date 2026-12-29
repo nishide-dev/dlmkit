@@ -4,12 +4,11 @@ the registry, the judgement and the guards are in ``flung_validation.py``.
 
 Not run by the test suite (its tests run the ``compare`` command in the tiny
 mode). It runs in this repository's environment, from the repository root,
-on one GPU, after the reference run (the two sides never hold the device at
-once)::
+on one GPU, with the registered record of the publisher's side::
 
     CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \\
         tests/models/ports/compare_flung_8b.py compare \\
-        --reference outputs/flung-8b/reference --output outputs/flung-8b/comparison
+        --reference <the record> --output outputs/flung-8b/comparison
 
 ``compare`` hashes the whole ``model.safetensors`` of the pinned revision in
 the local Hub cache, and the configuration and tokenizer files it reads, and
@@ -26,11 +25,12 @@ through its run's own write and call, under its autocast), recording each
 the network), with torch's default dtype other than float32, with more than
 one visible GPU, on a reference of another schema or mode, in an environment
 other than the reference's (library versions, the GPU's model, CUDA, cuDNN,
-the CPU capability) or with other torch settings, on code that differs from
-the reference's commit (unless ``--allow-dirty``, which is recorded and
-fails the registered verdict), or into an output directory that is not new
-or empty, or that git tracks. An out-of-memory error stops it with no
-record written.
+the CPU capability) or with other torch settings, on a reference whose size or
+SHA-256 is not the committed manifest's (``registered_records.py``; the commit
+it was made at does not matter), on code that differs from its commit (unless
+``--allow-dirty``, which is recorded and fails the registered verdict), or into
+an output directory that is not new or empty, or that git tracks. An
+out-of-memory error stops it with no record written.
 
 It writes ``port.json`` (what the port computed, in the reference's form)
 and ``comparison.json`` (every registered item, the observations and the
@@ -79,6 +79,10 @@ from tests.models.ports import flung_validation as v  # noqa: E402
 from tests.models.ports.complete_loading import (  # noqa: E402
     IncompleteCheckpoint,
     check_complete,
+)
+from tests.models.ports.registered_records import (  # noqa: E402
+    check_registered_reference,
+    identity_of,
 )
 
 DTYPE = torch.bfloat16
@@ -564,8 +568,11 @@ def compare(args: argparse.Namespace) -> Path:
     )
     reference = v.load_record(reference_path, "reference")
     code = v.check_clean(args.allow_dirty or args.tiny)
-    if not args.tiny:
-        v.check_same_code(reference["code"]["commit"], args.allow_dirty)
+    record = (
+        identity_of(reference_path)
+        if args.tiny
+        else check_registered_reference(reference_path, v.NAME)
+    )
     output = v.check_output(args.output)
     v.set_torch_settings()
     device = v.device_for(args.tiny)
@@ -573,7 +580,7 @@ def compare(args: argparse.Namespace) -> Path:
     port = run_port(args.tiny, code, device)
     port_path = output / "port.json"
     v.write_json(port_path, port)
-    judged = v.judge(reference, port, args.tiny)
+    judged = v.judge(reference, port, args.tiny, record)
     result = {
         "schema": v.SCHEMA,
         "kind": "comparison",
@@ -583,7 +590,7 @@ def compare(args: argparse.Namespace) -> Path:
         "environment": port["environment"],
         "reference": {
             "path": shown(reference_path),
-            "sha256": v.file_sha256(reference_path),
+            **record,
             "code": reference["code"],
             "weights": reference["weights"],
         },
