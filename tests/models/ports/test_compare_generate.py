@@ -408,10 +408,10 @@ def test_a_failed_loading_of_the_only_checkpoint_is_reported(
 
 
 @pytest.mark.usefixtures("offline")
-def test_an_interrupted_comparison_is_final_with_what_it_judged(
+def test_an_interrupted_comparison_is_listed_by_the_next(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Interrupted in the second run, and started again with the same output."""
+    """Interrupted in the second run, after a failed one, and made twice again."""
     monkeypatch.setattr(tool.sigma, "check_against_reference", lambda *_: None)
     output = tmp_path / "result.json"
     plan = tool.sigma_plan(True)
@@ -421,68 +421,23 @@ def test_an_interrupted_comparison_is_final_with_what_it_judged(
         called.append(f"generate/{run.name}")
         if len(called) == 2:
             raise KeyboardInterrupt
-        return tool.judged(called[-1], {"equal": False})
+        return tool.judged(called[-1], {"equal": len(called) > 2})
 
     monkeypatch.setattr(tool, "sigma_item", item)
     with pytest.raises(KeyboardInterrupt):
         _run_tiny("sigma", FIXTURES["sigma"], output)
     assert not output.exists()
+    status, second = _run_tiny("sigma", FIXTURES["sigma"], output)
+    assert (status, second["verdict"]) == (0, "pass")
+    assert called[2:] == plan
+    (first,) = second["attempts"]
+    assert first["judged"] == {plan[0]: "fail"}
 
-    def never(*_: Any, **__: Any) -> None:
-        raise AssertionError("run again")
-
-    # Neither the environment nor the files are needed for the report.
-    monkeypatch.setattr(tool, "sigma_item", never)
-    monkeypatch.setattr(tool, "_sigma_model", never)
-    monkeypatch.setattr(tool, "run_family", never)
-    status, result = _run_tiny("sigma", FIXTURES["sigma"], output)
-    assert (status, result["verdict"]) == (1, "fail")
-    assert "an item was judged" in result["interrupted"]
-    assert [i["name"] for i in result["items"]] == plan
-    assert [i["verdict"] for i in result["items"]] == ["fail", *["not_run"] * 5]
-
-
-@pytest.mark.usefixtures("offline")
-def test_a_start_that_judged_nothing_may_be_repeated(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(tool.sigma, "check_against_reference", lambda *_: None)
-    monkeypatch.setattr(
-        tool, "sigma_item", lambda _, run, *__: tool.judged(f"generate/{run.name}", {})
-    )
-    output = tmp_path / "result.json"
-    load = tool._sigma_model
-
-    def loading(error: type[BaseException]) -> Any:
-        def raising(*_: Any) -> None:
-            raise error(SECRET)
-
-        return raising
-
-    monkeypatch.setattr(tool, "_sigma_model", loading(KeyboardInterrupt))
-    with pytest.raises(KeyboardInterrupt):
-        _run_tiny("sigma", FIXTURES["sigma"], output)
-    monkeypatch.setattr(tool, "_sigma_model", loading(torch.OutOfMemoryError))
-    _, result = _run_tiny("sigma", FIXTURES["sigma"], output)
-    assert len(result["attempts"]) == 1
-    output.rename(tmp_path / "result.1.json")
-    monkeypatch.setattr(tool, "_sigma_model", loading(OSError))
-    _run_tiny("sigma", FIXTURES["sigma"], output)
-    output.rename(tmp_path / "result.2.json")
-
-    # An error of the loading is final, unless its cause is named.
-    _, result = _run_tiny("sigma", FIXTURES["sigma"], output)
-    assert "raised an error" in result["interrupted"]
-    output.rename(tmp_path / "result.3.json")
-    monkeypatch.setattr(tool, "_sigma_model", load)
-    command = ["sigma", "--tiny", "--reference", str(FIXTURES["sigma"])]
-    command += ["--output", str(output), "--external-failure", "a lost mount"]
-    assert tool.main(command) == 1
-    result = json.loads(output.read_text())
-    assert {i["verdict"] for i in result["items"]} == {"fail"}
-    causes = [a["named_external_by_the_operator"] for a in result["attempts"]]
-    assert causes == [[], [], ["a lost mount"]]
-    assert SECRET not in json.dumps(result)
+    text = output.read_text()
+    _, third = _run_tiny("sigma", FIXTURES["sigma"], output)
+    assert (tmp_path / "result.json.2").read_text() == text
+    assert third["attempts"][0] == first
+    assert third["attempts"][1]["judged"] == dict.fromkeys(plan, "pass")
 
 
 def test_the_published_plans_are_the_registered_ones() -> None:
@@ -521,7 +476,7 @@ def test_another_environment_than_the_records_is_refused() -> None:
 
 
 @pytest.mark.usefixtures("offline")
-@pytest.mark.parametrize("change", ["output", "tree", "gpu", "online"])
+@pytest.mark.parametrize("change", ["tree", "gpu", "online"])
 def test_what_is_refused_before_loading(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
@@ -536,10 +491,7 @@ def test_what_is_refused_before_loading(
     if change == "online":
         monkeypatch.delenv("HF_HUB_OFFLINE")
     output = tmp_path / "result.json"
-    if change == "output":
-        output.write_text("{}")
     match = {
-        "output": "the output exists",
         "tree": "differs from its commit|clean",
         "gpu": "needs one GPU",
         "online": "HF_HUB_OFFLINE",

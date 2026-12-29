@@ -42,9 +42,8 @@ command succeeds only on ``pass``. Whether transformers' first call repeats
 itself is recorded and not judged.
 
 Each judged item is kept in ``<output>.progress.jsonl`` before the next one
-(``progress.py``). After an interruption nothing is taken over: the same command
-starts afresh if nothing was judged, and else runs nothing and writes what the log
-holds.
+(``progress.py``). A comparison made again is another attempt: the
+earlier results and logs are kept beside the new, and it lists what they judged.
 """
 
 import os
@@ -79,10 +78,8 @@ from tests.models.ports import published_gate_diffusion_gemma as two  # noqa: E4
 from tests.models.ports import published_gate_families as gate  # noqa: E402
 from tests.models.ports.complete_loading import LISTS  # noqa: E402
 from tests.models.ports.progress import (  # noqa: E402
-    EXTERNAL_HELP,
     ProgressLog,
     environment_summary,
-    progress_path,
 )
 
 SCHEMA = 1
@@ -90,13 +87,6 @@ THREADS = 16
 LOGITS = ("chat", "p1025")
 GENERATION = "sky-0"
 PLACED = ("cpu",)
-NOT_IN_THE_LOG = (
-    "files",
-    "transformers (the summary and the determinism of the reference)",
-    "not_judged (the observations)",
-    "imports and not_authoritative_because",
-)
-"""What a completed run reports and the log of an interrupted one lacks."""
 CRITERIA = {
     "loading": (
         "no missing, unexpected or mismatched key and no error; bfloat16; every "
@@ -335,8 +325,7 @@ def run_gate(
     scratch: Path,
     *,
     tiny: bool = False,
-    progress_file: Path | None = None,
-    external_failure: str | None = None,
+    output: Path | None = None,
 ) -> dict[str, Any]:
     """Make the comparison and return the result.
 
@@ -345,9 +334,8 @@ def run_gate(
         scratch: An empty directory for transformers' tensors.
         tiny: The tests' checkpoint: its files are not hashed, its prompts are
             short and the run is not authoritative.
-        progress_file: The log (``progress.py``). When it says that an earlier start
-            is final, nothing is run and the result is what it holds.
-        external_failure: As for ``ProgressLog``.
+        output: Where the result will be written: the log is kept beside it
+            (``progress.py``).
     """
     threads = torch.get_num_threads()
     torch.set_num_threads(THREADS)
@@ -378,14 +366,10 @@ def run_gate(
         "environment": environment_summary(),
     }
     try:
-        log = ProgressLog(progress_file, started, external_failure)
+        log = ProgressLog(output, started)
     except SystemExit:
         torch.set_num_threads(threads)
         raise
-    if log.final:
-        torch.set_num_threads(threads)
-        log.close()
-        return log.report(NOT_IN_THE_LOG)
     if weights is None:
         result["skipped"] = gate._skip("weights_unavailable", None)
     elif two._versions():
@@ -447,7 +431,6 @@ def run_gate(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="DiffusionGemma on the CPU.")
     parser.add_argument("--output", type=Path, required=True, help="the result file")
-    parser.add_argument("--external-failure", metavar="CAUSE", help=EXTERNAL_HELP)
     args = parser.parse_args(argv)
     if torch.cuda.is_available():
         raise SystemExit(
@@ -455,8 +438,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
     if not base.hub_offline():
         raise SystemExit("HF_HUB_OFFLINE must be 1: local files only")
-    if base.existing_entries(args.output):
-        raise SystemExit("the output exists; a registered comparison is made once")
     try:
         weights: Path | None = base.resolve_weights(
             v.REPOSITORY, v.REVISION, patterns=two.FILES, required=two.FILES
@@ -470,13 +451,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         result = run_gate(
             weights,
             Path(scratch),
-            progress_file=progress_path(args.output),
-            external_failure=args.external_failure,
+            output=args.output,
         )
     base.write_json(args.output, result)
-    if "interrupted" in result:
-        print(f"verdict: {result['verdict']} ({result['interrupted']})", flush=True)
-        return 1
     counts: dict[str, int] = {}
     for item in result["comparisons"]:
         counts[item["verdict"]] = counts.get(item["verdict"], 0) + 1

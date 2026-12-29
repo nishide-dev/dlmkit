@@ -96,8 +96,8 @@ beside a class of transformers named explicitly.
 
 Nemotron-Labs-Diffusion on the CPU keeps each judged item in
 ``<output>.progress.jsonl`` (``progress.py``), a generation run's from the worker
-that judged it. After an interruption nothing is taken over: the same command starts
-afresh if nothing was judged, and else runs nothing and writes what the log holds.
+that judged it. A comparison made again is another attempt: the earlier
+results and logs are kept beside the new, and it lists what they judged.
 
 ``--device cuda`` makes the comparisons registered for the GPU, in one
 process on the one visible device, with the same checks, authority and
@@ -169,10 +169,8 @@ from tests.models.ports import published_gate as base  # noqa: E402
 from tests.models.ports import weights_identity  # noqa: E402
 from tests.models.ports.generate_references import environment  # noqa: E402
 from tests.models.ports.progress import (  # noqa: E402
-    EXTERNAL_HELP,
     ProgressLog,
     environment_summary,
-    progress_path,
 )
 from tests.models.ports.published_files import (  # noqa: E402
     LISTING,
@@ -1706,15 +1704,6 @@ def result_set_problems(results: Sequence[dict[str, Any]]) -> list[str]:
 
 # --- the run ------------------------------------------------------------------------
 
-NOT_IN_THE_LOG = (
-    "files",
-    "conditions",
-    "observations (how AutoTokenizer reads the files)",
-    "generation_set (its verdict and the required cases)",
-    "imports and authoritative",
-)
-"""What a completed run reports and the log of an interrupted one lacks."""
-
 
 def check_files(
     weights: Path, listed: dict[str, Any]
@@ -1861,8 +1850,7 @@ def run_gate(
     conditions: Sequence[str] | None = None,
     workers: int = 1,
     mode: Mode = CPU,
-    progress_file: Path | None = None,
-    external_failure: str | None = None,
+    output: Path | None = None,
 ) -> dict[str, Any]:
     """Run the entrance on the files in ``weights`` and return the result
     (the content of the result file).
@@ -1883,12 +1871,10 @@ def run_gate(
         workers: The processes of the generation runs (on the CPU).
         mode: :data:`CPU` or :data:`GPU`. With another device than its own
             only in the tests of the GPU's comparisons, which run on the CPU.
-        progress_file: The log (``progress.py``), for Nemotron-Labs-Diffusion on
-            the CPU only. When it says that an earlier start is final, nothing is
-            run and the result is what it holds.
-        external_failure: As for ``ProgressLog``.
+        output: Where the result will be written, for Nemotron-Labs-Diffusion on
+            the CPU only: the log is kept beside it (``progress.py``).
     """
-    if progress_file is not None and not _keeps_a_log(name, mode):
+    if output is not None and not _keeps_a_log(name, mode):
         raise ValueError(f"no log is kept for {name} on {mode.device}")
     family = CHECKPOINTS[name]
     conditions = mode.conditions if conditions is None else conditions
@@ -1940,10 +1926,7 @@ def run_gate(
         "command": {"device": mode.device, "workers": workers, "revision": revision},
         "environment": environment_summary(),
     }
-    log = ProgressLog(progress_file, started, external_failure)
-    if log.final:
-        log.close()
-        return {**log.report(NOT_IN_THE_LOG), "model": name, "device": mode.device}
+    log = ProgressLog(output, started)
     threads = torch.get_num_threads()
     if torch.device(mode.device).type == "cpu":
         torch.set_num_threads(1)
@@ -1971,7 +1954,7 @@ def run_gate(
     finally:
         log.close()
         torch.set_num_threads(threads)
-    if progress_file is not None:
+    if output is not None:
         result["attempts"] = log.attempts
     others = modules_not_of_the_repository()
     result["imports"] = {
@@ -2034,7 +2017,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="remove an existing result and partial file before the run",
     )
-    parser.add_argument("--external-failure", metavar="CAUSE", help=EXTERNAL_HELP)
     args = parser.parse_args(argv)
     if args.device == "cuda":
         if args.workers != 1:
@@ -2049,20 +2031,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             "HF_HUB_OFFLINE must be 1 (or unset): the gate reads local files only"
         )
     output: Path = args.output
-    existing = base.existing_entries(output)
+    mode = MODES[args.device]
+    logged = _keeps_a_log(args.checkpoint, mode)
+    # A comparison that keeps a log keeps its earlier results too.
+    existing = [] if logged else base.existing_entries(output)
     if existing and not args.overwrite:
         raise SystemExit(
             "the output or its partial file exists; remove it or pass --overwrite"
-        )
-    mode = MODES[args.device]
-    progress_file = (
-        progress_path(output) if _keeps_a_log(args.checkpoint, mode) else None
-    )
-    if args.external_failure is not None and progress_file is None:
-        raise SystemExit("--external-failure is for a comparison that keeps a log")
-    if existing and progress_file is not None and os.path.lexists(progress_file):
-        raise SystemExit(
-            "the comparison has a log: move the result aside, do not remove it"
         )
     for path in existing:
         path.unlink()
@@ -2081,17 +2056,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             model_argument=base.model_argument(args.model),
             workers=args.workers,
             mode=mode,
-            progress_file=progress_file,
-            external_failure=args.external_failure,
+            output=output if logged else None,
         )
         base.write_json(output, result)
     except KeyboardInterrupt:
         state = "the result is complete" if os.path.lexists(output) else "no result"
         print(f"interrupted: {state}", file=sys.stderr, flush=True)
         return base.INTERRUPTED
-    if "interrupted" in result:
-        print(f"verdict: {result['verdict']} ({result['interrupted']})", flush=True)
-        return 1
     counts: dict[str, dict[str, int]] = {name: {} for name in base.ENTRANCES}
     for item in result["comparisons"]:
         entrance = counts[item["entrance"]]

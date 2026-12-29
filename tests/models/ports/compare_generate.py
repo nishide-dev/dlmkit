@@ -45,8 +45,8 @@ and Sigma the files are hashed against their pins before loading.
 The items come from the plan, not from what was run: one that was not reached,
 or whose run or loading raised, is ``not_run``, with the kind of the error. Each item
 is kept in ``<output>.progress.jsonl`` before the next one begins (``progress.py``).
-After an interruption nothing is taken over: the same command starts afresh if
-nothing was judged, and else runs nothing and writes what the log holds. The verdict is
+A comparison made again is another attempt: the earlier results and logs are kept beside
+the new, and it lists what they judged. The verdict is
 ``fail`` if an item failed, ``pass`` only if every planned item passed, else
 ``not_run``; the command succeeds only on ``pass``. It refuses a tree that is not
 clean, other torch or transformers releases than the lock file's, a GPU
@@ -75,14 +75,11 @@ from tests.models.ports import published_gate as base  # noqa: E402
 from tests.models.ports.complete_loading import read_complete  # noqa: E402
 from tests.models.ports.generate_references import environment  # noqa: E402
 from tests.models.ports.progress import (  # noqa: E402
-    EXTERNAL_HELP,
     ProgressLog,
     environment_summary,
-    progress_path,
 )
 from tests.models.ports.registered_records import (  # noqa: E402
     read_reference,
-    record_file,
     registered_reference,
 )
 from tests.models.ports.test_published_generation import RUNS  # noqa: E402
@@ -518,18 +515,13 @@ def check_environment(here: Mapping[str, Any], there: Mapping[str, Any]) -> None
         raise SystemExit(f"not the record's environment: {', '.join(differing)}")
 
 
-def reference_digests(
-    target: str, name: str, reference: Path | None, tiny: bool
-) -> dict[str, Any]:
-    """The SHA-256 of what the target is compared with, by kind; the registered
-    record's is the manifest's, so it need not be there."""
+def reference_digests(target: str, name: str) -> dict[str, Any]:
+    """The SHA-256 of what the target is compared with, by kind."""
     if target == "recorded":
         return {
             kind: flung.v.file_sha256(base.REFERENCES / f"{name}.{kind}.json")
             for kind in ("gpu", "generation")
         }
-    if tiny and reference is not None:
-        return {"reference": flung.v.file_sha256(record_file(reference))}
     return {"reference": registered_reference(name)["sha256"]}
 
 
@@ -565,12 +557,14 @@ def run_family(
     tool, plan, items_of = FAMILIES[family]
     v = tool.v
     with log.during("preflight"):
-        reference = read_reference(reference_path, v, tiny).record
+        source = read_reference(reference_path, v, tiny)
+        reference = source.record
         v.set_torch_settings()
         device = v.device_for(tiny)
         tool.check_against_reference(reference, tiny, device)
     return {
         "environment": v.environment(device),
+        "reference": {"reference": source.identity["sha256"]},
         "items": completed(plan(tiny), items_of(reference, tiny, device, log)),
     }
 
@@ -589,7 +583,6 @@ def parser() -> argparse.ArgumentParser:
         )
     for command in commands.choices.values():
         command.add_argument("--output", type=Path, required=True)
-        command.add_argument("--external-failure", metavar="CAUSE", help=EXTERNAL_HELP)
     return made
 
 
@@ -600,14 +593,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     v.check_offline()
     v.check_no_token()
     v.check_default_dtype()
-    if base.existing_entries(args.output):
-        raise SystemExit("the output exists; a registered comparison is made once")
     code = v.check_clean(tiny)
 
     recorded = args.target == "recorded"
     name = args.checkpoint if recorded else FAMILIES[args.target][0].v.NAME
-    reference = None if recorded else args.reference
-    digests = reference_digests(args.target, name, reference, tiny)
+    digests = {} if tiny else reference_digests(args.target, name)
     started = {
         "schema": SCHEMA,
         "name": name,
@@ -619,13 +609,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "command": {"target": args.target, "tiny": tiny},
         "environment": environment_summary(),
     }
-    log = ProgressLog(progress_path(args.output), started, args.external_failure)
+    log = ProgressLog(args.output, started)
     try:
-        if log.final:
-            result = log.report(())
-            base.write_json(args.output, result)
-            print(f"verdict: {result['verdict']} ({log.final})", flush=True)
-            return 1
         with log.during("other"):
             if not tiny:
                 with log.during("preflight"):

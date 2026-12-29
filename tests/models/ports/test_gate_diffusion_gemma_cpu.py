@@ -190,12 +190,11 @@ def test_what_raises_is_not_run(
     assert result["verdict"] == "not_run"
 
 
-def test_an_interrupted_comparison_is_final_with_what_it_judged(
+def test_an_interrupted_comparison_is_listed_by_the_next(
     weights: Path, run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Interrupted in the second logits case, after failed items of the first."""
     del run  # for its settings
-    kept = tmp_path / "progress.jsonl"
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     compare_case = compare.compare_case
@@ -214,62 +213,23 @@ def test_an_interrupted_comparison_is_final_with_what_it_judged(
         out.logits.view(-1)[0] += 1.0
         return out
 
-    monkeypatch.setattr(compare, "compare_case", case_of)
-    monkeypatch.setattr(OwnDiffusionGemma, "forward", moved)
-    with pytest.raises(KeyboardInterrupt):
-        entry.run_gate(weights, scratch, tiny=True, progress_file=kept)
-    lines = [json.loads(line) for line in kept.read_text().splitlines()]
-    judged = {e["name"]: e["item"] for e in lines if e["event"] == "item"}
-    assert len(judged) == 22
-    assert "fail" in {item["verdict"] for item in judged.values()}
+    def gate_of() -> dict[str, Any]:
+        output = tmp_path / "result.json"
+        return entry.run_gate(weights, scratch, tiny=True, output=output)
 
-    def never(*_: Any, **__: Any) -> None:
-        raise AssertionError("loaded")
-
-    monkeypatch.setattr(entry, "_loaded", never)
-    # The weights are not needed for the report.
-    result = entry.run_gate(None, scratch, tiny=True, progress_file=kept)
-    assert len(result["items"]) == 45
-    for item in result["items"]:
-        expected = judged.get(item["name"], {"verdict": "not_run"})
-        assert item["verdict"] == expected["verdict"]
-    assert result["verdict"] == "fail"
-    assert any("transformers" in section for section in result["missing"])
-    _clear(tmp_path)
-
-
-def _clear(directory: Path) -> None:
-    for path in directory.iterdir():
-        path.rmdir() if path.is_dir() else path.unlink()
-
-
-def test_a_start_that_judged_nothing_is_an_attempt(
-    weights: Path, run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    del run
-    kept = tmp_path / "progress.jsonl"
-    scratch = tmp_path / "scratch"
-    scratch.mkdir()
-
-    def missing(*_: Any, **__: Any) -> None:
-        raise FileNotFoundError(SECRET)
-
-    def gate_of(weights: Path | None, cause: str | None = None) -> dict[str, Any]:
-        return entry.run_gate(
-            weights, scratch, tiny=True, progress_file=kept, external_failure=cause
-        )
-
-    assert gate_of(None)["skipped"]["reason"] == "weights_unavailable"
     with monkeypatch.context() as patched:
-        patched.setattr(entry, "make_reference", missing)
-        assert gate_of(weights)["verdict"] == "not_run"
-    assert "raised an error" in gate_of(weights)["interrupted"]
-    result = gate_of(weights, "a lost mount")
+        patched.setattr(compare, "compare_case", case_of)
+        patched.setattr(OwnDiffusionGemma, "forward", moved)
+        with pytest.raises(KeyboardInterrupt):
+            gate_of()
+    result = gate_of()
     assert {item["verdict"] for item in result["comparisons"]} == {"pass"}
-    causes = [a["named_external_by_the_operator"] for a in result["attempts"]]
-    assert causes == [[], ["a lost mount"]]
-    assert SECRET not in json.dumps(result)
-    _clear(tmp_path)
+    (first,) = result["attempts"]
+    # The loading, the sampler and the first case.
+    assert len(first["judged"]) == 22
+    assert "fail" in first["judged"].values()
+    for path in tmp_path.iterdir():
+        path.rmdir() if path.is_dir() else path.unlink()
 
 
 def test_nothing_is_loaded_without_the_pinned_files(
@@ -291,16 +251,10 @@ def test_nothing_is_loaded_without_the_pinned_files(
     assert result["skipped"]["reason"] == "conditions"
 
 
-def test_the_command_refuses_a_gpu_and_an_output_that_exists(
+def test_the_command_refuses_a_gpu(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    output = tmp_path / "result.json"
     monkeypatch.setattr(base, "hub_offline", lambda: True)
     monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
     with pytest.raises(SystemExit, match="without a GPU"):
-        entry.main(["--output", str(output)])
-    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
-    output.write_text("{}")
-    with pytest.raises(SystemExit, match="made once"):
-        entry.main(["--output", str(output)])
-    assert output.read_text() == "{}"
+        entry.main(["--output", str(tmp_path / "result.json")])
