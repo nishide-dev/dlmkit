@@ -778,6 +778,13 @@ def test_a_single_process_on_one_device_is_accepted(tmp_path: Path) -> None:
     _one(strategy="auto")(tmp_path)
 
 
+# The process groups that the test below started, kept until the process ends.
+# With torch 2.7, freeing a Gloo group right after its last operation can
+# deadlock: the destructor waits for the group's worker thread while it holds
+# the interpreter lock, which that thread may need to free a tensor.
+_ended_groups: list[Any] = []
+
+
 def test_ddp_with_one_device_is_refused(tmp_path: Path) -> None:
     # The strategy starts a process group in this process before the callback
     # refuses; it is destroyed so that later tests do not run as distributed.
@@ -794,6 +801,7 @@ def test_ddp_with_one_device_is_refused(tmp_path: Path) -> None:
             _one(strategy="ddp")(tmp_path)
     finally:
         if c10d.is_initialized():
+            _ended_groups.append(c10d.group.WORLD)
             c10d.destroy_process_group()
     assert not c10d.is_initialized()
     assert {name: os.environ.get(name) for name in names} == before
