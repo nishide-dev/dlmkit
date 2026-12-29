@@ -44,6 +44,8 @@ pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
 pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
 ```
 
+**0.5.0 はまだリリースしていない。** タグ `v0.5.0` がまだ無いので、上のコマンドはリリースまで失敗する。それまでは、`v0.5.0` のところを、最新のリリースなら `v0.4.0`(説明はそのタグの文書を読む)、この文書が説明しているコードなら `main` に置き換える。
+
 オプションの機能は extra で追加する。extra には `accelerate`、`lightning`、`peft`、`datasets`、`lm-eval`、`mauve` があり、それぞれで使えるようになる機能は [Installation](index.md#installation) に書いてある。extra `mauve` が入れる `mauve-text` のライセンスは GPL-3.0 である([Licensing](licensing.md#optional-dependencies))。
 
 ## クイックスタート

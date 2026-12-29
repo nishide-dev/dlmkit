@@ -23,6 +23,11 @@ pip install "dlmkit @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
 pip install "dlmkit[accelerate,peft] @ git+https://github.com/nishide-dev/dlmkit.git@v0.5.0"
 ```
 
+**0.5.0 is not released yet:** the tag `v0.5.0` does not exist, and these
+commands fail until it does. Until then, write `v0.4.0` in its place for the
+latest release, whose documentation is the one at that tag, or `main` for the
+code that this documentation describes.
+
 The required dependencies are torch, transformers, safetensors,
 huggingface_hub and PyYAML. Optional features are extras, imported only when
 used; a missing one is reported with the extra to install:
@@ -65,7 +70,8 @@ print(dlmkit.__version__)
 - **CI** (CPU only, no downloads): the whole test suite with every extra,
   including the comparisons with the recorded reference outputs on tiny
   models, the documentation's examples, and the wheel checks above.
-- **Opt-in local runs** (published weights, not in CI): the comparisons with
+- **Opt-in local runs** (published weights, not in CI; made with the code of
+  0.4.0 or earlier and not repeated yet for 0.5.0): the comparisons with
   the recorded reference outputs on the mdlm-owt, sedd-small, sedd-noeos-owt and
   ELF-B weights; the ports against the publishers' networks and generation
   routines (LLaDA-8B Base and Instruct, LLaDA 1.5, Dream-v0 Base and
