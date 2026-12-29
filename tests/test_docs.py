@@ -731,6 +731,22 @@ def _evidence() -> dict[str, tuple[list[str], str, str]]:
     return sections
 
 
+def test_the_loading_page_names_the_rows_with_a_file_that_was_not_read() -> None:
+    """In the note under the table, apart from the status."""
+    from tests.support.published_checkpoints import CHECKPOINTS
+
+    text = LOADING_PAGE.read_text(encoding="utf-8")
+    (note,) = re.findall(
+        r"^- \*\*Generation configuration not read\.\*\* .*$", text, re.M
+    )
+    unread = [row for row in CHECKPOINTS if row.get("not_read")]
+    assert all(row["not_read"] == ["generation_config.json"] for row in unread)
+    names = {row["name"] for row in CHECKPOINTS}
+    named = [name for name in re.findall(r"`([^`]+)`", note) if name in names]
+    assert named == [row["name"] for row in unread]
+    assert all("generation_config.json" not in row.get("files", {}) for row in unread)
+
+
 def test_every_status_of_a_published_checkpoint_has_its_evidence() -> None:
     """The section a row links to names the row and its status, and names no
     checkpoint that does not link to it. The statuses are those that the two

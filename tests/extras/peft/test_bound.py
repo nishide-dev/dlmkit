@@ -31,6 +31,9 @@ from dlmkit.methods import (
     mdlm_method,
     nemotron_diffusion_method,
     nemotron_diffusion_sampler,
+    nemotron_sigma_distilled_sampler,
+    nemotron_sigma_method,
+    nemotron_sigma_sampler,
 )
 from dlmkit.methods.method import unwrapped
 from dlmkit.models import ELF, MDLM, DDiTConfig, DDiTModel, DreamModel, MDLMConfig
@@ -39,7 +42,7 @@ from dlmkit.protocols import check_capabilities
 from dlmkit.samplers import ELFSampler, MaskedAncestralSampler, StepSampler
 from dlmkit.schedules import LinearTimeGrid
 from dlmkit.types import DiffusionState
-from tests.baseline import weighted
+from tests.baseline import inputs, weighted
 from tests.baseline.inputs import EOS
 from tests.support import bound_families as families
 from tests.support.bits import assert_same_bits
@@ -444,3 +447,31 @@ def test_an_adapted_nemotron_diffusion_generates_with_its_class_defaults() -> No
     generated = adapted.generate(prompt, max_new_tokens=32)
     assert_same_bits(generated, declared.tokens[:, :end], "tokens")
     assert not torch.equal(sampler.sample(plain, **options).tokens, declared.tokens)
+
+
+@pytest.mark.parametrize("distilled", [False, True])
+def test_an_adapted_sigma_generates_with_its_class_defaults(distilled: bool) -> None:
+    """As for LLaDA, with the sampler of the configuration of the model inside,
+    distilled or not."""
+    adapted, plain = _adapted(lambda: weighted.sigma(seed=20, distilled=distilled))
+    prompt = torch.tensor([[5, 6, 7]])
+    steps = inputs.SIGMA_STEPS
+    sampler = (
+        nemotron_sigma_distilled_sampler(steps)
+        if distilled
+        else nemotron_sigma_sampler()
+    )
+    counted = Counter(adapted)
+
+    def sample(model: nn.Module, **given: Any) -> Any:
+        generator = torch.Generator().manual_seed(2)
+        options: dict[str, Any] = {"prompt_ids": prompt, "seq_len": 3 + 128}
+        return sampler.sample(model, generator=generator, **options, **given)
+
+    declared = sample(adapted)
+    assert counted.calls == declared.nfe
+    written = sample(adapted, method=nemotron_sigma_method())
+    assert_same_bits(declared.tokens, written.tokens, "tokens")
+    generated = adapted.generate(prompt, generator=torch.Generator().manual_seed(2))
+    assert_same_bits(generated, declared.tokens, "tokens")
+    assert not torch.equal(sample(plain).tokens, declared.tokens)

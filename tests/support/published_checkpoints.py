@@ -11,7 +11,11 @@ An argument that is a string is read from the loaded model.
 ``status`` says what is known of the checkpoint's published weights in the class
 of the row, and ``evidence`` is the section of the documentation that shows it,
 relative to ``docs``. Both are statements about recorded runs, not results that
-a test here computes."""
+a test here computes.
+
+``files``, where a row has it, holds the SHA-256 of the publisher's files that
+were read, once and by hand, and values read from them. ``not_read`` names a
+file that a row's settings would be compared with and that was not read."""
 
 import json
 import os

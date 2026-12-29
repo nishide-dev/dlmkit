@@ -462,7 +462,8 @@ def test_the_declarations_of_the_network() -> None:
     model = _tiny()
     assert not model.reads_tokens
     assert (model.vocab_size, model.embedding_dim) == (97, cases.EMBED_DIM)
-    assert not model.can_generate() and not hasattr(model, "generate")
+    # What generate computes is checked in test_sigma_generate.py.
+    assert not model.can_generate()
 
 
 def test_the_embeddings_are_given_and_not_resized() -> None:

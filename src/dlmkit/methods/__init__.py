@@ -15,7 +15,9 @@ methods and samplers of the supported models.
   :class:`~dlmkit.models.LLaDAModelLM`,
   :class:`~dlmkit.models.DreamModel` (whose sampler needs ``eps``),
   :class:`~dlmkit.models.NemotronLabsDiffusionModel`,
-  :class:`~dlmkit.models.FlungModel` (whose sampler needs ``max_new_tokens``) and
+  :class:`~dlmkit.models.NemotronLabsSigmaModel` and
+  :class:`~dlmkit.models.FlungModel` (whose samplers need
+  ``max_new_tokens``) and
   :class:`~dlmkit.models.DiffusionGemmaForBlockDiffusion` declare both.
 
 The public names are imported from this package; its modules are internal.
