@@ -149,6 +149,7 @@ from dlmkit.models._prefix_cache import call_backbone, network_prefix_length
 from dlmkit.models.nemotron_sigma.configuration_nemotron_sigma import (
     NemotronLabsSigmaConfig,
     NemotronSigmaNetworkConfig,
+    _check_generation,
 )
 
 if TYPE_CHECKING:
@@ -514,10 +515,16 @@ class NemotronLabsSigmaModel(DiffusionPreTrainedModel, Ministral3PreTrainedModel
         )
         from dlmkit.samplers import NemotronSigmaSampler
 
-        if self.config.native_family is None:
+        # Checked when the configuration was built, which it may not be any more.
+        family, native_nfe, _ = _check_generation(
+            self.config.native_family,
+            self.config.native_nfe,
+            self.config.sampling_gamma_bounds,
+        )
+        if family is None or native_nfe is None:
             preset = nemotron_sigma_sampler()
         else:
-            preset = nemotron_sigma_distilled_sampler(self.config.native_nfe)
+            preset = nemotron_sigma_distilled_sampler(native_nfe)
             if block_length is None:
                 block_length = self.config.block_size
         given = {

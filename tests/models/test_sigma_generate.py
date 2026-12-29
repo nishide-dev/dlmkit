@@ -55,8 +55,10 @@ from dlmkit.models import (
 )
 from dlmkit.registry import to_config
 from dlmkit.samplers import NemotronSigmaSampler
+from dlmkit.types import DiffusionState
 from tests.support.bits import assert_same_bits
 from tests.support.bound_methods import Counter
+from tests.support.comparisons import assert_same_prediction
 from tests.support.published_checkpoints import CHECKPOINTS, made
 
 pytestmark = pytest.mark.filterwarnings("error")
@@ -345,6 +347,36 @@ def test_generate_leaves_the_model_as_it_was(fails: bool) -> None:
     assert all(parameter.grad is None for parameter in model.parameters())
 
 
+@pytest.mark.parametrize("fails", [False, True], ids=["returns", "raises"])
+@pytest.mark.parametrize("distilled", [False, True])
+def test_the_predictions_are_the_same_before_and_after(
+    distilled: bool, fails: bool
+) -> None:
+    """Of a method bound before the generation and of one bound after it, also
+    when the generation raised."""
+    model = _model(**(DISTILLED if distilled else {}))
+    bound = nemotron_sigma_method().bind(model)
+    width = model.config.embed_dim
+    state = DiffusionState(  # a block of noisy positions alone
+        x=torch.randn(1, 4, width, generator=_generator(), dtype=torch.float64),
+        t=torch.full((1, 4), 0.5, dtype=torch.float64),
+        position_ids=torch.arange(P, P + 4)[None],
+        log_snr=torch.tensor([-1.0], dtype=torch.float64),
+    )
+    with torch.no_grad():
+        before = bound.predict(state)
+        if fails:
+            handle = model.encoder.layers[0].register_forward_hook(_raise)
+            with pytest.raises(RuntimeError, match="stopped"):
+                model.generate(PROMPT, max_new_tokens=NEW)
+            handle.remove()
+        else:
+            model.generate(PROMPT, max_new_tokens=NEW)
+        assert_same_prediction(bound.predict(state), before)
+        again = nemotron_sigma_method().bind(model)
+        assert_same_prediction(again.predict(state), before)
+
+
 def test_an_eos_ends_nothing() -> None:
     """A model that prefers the end-of-sequence id of its configuration fills
     the whole length with it."""
@@ -423,15 +455,41 @@ def test_the_configuration_is_read_at_each_call() -> None:
     assert _output(model, PROMPT, max_new_tokens=NEW).nfe == 1 + 2 * 5 + 1
 
 
-def test_a_distilled_model_without_its_steps_is_refused() -> None:
-    """No number of steps is guessed. A configuration cannot be built so; one
-    changed afterwards can be."""
+CHANGED: dict[str, tuple[dict[str, Any], type[Exception], str]] = {
+    "another family": ({"native_family": "other"}, ValueError, "native_family .*other"),
+    "a family that is no string": ({"native_family": 1}, ValueError, "native_family"),
+    "no steps": ({"native_nfe": None}, ValueError, "needs native_nfe"),
+    "zero steps": ({"native_nfe": 0}, ValueError, "^native_nfe"),
+    "negative steps": ({"native_nfe": -2}, ValueError, "^native_nfe"),
+    "real steps": ({"native_nfe": 2.0}, TypeError, "^native_nfe"),
+    "a bool": ({"native_nfe": True}, TypeError, "^native_nfe"),
+    "steps without a family": ({"native_family": None}, ValueError, "native_nfe only"),
+}
+
+
+@pytest.mark.parametrize("name", list(CHANGED))
+def test_a_changed_configuration_is_checked_before_a_sampler_is_chosen(
+    name: str,
+) -> None:
+    """No family and no number of steps is guessed, also when ``steps`` is given.
+    A configuration cannot be built so; one changed afterwards can be."""
+    values, error, message = CHANGED[name]
     model = _model(**DISTILLED)
-    model.config.native_nfe = None
-    counted = Counter(model)
-    with pytest.raises(TypeError, match="steps must be an integer"):
-        model.generate(PROMPT, max_new_tokens=NEW)
+    for key, value in values.items():
+        setattr(model.config, key, value)
+    counted, generator = Counter(model), _generator()
+    before = generator.get_state()
+    options: dict[str, Any] = {"max_new_tokens": NEW, "generator": generator}
+    for call in (
+        lambda: model.default_sampler(max_new_tokens=NEW),
+        lambda: model.generate(PROMPT, **options),
+        lambda: model.generate(PROMPT, steps=2, **options),
+        lambda: _evaluated(model, method=nemotron_sigma_method()),
+    ):
+        with pytest.raises(error, match=message):
+            call()
     assert counted.calls == 0
+    assert torch.equal(generator.get_state(), before)
 
 
 def test_the_ends_of_the_configuration_are_used() -> None:
@@ -458,6 +516,9 @@ UNREAD = {
 }
 """The rows whose ``generation_config.json`` was not read: there was no local
 copy."""
+CODE = "modeling_nemotron_labs_sigma.py"
+WITH_CODE = {"nemotron-labs-sigma-8b-instruct", "nemotron-labs-sigma-distill-8b-nfe4"}
+"""The rows of whose repository there was a local copy of the publisher's code."""
 
 
 @each_row
@@ -512,7 +573,18 @@ def test_the_recorded_published_files_fit_the_row(row: dict[str, Any]) -> None:
         assert name.endswith(f"-nfe{sampler.steps}")
     else:
         assert config == common
+    assert (CODE in files) is (name in WITH_CODE)
+    if CODE in files:
+        defaults = files[CODE]["values"]["generate"]
+        mine = inspect.signature(NemotronLabsSigmaModel.generate).parameters
+        assert defaults["max_new_tokens"] == mine["max_new_tokens"].default == 128
+        assert defaults["guidance_scale"] == sampler.guidance_scale
+        others = ("steps", "block_length", "sampler", "score_temp")
+        assert all(defaults[other] is None for other in others)
     assert ("generation_config.json" not in files) is (name in UNREAD)
+    assert row.get("not_read", []) == (
+        ["generation_config.json"] if name in UNREAD else []
+    )
     if name in UNREAD:
         return
     generation = files["generation_config.json"]["values"]
@@ -533,10 +605,10 @@ def test_the_recorded_published_files_fit_the_row(row: dict[str, Any]) -> None:
             "sampling_gamma_bounds": config["sampling_gamma_bounds"],
         }
     else:
-        note = generation.pop("_note", None)
         instruct = name.endswith("-instruct")
-        assert (note is not None) is instruct
-        assert generation == {"bos_token_id": 1, "eos_token_id": 11 if instruct else 2}
+        assert ("_note" in generation) is instruct
+        ids = {key: value for key, value in generation.items() if key != "_note"}
+        assert ids == {"bos_token_id": 1, "eos_token_id": 11 if instruct else 2}
 
 
 # --- the entries with the method and the sampler left out ----------------------------
