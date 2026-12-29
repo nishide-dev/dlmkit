@@ -145,4 +145,4 @@ torchao のテストは `DLMKIT_TEST_EXTRAS=torchao uv run --all-extras --group 
 3. コミット前の確認に加えて、記録した環境で `DLMKIT_BASELINE_STRICT=1 uv run pytest -n 24` を通す。CI が動かさない比べを確かめるのはここだけで、自動では強制されない。
 4. PR をマージコミットでマージし、`main` のそのコミットに `v<版>` の注釈付きタグを付けて push する。
 5. `.github/workflows/release.yml` が、タグと版の一致とノートの存在を確かめ、ノートを本文にして GitHub のリリースを作る。
-6. 同じ実行のジョブ `build` が `scripts/check_dist.sh` で sdist と wheel を作って確かめ、`publish` がそれを PyPI に上げる(Trusted Publishing。トークンは置かない)。この2つは、リポジトリの変数 `PYPI_PUBLISH` が `true` で、リポジトリが公開のときだけ動き、それまでは飛ばされる。まだ PyPI には公開していない。準備の手順と、失敗したときのやり直し方は `docs/releases/README.md` の「Publishing on PyPI」にある。
+6. 同じ実行のジョブ `build` が `scripts/check_dist.sh` で sdist と wheel を作って確かめ、`publish` が、環境 `pypi` への所有者の承認の後に、それを PyPI に上げる(PyPI の API トークンを使う。トークンは環境 `pypi` の秘密情報 `PYPI_API_TOKEN` に所有者が置き、`publish` だけが読む)。この2つは、リポジトリの変数 `PYPI_PUBLISH` が `true` で、リポジトリが公開のときだけ動き、そうでなければ飛ばされる。準備の手順と、失敗したときのやり直し方は `docs/releases/README.md` の「Publishing on PyPI」にある。
