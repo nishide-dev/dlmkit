@@ -21,7 +21,13 @@ def _workflow(name: str) -> dict[Any, Any]:
     return yaml.safe_load(_text(name))
 
 
-def _files(paths: str) -> list[str]:
+def _tests_under(directory: Path, patterns: list[str]) -> set[Path]:
+    """The files under ``directory`` that pytest collects, given its setting
+    ``python_files``."""
+    return {file for pattern in patterns for file in directory.rglob(pattern)}
+
+
+def _files(paths: str, patterns: list[str]) -> list[str]:
     """The test files of a shard's ``paths``: directories, files and patterns,
     less those under a directory named by ``--ignore``. A file named twice is
     there twice."""
@@ -35,12 +41,14 @@ def _files(paths: str) -> list[str]:
         matches = sorted(ROOT.glob(word))
         assert matches, f"{word} names nothing"
         for match in matches:
-            found += sorted(match.rglob("test_*.py")) if match.is_dir() else [match]
+            found += _tests_under(match, patterns) if match.is_dir() else [match]
     names = [file.relative_to(ROOT).as_posix() for file in found]
     return [n for n in names if not any(n.startswith(f"{i}/") for i in ignored)]
 
 
-def test_every_test_file_is_in_one_shard() -> None:
+def test_every_test_file_is_in_one_shard(pytestconfig: pytest.Config) -> None:
+    # The setting of pyproject.toml, or pytest's default where it has none.
+    patterns = pytestconfig.getini("python_files")
     jobs = _workflow("ci.yml")["jobs"]
     shards = [shard["paths"] for shard in jobs["test"]["strategy"]["matrix"]["include"]]
     # The job for the extras names its directory in the command.
@@ -48,9 +56,25 @@ def test_every_test_file_is_in_one_shard() -> None:
         step["run"] for step in jobs["extras"]["steps"] if step.get("name") == "Pytest"
     ]
     assert command.endswith(" tests/extras")
-    run = [name for paths in [*shards, "tests/extras"] for name in _files(paths)]
-    files = {p.relative_to(ROOT).as_posix() for p in ROOT.glob("tests/**/test_*.py")}
-    assert sorted(run) == sorted(files)
+    run = [
+        name for paths in [*shards, "tests/extras"] for name in _files(paths, patterns)
+    ]
+    files = _tests_under(ROOT / "tests", patterns)
+    assert sorted(run) == sorted(p.relative_to(ROOT).as_posix() for p in files)
+
+
+def test_the_test_job_runs_the_paths_of_its_shard() -> None:
+    (step,) = [
+        step
+        for step in _workflow("ci.yml")["jobs"]["test"]["steps"]
+        if step.get("name") == "Pytest"
+    ]
+    assert step["env"]["PATHS"] == "${{ matrix.paths }}"
+    # The shard's paths are the command's only ones, unquoted: the shell splits them.
+    assert re.fullmatch(
+        r'uv run --no-sync pytest -n "\$\{TEST_WORKERS\}" -m "[^"]+" \$\{PATHS\}',
+        step["run"],
+    )
 
 
 def test_ci_leaves_out_what_needs_the_recorded_machine() -> None:
