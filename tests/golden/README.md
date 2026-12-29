@@ -2,7 +2,9 @@
 
 DLMKit re-implements the methods of its earlier implementation, DLMKit v0.5.0
 (tag `v0.5.0`, commit `b0ce3d40467efb9072f5d659728fcbd3796cb69a`), on a new
-structure. The files here are what that implementation computed for fixed
+structure. That version is of an earlier code base with its own version
+numbers. It is not release 0.5.0 of this repository: wherever the files here
+say `v0.5.0`, they mean the earlier one. The files here are what that implementation computed for fixed
 models, inputs and random generators. A re-implemented network, model or
 sampler is exact when it reproduces them.
 
@@ -218,7 +220,8 @@ that changes is investigated rather than tolerated.
 
 ## Regenerating
 
-The generator needs the earlier implementation at tag `v0.5.0` and that
+The generator needs the earlier implementation at its tag `v0.5.0` (a tag of
+the earlier code base, not the one of the same name in this repository) and that
 export's own locked environment:
 
 ```bash
