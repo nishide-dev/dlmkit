@@ -4,7 +4,7 @@ Status: **registered, not run.** This page fixes what will be compared on the pu
 
 0.5.0 changed how the samplers take a model and its method, and gave five classes a `generate`. The statuses of the table are results of 0.4.0 and are not carried over: a checkpoint stays `validated` only if every comparison registered for it here passes on the candidate.
 
-The other side of every comparison of outputs is the publisher's: its recorded outputs, or its code run beside DLMKit. DLMKit's own earlier outputs are not a reference here.
+The other side of every comparison of outputs is the publisher's: its recorded outputs, or its code run beside DLMKit (G). DLMKit's own earlier outputs are not a reference here.
 
 ## The rules
 
@@ -12,9 +12,9 @@ The other side of every comparison of outputs is the publisher's: its recorded o
 2. **Once.** Each comparison is run once on the candidate. A result that was judged is final for that candidate: it is not run again for a better outcome.
 3. **Interrupted runs.** What a run judged before it was interrupted (a killed process, no memory, a missing file) is final. What it had not judged may be computed by starting the same command again, after the cause, which must lie outside the code, is removed. Every start and its cause are reported.
 
-    *What shows what was judged.* G and H write each item to `<output>.progress.jsonl` before the next one begins; started again with the same `--output`, they take over the recorded items and judge only the others. That file is kept with the report. A report that such a run did write is moved aside first and kept too, and the progress file stays. For the tests (A, B, C, E) it is the log of `pytest -v`, which names each test as it ends: only the tests without a line there are started again, by name. D judges its items together, after both sides are recorded, immediately before it writes `comparison.json`: until `port.json` exists, nothing was judged.
+    *What shows what was judged.* F, G and H write each item to `<output>.progress.jsonl` before the next one begins; started again with the same `--output`, they take over the recorded items and judge only the others. That file is kept with the report. A report that such a run did write is moved aside first and kept too, and the progress file stays. For the tests (A, B, C, E) it is the log of `pytest -v`, which names each test as it ends: only the tests without a line there are started again, by name. D judges its items together, after DLMKit's side is recorded, immediately before it writes `comparison.json`: until `port.json` exists, nothing was judged.
 
-    *When nothing shows it.* If an interruption leaves neither a report nor such a record, or a cut one, the run counts as judged: its items are `not run` and it is not started again on this candidate. This is so for F, which writes its report at the end only, and for D once `port.json` exists.
+    *When nothing shows it.* If an interruption leaves neither a report nor such a record, or a cut one, the run counts as judged: its items are `not run` and it is not started again on this candidate. This is so for D once `port.json` exists.
 
 4. **Failures are kept.** A failed comparison is reported with its counts and its record, also when a later candidate passes.
 5. **Not run is not passed.** A skipped test, an item not reached, an inconclusive item, and a tool that refuses to start all count as not run. Not run is not neutral: what it was to show is not confirmed, and the status follows the table below as for a failure.
@@ -44,7 +44,7 @@ The `generate` comparisons (H) decide nothing about the status. Their outcome is
 
 The tests of A, B, C and E do not check the state of the tree or the GPU's model. Whoever runs them records the commit, an empty `git status --porcelain`, the releases, the GPU model, CUDA and cuDNN beside the report. The tools of D, F, G and H check and record these themselves. Reports can hold a machine's name and paths, so they are kept outside this repository; the evidence gives the counts and the SHA-256 of each report.
 
-**Which digests are checked, and by what.** The weights: by the tests of C and E and the tools of D, F, G and H (`flung`, `sigma`), before loading. The files of A, B and the recorded part of H are not hashed by the commands: that their logits are the publisher's bit for bit shows that they are the references' files. The committed references are fixed by the candidate. The one reference outside the repository that is not made by the commands, the full logits of C, is checked by its test.
+**Which digests are checked, and by what.** The weights: by the tests of C and E and the tools of D, F, G and H (`flung`, `sigma`), before loading. The files of A, B and the recorded part of H are not hashed by the commands: that their logits are the publisher's bit for bit shows that they are the references' files. The committed references are fixed by the candidate. Two references are outside the repository: the full logits of C, checked by its test, and the records of the publishers' code of D and H (`flung`, `sigma`), checked by the tools against the committed manifests.
 
 ## The comparisons
 
@@ -125,25 +125,27 @@ CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 DLMKIT_PORT_WEIGHTS=<directory> \
 ### D. FLUNG 8B and two Nemotron-Labs-Sigma 8B checkpoints on one GPU
 
 - **Entries.** `method.bind(model).predict(...)` with the cache, and `sampler.sample(model, method=...)`.
-- **Reference.** What the publishers' code gives, **recorded again at the candidate**, in a disposable environment with the releases of `uv.lock` and without DLMKit, in which that code runs from the pinned snapshots, offline.
-- **Why again.** The publishers' output does not depend on DLMKit's commit. It is a rule of the registered tools about provenance: the record's `code.commit` must be the current commit, so that one commit fixes both sides' scripts. Earlier records of the publishers' code exist outside the repository, identified by SHA-256 in `tests/models/ports/references/plain-flung-8b.records-manifest.json` and `plain-nemotron-labs-sigma-8b.records-manifest.json`; the commands below do not use them, and the tools would refuse them.
+- **Reference.** The publishers' outputs recorded earlier, identified by the hash in a committed manifest. The publishers' code is not run again: it runs without DLMKit, so which commit of DLMKit drove the recording is irrelevant to the publishers' side.
+
+    | | Manifest in `tests/models/ports/references/` | SHA-256 of `reference.json` | Size |
+    |---|---|---|---|
+    | FLUNG | `plain-flung-8b.records-manifest.json` | `d9ba44f6df43aeca44743b45ae35333688f38bd65a32090b2f0318d0478f5f73` | 7,305,325 |
+    | Sigma | `plain-nemotron-labs-sigma-8b.records-manifest.json` | `fc18d4d5d105537cc64f94b70d34d33bcafdc28b473d7f248b5c2231e64e4d00` | 2,913,571 |
+
+- **Which records.** Two recordings of each exist. These are the later ones, made at commit `0dd9abe`: the comparison they were made for is that of the publisher-named classes, whose status is confirmed here, and all their library releases are those of `uv.lock`. The earlier ones (`flung-8b.records-manifest.json`, `nemotron-labs-sigma-8b-validation.records-manifest.json`) hold the same outputs and differ in the commit, in the release of huggingface_hub (for Sigma also kernels), which takes no part in the computation, and, for FLUNG, in the peak memory. The tools refuse them.
+- **Where they are.** In the maintainers' internal records, with the records of the plain-model comparisons, under the paths the manifests give. They are not public; a reader without access can check the hashes in the reports against the manifests only.
+- **What the tools require.** The record's size and SHA-256 are the manifest's. DLMKit's side runs from an unmodified tree, and its commit, the candidate, is written in the report. The environment equals the record's: the releases of Python, torch, transformers, safetensors and tokenizers (for Sigma also jinja2), the GPU's model, CUDA, cuDNN, the CPU capability and torch's settings.
+- **If the environment differs.** The tool refuses to start, nothing is judged, and D counts as not run. The command may be started again in the record's environment (rule 3). If there is none, D stays not run, and so do the FLUNG and Sigma parts of H, which make the same check. No other comparison here loads these three checkpoints, so they become `not verified`. The requirement is not relaxed, and a new recording would need a new registration.
 - **Items, inputs, settings and seeds.** Those registered for [FLUNG](published-ports.md#flung-8b-against-the-publishers-code-on-the-published-weights) and [Sigma](published-ports.md#nemotron-labs-sigma-8b-against-the-publishers-code-on-the-published-weights), unchanged.
-- **Criterion.** Every judged item by equality: 189 for FLUNG with 3 about the loading; 39 for the two Sigma checkpoints together with 6 about the loading. The verdict must be `pass`. The two Sigma checkpoints are one comparison, so both lose `validated` if it does not pass.
+- **Criterion.** Every judged item by equality: 189 for FLUNG with 3 about the loading; 39 for the two Sigma checkpoints together with 6 about the loading. The numbers are the earlier ones. One item of each changed what it asks, `checks/clean_code`: that the record is the registered one and the report names DLMKit's commit, where it asked that both sides ran at one commit. The verdict must be `pass`. The two Sigma checkpoints are one comparison, so both lose `validated` if it does not pass.
 
 ```bash
-CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 HF_MODULES_CACHE=<a new temporary directory> \
-    <environment>/bin/python -I tests/models/ports/generate_flung_8b_references.py \
-    --publisher <the pinned snapshot> --output outputs/flung-8b/reference
 CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \
     tests/models/ports/compare_8b.py flung \
-    --reference outputs/flung-8b/reference --output outputs/flung-8b/publisher-named
-CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 HF_MODULES_CACHE=<a new temporary directory> \
-    <environment>/bin/python -I tests/models/ports/generate_sigma_8b_references.py \
-    --instruct <the pinned snapshot> --distilled <the pinned snapshot> \
-    --output outputs/nemotron-labs-sigma-8b/reference
+    --reference <the FLUNG record> --output outputs/flung-8b/publisher-named
 CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \
     tests/models/ports/compare_8b.py sigma \
-    --reference outputs/nemotron-labs-sigma-8b/reference \
+    --reference <the Sigma record> \
     --output outputs/nemotron-labs-sigma-8b/publisher-named
 ```
 
@@ -221,10 +223,10 @@ for name in llada-8b-instruct dream-v0-instruct-7b diffucoder-7b-cpgrpo; do
 done
 CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \
     tests/models/ports/compare_generate.py flung \
-    --reference outputs/flung-8b/reference --output outputs/generate/flung-8b.json
+    --reference <the FLUNG record> --output outputs/generate/flung-8b.json
 CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \
     tests/models/ports/compare_generate.py sigma \
-    --reference outputs/nemotron-labs-sigma-8b/reference \
+    --reference <the Sigma record> \
     --output outputs/generate/nemotron-labs-sigma-8b.json
 ```
 
@@ -249,10 +251,11 @@ After the runs, only documentation and the status and evidence fields of `tests/
 
 ## What changed in the tools
 
-The items, the inputs and the judgement of A to F are those of the earlier comparisons. Only the calls were changed to the entries of 0.5.0:
+The items, the inputs and the judgement of A to F are those of the earlier comparisons, but for the item `checks/clean_code` of D. The calls were changed to the entries of 0.5.0:
 
 - `test_published_generation.py`, `compare_flung_8b.py`, `compare_sigma_8b.py`, `published_gate.py` and `compare_diffusion_gemma.py` call `sampler.sample(model, method=...)`, and the first and the fourth `sampler.scheduler(model, method=...)`, where they gave the sampler a bound model through an internal entry. The FLUNG and Sigma tools record the calls of `predict` on the class of the bound model, since the sampler now binds the model itself, and refuse a call on another network.
-- `published_gate_families.py` compares `generate` through the public entry. Its sampler runs still use the internal entry on a bound model, because the recorder of the generation set observes that object.
+- `published_gate_families.py` compares `generate` through the public entry. Its sampler runs still use the internal entry on a bound model, because the recorder of the generation set observes that object. For Nemotron-Labs-Diffusion on the CPU (F) it keeps each judged item as it is judged.
+- `compare_8b.py`, `compare_flung_8b.py` and `compare_sigma_8b.py` identify the publishers' record by the committed manifest (`registered_records.py`). They required a record made at the current commit, on which the publishers' outputs do not depend.
 - `compare_generate.py` (H) and `published_gate_diffusion_gemma_cpu.py` (G) are new.
 
-That the tools can fail is tested on tiny models, without published weights: `test_compare_generate.py` and `test_gate_diffusion_gemma_cpu.py` change a token, a length, a count, a logit or the loading and require the comparison to fail; `test_flung_8b_validation.py`, `test_sigma_8b_validation.py`, `test_8b_validation.py`, `test_gate.py` and `test_gate_families.py` do so for the older tools. `test_progress.py` kills a process and requires what it judged to be kept, and `test_published_ddit.py` requires that substituted publisher logits are refused.
+That the tools can fail is tested on tiny models, without published weights: `test_compare_generate.py` and `test_gate_diffusion_gemma_cpu.py` change a token, a length, a count, a logit or the loading and require the comparison to fail; `test_flung_8b_validation.py`, `test_sigma_8b_validation.py`, `test_8b_validation.py`, `test_gate.py` and `test_gate_families.py` do so for the older tools. `test_progress.py` kills a process and requires what it judged to be kept, `test_gate_families.py` kills and interrupts the comparison of F and requires the same, `test_published_ddit.py` requires that substituted publisher logits are refused, and `test_8b_validation.py` and `test_compare_generate.py` that a record other than the manifest's is.
