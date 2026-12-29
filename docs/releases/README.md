@@ -67,6 +67,42 @@ There is no heading at the top. The title of the GitHub release is `DLMKit v<ver
    ```
 
 5. Pushing the tag runs `.github/workflows/release.yml`, which checks that the tag matches the package version and that `docs/releases/<tag>.md` exists and is not empty, and then creates the GitHub release with that file as its body. If any of these does not hold, it fails without creating the release.
+6. Once publishing on PyPI is set up (next section), the same run then builds the source distribution and the wheel, checks them with `scripts/check_dist.sh`, and uploads them to PyPI after the approval that the environment `pypi` asks for. Until then, its jobs `build` and `publish` are skipped.
+
+## Publishing on PyPI
+
+DLMKit is not on PyPI yet. `release.yml` uploads with Trusted Publishing: PyPI trusts the identity of the workflow, and no token is stored. An upload cannot be replaced: PyPI never accepts a file name again, even after the file or the project is deleted. A broken version is yanked (installers then skip it, unless a requirement pins exactly that version) and followed by a new version.
+
+If `build` or `publish` fails before anything is uploaded, re-run the failed jobs of the run. The GitHub release already exists then, so do not re-run the whole workflow. If the files themselves must change, release a new version.
+
+### Setting it up, once
+
+- [ ] **Settle the name of the distribution.** PyPI refuses a name that reads like the name of an existing project, taking `l`, `i` and `1` as one character, `o` and `0` as one, and ignoring `-`, `_` and `.`. `dlmkit` and the existing project `dimkit` read the same under this rule, so PyPI is expected to refuse `dlmkit`. Another name changes `name` in `pyproject.toml`, the extra `eval`, the messages that name an extra (`dlmkit._optional`), the install commands, the scripts and tests that name the built files, and the URL in `release.yml`; the import name can stay `dlmkit`.
+- [ ] Make the repository public (the checks below). The page on PyPI links to files of the repository at the version's tag, and `release.yml` does not upload from a private repository.
+- [ ] On GitHub, create the environment `pypi`, limit it to tags matching `v*`, and require the owner's approval.
+- [ ] On PyPI, with two-factor authentication on, add a pending publisher in the account's "Publishing" page: the settled name, owner `nishide-dev`, repository `dlmkit`, workflow `release.yml`, environment `pypi`. It does not reserve the name, and it expires after 30 days without an upload.
+- [ ] Set the repository variable `PYPI_PUBLISH` to `true`.
+
+Then release a new version. The tags up to `v0.5.0` hold the earlier workflow and a long description with relative links, so they are not uploaded.
+
+### Installation text, in the first version on PyPI
+
+The documents say that DLMKit is not on a package index, which is true until the first upload. The README of the uploaded version becomes its page on PyPI, so change the text in the release PR of that version, and merge the PR only when everything above is done. If the upload fails, put the text back until it succeeds. Replace that sentence and the two commands in "Installation" of `README.md`, `docs/README-ja.md` and `docs/index.md` with the following (`<name>` is the settled name), and drop the tags from step 1 of the release procedure.
+
+````markdown
+DLMKit needs Python 3.11 or later.
+
+```bash
+uv add <name>                          # in a uv project
+pip install <name>                     # or with pip
+pip install "<name>[accelerate,peft]"  # with extras
+```
+
+On Linux, PyPI's torch is a CUDA build of several gigabytes with its libraries. For
+another build, such as CPU only, install torch from
+[PyTorch's index](https://pytorch.org/get-started/locally/) first, or in a uv
+project set [the index of torch](https://docs.astral.sh/uv/guides/integration/pytorch/).
+````
 
 ## Checks before making the repository public
 

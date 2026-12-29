@@ -10,6 +10,7 @@ from email.parser import Parser
 from pathlib import Path
 
 import pytest
+import yaml
 
 import dlmkit
 from dlmkit import _optional
@@ -17,6 +18,7 @@ from dlmkit import _optional
 ROOT = Path(__file__).resolve().parents[1]
 NOTICES = "THIRD_PARTY_NOTICES.md"
 CI = ROOT / ".github" / "workflows" / "ci.yml"
+RELEASE = ROOT / ".github" / "workflows" / "release.yml"
 
 
 def _pyproject() -> dict:
@@ -49,11 +51,13 @@ def _tested_pythons() -> set[str]:
 def test_metadata() -> None:
     project = _project()
 
-    assert (ROOT / project["readme"]).is_file()
-    assert set(project["urls"]) == {"Repository", "Issues", "Changelog"}
+    # The README is rewritten at the build (tested on the built metadata below).
+    assert project["dynamic"] == ["readme"]
+    urls = dict(project["urls"])
+    assert urls.pop("Documentation") == "https://nishide-dev.github.io/dlmkit/"
+    assert set(urls) == {"Repository", "Issues", "Changelog"}
     assert all(
-        url.startswith("https://github.com/nishide-dev/dlmkit")
-        for url in project["urls"].values()
+        url.startswith("https://github.com/nishide-dev/dlmkit") for url in urls.values()
     )
     pythons = {
         classifier.rsplit(" :: ", 1)[1]
@@ -461,6 +465,78 @@ def test_sdist_holds_the_licence_and_the_notices(sdist: Path) -> None:
         names = set(archive.getnames())
     top = f"dlmkit-{version}"
     assert {f"{top}/LICENSE", f"{top}/{NOTICES}", f"{top}/pyproject.toml"} <= names
+
+
+def _long_description(metadata: str) -> str:
+    message = Parser().parsestr(metadata)
+    assert message["Description-Content-Type"] == "text/markdown"
+    description = message.get_payload()
+    assert isinstance(description, str)
+    return description
+
+
+def test_the_long_description_has_the_links_of_the_readme_as_absolute_urls(
+    wheel: Path, sdist: Path
+) -> None:
+    # A package index does not resolve a relative link or image, so the build
+    # rewrites those of README.md to the files at the version's tag.
+    version = _project()["version"]
+    with zipfile.ZipFile(wheel) as archive:
+        name = f"dlmkit-{version}.dist-info/METADATA"
+        description = _long_description(archive.read(name).decode())
+    with tarfile.open(sdist) as archive:
+        file = archive.extractfile(f"dlmkit-{version}/PKG-INFO")
+        assert file is not None
+        assert _long_description(file.read().decode()) == description
+
+    link = re.compile(r'\]\(([^)\s]+)\)|(?:src|href)="([^"]+)"')
+    before = [a or b for a, b in link.findall((ROOT / "README.md").read_text("utf-8"))]
+    after = [a or b for a, b in link.findall(description)]
+    pages = f"https://github.com/nishide-dev/dlmkit/blob/v{version}/"
+    files = f"https://raw.githubusercontent.com/nishide-dev/dlmkit/v{version}/"
+    expected = [
+        target
+        if re.match(r"https://|#", target)
+        else (files if target.endswith(".svg") else pages) + target
+        for target in before
+    ]
+    assert any(target.startswith(pages) for target in expected)
+    assert any(target.startswith(files) for target in expected)
+    assert after == expected
+
+    # Nothing else of the README changes.
+    for base in (pages, files):
+        description = description.replace(base, "")
+    assert description.strip() == (ROOT / "README.md").read_text("utf-8").strip()
+
+
+def test_the_package_is_published_from_a_checked_tag_without_a_token() -> None:
+    workflow = yaml.safe_load(RELEASE.read_text(encoding="utf-8"))
+    # YAML 1.1 reads the key `on` as true.
+    assert workflow[True] == {"push": {"tags": ["v*"]}}
+    jobs = workflow["jobs"]
+    # The tag, the version and the note are checked before the files are
+    # built, and the files before they are uploaded.
+    assert jobs["build"]["needs"] == "release"
+    assert jobs["publish"]["needs"] == "build"
+    # Skipped until the owner sets the variable, and in a private repository.
+    for name in ("build", "publish"):
+        condition = jobs[name]["if"]
+        assert "vars.PYPI_PUBLISH == 'true'" in condition
+        assert "!github.event.repository.private" in condition
+        assert "&&" in condition
+        assert "||" not in condition
+    # Only the job that uploads can ask for the publisher's identity, and it
+    # runs nothing of the repository.
+    assert workflow["permissions"] == {}
+    assert jobs["build"]["permissions"] == {"contents": "read"}
+    assert jobs["publish"]["permissions"] == {"id-token": "write"}
+    assert jobs["publish"]["environment"]["name"] == "pypi"
+    assert not any("run" in step for step in jobs["publish"]["steps"])
+    assert "secrets." not in RELEASE.read_text(encoding="utf-8")
+    # The uv of CI.
+    version = yaml.safe_load(CI.read_text(encoding="utf-8"))["env"]["UV_VERSION"]
+    assert workflow["env"]["UV_VERSION"] == version
 
 
 def test_notices_name_each_file_with_third_party_material() -> None:
