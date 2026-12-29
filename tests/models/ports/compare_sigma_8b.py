@@ -210,6 +210,9 @@ class Recorder:
 
     @contextlib.contextmanager
     def observing(self) -> Generator[None]:
+        """Record the model's ``predict`` calls and the sampler's estimates. Not
+        safe for concurrent or nested use: both are replaced on their classes,
+        for every thread."""
         model = self.model
         network = _network(model)
         # On the class: ``sampler.sample`` binds the model itself, so its calls

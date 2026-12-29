@@ -116,6 +116,37 @@ def test_a_changed_token_of_generate_fails_that_item_only(
     assert result["verdict"] == "fail"
 
 
+def test_a_generate_of_another_length_only_fails(
+    run: Callable[[], dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The token that is left out is the padding token, so the two outputs are
+    equal once they are padded to one width."""
+    upstream = ref.DiffusionGemmaForBlockDiffusion.generate
+    own = OwnDiffusionGemma.generate
+
+    def ending_in_padding(self: Any, *args: Any, **kwargs: Any) -> Any:
+        out: Any = upstream(self, *args, **kwargs)
+        out.sequences[0, -1] = self.generation_config.pad_token_id or 0
+        return out
+
+    def shorter(self: Any, *args: Any, **kwargs: Any) -> Any:
+        out: Any = own(self, *args, **kwargs)
+        out.sequences[0, -1] = self.generation_config.pad_token_id or 0
+        out.sequences = out.sequences[:, :-1]
+        return out
+
+    monkeypatch.setattr(
+        ref.DiffusionGemmaForBlockDiffusion, "generate", ending_in_padding
+    )
+    monkeypatch.setattr(OwnDiffusionGemma, "generate", shorter)
+    result = run()
+    (item,) = [i for i in result["comparisons"] if i["kind"] == "generate"]
+    assert item["details"]["tokens_equal"] and item["details"]["nfe_equal"]
+    assert item["verdict"] == "fail"
+    width = item["details"]["generated_width"]
+    assert width["port"] == width["reference"] - 1
+
+
 @pytest.mark.parametrize("kind", ["missing_keys", "unexpected_keys", "absent"])
 def test_a_loading_that_is_not_exact_is_not_compared(
     run: Callable[[], dict[str, Any]], monkeypatch: pytest.MonkeyPatch, kind: str
@@ -157,6 +188,58 @@ def test_what_raises_is_not_run(
     result = run()
     assert {item["verdict"] for item in result["comparisons"]} == {"not_run"}
     assert result["verdict"] == "not_run"
+
+
+def test_an_interrupted_comparison_keeps_what_it_judged(
+    weights: Path, run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Interrupted in the second logits case (after a failed item of the first),
+    and started again with the same progress file."""
+    del run  # for its settings
+    kept = tmp_path / "progress.jsonl"
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    compare_case = compare.compare_case
+    cases: list[str] = []
+    interrupt = True
+
+    def case_of(model: Any, case: Any, *args: Any) -> Any:
+        cases.append(case["name"])
+        if interrupt and len(cases) == 2:
+            raise KeyboardInterrupt
+        return compare_case(model, case, *args)
+
+    forward = OwnDiffusionGemma.forward
+
+    def moved(self: Any, *args: Any, **kwargs: Any) -> Any:
+        out: Any = forward(self, *args, **kwargs)
+        out.logits.view(-1)[0] += 1.0
+        return out
+
+    monkeypatch.setattr(compare, "compare_case", case_of)
+    with monkeypatch.context() as patched:
+        patched.setattr(OwnDiffusionGemma, "forward", moved)
+        with pytest.raises(KeyboardInterrupt):
+            entry.run_gate(weights, scratch, tiny=True, progress_file=kept)
+    lines = [json.loads(line) for line in kept.read_text().splitlines()]
+    judged = {e["name"]: e["item"] for e in lines if e["event"] == "item"}
+    assert len(judged) == 22
+    assert "fail" in {item["verdict"] for item in judged.values()}
+
+    interrupt = False
+    cases.clear()
+    result = entry.run_gate(weights, scratch, tiny=True, progress_file=kept)
+    assert cases == [entry.LOGITS[1]]
+    assert result["starts"] == 2
+    assert result["execution_errors"] == {}
+    found = {entry._name(base._key(item)): item for item in result["comparisons"]}
+    assert {name: found[name] for name in judged} == judged
+    others = {item["verdict"] for name, item in found.items() if name not in judged}
+    assert others == {"pass"}
+    # The defect of the first start is not judged away by the second.
+    assert result["verdict"] == "fail"
+    scratch.rmdir()
+    kept.unlink()
 
 
 def test_nothing_is_loaded_without_the_pinned_files(

@@ -31,7 +31,7 @@ planned items are:
   where it is the same computation, in the uncached one;
 - ``generation``: ``sampler.sample`` in both forms gives the tokens of
   transformers' ``generate`` with as many decoder calls;
-- ``generate``: so does ``generate`` of DLMKit's class.
+- ``generate``: so does ``generate`` of DLMKit's class, with the same width.
 
 Everything runs with ``THREADS`` intra-op threads. The files are the pinned
 revision's snapshot in the local Hub cache, each file hashed before loading. An
@@ -40,6 +40,10 @@ if an item failed, ``pass`` only if every planned item passed, else
 ``not_run``; a pass on a tree that is not clean is not authoritative. The
 command succeeds only on ``pass``. Whether transformers' first call repeats
 itself is recorded and not judged.
+
+Each judged item is kept in ``<output>.progress.jsonl`` before the next one. After
+an interruption the same command makes transformers' reference again and judges only
+what is not in that file.
 """
 
 import os
@@ -48,10 +52,11 @@ if __name__ == "__main__":
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 import argparse
+import functools
 import json
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +77,11 @@ from tests.models.ports import published_gate as base  # noqa: E402
 from tests.models.ports import published_gate_diffusion_gemma as two  # noqa: E402
 from tests.models.ports import published_gate_families as gate  # noqa: E402
 from tests.models.ports.complete_loading import LISTS  # noqa: E402
+from tests.models.ports.progress import (  # noqa: E402
+    Progress,
+    out_of_memory,
+    progress_path,
+)
 
 SCHEMA = 1
 THREADS = 16
@@ -86,7 +96,7 @@ CRITERIA = {
     "sampler": two.CRITERIA["sampler"],
     "logits": two.CRITERIA["logits"],
     "generation": two.CRITERIA["generation"],
-    "generate": "equal tokens and an equal number of decoder calls",
+    "generate": "equal tokens and widths and an equal number of decoder calls",
 }
 
 
@@ -198,46 +208,101 @@ def _loading_item(
     )
 
 
-def compare_model(
-    weights: Path, scratch: Path, reference: dict[str, Any], run: Any
+def _name(key: gate.Key) -> str:
+    _, kind, case, form = key
+    return "/".join(part for part in (kind, case, form) if part)
+
+
+class _Kept(list[dict[str, Any]]):
+    """The items that a registered function makes, each recorded as it is added;
+    one that an earlier start has judged is left as it was."""
+
+    def __init__(self, kind: str, progress: Progress) -> None:
+        super().__init__()
+        self.kind, self.progress = kind, progress
+
+    def append(self, item: dict[str, Any]) -> None:
+        super().append(item)
+        (kept,) = two._kept([item], self.kind)
+        name = _name(base._key(kept))
+        if kept["verdict"] is not None and name not in self.progress.items:
+            self.progress.record(name, kept)
+
+    def observations(self) -> gate.Items:
+        return [i for i in two._kept(self, self.kind) if i["verdict"] is None]
+
+
+def _step(
+    run: Any, progress: Progress, kind: str, case: str, compute: Callable[[], None]
 ) -> None:
-    """Load DLMKit's class and add every comparison with ``reference`` to
-    ``run``."""
+    """Compute one case, unless all its items are recorded. When it raises, its
+    items that are not judged are recorded as ``not_run``, but for a lack of
+    memory."""
+    label = f"{kind}/{case}"
+    keys = [
+        key
+        for key in planned_comparisons()
+        if key[1] == kind and key[2].split("/")[0] == case
+    ]
+    if all(_name(key) in progress.items for key in keys):
+        return
+    v.print_progress(f"DLMKit: {label}")
+    progress.begin(label)
+    run.attempt(label, compute)
+    error = run.errors.get(label)
+    if error is None:
+        return
+    if out_of_memory({"error": error}):
+        progress.failed(label, error)
+        return
+    for key in keys:
+        if _name(key) not in progress.items:
+            item = gate._item(key, "not_run", reason="execution_error", error=error)
+            progress.record(_name(key), item)
+
+
+def compare_model(
+    weights: Path,
+    scratch: Path,
+    reference: dict[str, Any],
+    run: Any,
+    progress: Progress,
+) -> None:
+    """Load DLMKit's class and make every comparison with ``reference``: the
+    judged items go to ``progress``, the observations to ``run``."""
     report: dict[str, Any] = {}
     network = _loaded(weights, DiffusionGemmaForBlockDiffusion, report)
     loading = _loading_item(network, report, reference)
-    run.items.append(loading)
-    if loading["verdict"] != "pass":
+    kept = progress.judge(_name(base._key(loading)), lambda: loading)
+    if not loading["verdict"] == kept["verdict"] == "pass":
         run.errors["loading"] = {"entrance": two.ENTRANCE, "description": "refused"}
         return
     expected = vars(compare.sampler_for(reference, 1, True))
     preset = vars(diffusion_gemma_sampler())
     differing = sorted(k for k in expected if preset.get(k) != expected[k])
-    run.items.append(
-        gate._judged(
-            (two.ENTRANCE, "sampler", "preset", None),
-            preset == expected,
-            differing=differing,
-        )
+    key = (two.ENTRANCE, "sampler", "preset", None)
+    progress.judge(
+        _name(key),
+        lambda: gate._judged(key, preset == expected, differing=differing),
     )
     model = compare.bind(network).eval()
     memory = v.PeakMemory(PLACED)
 
     def logits(case: dict[str, Any]) -> None:
-        found: list[dict[str, Any]] = []
+        found = _Kept("logits", progress)
         try:
             compare.compare_case(model, case, reference, scratch, memory, found)
         finally:
-            run.items += two._kept(found, "logits")
+            run.items += found.observations()
 
     def generation() -> None:
-        found: list[dict[str, Any]] = []
+        found = _Kept("generation", progress)
         try:
             compare.compare_generation(
                 model, reference["generation"], reference, memory, found
             )
         finally:
-            run.items += two._kept(found, "generation")
+            run.items += found.observations()
 
     def generate() -> None:
         case, made = generation_case(), reference["generation"]
@@ -248,20 +313,27 @@ def compare_model(
             made["tokens"], found["tokens"], made["nfe"], found["nfe"], True
         )
         verdict = judged.pop("verdict")
+        # ``tokens`` are padded to one width, which hides another length.
+        width = {"reference": made["generated_width"], "port": found["generated_width"]}
+        if width["reference"] != width["port"]:
+            verdict = "fail"
         key = (two.ENTRANCE, "generate", case.name, None)
         nfe = {"reference": made["nfe"], "port": found["nfe"]}
-        run.items.append(gate._item(key, verdict, nfe=nfe, **judged))
+        item = gate._item(key, verdict, nfe=nfe, generated_width=width, **judged)
+        progress.record(_name(key), item)
 
     for case in reference["logits"]:
-        v.print_progress(f"DLMKit: logits {case['name']}")
-        run.attempt(f"logits/{case['name']}", lambda case=case: logits(case))
-    v.print_progress("DLMKit: generation")
-    run.attempt("generation", generation)
-    run.attempt("generate", generate)
+        _step(run, progress, "logits", case["name"], functools.partial(logits, case))
+    _step(run, progress, "generation", GENERATION, generation)
+    _step(run, progress, "generate", GENERATION, generate)
 
 
 def run_gate(
-    weights: Path | None, scratch: Path, *, tiny: bool = False
+    weights: Path | None,
+    scratch: Path,
+    *,
+    tiny: bool = False,
+    progress_file: Path | None = None,
 ) -> dict[str, Any]:
     """Make the comparison and return the result.
 
@@ -270,6 +342,8 @@ def run_gate(
         scratch: An empty directory for transformers' tensors.
         tiny: The tests' checkpoint: its files are not hashed, its prompts are
             short and the run is not authoritative.
+        progress_file: Where each judged item is kept as it is judged, and read
+            from when the comparison is started again (``progress.py``).
     """
     threads = torch.get_num_threads()
     torch.set_num_threads(THREADS)
@@ -299,8 +373,14 @@ def run_gate(
         if not integrity.intact:
             result["skipped"] = gate._skip("cache_integrity", integrity.reason)
     run = two._Run()
+    progress = Progress()
+    planned = planned_comparisons()
     try:
         if result["skipped"] is None:
+            subject = {k: result[k] for k in ("schema", "model", "revision", "code")}
+            progress = Progress(progress_file, subject)
+        complete = all(_name(key) in progress.items for key in planned)
+        if result["skipped"] is None and not complete:
             assert weights is not None
             reference = run.attempt(
                 "reference", lambda: make_reference(weights, scratch, tiny)
@@ -316,9 +396,13 @@ def run_gate(
                 }
                 run.attempt(
                     "comparison",
-                    lambda: compare_model(weights, scratch, reference, run),
+                    lambda: compare_model(weights, scratch, reference, run, progress),
                 )
+            for label in ("reference", "comparison"):
+                if label in run.errors:
+                    progress.failed(label, run.errors[label])
     finally:
+        progress.close()
         torch.set_num_threads(threads)
         for path in scratch.glob("*.safetensors"):
             path.unlink()
@@ -329,7 +413,9 @@ def run_gate(
         reasons.append("the checkpoint is a tiny one of the tests")
     result["not_authoritative_because"] = reasons
     result["execution_errors"] = run.errors
-    comparisons = two._judged(run, result["skipped"], planned_comparisons())
+    result["starts"] = progress.starts
+    run.items += progress.items.values()
+    comparisons = two._judged(run, result["skipped"], planned)
     result["comparisons"] = comparisons
     result["not_judged"] = [item for item in run.items if item["verdict"] is None]
     verdict = gate.qualified(comparisons, reasons)
@@ -361,7 +447,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     with tempfile.TemporaryDirectory(
         prefix="tensors-", dir=args.output.parent
     ) as scratch:
-        result = run_gate(weights, Path(scratch))
+        result = run_gate(
+            weights, Path(scratch), progress_file=progress_path(args.output)
+        )
     base.write_json(args.output, result)
     counts: dict[str, int] = {}
     for item in result["comparisons"]:

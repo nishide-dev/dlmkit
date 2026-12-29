@@ -17,6 +17,7 @@ from dlmkit.models import FlungModel, NemotronLabsSigmaModel
 from tests.models.ports import compare_generate as tool
 from tests.models.ports import published_gate as base
 from tests.models.ports import test_published_generation as samplers
+from tests.models.ports.progress import Progress, progress_path
 from tests.models.ports.test_8b_validation import (
     FIXTURES,
     _skip_in_another_environment,
@@ -308,6 +309,114 @@ def test_a_generate_that_raises_leaves_no_pass(
     status, result = _run_tiny(family, FIXTURES[family], tmp_path / "result.json")
     assert (status, result["verdict"]) == (1, "not_run")
     assert SECRET not in json.dumps(result)
+
+
+@pytest.mark.usefixtures("offline")
+@pytest.mark.parametrize("kind", [RuntimeError, SystemExit])
+def test_the_items_judged_before_a_failed_loading_are_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: type[BaseException]
+) -> None:
+    """The first of the two checkpoints is judged (one run of it fails); the
+    second cannot be loaded, by an error or by a refusal."""
+    monkeypatch.setattr(tool.sigma, "check_against_reference", lambda *_: None)
+    load = tool._sigma_model
+    second = tool.sigma.v.CHECKPOINTS[1]
+
+    def loading(checkpoint: Any, *args: Any) -> Any:
+        if checkpoint is second:
+            raise kind(SECRET)
+        return load(checkpoint, *args)
+
+    judged = {
+        run.name: "fail" if index == 0 else "pass"
+        for index, run in enumerate(tool.sigma.v.RUNS)
+        if run.checkpoint is not second
+    }
+
+    def item(model: Any, run: Any, *_: Any) -> dict[str, Any]:
+        return tool.judged(
+            f"generate/{run.name}", {"equal": judged[run.name] == "pass"}
+        )
+
+    monkeypatch.setattr(tool, "_sigma_model", loading)
+    monkeypatch.setattr(tool, "sigma_item", item)
+    status, result = _run_tiny("sigma", FIXTURES["sigma"], tmp_path / "result.json")
+    assert (status, result["verdict"]) == (1, "fail")
+    found = {i["item"]: i for i in result["items"]}
+    assert list(found) == tool.sigma_plan(True)
+    assert len(judged) == 4
+    for run in tool.sigma.v.RUNS:
+        kept = found[f"generate/{run.name}"]
+        assert kept["verdict"] == judged.get(run.name, "not_run")
+        if run.checkpoint is second:
+            assert kept["error"]["type"] == f"builtins.{kind.__name__}"
+    assert SECRET not in json.dumps(result)
+
+
+@pytest.mark.usefixtures("offline")
+def test_a_failed_loading_of_the_only_checkpoint_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def loading(*_: Any, **__: Any) -> Any:
+        raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(tool.flung, "check_against_reference", lambda *_: None)
+    monkeypatch.setattr(tool.flung, "load_port", loading)
+    status, result = _run_tiny("flung", FIXTURES["flung"], tmp_path / "result.json")
+    assert (status, result["verdict"]) == (1, "not_run")
+
+    name = tool.RECORDED[0]
+    monkeypatch.setattr(tool, "read_complete", loading)
+    monkeypatch.setattr(tool, "environment", lambda _: {})
+    monkeypatch.setattr(tool, "check_environment", lambda *_: None)
+    made = tool.run_recorded(name, tmp_path, lambda _: Progress())
+    assert [item["item"] for item in made["items"]] == tool.recorded_plan(name)
+    for items in (result["items"], made["items"]):
+        assert {item["verdict"] for item in items} == {"not_run"}
+        assert all(item["error"]["type"] == "builtins.RuntimeError" for item in items)
+        assert SECRET not in json.dumps(items)
+
+
+@pytest.mark.usefixtures("offline")
+def test_an_interrupted_comparison_keeps_what_it_judged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Interrupted in the second run, and started again with the same output."""
+    monkeypatch.setattr(tool.sigma, "check_against_reference", lambda *_: None)
+    output = tmp_path / "result.json"
+    plan = tool.sigma_plan(True)
+    called: list[str] = []
+    interrupt = True
+
+    def item(model: Any, run: Any, *_: Any) -> dict[str, Any]:
+        called.append(f"generate/{run.name}")
+        if interrupt and len(called) == 2:
+            raise KeyboardInterrupt
+        return tool.judged(called[-1], {"equal": called[-1] != plan[0]})
+
+    monkeypatch.setattr(tool, "sigma_item", item)
+    with pytest.raises(KeyboardInterrupt):
+        _run_tiny("sigma", FIXTURES["sigma"], output)
+    assert not output.exists()
+    lines = progress_path(output).read_text().splitlines()
+    kept = [e for e in map(json.loads, lines) if e["event"] == "item"]
+    assert [(e["name"], e["item"]["verdict"]) for e in kept] == [(plan[0], "fail")]
+
+    interrupt = False
+    called.clear()
+    status, result = _run_tiny("sigma", FIXTURES["sigma"], output)
+    assert called == plan[1:]
+    assert (status, result["verdict"], result["starts"]) == (1, "fail", 2)
+    assert [i["verdict"] for i in result["items"]] == ["fail", *["pass"] * 5]
+
+    # The report is lost after the last item: nothing is loaded or judged.
+    def loaded(*_: Any) -> None:
+        raise AssertionError("loaded")
+
+    monkeypatch.setattr(tool, "_sigma_model", loaded)
+    output.unlink()
+    _, again = _run_tiny("sigma", FIXTURES["sigma"], output)
+    assert again["items"] == result["items"]
 
 
 def test_the_published_plans_are_the_registered_ones() -> None:

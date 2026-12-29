@@ -201,6 +201,29 @@ def test_a_changed_file_is_refused(
         _check_digests("mdlm-owt", tmp_path / "other")
 
 
+def test_substituted_publisher_logits_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a small tensor in the place of the published ones."""
+    theirs = torch.arange(6.0).view(1, 2, 3)
+    digest = hashlib.sha256(theirs.numpy().tobytes()).hexdigest()
+    entry = {"shape": [1, 2, 3], "dtype": "float32", "sha256": digest}
+    reference = {"logits": {"train": entry}}
+    (tmp_path / "small.cpu.json").write_text(json.dumps(reference))
+    monkeypatch.setattr(published_bd3lm, "REFERENCES", tmp_path)
+    torch.save({"train": theirs}, tmp_path / "small.cpu.pt")
+    read = published_bd3lm.publisher_logits(tmp_path, "small")
+    assert torch.equal(read["train"], theirs)
+    substituted = theirs.clone()
+    substituted[0, 0, 0] = -0.0  # an equal value, other bits
+    torch.save({"train": substituted}, tmp_path / "small.cpu.pt")
+    with pytest.raises(AssertionError, match="SHA-256"):
+        published_bd3lm.publisher_logits(tmp_path, "small")
+    torch.save({"other": theirs}, tmp_path / "small.cpu.pt")
+    with pytest.raises(AssertionError):
+        published_bd3lm.publisher_logits(tmp_path, "small")
+
+
 def _bound(name: str, directory: Path) -> BoundMethod:
     """The publisher-named network read from the files, bound to its method; what the
     file says of the method is read from the model."""
@@ -490,7 +513,7 @@ def test_bd3lm_meets_the_registered_criterion_over_the_full_logits(
     directory = os.environ.get(variable, "")
     if not directory:
         pytest.skip(f"{variable} is not set (the publishers' logits)")
-    full = torch.load(Path(directory).expanduser() / f"{name}.cpu.pt")
+    full = published_bd3lm.publisher_logits(Path(directory).expanduser(), name)
     largest = {}
     for case, (logits, _) in _compare(name).items():
         theirs = full[case]

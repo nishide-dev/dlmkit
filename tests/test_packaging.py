@@ -208,6 +208,7 @@ NOT_CHOSEN_FOR_THE_LOWER_BOUNDS = {
     "tests/extras/peft/test_documented_examples.py",
     # The maintainers' tools for comparisons with published weights.
     "tests/models/ports/test_complete_loading.py",
+    "tests/models/ports/test_progress.py",
     "tests/models/ports/test_nemotron_generation_cached_bitwise.py",
     "tests/models/ports/test_nemotron_generation_comparison.py",
     # The families' networks, which the chosen loading and configuration tests of

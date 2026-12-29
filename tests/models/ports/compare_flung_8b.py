@@ -214,7 +214,8 @@ def probes(
     positions it computes, its inputs there as the port presents them, its
     logits, the autocast in effect inside the call, and with ``with_cache``
     the keys and values each layer computed and the attention's layouts),
-    every estimate and every table the sampler makes."""
+    every estimate and every table the sampler makes. Not safe for concurrent or
+    nested use: the method is replaced on the class, for every thread."""
     record: dict[str, list[dict[str, Any]]] = {
         "calls": [],
         "estimates": [],
