@@ -10,9 +10,17 @@ The other side of every comparison of outputs is the publisher's: its recorded o
 
 1. **One candidate.** The candidate is one commit of `main`, the same for every run, checked out with an unmodified tree. If anything under `src/`, the declared dependencies, `uv.lock`, a reference or a comparison tool changes after it, the changed commit is a new candidate and every comparison is made again.
 2. **Once.** Each comparison is run once on the candidate. A result that was judged is final for that candidate: it is not run again for a better outcome.
-3. **Interrupted runs.** A run that ended before it judged anything (a missing file, no memory, a killed process) is not a result. It may be started again after its cause outside the code is removed. The first attempt and its cause are recorded. If something was judged before the interruption, that part is final, and the rest is `not run`.
+3. **Interrupted runs.** What a run judged before it was interrupted (a killed process, no memory, a missing file) is final. What it had not judged may be computed by starting the same command again, after the cause, which must lie outside the code, is removed. Every start and its cause are reported.
+
+    *What shows what was judged.* G and H write each item to `<output>.progress.jsonl` before the next one begins; started again with the same `--output`, they take over the recorded items and judge only the others. That file is kept with the report. A report that such a run did write is moved aside first and kept too, and the progress file stays. For the tests (A, B, C, E) it is the log of `pytest -v`, which names each test as it ends: only the tests without a line there are started again, by name. D judges its items together, after both sides are recorded, immediately before it writes `comparison.json`: until `port.json` exists, nothing was judged.
+
+    *When nothing shows it.* If an interruption leaves neither a report nor such a record, or a cut one, the run counts as judged: its items are `not run` and it is not started again on this candidate. This is so for F, which writes its report at the end only, and for D once `port.json` exists.
+
 4. **Failures are kept.** A failed comparison is reported with its counts and its record, also when a later candidate passes.
-5. **Not run is not passed.** A skipped test, an item not reached, an inconclusive item, and a tool that refuses to start all count as not run.
+5. **Not run is not passed.** A skipped test, an item not reached, an inconclusive item, and a tool that refuses to start all count as not run. Not run is not neutral: what it was to show is not confirmed, and the status follows the table below as for a failure.
+
+    *When DLMKit's own code raises* (a loading, `predict`, a sampler, `generate`), the tools of F, G and H also say `not_run`, because nothing was compared, and D ends without a report. The evidence then names each such item and the kind of the error, and calls it an error of DLMKit, not a missing run. It is final for this candidate: rule 3 does not allow another start. A test of A, B, C or E that raises is a failed test.
+
 6. **No change of the rule after a result.** Items, inputs and criteria are those of this page and of the tools at the candidate.
 
 **What follows for the table.**
@@ -24,7 +32,7 @@ The other side of every comparison of outputs is the publisher's: its recorded o
 | A checkpoint of E, F or G passes its loading | stays `loading checked`, whatever its other items give; their outcome is written in the evidence |
 | The loading fails or is not run | `not verified` |
 
-The `generate` comparisons (H) decide nothing about the status. Their outcome is written on its own line of the evidence: passed, failed or not run.
+The `generate` comparisons (H) decide nothing about the status. Their outcome is written on its own line of the evidence: passed, failed, not run, or not run because of an error of DLMKit, with the items named.
 
 ## Conditions
 
@@ -35,6 +43,8 @@ The `generate` comparisons (H) decide nothing about the status. Their outcome is
 - Bit for bit means equal shape, dtype and SHA-256 of the bytes, or equal bit patterns.
 
 The tests of A, B, C and E do not check the state of the tree or the GPU's model. Whoever runs them records the commit, an empty `git status --porcelain`, the releases, the GPU model, CUDA and cuDNN beside the report. The tools of D, F, G and H check and record these themselves. Reports can hold a machine's name and paths, so they are kept outside this repository; the evidence gives the counts and the SHA-256 of each report.
+
+**Which digests are checked, and by what.** The weights: by the tests of C and E and the tools of D, F, G and H (`flung`, `sigma`), before loading. The files of A, B and the recorded part of H are not hashed by the commands: that their logits are the publisher's bit for bit shows that they are the references' files. The committed references are fixed by the candidate. The one reference outside the repository that is not made by the commands, the full logits of C, is checked by its test.
 
 ## The comparisons
 
@@ -74,14 +84,14 @@ Revisions are those of [the known checkpoints](../models/loading.md#known-checkp
 
 ```bash
 CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 DLMKIT_PORT_WEIGHTS=<directory> \
-    uv run --locked --all-extras pytest --junitxml=outputs/registered/a-logits.xml \
+    uv run --locked --all-extras pytest -v --junitxml=outputs/registered/a-logits.xml \
     tests/models/ports/test_published_ports.py::test_bf16_logits_on_the_gpu_match_the_publishers
 CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 DLMKIT_PORT_WEIGHTS=<directory> \
-    uv run --locked --all-extras pytest --junitxml=outputs/registered/a-generation.xml \
+    uv run --locked --all-extras pytest -v --junitxml=outputs/registered/a-generation.xml \
     tests/models/ports/test_published_generation.py::test_the_samplers_give_the_routines_tokens
 ```
 
-`DLMKIT_PORT_WEIGHTS` names a directory with one subdirectory per checkpoint name.
+`DLMKIT_PORT_WEIGHTS` names a directory with one subdirectory per checkpoint name. The output of every `pytest` command is written to a file as it appears (`2>&1 | tee <log>`) and kept.
 
 ### B. The same six on the CPU
 
@@ -92,7 +102,7 @@ CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 DLMKIT_PORT_WEIGHTS=<director
 
 ```bash
 CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 DLMKIT_PORT_WEIGHTS=<directory> \
-    uv run --locked --all-extras pytest --junitxml=outputs/registered/b.xml \
+    uv run --locked --all-extras pytest -v --junitxml=outputs/registered/b.xml \
     tests/models/ports/test_published_ports.py::test_float32_logits_on_the_cpu_match_the_publishers \
     tests/models/ports/test_published_ports.py::test_the_tokenizer_class_and_chat_template_give_the_publishers_ids
 ```
@@ -100,14 +110,14 @@ CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 DLMKIT_PORT_WEIGHTS=<directory> \
 ### C. BD3-LM on the CPU
 
 - **Entry.** `method.bind(model).predict(state)`. No sampler is part of the criterion.
-- **Reference.** `<checkpoint>.cpu.json`, and the publishers' full logits `<checkpoint>.cpu.pt`, which are not in the repository. Before the run, the SHA-256 of each tensor in them is checked against the one in `<checkpoint>.cpu.json`.
+- **Reference.** `<checkpoint>.cpu.json`, and the publishers' full logits `<checkpoint>.cpu.pt`, which are not in the repository. The test compares the shape, dtype and SHA-256 of each of their tensors with those in `<checkpoint>.cpu.json` and refuses others.
 - **Criterion.** On the three recorded inputs, the same argmax at every position and a largest absolute difference of at most `1e-4`: the criterion registered [for the original comparison](bd3lm.md). The tests ask for more, the publishers' bit patterns, which the earlier runs gave.
 - **Expected.** 8 tests passed, none skipped, two for each checkpoint. If a test fails, the checkpoint loses `validated` even if the difference is within `1e-4`: the tolerance is not used to excuse a change of bits after the fact.
 
 ```bash
 CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 DLMKIT_PORT_WEIGHTS=<directory> \
     DLMKIT_BD3LM_PUBLISHER_LOGITS=<directory of the full logits> \
-    uv run --locked --all-extras pytest --junitxml=outputs/registered/c.xml \
+    uv run --locked --all-extras pytest -v --junitxml=outputs/registered/c.xml \
     tests/models/ports/test_published_ddit.py::test_bd3lms_argmax_and_recorded_subset_are_the_publishers \
     tests/models/ports/test_published_ddit.py::test_bd3lm_meets_the_registered_criterion_over_the_full_logits
 ```
@@ -115,7 +125,8 @@ CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 DLMKIT_PORT_WEIGHTS=<directory> \
 ### D. FLUNG 8B and two Nemotron-Labs-Sigma 8B checkpoints on one GPU
 
 - **Entries.** `method.bind(model).predict(...)` with the cache, and `sampler.sample(model, method=...)`.
-- **Reference.** The publishers' code, **recorded again at the candidate**: the tools refuse a record of another commit. This needs a disposable environment with the releases of `uv.lock` and without DLMKit, in which the publishers' code runs from the pinned snapshots, offline.
+- **Reference.** What the publishers' code gives, **recorded again at the candidate**, in a disposable environment with the releases of `uv.lock` and without DLMKit, in which that code runs from the pinned snapshots, offline.
+- **Why again.** The publishers' output does not depend on DLMKit's commit. It is a rule of the registered tools about provenance: the record's `code.commit` must be the current commit, so that one commit fixes both sides' scripts. Earlier records of the publishers' code exist outside the repository, identified by SHA-256 in `tests/models/ports/references/plain-flung-8b.records-manifest.json` and `plain-nemotron-labs-sigma-8b.records-manifest.json`; the commands below do not use them, and the tools would refuse them.
 - **Items, inputs, settings and seeds.** Those registered for [FLUNG](published-ports.md#flung-8b-against-the-publishers-code-on-the-published-weights) and [Sigma](published-ports.md#nemotron-labs-sigma-8b-against-the-publishers-code-on-the-published-weights), unchanged.
 - **Criterion.** Every judged item by equality: 189 for FLUNG with 3 about the loading; 39 for the two Sigma checkpoints together with 6 about the loading. The verdict must be `pass`. The two Sigma checkpoints are one comparison, so both lose `validated` if it does not pass.
 
@@ -146,7 +157,7 @@ CUDA_VISIBLE_DEVICES=<one device> HF_HUB_OFFLINE=1 uv run --locked python \
 ```bash
 CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 DLMKIT_GOLDEN_PUBLISHED=<directory> \
     DLMKIT_PUBLISHED_WEIGHTS=<directory> DLMKIT_PUBLISHED_FILES=<directory> \
-    uv run --locked --all-extras pytest --junitxml=outputs/registered/e.xml \
+    uv run --locked --all-extras pytest -v --junitxml=outputs/registered/e.xml \
     "tests/models/ports/test_published_ddit.py::test_the_file_is_read_and_saved_as_it_is[mdlm-owt]" \
     tests/models/ports/test_published_score_ddit.py::test_the_file_is_read_and_saved_as_it_is \
     tests/models/ports/test_published_elf.py::test_the_checkpoint_is_converted_saved_and_read_back
@@ -176,7 +187,7 @@ The weights (about 52 GB in bfloat16) do not fit one GPU of 48 GiB, so this comp
 - **Entries.** `DiffusionGemmaForBlockDiffusion.from_pretrained`, `predict` on the bound model, `sampler.sample(model, method=...)` and the class's `generate`.
 - **Reference.** transformers' own class of that name, the publisher's implementation, run in the same process before DLMKit's class is loaded.
 - **Inputs.** The logits cases `chat` and `p1025` (one inside the attention window of 1,024 positions, one beyond it) and the generation run `sky-0`, of one canvas, with their settings and seeds in `diffusion_gemma_validation.py`. 16 intra-op threads on both sides.
-- **Criterion.** 45 items, all by equality: the loading (1); the sampler preset against the checkpoint's generation configuration (1); 20 outputs and forms for each case, bit for bit (40); the tokens and the decoder calls of the sampler, cached and uncached (2), and of `generate` (1). The verdict must be `pass`. Forms that are another computation than transformers' are recorded and not judged.
+- **Criterion.** 45 items, all by equality: the loading (1); the sampler preset against the checkpoint's generation configuration (1); 20 outputs and forms for each case, bit for bit (40); the tokens and the decoder calls of the sampler, cached and uncached (2); and the tokens, their number and the decoder calls of `generate` (1). The verdict must be `pass`. Forms that are another computation than transformers' are recorded and not judged.
 
 ```bash
 CUDA_VISIBLE_DEVICES="" HF_HUB_OFFLINE=1 uv run --locked python \
@@ -199,7 +210,7 @@ No comparison of the present `generate` with a publisher has been made. These ar
 
 - **Arguments.** Those the publisher's routine was given, under the names `generate` has for them. Every recorded option has such a name, so no run is left out. `eps`, which Dream and DiffuCoder require, is that of the checkpoint's row (`1e-3` and `1e-12`).
 - **Criterion.** Every token equal. For the recorded runs also the number of mask tokens left; for FLUNG also the length and `nfe`, the publisher's number of calls; for Sigma also `nfe`, the publisher's number of calls and one write per block. The logits of `s16` must be the publisher's bit for bit, or nothing is generated and the comparison fails.
-- **Sigma** is one command for two checkpoints; each is reported by its own runs.
+- **Sigma** is one command for two checkpoints; each is reported by its own runs. If one cannot be loaded, its runs are `not_run` and those of the other are kept.
 
 ```bash
 for name in llada-8b-instruct dream-v0-instruct-7b diffucoder-7b-cpgrpo; do
@@ -244,4 +255,4 @@ The items, the inputs and the judgement of A to F are those of the earlier compa
 - `published_gate_families.py` compares `generate` through the public entry. Its sampler runs still use the internal entry on a bound model, because the recorder of the generation set observes that object.
 - `compare_generate.py` (H) and `published_gate_diffusion_gemma_cpu.py` (G) are new.
 
-That the tools can fail is tested on tiny models, without published weights: `test_compare_generate.py` and `test_gate_diffusion_gemma_cpu.py` change a token, a count, a logit or the loading and require the comparison to fail; `test_flung_8b_validation.py`, `test_sigma_8b_validation.py`, `test_8b_validation.py`, `test_gate.py` and `test_gate_families.py` do so for the older tools.
+That the tools can fail is tested on tiny models, without published weights: `test_compare_generate.py` and `test_gate_diffusion_gemma_cpu.py` change a token, a length, a count, a logit or the loading and require the comparison to fail; `test_flung_8b_validation.py`, `test_sigma_8b_validation.py`, `test_8b_validation.py`, `test_gate.py` and `test_gate_families.py` do so for the older tools. `test_progress.py` kills a process and requires what it judged to be kept, and `test_published_ddit.py` requires that substituted publisher logits are refused.
