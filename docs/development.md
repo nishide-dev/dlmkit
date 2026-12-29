@@ -1,6 +1,8 @@
 # Development
 
-This page is for contributors: how to set up the repository, run the checks and tests, check the wheel, build the documentation site, and draw its figures.
+This page is for contributors: how to set up the repository, run the checks and tests, check the wheel, build the documentation site, and draw its figures. The rules for
+changes and pull requests are in
+[CONTRIBUTING.md](https://github.com/nishide-dev/dlmkit/blob/main/CONTRIBUTING.md).
 
 ## Setup and checks
 
@@ -307,9 +309,8 @@ and red 3.72:1; on the dark ground, blue is 3.33:1. The images have the name
 The READMEs start with a centred header: the large word as the title, the
 tagline, a row of links, a row of badges and a band. The title is written once,
 as the logo's alternative text. The badges (`docs/assets/readme/`) are drawn by
-the script too and name facts of `pyproject.toml`; a test compares them. There is
-no badge from a badge service: such a service cannot read a private
-repository.
+the script too and name facts of `pyproject.toml`; a test compares them. No
+badge comes from a badge service, so the READMEs load no image from one.
 
 Each image there is one plain `<img>`, without a `<picture>` element. The file
 has the colours for a light ground and a style that changes them when the
@@ -319,12 +320,15 @@ images have the colours for the other ground, and the near-black or cream part o
 the word is hard to see.
 
 The READMEs refer to these images by relative paths. These resolve in the repository,
-but not in the sdist, which holds `README.md` without `docs/`, nor in the
-package's metadata, which holds the text of `README.md` alone. Before the
-package is published to an index, the README's images need absolute URLs.
+but not in the sdist, which holds `README.md` without `docs/`. In the package's
+metadata the build makes them absolute ([The wheel](#the-wheel)).
 
 The templates in `overrides/` hold the logo of the header, the top of the home
 page and the bands. The first lines of each say what differs from the theme.
+`partials/header.html` is a changed copy of the theme's file, so
+[THIRD_PARTY_NOTICES.md](https://github.com/nishide-dev/dlmkit/blob/main/THIRD_PARTY_NOTICES.md)
+lists it: update the version and the commit there, and in the file, when the theme
+is upgraded.
 
 ### Deployment
 

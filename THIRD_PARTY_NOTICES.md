@@ -1,6 +1,6 @@
 # Third-party notices
 
-DLMKit is licensed under the Apache License, Version 2.0 (`LICENSE`). The distribution contains the third-party material below, listed with its source, licence and notice. Each file marks the material with a comment beginning "Third-party material:".
+DLMKit is licensed under the Apache License, Version 2.0 (`LICENSE`). The repository contains the third-party material below, listed with its source, licence and notice; an entry says so where its material is not part of the distribution. Each file marks the material with a comment beginning "Third-party material:".
 
 ## d1
 
@@ -27,3 +27,18 @@ DLMKit is licensed under the Apache License, Version 2.0 (`LICENSE`). The distri
   - `experiments/sedd_zero_shot/detokenize.py` (an experiment script, not part of the distribution): the WikiText detokenization rules and their order (`_RULES`), adapted from `wt_detokenizer` in `data.py` and written as data.
   - `experiments/zero_shot/detokenize.py` (an experiment script, not part of the distribution): the PTB and LM1B detokenization rules and their order (`_PTB_RULES`, `_LM1B_RULES`), adapted from `ptb_detokenizer` and `lm1b_detokenizer` in `data.py` and written as data, and the LAMBADA rule (`_LAMBADA_QUOTES` and the framing in `lambada_detokenize`), adapted from `lambada_detokenizer`.
 - **Why adapted:** the rules reproduce the pinned publisher preprocessing of the WikiText-103 rows, which the paper does not state; their use in the paper's reported zero-shot evaluation is not verified. The zero-shot suite's rows follow the BD3-LMs loader (`kuleshov-group/bd3lms`, commit `1c3e8f43d88dfbcee5ff2aa6932a9e74b31ae1d7`, `dataloader.py`), whose detokenizers are these rules unchanged.
+
+## Zensical UI
+
+- **Source:** Zensical UI, the theme of Zensical (the generator of the documentation site), https://github.com/zensical/ui, tag `v0.0.44`, commit `1ecbfa152180b3943ff11f14a0d6fa1bf658ac71`; distributed as the package `zensical-ui` 0.0.44, which Zensical 0.1.5 installs.
+- **Licence:** MIT License. Its text follows.
+- **Notice:** Copyright (c) 2025-2026 Zensical and contributors.
+
+  > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+  >
+  > The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+  >
+  > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NON-INFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+- **Material and where it is:**
+  - `overrides/partials/header.html` (a template of the documentation site, not part of the distribution): copied from `dist/partials/header.html`, with the site name in the header changed into a link that shows the logo, and the opening comment replaced.
+- **Why copied:** the theme has no block or setting for this part of its header, so changing it means replacing the whole template.
