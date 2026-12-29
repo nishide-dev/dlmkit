@@ -224,6 +224,7 @@ def _run(
     return output, probes
 
 
+@pytest.mark.recorded_cpu
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("name", CASES)
 def test_the_tokens_and_calls_are_the_publishers(
@@ -366,6 +367,7 @@ def test_the_argmax_changes_and_settles_within_a_block() -> None:
     assert all(case.stable_stop + 1 < n < case.steps for n in steps)
 
 
+@pytest.mark.recorded_cpu
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_the_table_and_estimate_outside_the_routine(dtype: str) -> None:
     """The estimate of float32 logits without autocast, with float32 and

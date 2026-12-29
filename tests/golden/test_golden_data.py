@@ -132,6 +132,7 @@ def test_the_published_manifest_describes_each_model() -> None:
 def test_the_comparison_mode_follows_the_torch_release_and_threads(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.delenv(golden.TOLERANT_VARIABLE, raising=False)
     recorded = golden.recorded_torch()
     assert golden.torch_release(recorded) == recorded.split("+")[0]
     assert golden.torch_release("2.15.0+cpu") == "2.15.0"
@@ -141,6 +142,12 @@ def test_the_comparison_mode_follows_the_torch_release_and_threads(
     monkeypatch.setattr(torch, "get_num_threads", lambda: 2)
     assert golden.comparison_mode() == "tolerant"
     monkeypatch.setattr(torch, "get_num_threads", lambda: 1)
+    assert golden.comparison_mode() == "bitwise"
+    # Asked for, on a CPU that rounds otherwise.
+    monkeypatch.setenv(golden.TOLERANT_VARIABLE, "1")
+    assert golden.comparison_mode() == "tolerant"
+    monkeypatch.setenv(golden.TOLERANT_VARIABLE, "0")
+    assert golden.comparison_mode() == "bitwise"
     monkeypatch.setattr(torch, "__version__", "2.7.0")
     assert golden.comparison_mode() == "tolerant"
 

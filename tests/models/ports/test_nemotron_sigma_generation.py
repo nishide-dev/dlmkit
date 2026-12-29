@@ -296,6 +296,7 @@ def test_the_references_were_recorded_from_these_weights_and_runs(name: str) -> 
         assert inputs["prompt"] == _described(cases.generation_prompt(case))
 
 
+@pytest.mark.recorded_cpu
 @pytest.mark.parametrize("dtype", sorted(DTYPES))
 @pytest.mark.parametrize("name", sorted(CASES))
 def test_the_run_gives_the_publishers_bits(
@@ -574,6 +575,7 @@ def _a_read_with_an_estimate(
     return model, call["state"], call["start"]
 
 
+@pytest.mark.recorded_cpu
 def test_the_cached_and_the_uncached_prediction_agree_for_a_clean_prefix(
     one_thread: None,
 ) -> None:
@@ -582,6 +584,7 @@ def test_the_cached_and_the_uncached_prediction_agree_for_a_clean_prefix(
     _compare_cached_and_uncached(model, state, prefix)
 
 
+@pytest.mark.recorded_cpu
 def test_the_cached_and_the_uncached_prediction_agree_with_noisy_committed_positions(
     one_thread: None,
 ) -> None:

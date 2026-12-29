@@ -135,6 +135,7 @@ def test_the_clean_half_is_the_causal_call_and_transformers_causal_model(
     assert torch.equal(clean, theirs)
 
 
+@pytest.mark.recorded_cpu
 def test_each_noisy_block_is_the_samplers_block_call(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

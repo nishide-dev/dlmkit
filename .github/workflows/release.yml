@@ -23,8 +23,7 @@ env:
 
 jobs:
   release:
-    # The self-hosted runner that also runs CI (label: dlmkit-ci).
-    runs-on: [self-hosted, dlmkit-ci]
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: write
@@ -33,6 +32,8 @@ jobs:
       NOTE: docs/releases/${{ github.ref_name }}.md
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Check the tag against the package version and the release note
         run: |
@@ -57,8 +58,6 @@ jobs:
           gh release create "${TAG}" --repo "${GITHUB_REPOSITORY}" \
             --verify-tag --title "DLMKit ${TAG}" --notes-file "${NOTE}"
 
-  # On a GitHub-hosted runner, as `publish`: a fresh machine for the files that
-  # users install.
   build:
     needs: release
     if: ${{ github.repository == 'nishide-dev/dlmkit' && vars.PYPI_PUBLISH == 'true' && !github.event.repository.private }}

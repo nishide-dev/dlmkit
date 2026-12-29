@@ -676,7 +676,23 @@ def _hex(value: Tensor | tuple[Tensor, ...]) -> list[list[str]]:
     ]
 
 
-@pytest.mark.parametrize("name", sorted(CASES))
+# On a CPU without AVX-512 the last bits of these came out differently.
+ON_THE_RECORDED_CPU = {
+    "interpolating.log_score_from_x0.uniform",
+    "interpolating.score_entropy.uniform",
+}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        pytest.param(
+            name,
+            marks=[pytest.mark.recorded_cpu] if name in ON_THE_RECORDED_CPU else [],
+        )
+        for name in sorted(CASES)
+    ],
+)
 def test_the_formula_gives_the_recorded_values(name: str) -> None:
     assert _hex(CASES[name]()) == EXPECTED[name]
 

@@ -456,7 +456,7 @@ def test_the_golden_refusal_of_d3pm(golden_case) -> None:
 
 
 @pytest.mark.parametrize("form", ["loop", "step"])
-@pytest.mark.parametrize("label", GOLDEN_SAMPLERS)
+@pytest.mark.parametrize("label", golden.confidence_marked(GOLDEN_SAMPLERS))
 def test_the_golden_samples(golden_case, label: str, form: str) -> None:
     case = golden_case(GOLDEN)
     bound = golden_bound(case)

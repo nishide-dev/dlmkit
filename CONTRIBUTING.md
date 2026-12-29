@@ -1,7 +1,8 @@
 # Contributing to DLMKit
 
 Bug reports, questions and pull requests are welcome. Report a vulnerability
-privately, as [SECURITY.md](SECURITY.md) says, not in an issue.
+privately, as [SECURITY.md](SECURITY.md) says, not in an issue. Issues and pull
+requests may be written in English or Japanese.
 
 ## Before you start
 
@@ -23,15 +24,24 @@ cd dlmkit
 uv sync --all-extras
 ```
 
-Run these before each commit. CI runs the tests in 24 worker processes; on a
-machine with fewer cores, pass a smaller `-n`:
+Run these before each commit. `-n` is the number of worker processes; on a
+machine with fewer than 24 cores, pass a smaller one:
 
 ```bash
 uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest -n 24
 ```
 
-The tests run on the CPU. Those that need published weights, or the environment
-in which some outputs were recorded, are skipped elsewhere.
+Some tests compare bit for bit with outputs recorded on a CPU with AVX-512, and
+fail on other CPUs. On a CPU without AVX-512, run the tests as CI does, with as
+many workers as the machine has cores:
+
+```bash
+MKL_CBWR=COMPATIBLE DLMKIT_GOLDEN_TOLERANT=1 uv run pytest -n 4 -m "not recorded_cpu"
+```
+
+The tests run on the CPU. Those that need published weights, or the whole
+environment in which some outputs were recorded (such as the versions of the
+libraries), are skipped where these are missing.
 [Development](docs/development.md) covers the tests of the extras, the checks of
 the wheel and of the files that a release uploads, the documentation site and its
 figures.

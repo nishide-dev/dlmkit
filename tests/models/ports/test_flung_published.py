@@ -178,6 +178,7 @@ def test_a_publishers_checkpoint_loads_with_every_tensor_accounted_for(
         assert torch.equal(value, state[name]), name
 
 
+@pytest.mark.recorded_cpu
 @pytest.mark.parametrize("name", sorted(DTYPES))
 @pytest.mark.parametrize("setting", sorted(SETTINGS))
 def test_the_loaded_model_gives_the_publishers_logits_keys_and_values_bit_for_bit(

@@ -58,6 +58,8 @@ records only: the other tests that compare another code path, or further
 records, with a case are named in ``WEIGHTED_COMPARISONS`` below, and those of
 the required cases are required too. A missing or unreadable manifest stops the
 run. Like the extras' variable, it is removed from the environment once read.
+A strict run also stops at once when ``DLMKIT_GOLDEN_TOLERANT=1`` is set: that
+variable would let the goldens pass within a tolerance instead of bit for bit.
 
 Temporary directories
 ---------------------
@@ -138,6 +140,8 @@ def _start_guard(config: pytest.Config) -> None:
 
 BASELINE_VARIABLE = "DLMKIT_BASELINE_STRICT"
 """Set to ``1`` to require every baseline test to run and pass."""
+GOLDEN_VARIABLE = "DLMKIT_GOLDEN_TOLERANT"
+"""Set to ``1`` for the goldens' tolerant mode (``tests/golden/golden.py``)."""
 BASELINE_DIRECTORY = Path(__file__).resolve().parent / "tests" / "baseline"
 WEIGHTED_TESTS = "tests/baseline/test_weighted_baseline.py::"
 
@@ -243,6 +247,12 @@ def _start_baseline_guard() -> None:
     if value not in ("", "0", "1"):
         raise pytest.UsageError(f"{BASELINE_VARIABLE} must be 0 or 1, got {value!r}")
     if value == "1":
+        if os.environ.get(GOLDEN_VARIABLE) == "1":
+            raise pytest.UsageError(
+                f"{BASELINE_VARIABLE}=1 requires exact comparisons, but "
+                f"{GOLDEN_VARIABLE}=1 compares the goldens within a tolerance: "
+                f"unset {GOLDEN_VARIABLE}"
+            )
         required = required_weighted_tests(BASELINE_DIRECTORY)
         _baseline.append(_BaselineGuard(required))
 

@@ -203,7 +203,10 @@ def _environment() -> dict[str, Any]:
     threads = torch.get_num_threads()
     torch.set_num_threads(1)
     try:
-        return {**environment("cpu"), **SDP_IN_CALL}
+        # The version without the build label that PyTorch's CPU index adds, as
+        # the harness reads it.
+        release = {"torch": torch.__version__.split("+")[0]}
+        return {**environment("cpu"), **SDP_IN_CALL, **release}
     finally:
         torch.set_num_threads(threads)
 

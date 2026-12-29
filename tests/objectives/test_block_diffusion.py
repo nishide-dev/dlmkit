@@ -215,8 +215,11 @@ def test_with_blocks_of_one_a_masked_position_sees_only_the_clean_prefix(
     nll = -log_probs[:, :L].gather(-1, ids[..., None])[..., 0]
     masked = xt == MASK
     assert bool(masked.any()) and not bool(masked.all())
-    # Measured: at most 9.2e-7 relative over eight seeds.
-    torch.testing.assert_close(nll[masked], reference[masked], rtol=1e-6, atol=0)
+    # A small value carries the rounding of the larger logits it comes from, so
+    # the bound has an absolute part. Measured on several kernels of torch and
+    # MKL, for these seeds: at most 9.3e-7 relative, except one value of 0.11
+    # that is off by 2.2e-7.
+    torch.testing.assert_close(nll[masked], reference[masked], rtol=1e-6, atol=1e-6)
 
 
 # --- E4: the two-stream output is the call on prefix + block -------------------------

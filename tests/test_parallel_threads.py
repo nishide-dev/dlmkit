@@ -89,6 +89,9 @@ def _probes(tmp_path: Path, arguments: list[str], **environment: str) -> list[st
         (ROOT / "conftest.py").read_text(encoding="utf-8"), encoding="utf-8"
     )
     base = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_XDIST_")}
+    # By default MKL, and with it a new torch process, uses no more threads than
+    # the machine has physical cores, whatever the variables ask for.
+    base["MKL_DYNAMIC"] = "FALSE"
     result = subprocess.run(
         [
             sys.executable,

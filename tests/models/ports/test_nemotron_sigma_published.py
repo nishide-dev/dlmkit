@@ -151,6 +151,7 @@ def test_a_publishers_checkpoint_loads_with_every_tensor_accounted_for(
         assert torch.equal(value, state[name]), name
 
 
+@pytest.mark.recorded_cpu
 @pytest.mark.parametrize("name", sorted(port.DTYPES))
 def test_the_loaded_model_gives_the_publishers_bits(tmp_path: Path, name: str) -> None:
     """Read as the publisher's model card reads the checkpoints:

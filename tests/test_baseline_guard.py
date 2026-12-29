@@ -73,6 +73,7 @@ def _run(
     tmp_path: Path,
     *,
     strict: str | None,
+    tolerant: str | None = None,
     workers: int = 0,
     arguments: tuple[str, ...] = (),
     skip: str = "",
@@ -102,10 +103,14 @@ def _run(
     batches.parent.mkdir(parents=True)
     batches.write_text(BATCHES_STAND_IN)
     (tree / "tests" / "test_other.py").write_text(PASSING)
-    environment = {k: v for k, v in os.environ.items() if k != "DLMKIT_BASELINE_STRICT"}
+    # CI sets the variable for the tolerant goldens; the runs here do not inherit it.
+    ours = ("DLMKIT_BASELINE_STRICT", "DLMKIT_GOLDEN_TOLERANT")
+    environment = {k: v for k, v in os.environ.items() if k not in ours}
     environment.update(BASELINE_GUARD_SKIP=skip, BASELINE_GUARD_FAIL=fail)
     if strict is not None:
         environment["DLMKIT_BASELINE_STRICT"] = strict
+    if tolerant is not None:
+        environment["DLMKIT_GOLDEN_TOLERANT"] = tolerant
     command = [sys.executable, "-m", "pytest", "-p", "no:cacheprovider"]
     command += ["--rootdir", str(tree), "--basetemp", str(tmp_path / "basetemp")]
     command += ["-n", str(workers), *(arguments or (str(tree),))]
@@ -120,6 +125,22 @@ def test_a_strict_run_of_every_required_comparison_passes(
 ) -> None:
     result = _run(tmp_path, strict="1", workers=workers)
     assert result.returncode == 0, result.stdout
+
+
+@pytest.mark.parametrize("workers", [0, 2])
+def test_a_strict_run_refuses_tolerant_goldens(tmp_path: Path, workers: int) -> None:
+    result = _run(tmp_path, strict="1", tolerant="1", workers=workers)
+    assert result.returncode == pytest.ExitCode.USAGE_ERROR, result.stdout
+    assert "DLMKIT_GOLDEN_TOLERANT=1" in result.stderr
+    assert "DLMKIT_BASELINE_STRICT=1" in result.stderr
+
+
+@pytest.mark.parametrize(("strict", "tolerant"), [("1", "0"), ("0", "1"), (None, "1")])
+def test_only_the_two_together_are_refused(
+    tmp_path: Path, strict: str | None, tolerant: str
+) -> None:
+    result = _run(tmp_path, strict=strict, tolerant=tolerant)
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.parametrize("workers", [0, 2])
@@ -277,11 +298,3 @@ def test_a_strict_run_needs_a_valid_manifest(
 def test_another_value_is_a_usage_error(tmp_path: Path) -> None:
     result = _run(tmp_path, strict="yes")
     assert result.returncode == pytest.ExitCode.USAGE_ERROR, result.stderr
-
-
-def test_the_main_test_run_of_ci_is_strict() -> None:
-    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
-    step = ci[
-        ci.index("      - name: Pytest\n") : ci.index("      - name: Pytest, torchao")
-    ]
-    assert 'DLMKIT_BASELINE_STRICT: "1"' in step

@@ -14,12 +14,13 @@ Two families (``tests/golden/README.md`` describes both):
 :func:`assert_matches` compares a tensor with its golden value under the
 rule the README states: bitwise with the torch release the goldens were
 recorded with and one intra-op thread, and within a stated tolerance
-otherwise.
+otherwise, or where ``DLMKIT_GOLDEN_TOLERANT=1`` asks for it.
 """
 
 import hashlib
 import json
 import os
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -41,12 +42,11 @@ PUBLISHED_MARKER = "golden_published"
 FILES_ENVIRONMENT_VARIABLE = "DLMKIT_PUBLISHED_FILES"
 FILES_MARKER = "published_files"
 
-# The tolerance of the tolerant mode (another torch release, or more than one
-# intra-op thread): the
-# largest absolute difference allowed, as a fraction of the largest finite
-# magnitude of the golden tensor. Regenerating the goldens under other torch
-# releases and thread counts moved values by at most 4.7e-6 of that
-# magnitude (README, "Matching").
+# The tolerance of the tolerant mode (another torch release, more than one
+# intra-op thread, or another CPU): the largest absolute difference allowed, as
+# a fraction of the largest finite magnitude of the golden tensor. Regenerating
+# the goldens under other torch releases and thread counts moved values by at
+# most 4.7e-6 of that magnitude (README, "Matching").
 RELATIVE_TO_MAX = 1e-5
 
 FILES = ("case.json", "state_dict.safetensors", "tensors.safetensors")
@@ -252,9 +252,30 @@ def torch_release(version: str) -> str:
     return version.split("+", 1)[0]
 
 
+TOLERANT_VARIABLE = "DLMKIT_GOLDEN_TOLERANT"
+"""Set to ``1`` on a CPU whose kernels round otherwise than those of the CPU
+the goldens were recorded on (README, "Matching")."""
+
+
+def confidence_marked(parameters: Iterable[Any]) -> list[Any]:
+    """The parameter sets of a comparison of recorded samples, with the marker
+    ``recorded_cpu`` on those of the sampler ``confidence``. It commits the
+    positions the model is most confident of, so the last bits of the
+    probabilities can decide between positions and change the tokens, which the
+    tolerant mode compares exactly."""
+    sets = [p if isinstance(p, tuple) else (p,) for p in parameters]
+    return [
+        pytest.param(*p, marks=[pytest.mark.recorded_cpu] if "confidence" in p else [])
+        for p in sets
+    ]
+
+
 def comparison_mode() -> str:
     """``"bitwise"`` when the running torch release is the recorded one and
-    torch uses one intra-op thread, ``"tolerant"`` otherwise."""
+    torch uses one intra-op thread, ``"tolerant"`` otherwise, and where
+    ``TOLERANT_VARIABLE`` is ``1``."""
+    if os.environ.get(TOLERANT_VARIABLE) == "1":
+        return "tolerant"
     same_release = torch_release(torch.__version__) == torch_release(recorded_torch())
     if same_release and torch.get_num_threads() == 1:
         return "bitwise"
