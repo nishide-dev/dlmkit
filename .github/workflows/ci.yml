@@ -218,8 +218,8 @@ jobs:
   # lock of the group is taken. If the head's run fails or is cancelled,
   # nothing newer is published until it is re-run (docs/development.md,
   # "The documentation site").
-  # The only job with write permissions, and only those Pages needs; reading
-  # the head of main needs contents: read.
+  # The only job with write permissions, and only those Pages needs;
+  # contents: read is for reading the head of main.
   deploy:
     needs: [check, docs]
     concurrency:
