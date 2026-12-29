@@ -10,6 +10,8 @@
 
 Every row of the table of [known checkpoints](../models/loading.md#known-checkpoints) links to its evidence here. There are three statuses.
 
+**The statuses are results of 0.4.0.** Every run named under a status was made at a commit that 0.4.0 contains, with one exception: that `DiffusionGemmaForBlockDiffusion` reads its files was checked on the code after 0.4.0, where the class was added. 0.5.0 changed how the samplers and the evaluation take a model and its method, and gave five of the classes a `generate` of this form. The comparisons with the publishers have not been repeated since, so the table does not say that they pass with the code of 0.5.0. That the samplers' tokens and the losses stay those of the records is tested on small random models only ([What the tests compare](models-and-methods.md)).
+
 | Status | Meaning |
 |---|---|
 | **validated** | The publisher-named class, with the row's method, met every comparison with the publisher's outputs that is registered for the checkpoint, in a recorded run on the published weights. This holds for the recorded inputs, devices, dtypes and library releases, not beyond them |
@@ -32,6 +34,7 @@ Checkpoints: `llada-8b-instruct`. Status: **validated**.
 - **Runs.** `tests/models/ports/published_gate.py` at commit `daa0964` (GPU: 59 comparisons, CPU: 15, all passed) and at `56bff70` (GPU again: 59). These counts include comparisons with the composed model in the same process. The same references were compared again: on the GPU at `e66d991` (logits and generation), and on the CPU in the latest run (logits and tokenizer).
 - **Tests**, with local weights: `tests/models/ports/test_published_ports.py::test_bf16_logits_on_the_gpu_match_the_publishers` (GPU), `tests/models/ports/test_published_ports.py::test_float32_logits_on_the_cpu_match_the_publishers`, `tests/models/ports/test_published_ports.py::test_the_tokenizer_class_and_chat_template_give_the_publishers_ids`, `tests/models/ports/test_published_generation.py::test_the_samplers_give_the_routines_tokens` (GPU).
 - **Not verified:** generation on the CPU, other generation options, other GPU models and releases, a training loss of the publisher's.
+- **`generate`:** not run in 0.5.0.
 
 ### Evidence: LLaDA-8B-Base and LLaDA 1.5
 
@@ -43,6 +46,7 @@ Checkpoints: `llada-8b-base`, `llada-1.5`. Status: **validated**.
 - **Runs.** The GPU comparisons at commit `e66d991`, once; the CPU comparisons in the latest run. Before these, the references had been compared with the composed model only ([record](#the-comparisons-made-with-the-composed-model)).
 - **Tests**, with local weights: the four named for [LLaDA-8B-Instruct](#evidence-llada-8b-instruct). The two marked GPU skip without one.
 - **Not verified:** as for LLaDA-8B-Instruct.
+- **`generate`:** not run in 0.5.0.
 
 ### Evidence: Dream and DiffuCoder-7B-cpGRPO
 
@@ -52,6 +56,7 @@ Checkpoints: `dream-v0-base-7b`, `dream-v0-instruct-7b`, `diffucoder-7b-cpgrpo`.
 - **Runs.** `tests/models/ports/published_gate_families.py` at commit `dc2215a` (CPU) and `ce5f714` (GPU), all passed ([the counts and conditions](#the-publisher-named-models-on-the-published-weights)). The same references were compared again: on the GPU at `e66d991` (logits and generation), and on the CPU in the latest run (logits and tokenizer).
 - **Tests**, with local weights: the four named for [LLaDA-8B-Instruct](#evidence-llada-8b-instruct).
 - **Not verified:** as for LLaDA-8B-Instruct.
+- **`generate`:** not run in 0.5.0.
 
 ### Evidence: BD3-LM
 
@@ -62,6 +67,7 @@ Checkpoints: `bd3lm-owt-block-size4`, `bd3lm-owt-block-size8`, `bd3lm-owt-block-
 - **Tests**, with local weights: `tests/models/ports/test_published_ddit.py::test_bd3lms_argmax_and_recorded_subset_are_the_publishers`, and `tests/models/ports/test_published_ddit.py::test_bd3lm_meets_the_registered_criterion_over_the_full_logits`, which also needs the publishers' full logits. Those are not in the repository, so the bit-for-bit outcome rests on files kept outside it; the repository holds their SHA-256, the argmax and a recorded subset.
 - **With the composed model only:** the perplexities against the paper's Table 4, whose verdict was inconclusive ([BD3-LMs](bd3lm.md#bd3-lms-against-the-papers-table-4-a-subset-of-the-validation-split)). They were not repeated with `BD3LM`.
 - **Not verified:** the sampler against the publishers', the loss, a GPU, bfloat16.
+- **`generate`:** the class has none.
 
 ### Evidence: FLUNG 8B and two Nemotron-Labs-Sigma 8B checkpoints
 
@@ -71,6 +77,7 @@ Checkpoints: `flung-8b`, `nemotron-labs-sigma-8b-instruct`, `nemotron-labs-sigma
 - **Run.** `tests/models/ports/compare_8b.py`, once, at commit `0dd9abe` ([record](#the-publisher-named-flung-8b-and-nemotron-labs-sigma-8b-models-against-the-publishers-code)). It has not been repeated since. The outcomes rest on records kept outside the repository; their summaries and SHA-256 are in `tests/models/ports/references/plain-flung-8b.records-manifest.json` and `tests/models/ports/references/plain-nemotron-labs-sigma-8b.records-manifest.json`.
 - **In CI**, on small seeded weights only: records that the publishers' code made of tiny checkpoints (`tests/models/ports/test_8b_validation.py`).
 - **Not verified:** what [the FLUNG comparison](#flung-8b-against-the-publishers-code-on-the-published-weights) and [the Sigma comparison](#nemotron-labs-sigma-8b-against-the-publishers-code-on-the-published-weights) list, among it other GPU models, the CPU with the published weights, and training.
+- **`generate`:** not run in 0.5.0.
 
 ### Evidence: Nemotron-Labs-Diffusion 8B Instruct
 
@@ -81,6 +88,7 @@ Checkpoints: `nemotron-labs-diffusion-8b-instruct`. Status: **loading checked**.
 - **What was compared with the publisher and passed**, by the criteria of the earlier comparisons: on the CPU in float32, the four recorded network inputs, and the 16 runs of the second CPU set; on one GPU in bfloat16, the 12 primary runs of the second confirmation set in the cached form ([record](#the-publisher-named-models-on-the-published-weights)). No logits of the publisher's network for given inputs are recorded on a GPU.
 - **Tests**, with local weights: `tests/models/ports/test_published_nemotron_diffusion.py::test_float32_diffusion_mode_on_the_cpu_matches_the_publishers`, `tests/models/ports/test_published_nemotron_diffusion.py::test_float32_structured_mask_blocks_on_the_cpu_are_close_to_the_publishers`, `tests/models/ports/test_published_nemotron_diffusion.py::test_float32_autoregressive_mode_on_the_cpu_matches_the_publishers`, `tests/models/ports/test_published_nemotron_diffusion.py::test_the_tokenizer_class_and_chat_template_give_the_publishers_ids`.
 - **Replays of the GPU records.** A replay checks whether DLMKit's own recorded run repeats, not agreement with the publisher; the status does not rest on it. `tests/models/ports/test_published_nemotron_generation.py::test_the_sampler_gives_the_compared_tokens_and_nfe` can run the sampler again on the 14 runs of the second confirmation set, when `DLMKIT_REPLAY_GPU_RECORDS=1` is set. The 22 runs of the two older sets, the exploratory set and the first confirmation set, are no longer replayed: they were recorded before the port changed how it passes attention structures that allow every key, and causal ones (commit `7b07b8f`). They are kept as records, with their verdicts (the first confirmation set's fail included). At commit `e66d991`, when the test still replayed all 36 runs, 33 gave the recorded tokens and calls, the 14 of the second confirmation set among them, and three of the older sets did not: `sky-seed2-128` of the exploratory set, and `countdown-card-256` and `translate-card_t05-128` of the first confirmation set. The same three failed in the same way with the composed model at commit `19b7a3b`. The cause of the three mismatches was not established; the code before and after the change was not run to compare.
+- **`generate`:** not run in 0.5.0. The results above that name `generate` are of the one the class had up to 0.4.0.
 
 ### Evidence: DiffusionGemma
 
@@ -90,6 +98,7 @@ Checkpoints: `diffusiongemma-26b-a4b-it`. Status: **loading checked**.
 - **Loading.** `DiffusionGemmaForBlockDiffusion` of `dlmkit.models` read the files in bfloat16 on the CPU with no missing, unexpected or mismatched key, and each of the 1,047 stored tensors was equal to the model's of that name (28 December 2026, transformers 5.26.0; run by hand, no test repeats it). Before that, transformers' class read them with no missing or mismatched key, and the record lists no unexpected one (commit `ce5f714`).
 - **What was compared with the wrapper, and passed:** all 255 planned comparisons, 240 of them of logits and 12 of generation runs, of transformers' model in the wrapper with transformers' own calls and `generate` on the same loaded object, in bfloat16 on two GPUs, by `tests/models/ports/published_gate_diffusion_gemma.py` at commit `ce5f714` ([record](#the-publisher-named-models-on-the-published-weights)). It is evidence for the wrapper, not for the class, which was compared with the wrapper on small random models only. Not repeated since. The outcome rests on a result file kept outside the repository; the record gives its SHA-256.
 - **In CI**, on small random weights only: transformers' own calls and `generate` (`tests/models/ports/test_diffusion_gemma.py`, `tests/methods/test_diffusion_gemma_method.py`, `tests/models/test_diffusion_gemma_model.py`).
+- **`generate`** (transformers' own): not run in 0.5.0 with this class.
 
 ### Evidence: MDLM, SEDD, UDLM, Duo and ELF
 
@@ -103,6 +112,7 @@ Checkpoints: `mdlm-owt`, `sedd-small`, `sedd-noeos-owt`, `udlm-lm1b`, `duo`, `du
   - the logits of `udlm-lm1b` and `duo` against the publishers' networks on the CPU, at commit `d138b12` ([UDLM and Duo](../models/udlm-and-duo.md#agreement-with-the-publishers-code)). `duo-distilled` was not compared;
   - published numbers, for `mdlm-owt`, `sedd-small`, `duo` and `udlm-lm1b` ([Comparisons with published numbers](published-numbers.md)).
 - **Not verified:** that `SEDD` or `ELF` agrees with its publisher's code, with any class of DLMKit's.
+- **`generate`:** the classes have none.
 
 ### Evidence: checkpoints without a run
 
@@ -111,6 +121,7 @@ Checkpoints: `diffucoder-7b-base`, `diffucoder-7b-instruct`, `nemotron-labs-diff
 - No run that read the published weights of these 17 with the publisher-named classes is recorded, and their outputs were compared with no class of DLMKit's.
 - Each shares its class with a checkpoint above. That is not evidence for its own weights, dtype, method and generation settings.
 - **In CI**, without published files: `tests/models/test_published_checkpoints.py::test_the_method_and_the_sampler_are_built_and_accept_the_model` builds the method and the sampler of the row and gives them a small random model of the class.
+- **`generate`:** not run in 0.5.0.
 
 ## The comparisons made with the composed model
 
