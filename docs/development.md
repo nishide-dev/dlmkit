@@ -205,6 +205,8 @@ uv sync --all-extras
 DLMKIT_BASELINE_STRICT=1 uv run pytest -n 24
 ```
 
+This run refuses to start while `DLMKIT_GOLDEN_TOLERANT=1` is set.
+
 On a CPU without AVX-512, run the tests as CI does. Use as many workers as the
 machine has cores:
 
