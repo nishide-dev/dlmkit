@@ -556,7 +556,7 @@ def evaluate(
             the conditions.
         keep_tokens: Keep the generated tokens in the result.
         weights_sha256: Record the SHA-256 of the model's state dict (one
-            read of every parameter; seconds to minutes for a large model).
+            read of every parameter, so the cost grows with the model).
         pad_token_id: For a generation task, the token that left-pads
             prompted requests of different lengths into one batch (see
             above); ``None`` (the default) generates requests of different

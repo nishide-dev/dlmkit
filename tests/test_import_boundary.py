@@ -1,7 +1,7 @@
 """What ``import dlmkit`` loads, and the lazy access to its subpackages.
 
-``import dlmkit`` stays cheap: transformers alone takes several seconds to
-import its model classes, and the optional libraries may not be installed.
+``import dlmkit`` stays cheap: transformers alone is slow to import its
+model classes, and the optional libraries may not be installed.
 """
 
 import json

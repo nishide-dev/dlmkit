@@ -88,7 +88,7 @@ licensed GPL-3.0 ([Licensing](docs/licensing.md#optional-dependencies)).
 ## Quick start
 
 A tiny MDLM model and its method: one training step and one sampling run. It
-runs on the CPU in seconds and downloads nothing.
+runs on the CPU and downloads nothing.
 
 ```python
 import torch

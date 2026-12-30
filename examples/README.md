@@ -14,7 +14,7 @@ Run from the repository root:
 uv run python examples/set_diffusion.py
 ```
 
-It trains a tiny model on the CPU on synthetic data generated with a fixed seed, so it needs no download and no GPU. Training and sampling took 2 to 3 seconds on the development machine (1 to 4 threads), after several seconds of importing torch and DLMKit.
+It trains a tiny model on the CPU on synthetic data generated with a fixed seed, so it needs no download and no GPU.
 
 ## Set diffusion (`set_diffusion.py`)
 
