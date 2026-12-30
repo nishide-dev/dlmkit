@@ -947,11 +947,19 @@ for name, (task, chosen) in tasks.items():
     calls.clear()
     assert values(evaluate, compiled, task, chosen, method=method) == expected, name
     assert calls, name
+
+result = evaluate(
+    compiled, tasks["loss"][0], method=method, generator=torch.Generator()
+)
+recorded = result.conditions["model"]["components"]
+assert recorded["parameterization"]["config"] == {"type": "subs"}, recorded
+assert all("unavailable" not in each for each in recorded.values()), recorded
 """
 
 
 def test_a_compiled_model_is_evaluated_with_a_method() -> None:
-    """The scores are those of the model inside. In a process of its own: the
+    """The scores are those of the model inside, and the record holds the
+    configurations of the method's components. In a process of its own: the
     first call of a compiled module replaces ``nn.Module.__init__`` for the
     rest of the process."""
     root = Path(__file__).parents[2]

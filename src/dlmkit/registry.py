@@ -408,18 +408,20 @@ def _replaced_error(cls: type, name: str, *, path: str) -> ComponentConfigError:
 
 
 _ARGUMENTLESS_INITS = (
-    # torch.nn.Module.__init__ takes *args and **kwargs only to reject them
-    # with a message of its own; a module that does not define __init__ takes
-    # no argument. Named rather than imported, so this module stays free of
-    # torch.
-    ("torch.nn.modules.module", "Module.__init__"),
+    # A class whose __init__ is one of these takes no argument, though the
+    # function's own signature is variadic (torch.nn.Module.__init__ takes
+    # *args and **kwargs only to reject them with a message of its own). Named
+    # rather than imported, so this module stays free of torch. The class that
+    # defines __init__ is named, not the function: torch puts another function
+    # in nn.Module.__init__ when a compiled module is first called.
+    ("builtins", "object"),
+    ("torch.nn.modules.module", "Module"),
 )
 
 
 def _parameters(cls: type) -> list[inspect.Parameter]:
-    init = cls.__init__
-    where = (getattr(init, "__module__", None), getattr(init, "__qualname__", None))
-    if init is object.__init__ or where in _ARGUMENTLESS_INITS:
+    definer = next(base for base in cls.__mro__ if "__init__" in vars(base))
+    if (definer.__module__, definer.__qualname__) in _ARGUMENTLESS_INITS:
         return []
     # The signature of the class, which omits `self`.
     return list(inspect.signature(cls).parameters.values())
