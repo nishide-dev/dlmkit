@@ -114,7 +114,6 @@ context.
 
 import contextlib
 import math
-import operator
 import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
@@ -295,6 +294,51 @@ class _GammaBounds(nn.Module):
             device=self.endpoint_values.device,
         )
         init.copy_(self.endpoint_values, values)
+
+
+def _inside_adapters(layer: nn.Module, weight: str, network: str) -> nn.Module:
+    """The module that holds ``weight``, for a direct read: ``layer``, or the
+    one inside the layers that PEFT put around it, which are refused while an
+    adapter of theirs acts in their call only.
+
+    PEFT adds an adapter in the call of its own layer, which does not run
+    here; a direct read gives the weight inside, with the adapters that are
+    merged into it. That is the weight to use when every active adapter is
+    merged and, if none is merged, when the adapters are disabled. PEFT's
+    layers can be nested (adapters of several types), each with its own
+    state, and one around a bare parameter does not pass the parameter on. A
+    module that PEFT trains whole (``modules_to_save``) is not such a layer:
+    it gives the active copy's weight itself.
+
+    Raises:
+        IncompatibleComponentsError: If an active adapter is not merged, or a
+            merged one is disabled.
+    """
+    # PEFT's adapter layers have both attributes; without them there is
+    # nothing to look at, and PEFT need not be installed.
+    while hasattr(layer, "base_layer") and hasattr(layer, "merged_adapters"):
+        adapter: Any = layer
+        merged = set(adapter.merged_adapters)
+        active = adapter._get_available_adapters().intersection(adapter.active_adapters)
+        if adapter.disable_adapters and merged:
+            raise IncompatibleComponentsError(
+                f"{network} cannot read {weight}: a PEFT adapter of this layer "
+                "is disabled but still merged into the weight. The network reads "
+                "the weight outside the layer's own call, where PEFT would take "
+                "the adapter out, and the result would be the adapted model's. "
+                "Call unmerge_adapter() on the PEFT model before disabling it"
+            )
+        if not adapter.disable_adapters and active - merged:
+            raise IncompatibleComponentsError(
+                f"{network} cannot read {weight}: the layer has an active PEFT "
+                "adapter that is not merged. The network reads the weight outside "
+                "the layer's own call, where PEFT applies the adapter, and the "
+                "adapter would be ignored. Merge it with merge_and_unload(), or "
+                "adapt the backbone's layers and diffusion_head and not the "
+                "replaid_* modules"
+            )
+        layer = adapter.base_layer
+    return layer
 
 
 def _fresh(mask: Tensor) -> Tensor:
@@ -669,12 +713,17 @@ class NemotronLabsSigmaModel(DiffusionPreTrainedModel, Ministral3PreTrainedModel
         product of a CPU tensor with it is uninitialised memory, without an
         error. A hook that loads the weights for the whole network's call
         (Accelerate's ``preload_module_classes``) has replaced the placeholder
-        by then, inside that call only.
+        by then, inside that call only. A PEFT adapter of that module does not
+        act either (:func:`_inside_adapters`).
 
         Raises:
-            IncompatibleComponentsError: If the parameter is a placeholder.
+            IncompatibleComponentsError: If the parameter is a placeholder, or
+                the module has an active adapter that is not merged or a merged
+                one that is disabled.
         """
-        parameter = operator.attrgetter(name)(self)
+        path, _, own_name = name.rpartition(".")
+        module = _inside_adapters(self.get_submodule(path), name, type(self).__name__)
+        parameter: Tensor = getattr(module, own_name)
         if parameter.device.type == "meta":
             raise IncompatibleComponentsError(
                 f"{type(self).__name__} cannot read {name} while it is offloaded: "
@@ -693,7 +742,8 @@ class NemotronLabsSigmaModel(DiffusionPreTrainedModel, Ministral3PreTrainedModel
         sampler forms its estimates of the clean embedding with it.
 
         Raises:
-            IncompatibleComponentsError: If the table is offloaded.
+            IncompatibleComponentsError: If the table is offloaded, or has a
+                PEFT adapter that is not merged.
         """
         table = self._in_place("replaid_embedding_matrix.matrix").float()
         return table / (
@@ -778,7 +828,8 @@ class NemotronLabsSigmaModel(DiffusionPreTrainedModel, Ministral3PreTrainedModel
             IncompatibleComponentsError: If a ``cache`` is given in training
                 mode with gradients enabled while gradient checkpointing is
                 on: transformers would run the checkpointed layers without
-                it.
+                it. Or if the call reads a weight of the ``replaid_*`` modules
+                that is offloaded or has a PEFT adapter that is not merged.
         """
         name = type(self).__name__
         config = self.config
