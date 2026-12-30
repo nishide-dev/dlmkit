@@ -45,7 +45,8 @@ of its own to what they do.
   reads, so a cache file written by an attacker can run code (CVE-2024-35515).
   DLMKit does not turn this cache on, and `HarnessLM` refuses it with an error
   before any stored response is read. If you use the cache with another model of
-  the harness, point it only at cache files that you created.
+  the harness, point it only at cache files that you created and that nobody you
+  do not trust can write to (the file and its directory).
 - **Where files come from.** `from_pretrained` does not check that the files are
   the ones you expect. Pass `revision=` with a commit to pin them.
 
