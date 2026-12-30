@@ -688,6 +688,91 @@ def test_an_arrow_points_from_its_start_to_its_end() -> None:
     assert down.cells.keys() == {(x, 9 - y) for x, y in up.cells}
 
 
+def _squares(svg: ElementTree.Element) -> dict[tuple[int, int], str]:
+    """The role of every square that a figure's paths fill."""
+    squares = {}
+    for path in svg.iterfind("{*}path"):
+        role = path.attrib["fill"].removeprefix("var(--dlm-").removesuffix(")")
+        runs = re.findall(r"M(\d+) (\d+)h(\d+)v1H\d+z", path.attrib["d"])
+        assert len(runs) == path.attrib["d"].count("M")
+        for x, y, width in runs:
+            for column in range(int(x), int(x) + int(width)):
+                squares[column, int(y)] = role
+    return squares
+
+
+def _arrows(squares: dict[tuple[int, int], str]) -> list[tuple[int, int, int]]:
+    """The column, the first row and the row of the tip of every vertical
+    arrow, found by its head: a tip with rows of three, five and seven squares
+    behind it, and nothing beside them."""
+    found = []
+    for x, tip in squares:
+        for back in (1, -1):
+            if (x, tip - back) not in squares and all(
+                ((x + side, tip + distance * back) in squares)
+                == (abs(side) <= distance)
+                for distance in range(4)
+                for side in range(-distance - 1, distance + 2)
+            ):
+                start = tip + 3 * back
+                while (x, start + back) in squares:
+                    start += back
+                found.append((x, start, tip))
+    return sorted(found)
+
+
+def test_the_arrows_drawn_lead_from_the_parts_to_the_calls() -> None:
+    # Read from the picture and not from the table of the calls alone: a table
+    # that is right does not show that its arrows were drawn.
+    svg = ElementTree.fromstring(figures.files()["model-method-sampler.svg"])
+    squares = _squares(svg)
+    labels = {text.text: float(text.attrib["y"]) for text in svg.iterfind("{*}text")}
+
+    def edge(x: int, row: int, step: int) -> tuple[int, int, int]:
+        """The row, the first column and the width of the edge that is two
+        rows beyond the end of an arrow, with an empty row between them."""
+        assert (x, row + step) not in squares
+        row += 2 * step
+        left = right = x
+        assert (x, row) in squares, f"nothing at ({x}, {row})"
+        while (left - 1, row) in squares:
+            left -= 1
+        while (right + 1, row) in squares:
+            right += 1
+        return row, left, right - left + 1
+
+    parts = {(part.x, part.width): name for name, part in figures.PARTS.items()}
+    drawn = []
+    for x, start, tip in _arrows(squares):
+        step = 1 if tip > start else -1
+        part_row, *part_box = edge(x, start, -step)
+        call_row, left, width = edge(x, tip, step)
+        part = parts[part_box[0], part_box[1]]
+        # The arrow starts at the edge of the part that faces the call.
+        held = [labels[text] for text in figures.PARTS[part].holds]
+        assert all((y - part_row) * step < 0 for y in held), part
+        # The calls on the far side of the edge that the tip points to.
+        calls = {
+            use
+            for use, (lines, _) in figures.USES.items()
+            if (labels[lines[0]] - call_row) * step > 0
+        }
+        drawn += [(use, part, left, width) for use in calls]
+
+    # The loss has a box over the parts it is given; the other two share one.
+    method = figures.PARTS["method"]
+    boxes = {
+        "training loss": (0, method.x + method.width),
+        "generation": (0, figures.WIDTH),
+        "evaluation": (0, figures.WIDTH),
+    }
+    assert sorted(drawn) == sorted(
+        (use, part, *boxes[use])
+        for use, (_, given) in figures.USES.items()
+        for part in given
+    )
+
+
 def test_the_model_method_sampler_figure_writes_calls_that_run() -> None:
     model = ddit(8, hidden_size=16, num_layers=1, num_heads=2, cond_dim=8)
     method = mdlm_method(mask_token_id=7)
