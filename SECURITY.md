@@ -39,6 +39,14 @@ of its own to what they do.
   lm-evaluation-harness can hold Python code, which the harness (0.4.13) runs
   when it loads or scores the task; it asks for confirmation only for tasks
   marked as unsafe.
+- **The response cache of lm-evaluation-harness.** The optional extra `lm-eval`
+  (alias `eval`) installs `sqlitedict`, which the harness (0.4.13) uses for its
+  response cache (`use_cache`). sqlitedict up to 2.1.0 unpickles the entries it
+  reads, so a cache file written by an attacker can run code (CVE-2024-35515).
+  DLMKit does not turn this cache on, and `HarnessLM` refuses it with an error
+  before any stored response is read. If you use the cache with another model of
+  the harness, point it only at cache files that you created and that nobody you
+  do not trust can write to (the file and its directory).
 - **Where files come from.** `from_pretrained` does not check that the files are
   the ones you expect. Pass `revision=` with a commit to pin them.
 
