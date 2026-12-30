@@ -524,13 +524,21 @@ def test_the_header_of_a_readme_leads_where_it_is_meant_to(
     header = _readme_header(path)
     section = next(row for row in README_SECTIONS if row[1] == "Supported versions")
     versions = f"#{_slug(section[column])}"
-    assert re.findall(r"\[[^\]<]+\]\(([^)]+)\)", header) == [
+    words = re.findall(r"\[([^\]<]+)\]\(([^)]+)\)", header)
+    assert [target for _, target in words] == [
         "https://nishide-dev.github.io/dlmkit/",
         f"{docs}index.md",
         f"{docs}models/index.md",
         f"{docs}validation/overview.md",
         other,
     ]
+    # With the order above, what each link is called. The Japanese names are
+    # not written here, so only the one in English is compared there.
+    names = [name for name, _ in words]
+    if path == README:
+        assert names[:4] == ["Documentation", "Get started", "Models", "Validation"]
+    else:
+        assert names[4] == "English"
     assert re.findall(r'\[<img src="([^"]+)"[^>]*>\]\(([^)]+)\)', header) == [
         (f"{docs}assets/readme/python.svg", versions),
         (f"{docs}assets/readme/built-on.svg", versions),
