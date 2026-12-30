@@ -745,6 +745,15 @@ def test_the_arrows_drawn_lead_from_the_parts_to_the_calls() -> None:
     drawn = []
     for x, start, tip in _arrows(squares):
         step = 1 if tip > start else -1
+        # In the colour of the text: one in the colour of the page, say, would
+        # be drawn and not seen.
+        shaft = {(x, row) for row in range(start, tip + step, step)}
+        head = {
+            (x + side, tip - distance * step)
+            for distance in range(4)
+            for side in range(-distance, distance + 1)
+        }
+        assert {squares[square] for square in shaft | head} == {"fg"}, (x, start, tip)
         part_row, *part_box = edge(x, start, -step)
         call_row, left, width = edge(x, tip, step)
         part = parts[part_box[0], part_box[1]]
