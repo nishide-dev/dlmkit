@@ -592,14 +592,16 @@ else:
 
 def test_a_component_without_arguments_after_a_compiled_module_ran() -> None:
     """The first call of a compiled module replaces ``nn.Module.__init__`` for
-    the rest of the process, so this runs in a process of its own."""
+    the rest of the process, so this runs in a process of its own; a warning
+    there fails."""
     run = subprocess.run(
-        [sys.executable, "-c", _AFTER_COMPILING],
+        [sys.executable, "-W", "error", "-c", _AFTER_COMPILING],
         capture_output=True,
         text=True,
         check=False,
     )
     assert run.returncode == 0, run.stderr
+    assert run.stderr == "", run.stderr
 
 
 def test_the_configuration_follows_a_replaced_attribute() -> None:
