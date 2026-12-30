@@ -506,6 +506,52 @@ def test_the_headers_of_the_readmes_are_the_same() -> None:
     ] == [link for link in links[1] if not link.startswith("#") and link != "README.md"]
 
 
+@pytest.mark.parametrize(
+    ("path", "docs", "root", "column", "other"),
+    [
+        (README, "docs/", "", 1, "docs/README-ja.md"),
+        (README_JA, "", "../", 2, "../README.md"),
+    ],
+    ids=["en", "ja"],
+)
+def test_the_header_of_a_readme_leads_where_it_is_meant_to(
+    path: Path, docs: str, root: str, column: int, other: str
+) -> None:
+    # Written out for each file as it stands there, so that the two cannot
+    # change together to a wrong target. A badge is named by its picture: a
+    # target that moves to another badge fails, which a list of the targets
+    # alone does not show.
+    header = _readme_header(path)
+    section = next(row for row in README_SECTIONS if row[1] == "Supported versions")
+    versions = f"#{_slug(section[column])}"
+    words = re.findall(r"\[([^\]<]+)\]\(([^)]+)\)", header)
+    assert [target for _, target in words] == [
+        "https://nishide-dev.github.io/dlmkit/",
+        f"{docs}index.md",
+        f"{docs}models/index.md",
+        f"{docs}validation/overview.md",
+        other,
+    ]
+    # With the order above, what each link is called. The Japanese names are
+    # not written here, so only the one in English is compared there.
+    names = [name for name, _ in words]
+    if path == README:
+        assert names[:4] == ["Documentation", "Get started", "Models", "Validation"]
+    else:
+        assert names[4] == "English"
+    assert re.findall(r'\[<img src="([^"]+)"[^>]*>\]\(([^)]+)\)', header) == [
+        (f"{docs}assets/readme/python.svg", versions),
+        (f"{docs}assets/readme/built-on.svg", versions),
+        (f"{docs}assets/readme/license.svg", f"{root}LICENSE"),
+        (f"{docs}assets/readme/status.svg", f"{docs}releases/README.md"),
+    ]
+    # The pictures that are no links: the logo and the band.
+    assert re.findall(r'(?<!\[)<img src="([^"]+)"', header) == [
+        f"{docs}assets/logo/wordmark.svg",
+        f"{docs}assets/readme/band.svg",
+    ]
+
+
 def test_the_badges_of_the_readme_state_what_the_package_declares() -> None:
     with (ROOT / "pyproject.toml").open("rb") as file:
         project = tomllib.load(file)["project"]
