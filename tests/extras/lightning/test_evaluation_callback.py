@@ -825,8 +825,8 @@ def test_every_process_of_a_ddp_fit_refuses(tmp_path: Path) -> None:
     # own, whatever is still running in it is stopped (SIGTERM, then SIGKILL
     # if it outlives that) whatever happens: bounded, not guaranteed (see
     # tests/support/sessions.py); the second process gets a few seconds to
-    # end after the launcher. The refusal takes about ten
-    # seconds on an idle machine; two minutes leave room for a loaded one.
+    # end after the launcher. The refusal ends far within the
+    # limit on an idle machine; two minutes leave room for a loaded one.
     result = run_sessions(
         {"launcher": [sys.executable, str(SCRIPT), str(tmp_path)]},
         output=tmp_path,

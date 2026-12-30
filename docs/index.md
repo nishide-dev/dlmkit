@@ -123,8 +123,8 @@ MDLM at a small size: the network is a transformers model, and the method
 (masked diffusion, SUBS and the MDLM objective) an object outside it. The loss
 comes from the method, and a sampler generates from the two, with
 the random numbers of both drawn from the generator given. Several published
-models also have a `generate` ([Loading weights](models/loading.md)). It runs on the CPU in
-a few seconds, without downloads.
+models also have a `generate` ([Loading weights](models/loading.md)). It runs on the CPU,
+without downloads.
 
 ```python
 import torch

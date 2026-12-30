@@ -1,7 +1,7 @@
 """MAUVE through mauve-text, on features that DLMKit passes to it.
 
 The features are small random matrices (and, once, the tiny scorer's text
-features), so that each call takes a fraction of a second on the CPU. faiss
+features), so that each call is cheap on the CPU. faiss
 prints a line to standard error when it has fewer than 39 points per
 cluster, which the package's default number of clusters (a tenth of the
 points) always gives; it is not a Python warning.

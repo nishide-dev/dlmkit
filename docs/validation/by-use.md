@@ -30,13 +30,13 @@ A 28.6M masked diffusion model (MDLM's DDiT) was trained from scratch on 1,000 d
 
 - Confidence unmasking is above vanilla sampling on every seed. Seed 0 was inside its band, seeds 1 and 2 below it; the verdict is on the mean, as registered.
 - The puzzles solved are almost all in the easiest rating bucket. Two candidate causes have a measurable size, and neither can be decided from what the source publishes: how the test subset is composed (reweighting the per-bucket rates to the composition of the whole test split, a calculation made after the results and not used for the verdict, gives 16.85 %) and the training length (validation solves were still rising at the last checkpoints).
-- Noted after registration: the band's justification assumed that the three seeds' evaluations are independent, which they are not (they share the same 1,000 puzzles), so its "below 1 % chance of falling outside" is not shown for this evaluation. The seed 1 training took 69.7 minutes, over the one-hour limit per run (seeds 0 and 2 were within it).
+- Noted after registration: the band's justification assumed that the three seeds' evaluations are independent, which they are not (they share the same 1,000 puzzles), so its "below 1 % chance of falling outside" is not shown for this evaluation. The seed 1 training ran over the one-hour limit per run (seeds 0 and 2 were within it).
 
 Scripts: `experiments/sudoku_validation/`. Protocol and results: [sudoku-validation.md](https://github.com/nishide-dev/dlmkit/blob/v0.1.2/docs/results/sudoku-validation.md) at `v0.1.2`.
 
 ## QLoRA fine-tuning of LLaDA-8B-Instruct
 
-A 4-bit NF4 base with LoRA of rank 16 on the seven linear layers was trained for 2,984 steps on 4 x 4 Sudoku training pairs whose puzzle strings exclude every test puzzle (50 minutes on one NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition GPU, one training seed). It was evaluated on the 256 test puzzles of the d1 convention, with the recorded zero-shot settings, on the same hardware.
+A 4-bit NF4 base with LoRA of rank 16 on the seven linear layers was trained for 2,984 steps on 4 x 4 Sudoku training pairs whose puzzle strings exclude every test puzzle (on one NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition GPU, one training seed). It was evaluated on the 256 test puzzles of the d1 convention, with the recorded zero-shot settings, on the same hardware.
 
 | Model | Cell accuracy | Puzzles fully solved |
 |---|---|---|

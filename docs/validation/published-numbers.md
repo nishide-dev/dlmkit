@@ -45,10 +45,10 @@ The bands are conventions carried over from the [BD3-LM Table 4 comparison](bd3l
 
 *Precision pair.*
 
-| Run | Rows | Truncated NELBO, nats per token | Network calls | Seconds | Peak memory |
-|---|---|---|---|---|---|
-| float32, autocast disabled | 8,192 | 3.110861 | 512 | 207 | 26.7 GiB |
-| bfloat16 autocast | 8,192 | 3.111289 | 512 | 88 | 23.9 GiB |
+| Run | Rows | Truncated NELBO, nats per token | Network calls | Peak memory |
+|---|---|---|---|---|
+| float32, autocast disabled | 8,192 | 3.110861 | 512 | 26.7 GiB |
+| bfloat16 autocast | 8,192 | 3.111289 | 512 | 23.9 GiB |
 
 The pairing was verified: the same rows, the same settings and identical input hashes at all 512 network calls. The hook observed autocast off in the float32 run and bfloat16 in the bfloat16 run, with float32 parameters in both. `D = +0.0429%` and `SE_D = 0.0019%`, so `abs(D) + 2 SE_D` is below 0.3%. By the rule, the later runs used bfloat16 autocast.
 
@@ -59,7 +59,7 @@ The pairing was verified: the same rows, the same settings and identical input h
 | 110,473 | 3.139021 | 23.154 | 0.245% | 22.98 (Table 4) | +0.757% | +0.267% to +1.246% | **consistent** |
 | — | — | — | — | 23.21 (MDLM Table 2), no verdict | −0.242% | −0.731% to +0.248% | — |
 
-By the registered rule, the result is **consistent**: the pinned Hub checkpoint's paper-scale truncated estimate under this protocol is within 1% of 22.98. The interval `d ± 2 SE` straddles the 1% boundary of the band. The run took 1,222 seconds for 6,906 network calls.
+By the registered rule, the result is **consistent**: the pinned Hub checkpoint's paper-scale truncated estimate under this protocol is within 1% of 22.98. The interval `d ± 2 SE` straddles the 1% boundary of the band. The run made 6,906 network calls.
 
 *Descriptive pair (no verdict).* On the same 16,384 rows with the same seed:
 

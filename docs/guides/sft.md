@@ -4,7 +4,7 @@ This guide fine-tunes a masked diffusion language model on conversations
 (supervised fine-tuning, SFT) with DLMKit's public API, transformers'
 tokenizer and chat templates, and `DiffusionTrainer`, DLMKit's subclass of
 transformers' `Trainer`. It uses a tiny randomly initialised LLaDA network and a word-level
-tokenizer built in memory, so every block runs in seconds on the CPU and
+tokenizer built in memory, so every block runs on the CPU and
 nothing is downloaded; with a published model, the same steps take its
 tokenizer and weights ([Loading weights](../models/loading.md)). The test
 suite runs the plain Python blocks in order. Each extra's tests run its

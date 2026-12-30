@@ -886,9 +886,8 @@ def test_every_process_of_a_distributed_run_refuses(tmp_path: Path) -> None:
     # torch's launcher starts two processes on a free port; in a session of
     # their own, whatever is still running in it is stopped (SIGTERM, then SIGKILL
     # if it outlives that) whatever happens: bounded, not guaranteed (see
-    # tests/support/sessions.py). The refusal takes about
-    # ten seconds on an idle machine; two minutes leave room for a loaded
-    # one.
+    # tests/support/sessions.py). The refusal ends far within
+    # the limit on an idle machine; two minutes leave room for a loaded one.
     command = [
         sys.executable,
         "-m",

@@ -76,7 +76,7 @@ def weights_sha256(model: torch.nn.Module) -> str:
     included; non-persistent buffers (not in the state dict) are not; a tied
     tensor counts under each of its names. The order in which modules
     register their tensors does not matter. The cost is one read (and a CPU
-    copy) of every entry: for a model of several GB, seconds to minutes.
+    copy) of every entry, so it grows with the size of the model.
     """
     digest = hashlib.sha256()
     state = model.state_dict()

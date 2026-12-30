@@ -234,8 +234,8 @@ def test_the_equation_search_is_linear_on_a_long_answer() -> None:
 
     started = time.perf_counter()
     assert extract_countdown_expression("1" * 200_000) == "1" * 200_000
-    # A quadratic search takes minutes on this input; a linear one well
-    # under a second. The bound is generous for a loaded machine.
+    # A quadratic search goes far over the bound on this input; a linear one
+    # stays far below it. The bound is generous for a loaded machine.
     assert time.perf_counter() - started < 10.0
 
 

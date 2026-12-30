@@ -3,7 +3,7 @@
 This guide takes an idea for a new method to a training run and one
 evaluation number, using only DLMKit's public API. You write the component
 your idea changes, put it into a method built from a preset, train a small
-network with it on the CPU for a few seconds, save and reload the network, generate from it and
+network with it on the CPU for 100 steps, save and reload the network, generate from it and
 estimate its NELBO (negative evidence lower bound). Every code block on this page runs as written,
 in order, like the cells of a notebook (the test-suite runs them).
 
