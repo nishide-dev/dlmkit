@@ -388,6 +388,23 @@ def test_the_footer_holds_the_page_links_only() -> None:
     assert "Apache-2.0" in home
 
 
+def test_only_the_page_links_leave_room_for_the_contents_button() -> None:
+    # The theme writes the element of the links (.md-footer__inner) only on a
+    # page that has a previous or a next one, and the footer on every page.
+    # The room belongs to the links: a page without them has none.
+    css = re.sub(r"/\*.*?\*/", "", _css(), flags=re.DOTALL)
+    room = [
+        (selector.strip(), declaration)
+        for selectors, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+        for selector in selectors.split(",")
+        if ".md-footer" in selector
+        for declaration in re.findall(r"\b((?:padding|margin|height)[^;]*);", body)
+    ]
+    assert room == [(".md-footer__inner", "padding-bottom: 3.6rem")]
+    narrow = "@media (max-width: 59.984375em) {\n  .md-footer__inner {"
+    assert narrow in css
+
+
 def test_the_top_of_the_home_page_fills_the_first_screen() -> None:
     # A minimum and not a height: on a low window the content is higher than
     # the screen and is not cut off. The maximum is inside the minimum, for

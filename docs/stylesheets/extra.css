@@ -291,10 +291,11 @@ body {
 
 /* Where the page's contents are a button in the lower right corner, the links
    end above it: at the end of the page it would cover the arrow of the next
-   page's link. */
+   page's link. The room is part of the element that holds the links, which a
+   page without them does not have: 3.4rem and the theme's padding of 0.2rem. */
 @media (max-width: 59.984375em) {
-  .md-footer {
-    padding-bottom: 3.4rem;
+  .md-footer__inner {
+    padding-bottom: 3.6rem;
   }
 }
 
