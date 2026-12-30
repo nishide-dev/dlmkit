@@ -553,6 +553,55 @@ def test_a_component_without_arguments() -> None:
     assert isinstance(from_config({"type": "subs"}), SUBSParameterization)
 
 
+_AFTER_COMPILING = """
+import torch
+from torch import nn
+
+from dlmkit.parameterizations import SoftmaxParameterization
+from dlmkit.registry import from_config, register, to_config
+
+original = nn.Module.__init__
+torch.compile(nn.Linear(2, 2), backend="eager")(torch.zeros(1, 2))
+assert nn.Module.__init__ is not original, "torch replaced nothing"
+
+assert to_config(SoftmaxParameterization()) == {"type": "softmax"}
+assert isinstance(from_config({"type": "softmax"}), SoftmaxParameterization)
+
+
+@register("test.argumentless")
+class Argumentless(SoftmaxParameterization):
+    pass
+
+
+assert to_config(Argumentless()) == {"type": "test.argumentless"}
+
+
+class Variadic(SoftmaxParameterization):
+    def __init__(self, *args):
+        super().__init__()
+
+
+try:
+    register("test.variadic")(Variadic)
+except TypeError as error:
+    assert "*args" in str(error)
+else:
+    raise AssertionError("a constructor with *args was registered")
+"""
+
+
+def test_a_component_without_arguments_after_a_compiled_module_ran() -> None:
+    """The first call of a compiled module replaces ``nn.Module.__init__`` for
+    the rest of the process, so this runs in a process of its own."""
+    run = subprocess.run(
+        [sys.executable, "-c", _AFTER_COMPILING],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode == 0, run.stderr
+
+
 def test_the_configuration_follows_a_replaced_attribute() -> None:
     objective = MDLMObjective()
     objective.time_sampler = UniformTimeSampler(eps=0.1)
