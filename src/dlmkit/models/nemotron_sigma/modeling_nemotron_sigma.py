@@ -114,7 +114,6 @@ context.
 
 import contextlib
 import math
-import operator
 import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
@@ -297,17 +296,19 @@ class _GammaBounds(nn.Module):
         init.copy_(self.endpoint_values, values)
 
 
-def _check_adapter_in_weight(layer: nn.Module, weight: str, network: str) -> None:
-    """Refuse to read ``weight`` of ``layer`` directly while a PEFT adapter of
-    the layer acts in the layer's call only.
+def _inside_adapters(layer: nn.Module, weight: str, network: str) -> nn.Module:
+    """The module that holds ``weight``, for a direct read: ``layer``, or the
+    one inside the layers that PEFT put around it, which are refused while an
+    adapter of theirs acts in their call only.
 
-    PEFT puts its own layer around the one it adapts and adds the adapter in
-    that layer's call, which does not run here; a direct read gives the
-    weight inside, with the adapters that are merged into it. That is the
-    weight to use once the adapter is merged, and also while no adapter of the
-    layer is active or, if none is merged, while they are disabled. A module
-    that PEFT trains whole (``modules_to_save``) gives the active copy's
-    weight and is not looked at.
+    PEFT adds an adapter in the call of its own layer, which does not run
+    here; a direct read gives the weight inside, with the adapters that are
+    merged into it. That is the weight to use when every active adapter is
+    merged and, if none is merged, when the adapters are disabled. PEFT's
+    layers can be nested (adapters of several types), each with its own
+    state, and one around a bare parameter does not pass the parameter on. A
+    module that PEFT trains whole (``modules_to_save``) is not such a layer:
+    it gives the active copy's weight itself.
 
     Raises:
         IncompatibleComponentsError: If an active adapter is not merged, or a
@@ -315,28 +316,29 @@ def _check_adapter_in_weight(layer: nn.Module, weight: str, network: str) -> Non
     """
     # PEFT's adapter layers have both attributes; without them there is
     # nothing to look at, and PEFT need not be installed.
-    if not (hasattr(layer, "base_layer") and hasattr(layer, "merged_adapters")):
-        return
-    adapter: Any = layer
-    if adapter.disable_adapters:
-        if adapter.merged_adapters:
+    while hasattr(layer, "base_layer") and hasattr(layer, "merged_adapters"):
+        adapter: Any = layer
+        merged = set(adapter.merged_adapters)
+        active = adapter._get_available_adapters().intersection(adapter.active_adapters)
+        if adapter.disable_adapters and merged:
             raise IncompatibleComponentsError(
-                f"{network} cannot read {weight}: the PEFT adapter of this layer "
+                f"{network} cannot read {weight}: a PEFT adapter of this layer "
                 "is disabled but still merged into the weight. The network reads "
                 "the weight outside the layer's own call, where PEFT would take "
                 "the adapter out, and the result would be the adapted model's. "
                 "Call unmerge_adapter() on the PEFT model before disabling it"
             )
-        return
-    active = adapter._get_available_adapters().intersection(adapter.active_adapters)
-    if active and not adapter.merged_adapters:
-        raise IncompatibleComponentsError(
-            f"{network} cannot read {weight}: the layer has a PEFT adapter that is "
-            "not merged. The network reads the weight outside the layer's own "
-            "call, where PEFT applies the adapter, and the adapter would be "
-            "ignored. Merge it with merge_and_unload(), or adapt the backbone's "
-            "layers and diffusion_head and not the replaid_* modules"
-        )
+        if not adapter.disable_adapters and active - merged:
+            raise IncompatibleComponentsError(
+                f"{network} cannot read {weight}: the layer has an active PEFT "
+                "adapter that is not merged. The network reads the weight outside "
+                "the layer's own call, where PEFT applies the adapter, and the "
+                "adapter would be ignored. Merge it with merge_and_unload(), or "
+                "adapt the backbone's layers and diffusion_head and not the "
+                "replaid_* modules"
+            )
+        layer = adapter.base_layer
+    return layer
 
 
 def _fresh(mask: Tensor) -> Tensor:
@@ -712,16 +714,16 @@ class NemotronLabsSigmaModel(DiffusionPreTrainedModel, Ministral3PreTrainedModel
         error. A hook that loads the weights for the whole network's call
         (Accelerate's ``preload_module_classes``) has replaced the placeholder
         by then, inside that call only. A PEFT adapter of that module does not
-        act either (:func:`_check_adapter_in_weight`).
+        act either (:func:`_inside_adapters`).
 
         Raises:
             IncompatibleComponentsError: If the parameter is a placeholder, or
                 the module has an active adapter that is not merged or a merged
                 one that is disabled.
         """
-        module = self.get_submodule(name.rpartition(".")[0])
-        _check_adapter_in_weight(module, name, type(self).__name__)
-        parameter = operator.attrgetter(name)(self)
+        path, _, own_name = name.rpartition(".")
+        module = _inside_adapters(self.get_submodule(path), name, type(self).__name__)
+        parameter: Tensor = getattr(module, own_name)
         if parameter.device.type == "meta":
             raise IncompatibleComponentsError(
                 f"{type(self).__name__} cannot read {name} while it is offloaded: "

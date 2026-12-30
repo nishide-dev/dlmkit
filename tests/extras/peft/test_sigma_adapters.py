@@ -17,7 +17,8 @@ from typing import Any, cast
 
 import pytest
 import torch
-from peft import LoraConfig, PeftModel, get_peft_model
+from peft import LoHaConfig, LoraConfig, PeftModel, get_peft_model
+from peft.tuners.tuners_utils import BaseTunerLayer
 from torch import nn
 from transformers import DynamicCache
 
@@ -310,4 +311,94 @@ def test_an_adapter_that_is_not_active_is_not_refused(tmp_path: Path) -> None:
     assert_same_bits(_logits(adapted), expected, "logits")
     adapted.set_adapter("input")
     with pytest.raises(IncompatibleComponentsError, match="replaid_input_linear"):
+        _logits(adapted)
+
+
+def test_an_active_adapter_inside_an_inactive_one_is_refused(tmp_path: Path) -> None:
+    """PEFT's mixed model puts the layer of one adapter type around that of
+    another; each has its own state."""
+    write_published(tmp_path, torch.float32)
+    network = _model(tmp_path)
+    base = _logits(network)
+    layer = "replaid_input_linear"
+    mixed: Any = get_peft_model(
+        network, LoraConfig(r=4, target_modules=[layer]), "inner", mixed=True
+    )
+    mixed.add_adapter("outer", LoHaConfig(r=4, target_modules=[layer]))
+    outer: Any = network.get_submodule(layer)
+    assert hasattr(outer, "hada_w1_a") and hasattr(outer.base_layer, "lora_A")
+    with torch.no_grad():
+        outer.base_layer.lora_B["inner"].weight.fill_(0.2)
+    mixed.set_adapter("inner")
+    assert not outer._get_available_adapters() & set(outer.active_adapters)
+    with pytest.raises(
+        IncompatibleComponentsError, match=_not_merged(rf"{layer}\.weight")
+    ):
+        _logits(network)
+    with mixed.disable_adapter():
+        assert_same_bits(_logits(network), base, layer)
+    assert mixed.merge_and_unload() is network
+    assert not torch.equal(_logits(network), base)
+
+
+def test_every_active_adapter_must_be_merged(tmp_path: Path) -> None:
+    """Of two active adapters on one layer, merging one by its name is not
+    enough."""
+    write_published(tmp_path, torch.float32)
+    adapted = _adapt(_model(tmp_path), target_modules=["replaid_input_linear"])
+    adapted.add_adapter(
+        "second", LoraConfig(r=4, target_modules=["replaid_input_linear"])
+    )
+    tuner = cast(Any, adapted.base_model)
+    tuner.set_adapter(["default", "second"])
+    tuner.merge_adapter(adapter_names=["default"])
+    match = _not_merged(r"replaid_input_linear\.weight")
+    with pytest.raises(IncompatibleComponentsError, match=match):
+        _logits(adapted)
+    tuner.unmerge_adapter()
+    tuner.merge_adapter()
+    _logits(adapted)
+
+
+def test_the_table_is_read_inside_an_adapter_layer_in_the_allowed_states(
+    tmp_path: Path,
+) -> None:
+    """PEFT's layer around the table does not pass ``matrix`` on. Disabled or
+    not active, the table is the stored one; merged without unloading, it has
+    the adapter; disabled then, it is refused."""
+    write_published(tmp_path, torch.float32)
+    network = _model(tmp_path)
+    base, table = _logits(network), network.normalized_embedding_matrix()
+    adapted = _adapt(
+        network,
+        target_modules=[],
+        target_parameters=["replaid_embedding_matrix.matrix"],
+    )
+    with adapted.disable_adapter():
+        assert_same_bits(_logits(adapted), base, "logits")
+        assert_same_bits(network.normalized_embedding_matrix(), table, "table")
+    # A new adapter does not act: PEFT starts it at zero.
+    adapted.add_adapter("other", LoraConfig(r=4, target_modules=ATTENTION))
+    adapted.set_adapter("other")
+    assert_same_bits(_logits(adapted), base, "logits")
+    adapted.set_adapter("default")
+    tuner = cast(Any, adapted.base_model)
+    tuner.merge_adapter()
+    assert not torch.equal(_logits(adapted), base)
+    with (
+        adapted.disable_adapter(),
+        pytest.raises(IncompatibleComponentsError, match="disabled"),
+    ):
+        _logits(adapted)
+
+
+def test_an_adapter_layer_that_does_not_list_its_adapters_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check never passes because it could not ask."""
+    write_published(tmp_path, torch.float32)
+    network = _model(tmp_path)
+    adapted = _adapt(network, target_modules=["replaid_input_linear"])
+    monkeypatch.delattr(BaseTunerLayer, "_get_available_adapters")
+    with pytest.raises(AttributeError, match="_get_available_adapters"):
         _logits(adapted)
