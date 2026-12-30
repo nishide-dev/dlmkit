@@ -882,6 +882,10 @@ The guarantees of this document are only for log-linear `α_t = 1 − (1 − ε)
 
 The following script is run by `tests/test_docs.py` (which runs the Python blocks of this document in order, in one namespace). The numbers cited in the sections above are the output of this script.
 
+The script starts with an `exp` of one element, whose result is not used. Where PyTorch computes `exp` and `log` of float64 CPU tensors with Intel MKL, the first such call of a process can return less accurate values for the elements of some threads when several threads make it at once ([pytorch/pytorch#209450](https://github.com/pytorch/pytorch/issues/209450) attributes this to a race in MKL's detection of the CPU). Measured with torch 2.15.0 on a CPU with AVX-512 and 28 threads, the first call had relative errors up to 3.3e-9 (`exp`) and 3.2e-11 (`log`) in some processes, often with the CPU build and, for `exp`, rarely with the CUDA build (`log` was not measured there); the calls after it were accurate to 2.2e-16. In this script the first call would be in the float64 normalisation of check 1, and `max |DWDSE - MDLM| / MDLM` was then up to 1.7e-9 with the CPU build. A tensor of one element is computed by one thread, so MKL is initialised before several threads use it.
+
+The tolerance of check 1, 1e-12, is one for float64 round-off: with one masked position the relative difference is `|sum_v p(v) - 1| / (-log p(x_0))`, where the numerator is at most 4.4e-16 in this script and the denominator is 2.8e-3 in the sequence with the largest difference, which gives at most 1.6e-13.
+
 ```python
 import itertools
 import math
@@ -898,6 +902,7 @@ from dlmkit.functional.masked import (
 )
 
 f64 = torch.float64
+torch.ones(1, dtype=f64).exp()  # initialise MKL's vector math on one thread, see above
 
 
 def marginal(alpha, pi):
