@@ -1,0 +1,209 @@
+{
+ "rule": {
+  "alpha": 0.0009765625,
+  "rho": 0.0009765625,
+  "alpha_fail": 0.0625,
+  "rho_fail": 0.0625,
+  "scale_floor": 0.0009765625
+ },
+ "seed": 0,
+ "flash_attn_rotary_sha256": "32ab1467e1b16b439c60bb4bf0eb231c83a4ab24da7101e4306a6a0036b67ba4",
+ "license_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+ "publishers": {
+  "duo": {
+   "repository": "s-sahoo/duo",
+   "commit": "9604c0bbf4be87d2700f5165df973f4f987e7aca",
+   "dit_sha256": "ba5a9c61d0ac068f709377f407a1a72fcca79ddb9c33158ee6ccfd7a591fddca"
+  },
+  "udlm": {
+   "repository": "kuleshov-group/discrete-diffusion-guidance",
+   "commit": "edb0f8c28b7caeb4ea7a06a2fee8d74ab6da1661",
+   "dit_sha256": "6cac83b6e069ccf05825dd9883c9f7335c63799d0d409de42ea02fe15e5ca0d8"
+  }
+ },
+ "tokenizers": {
+  "udlm": {
+   "repository": "google-bert/bert-base-uncased",
+   "revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
+   "tokenizer_json_sha256": "ce64fce797c24f68df90b40a3f74f579b336a493db14bd583fd520ea0d8c9a98"
+  },
+  "duo": {
+   "repository": "openai-community/gpt2",
+   "revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
+   "tokenizer_json_sha256": "8414cab924d8b9b33013f0d221c5862f365ee9be39c5c2bfae8a5a9e970478a6"
+  }
+ },
+ "targets": {
+  "udlm-lm1b": {
+   "publisher": "udlm",
+   "vocab_size": 30522,
+   "weights": {
+    "directory": "pretrained/models--kuleshov-group--udlm-lm1b/snapshots/00dfee2a0578719ea93739884173d4393906a8fd",
+    "files": {
+     "config.json": "6a81b36eddb898645c7562a39b5f8a60c125b1f26f8c065978cc4e610397e11a",
+     "model.safetensors": "066245589f1e513300f3b0a6dcb253fdefbf6db3058c6b1e52918dec177dc189"
+    }
+   },
+   "inputs_sha256": "af6658a7b2242022ff11d6e8b8a18197a15c56b60e89a99c4f9e9538cf38e7c4",
+   "outputs_sha256": null,
+   "control_case": "text-0.25-0.75",
+   "cases": {
+    "text-0.001-1": {
+     "tokens": "text",
+     "start": 0,
+     "length": 128,
+     "t": [
+      0.001,
+      1.0
+     ]
+    },
+    "text-0.25-0.75": {
+     "tokens": "text",
+     "start": 256,
+     "length": 128,
+     "t": [
+      0.25,
+      0.75
+     ]
+    },
+    "text-0.5-0.9": {
+     "tokens": "text",
+     "start": 512,
+     "length": 128,
+     "t": [
+      0.5,
+      0.9
+     ]
+    },
+    "random-0.25-0.75": {
+     "tokens": "random",
+     "length": 128,
+     "t": [
+      0.25,
+      0.75
+     ]
+    }
+   }
+  },
+  "duo": {
+   "publisher": "duo",
+   "vocab_size": 50258,
+   "weights": {
+    "directory": "pretrained/models--s-sahoo--duo/snapshots/ef8ad7a25a4bf9624306230913dd7ae5cb2a00bd",
+    "files": {
+     "config.json": "d133d602759160b42108668782c2ec154ddbb066873359cde89b42554af61c20",
+     "model.safetensors": "c9e98629579f5dc7c7fcf15cd10c66f585fd6cfa31a9ce4ac09255bc84ec9ad3"
+    }
+   },
+   "inputs_sha256": "69d7beaaba1681515f248d0c2a8c1d2148bfb9801e75145af76389f5d56da9d5",
+   "outputs_sha256": null,
+   "control_case": "text-0.25-0.75",
+   "cases": {
+    "text-0.001-1": {
+     "tokens": "text",
+     "start": 0,
+     "length": 128,
+     "t": [
+      0.001,
+      1.0
+     ]
+    },
+    "text-0.25-0.75": {
+     "tokens": "text",
+     "start": 256,
+     "length": 128,
+     "t": [
+      0.25,
+      0.75
+     ]
+    },
+    "text-0.5-0.9": {
+     "tokens": "text",
+     "start": 512,
+     "length": 128,
+     "t": [
+      0.5,
+      0.9
+     ]
+    },
+    "random-0.25-0.75": {
+     "tokens": "random",
+     "length": 128,
+     "t": [
+      0.25,
+      0.75
+     ]
+    },
+    "text-1024-0.25-0.75": {
+     "tokens": "text",
+     "start": 0,
+     "length": 1024,
+     "t": [
+      0.25,
+      0.75
+     ]
+    }
+   }
+  },
+  "duo-distilled": {
+   "publisher": "duo",
+   "vocab_size": 50258,
+   "weights": {
+    "directory": "pretrained/models--s-sahoo--duo-distilled/snapshots/08ee71faabfc0e2eaaa6cb1833ed3a486931ef2b",
+    "files": {
+     "config.json": "5c4f85638cb277355344c47c31b43b3c47fd4d9e6f932e30b56ff8f4f76317e1",
+     "model.safetensors": "c4b66c48780483f7079e47b1a56e6245a12d83057533455f447e822ef20fe93f"
+    }
+   },
+   "inputs_sha256": "69d7beaaba1681515f248d0c2a8c1d2148bfb9801e75145af76389f5d56da9d5",
+   "outputs_sha256": null,
+   "control_case": "text-0.25-0.75",
+   "cases": {
+    "text-0.001-1": {
+     "tokens": "text",
+     "start": 0,
+     "length": 128,
+     "t": [
+      0.001,
+      1.0
+     ]
+    },
+    "text-0.25-0.75": {
+     "tokens": "text",
+     "start": 256,
+     "length": 128,
+     "t": [
+      0.25,
+      0.75
+     ]
+    },
+    "text-0.5-0.9": {
+     "tokens": "text",
+     "start": 512,
+     "length": 128,
+     "t": [
+      0.5,
+      0.9
+     ]
+    },
+    "random-0.25-0.75": {
+     "tokens": "random",
+     "length": 128,
+     "t": [
+      0.25,
+      0.75
+     ]
+    },
+    "text-1024-0.25-0.75": {
+     "tokens": "text",
+     "start": 0,
+     "length": 1024,
+     "t": [
+      0.25,
+      0.75
+     ]
+    }
+   }
+  }
+ }
+}
