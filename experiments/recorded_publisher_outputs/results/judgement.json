@@ -1,0 +1,173 @@
+{
+ "elf-b": {
+  "verdict": "pass",
+  "problems": [],
+  "judged": 16,
+  "elements": 275546112,
+  "not_passed": [],
+  "largest": {
+   "case": "denoise-tau0.75-omega1-random-sc",
+   "boundary": "x0",
+   "elements": 1048576,
+   "passed": 1048576,
+   "failed": 0,
+   "scale": 0.4128613290399201,
+   "largest": 6.843121318539227e-05,
+   "outcome": "pass"
+  },
+  "control": {
+   "elements": 1048576,
+   "passed": 1837,
+   "failed": 929309,
+   "scale": 0.37699563701150957,
+   "largest": 11.503115377667328,
+   "outcome": "fail"
+  },
+  "reported": {
+   "largest_logit": {
+    "decode-tau1-omega1-zero-sc": {
+     "tokens": 2048,
+     "differ": 0
+    },
+    "decode-tau1-omega1-random-sc": {
+     "tokens": 2048,
+     "differ": 0
+    },
+    "decode-tau1-omega3-zero-sc": {
+     "tokens": 2048,
+     "differ": 0
+    },
+    "decode-tau1-omega3-random-sc": {
+     "tokens": 2048,
+     "differ": 0
+    }
+   }
+  },
+  "record": "elf-b-1.json",
+  "commit": "fa851eecd1c2fb376e4621d527092c9b46867334",
+  "config_sha256": "e510026a9a9d77c13fc05f2432673c9fc7c9f92e5f96fcb904600c056813ba4b",
+  "environment": {
+   "python": "3.11.17",
+   "torch": "2.15.0+cu132",
+   "transformers": "5.26.0",
+   "device": "cpu",
+   "dtype": "float32",
+   "threads": 4,
+   "cpu_capability": "AVX512"
+  },
+  "attempts": [
+   {
+    "record": "elf-b-1.json",
+    "commit": "fa851eecd1c2fb376e4621d527092c9b46867334",
+    "error": null
+   }
+  ]
+ },
+ "sedd-small": {
+  "verdict": "pass",
+  "problems": [],
+  "judged": 556,
+  "elements": 523576745,
+  "not_passed": [],
+  "largest": {
+   "case": "batch-t0.5",
+   "boundary": "B10",
+   "elements": 1572864,
+   "passed": 1572864,
+   "failed": 0,
+   "scale": 39.00416192361058,
+   "largest": 0.0019075363191873112,
+   "outcome": "pass"
+  },
+  "control": {
+   "elements": 3216512,
+   "passed": 2590,
+   "failed": 3044209,
+   "scale": 9.729964721462995,
+   "largest": 2.3087087813805525,
+   "outcome": "fail"
+  },
+  "reported": {
+   "noise": {
+    "outcome": "inconclusive",
+    "not_passed": {
+     "seq0-t1": 1.8637896932844136e-06,
+     "seq1-t1": 1.8637896932844136e-06,
+     "seq2-t1": 1.8637896932844136e-06,
+     "seq3-t1": 1.8637896932844136e-06,
+     "seq0-allmasked": 1.8637896932844136e-06
+    },
+    "largest": 1.8637896932844136e-06
+   }
+  },
+  "record": "sedd-small-1.json",
+  "commit": "fa851eecd1c2fb376e4621d527092c9b46867334",
+  "config_sha256": "e510026a9a9d77c13fc05f2432673c9fc7c9f92e5f96fcb904600c056813ba4b",
+  "environment": {
+   "python": "3.11.17",
+   "torch": "2.15.0+cu132",
+   "transformers": "5.26.0",
+   "device": "cpu",
+   "dtype": "float32",
+   "threads": 4,
+   "cpu_capability": "AVX512"
+  },
+  "attempts": [
+   {
+    "record": "sedd-small-1.json",
+    "commit": "fa851eecd1c2fb376e4621d527092c9b46867334",
+    "error": null
+   }
+  ]
+ },
+ "sedd-noeos-owt": {
+  "verdict": "pass",
+  "problems": [],
+  "judged": 528,
+  "elements": 474073600,
+  "not_passed": [],
+  "largest": {
+   "case": "seq0-t0.001",
+   "boundary": "E",
+   "elements": 786432,
+   "passed": 786432,
+   "failed": 0,
+   "scale": 0.27715478651639364,
+   "largest": 0.0,
+   "outcome": "pass"
+  },
+  "control": {
+   "elements": 3216512,
+   "passed": 4757,
+   "failed": 2900850,
+   "scale": 9.497379645435696,
+   "largest": 2.5428035973181506,
+   "outcome": "fail"
+  },
+  "reported": {
+   "earlier_rule": {
+    "outcome": "pass",
+    "not_passed": {}
+   }
+  },
+  "record": "sedd-noeos-owt-1.json",
+  "commit": "fa851eecd1c2fb376e4621d527092c9b46867334",
+  "config_sha256": "e510026a9a9d77c13fc05f2432673c9fc7c9f92e5f96fcb904600c056813ba4b",
+  "environment": {
+   "python": "3.11.17",
+   "torch": "2.15.0+cu132",
+   "transformers": "5.26.0",
+   "device": "cpu",
+   "dtype": "float32",
+   "threads": 8,
+   "cpu_capability": "AVX512"
+  },
+  "attempts": [
+   {
+    "record": "sedd-noeos-owt-1.json",
+    "commit": "fa851eecd1c2fb376e4621d527092c9b46867334",
+    "error": null
+   }
+  ]
+ }
+}

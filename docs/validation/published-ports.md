@@ -113,7 +113,8 @@ Checkpoints: `diffusiongemma-26b-a4b-it`. Status: **loading checked**.
 
 Checkpoints: `mdlm-owt`, `sedd-small`, `sedd-noeos-owt`, `udlm-lm1b`, `duo`, `duo-distilled`, `elf-b`. Status: **loading checked**.
 
-- **Why not validated.** No publisher's output or published number was compared with these classes for any of the seven. No such comparison was registered for 0.5.0 either.
+- **Why not validated.** The statuses are results of 0.5.0. For it no comparison with a publisher's output was registered for any of the seven, and none had been made with these classes. One was made after it, for three of them (next).
+- **Compared with the publishers' networks after 0.5.0**, for `elf-b`, `sedd-small` and `sedd-noeos-owt`: outputs of the publishers' networks that DLMKit's predecessor had recorded, against `ELF`, `SEDD` and `BD3LM`, in float32 on the CPU, by a rule registered before the run. All three passed. The value of the noise schedule is outside the verdict on `sedd-small`, and at `t = 1` it is still inconclusive under the earlier limit (1.9e-6 against 9.5e-7). For `sedd-noeos-owt` every compared value is the recorded one, bit for bit; that was looked at after the result and was not registered ([the comparison](#the-elf-b-and-sedd-networks-against-the-publishers-recorded-outputs)). It covers the networks on fixed inputs, not sampling, training or a GPU.
 - **The run for 0.5.0** (E): the loading and saving below, one test for each of the seven; all passed. The tests check the files' SHA-256.
 - **Loading**, in float32 on the CPU: `AutoModel` reads `mdlm-owt`, `sedd-noeos-owt`, `udlm-lm1b`, `duo` and `duo-distilled` with nothing missing, unexpected or mismatched. `convert_checkpoint` reads `sedd-small` and `elf-b`, keeping every tensor's bits (two matrices of ELF-B are transposed). A save of each reads back. Earlier runs: commits `cb8a656` ([MDLM](#the-publisher-named-mdlm-and-bd3-lm-models-on-the-published-files)) and `e0453d7` ([the other six](#the-publisher-named-sedd-udlm-duo-and-elf-models-on-the-published-files)), and the CPU run at `dba5e63`.
 - **Tests**, with local weights: `tests/models/ports/test_published_ddit.py::test_the_file_is_read_and_saved_as_it_is`, `tests/models/ports/test_published_score_ddit.py::test_the_file_is_read_and_saved_as_it_is`, `tests/models/ports/test_published_elf.py::test_the_checkpoint_is_converted_saved_and_read_back`.
@@ -121,7 +122,9 @@ Checkpoints: `mdlm-owt`, `sedd-small`, `sedd-noeos-owt`, `udlm-lm1b`, `duo`, `du
 - **Compared with the publishers, but with the composed model only**, and not repeated with these classes:
   - the logits of `udlm-lm1b` and `duo` against the publishers' networks on the CPU, at commit `d138b12` ([UDLM and Duo](../models/udlm-and-duo.md#agreement-with-the-publishers-code)). `duo-distilled` was not compared. The current methods and samplers of UDLM and Duo were compared with the publishers' sampling loops, on a stand-in network and not on these files (same section);
   - published numbers, for `mdlm-owt`, `sedd-small`, `duo` and `udlm-lm1b` ([Comparisons with published numbers](published-numbers.md)).
-- **Not verified:** that `SEDD` or `ELF` agrees with its publisher's code, with any class of DLMKit's.
+- **Not verified:**
+  - that `MDLM` on `mdlm-owt`, `UDLM` and `DUO` agree with their publishers' networks: no direct comparison was made with these classes. DLMKit's predecessor compared its own network with the publisher's on `mdlm-owt`, on one GPU in float32, and its rule gave a pass; that network is no longer in DLMKit;
+  - for the other three, everything beyond the inputs of the comparison above.
 - **`generate`:** the classes have none.
 
 ### Evidence: checkpoints without a run
@@ -757,7 +760,7 @@ The methods are the presets' (`sedd_method`, `udlm_method`, `duo_method` and `el
 
 What this does and does not show:
 
-- **No publisher's code was run.** The recorded outputs are those of DLMKit's earlier implementation. The publisher-named and the composed models shared the computation of the network, the prediction and the loss, so an error in it would not have shown in the comparisons between them. The [comparison of `udlm-lm1b` and `duo` with the publishers' networks](../models/udlm-and-duo.md#agreement-with-the-publishers-code) was made with the composed models and was not repeated.
+- **No publisher's code was run.** (A later comparison, with outputs recorded from the publishers' networks, is in [the next section](#the-elf-b-and-sedd-networks-against-the-publishers-recorded-outputs).) The recorded outputs are those of DLMKit's earlier implementation. The publisher-named and the composed models shared the computation of the network, the prediction and the loss, so an error in it would not have shown in the comparisons between them. The [comparison of `udlm-lm1b` and `duo` with the publishers' networks](../models/udlm-and-duo.md#agreement-with-the-publishers-code) was made with the composed models and was not repeated.
 - For UDLM and Duo the composed model was the only reference here. The tests of today have none for them.
 - The equal samples are weak evidence: few steps and discrete tokens can hide small differences of the logits.
 - **The files' identity.** Each file's SHA-256 is checked before it is read. What each expected value was itself checked against:
@@ -768,7 +771,23 @@ What this does and does not show:
 - **The encoder's source.** The copy of T5-small was cached under the repository's older name, `t5-small`. For reading the saved ELF back, the test lays it out as `google-t5/t5-small` at the pinned revision, the source the configuration names. Reading that repository from the Hub was not tried.
 - **When the tests are skipped.** The 20 tests on SEDD and ELF-B need two variables, also those that read no recorded output: they are skipped when `DLMKIT_GOLDEN_PUBLISHED` (the recorded outputs) is not set, even if the weights are there, and when `DLMKIT_PUBLISHED_WEIGHTS` (the weights) is not set. The 9 on UDLM and Duo are skipped when `DLMKIT_PUBLISHED_FILES` is not set. With the variables set, a missing file or another SHA-256 fails the test. CI sets none of them and skips these 29 tests, so a passing CI says nothing about the published files.
 
-**Not verified** on the published files: an agreement of these publisher-named models with the publishers' code, a GPU, bfloat16, training beyond one loss and its gradients, the samplers of the SEDD, UDLM and Duo presets at their full number of steps, the likelihood bounds, and the lower bounds of the dependencies. `louaaron/sedd-medium` was not read.
+**Not verified** on the published files by these runs: an agreement of these publisher-named models with the publishers' code, a GPU, bfloat16, training beyond one loss and its gradients, the samplers of the SEDD, UDLM and Duo presets at their full number of steps, the likelihood bounds, and the lower bounds of the dependencies. `louaaron/sedd-medium` was not read.
+
+## The ELF-B and SEDD networks against the publishers' recorded outputs
+
+DLMKit's predecessor ran three publishers' networks on the published weights, on the CPU in float32, and recorded what they computed on fixed inputs. After 0.5.0 these recorded outputs were compared with the classes that DLMKit has now. The registration, the rule and the result are in [`experiments/recorded_publisher_outputs/`](https://github.com/nishide-dev/dlmkit/blob/main/experiments/recorded_publisher_outputs/README.md); the registration was committed before the run. No publisher's code was run for it.
+
+| Checkpoint | Class and method | Inputs | Compared | Verdict | Largest difference over the RMS of its array |
+|---|---|---|---|---|---|
+| `elf-b` | `ELF`, `elf_method()` | 16: both modes, four times, guidance scale 1 and 3, self-conditioning zero and random | the estimate of the clean states, or the logits | pass | 6.8e-5 |
+| `sedd-small` | `SEDD`, `sedd_method(...)` | 33, at six times from 0.001 to 1 | the embedding, the time condition, the 12 blocks, the input of the last projection; the logits and the scaled log-scores at 64 positions; not the total noise, see below | pass | 1.9e-3 |
+| `sedd-noeos-owt` | `BD3LM`, `sedd_method(...)` | 33, at the same times | the same without the scaled log-scores | pass | 0 |
+
+- **The rule.** Every element must lie within `2^-10 s + 2^-10 |r|` of the recorded value `r`, where `s` is the RMS of the recorded array. A pass is not an equality. For `sedd-noeos-owt` the values are equal, bit for bit; that was looked at after the result and was not registered.
+- **The predecessor's own results**, with networks that are no longer in DLMKit: `elf-b` passed, and `sedd-small` and `sedd-noeos-owt` were inconclusive. The rule here was chosen with knowledge of them and differs in two points. The total noise is not part of the verdict of `sedd-small`, and under the earlier limit it is still inconclusive: DLMKit's value at `t = 1` differs from the publisher's by 1.9e-6, above the limit of 9.5e-7. And `sedd-noeos-owt` is judged by the rule of the other two in place of an older one, which it now meets as well. In a look after the result, the older difference (5.8e-3) came back when `BD3LM` was given the predecessor's expression of the rotary frequencies.
+- **One dependence.** For `sedd-small` the predecessor had replaced flash-attn, which the publisher's attention calls, by a function of its own, so the attention is not an independent reference there.
+- **The run.** At commit `fa851ee`, with Python 3.11.17, torch 2.15.0, transformers 5.26.0; four threads, eight for `sedd-noeos-owt`; one attempt each.
+- **Not verified:** other inputs, padding, bfloat16, a GPU, sampling, the losses, ELF's encoder, and other releases. The recorded outputs and the weights are not distributed, and CI does not make this comparison.
 
 ## FLUNG 8B against the publisher's code on the published weights
 

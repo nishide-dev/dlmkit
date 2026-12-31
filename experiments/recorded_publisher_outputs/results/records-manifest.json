@@ -1,0 +1,31 @@
+{
+ "code_commit": "fa851eecd1c2fb376e4621d527092c9b46867334",
+ "description": "The records of the registered run, never committed to this repository: each file's path relative to this comparison's directory as the maintainers' records keep it (outputs/ for what run.py wrote under outputs/recorded_publisher_outputs/, unregistered/ for the look made after the result and its script), its SHA-256 and its size in bytes. code_commit is the commit whose unmodified tree made and judged them.",
+ "files": [
+  {
+   "path": "outputs/elf-b-1.json",
+   "sha256": "928b30cd39020159091dc7acf26498ada3674c786e70a4250a2e26c3baf0ef27",
+   "size": 4563
+  },
+  {
+   "path": "outputs/sedd-noeos-owt-1.json",
+   "sha256": "b883a093b56170b1cd0a6830ca7ff822ca216ac7b6ad687aa67dda274d3dc7a2",
+   "size": 98717
+  },
+  {
+   "path": "outputs/sedd-small-1.json",
+   "sha256": "bce82b37933e9cbea9d49a45361acae02d874e87bd56eee13a244069a986d7eb",
+   "size": 113904
+  },
+  {
+   "path": "unregistered/explore.py",
+   "sha256": "2ed6dc731724444438f8a7983425507a36c5b6ff6eef9668a08dd5414efeefb8",
+   "size": 2428
+  },
+  {
+   "path": "unregistered/explore.txt",
+   "sha256": "7857ba56de5c012d8a8e674b3a69ab92fda9e768ecbff74bda6836722cfcbbfb",
+   "size": 2422
+  }
+ ]
+}
