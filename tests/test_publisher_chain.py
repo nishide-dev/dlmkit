@@ -13,6 +13,7 @@ import copy
 import hashlib
 import importlib
 import json
+import math
 import os
 from pathlib import Path
 from types import ModuleType
@@ -161,11 +162,16 @@ def test_the_udlm_and_duo_page_quotes_the_judgement() -> None:
         "duo_greedy": "Duo, greedy ending",
         "udlm": "UDLM",
     }
+
+    # Bounds ("within"), so rounded up.
+    def bound(value: float, exponent: int) -> str:
+        return f"{math.ceil(value * 10 ** (exponent + 1)) / 10:.1f}"
+
     for case, label in labels.items():
         step = cases[f"trace/{case}"]["step_probability"]["max_abs"]
-        assert f"{step * 1e7:.1f} \u00d7 10⁻⁷ ({label})" in text
+        assert f"{bound(step, 7)} \u00d7 10⁻⁷ ({label})" in text
     time = max(cases[f"trace/{case}"]["time_input"]["max_abs"] for case in CASES)
-    assert f"time inputs within {time * 1e5:.1f} \u00d7 10⁻⁵" in text
+    assert f"time inputs within {bound(time, 5)} \u00d7 10⁻⁵" in text
     for case, label in (("duo_ancestral", "Duo"), ("udlm", "UDLM")):
         measured = cases[f"distribution/{case}"]
         assert f"p = {measured['p_value']:.2f} ({label})" in text
@@ -176,6 +182,9 @@ def test_the_udlm_and_duo_page_quotes_the_judgement() -> None:
 def test_the_recorded_traces_are_still_followed(chain: ModuleType) -> None:
     # The registration holds the files' hashes, which `load` checks.
     directory = Path(os.environ[VARIABLE]) / CHAIN.relative_to(ROOT) / "traces"
+    names = ("pub_duo_trace.pt", "pub_udlm_trace.pt")
+    if not any((directory / name).exists() for name in names):
+        pytest.skip(f"{VARIABLE} holds no recorded traces of the publishers' loops")
     duo = chain.load(directory, "pub_duo_trace.pt", REGISTRATION)
     udlm = chain.load(directory, "pub_udlm_trace.pt", REGISTRATION)
     published = {
