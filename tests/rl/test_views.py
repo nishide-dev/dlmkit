@@ -320,6 +320,9 @@ def test_malformed_arguments_are_refused() -> None:
             draw(ids, target[:, 1:], process)
         with pytest.raises(TypeError, match="attention_mask"):
             draw(ids, target, process, attention_mask=target.long())
+        for malformed in (target[:1], target[0], target[:, :1], target[:, 1:]):
+            with pytest.raises(ValueError, match="attention_mask must have the shape"):
+                draw(ids, target, process, attention_mask=malformed)
     with pytest.raises(ValueError, match="prompt_mask_prob"):
         full_mask_views(ids, target, process, prompt_mask_prob=1.5)
     for bounds in ((0.0, 0.5), (0.5, 1.0), (0.6, 0.4)):

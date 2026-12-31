@@ -25,6 +25,14 @@ def _groups(values: Tensor, num_generations: int, name: str) -> Tensor:
     return values.view(-1, num_generations)
 
 
+def _check_shape(values: Tensor, shape: torch.Size, name: str) -> None:
+    # Broadcasting would otherwise give a value for the wrong tokens or rows.
+    if values.shape != shape:
+        raise ValueError(
+            f"{name} must have the shape {list(shape)}, got {list(values.shape)}"
+        )
+
+
 def group_advantages(
     rewards: Tensor,
     num_generations: int,
@@ -104,8 +112,18 @@ def grpo_loss(
         The scalar loss.
 
     Raises:
-        ValueError: If ``kl_coef`` is not 0 and ``ref_log_probs`` is missing.
+        TypeError: If ``mask`` is not ``torch.bool``.
+        ValueError: If the shapes are not those above, or ``kl_coef`` is not 0
+            and ``ref_log_probs`` is missing.
     """
+    if mask.dtype != torch.bool:
+        raise TypeError(f"mask must be torch.bool, got {mask.dtype}")
+    if log_probs.ndim != 2:
+        raise ValueError(f"log_probs must be [B, L], got {list(log_probs.shape)}")
+    shape = log_probs.shape
+    _check_shape(old_log_probs, shape, "old_log_probs")
+    _check_shape(mask, shape, "mask")
+    _check_shape(advantages, shape[:1], "advantages")
     # Selected before the exponential as well, so that a value outside the mask
     # that is not finite gives no NaN in the gradient.
     ratio = torch.where(mask, log_probs - old_log_probs, 0.0).exp()
@@ -115,6 +133,7 @@ def grpo_loss(
     if kl_coef != 0:
         if ref_log_probs is None:
             raise ValueError("kl_coef is not 0, so ref_log_probs is needed")
+        _check_shape(ref_log_probs, shape, "ref_log_probs")
         difference = torch.where(mask, ref_log_probs - log_probs, 0.0)
         per_token = per_token + kl_coef * (difference.exp() - difference - 1)
     return torch.where(mask, per_token, 0.0).sum() / mask.sum().clamp(min=1)
@@ -147,9 +166,13 @@ def wd1_loss(
         The scalar loss.
 
     Raises:
-        ValueError: If the rows are not whole groups.
+        ValueError: If the rows are not whole groups, there are none, or
+            ``advantages`` does not have the shape of ``sequence_log_probs``.
     """
     log_probs = _groups(sequence_log_probs, num_generations, "sequence_log_probs")
+    if not len(log_probs):
+        raise ValueError("sequence_log_probs is empty: the loss needs a group")
+    _check_shape(advantages, sequence_log_probs.shape, "advantages")
     grouped = _groups(advantages, num_generations, "advantages")
     weight = (-grouped).softmax(dim=1) - grouped.softmax(dim=1)
     return (weight * log_probs).sum(dim=1).mean()

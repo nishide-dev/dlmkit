@@ -35,6 +35,18 @@ class MaskedView:
     weight: Tensor
 
 
+def _check_masks(
+    input_ids: Tensor, target_mask: Tensor, attention_mask: Tensor | None
+) -> None:
+    check_target_mask(target_mask, input_ids)
+    check_attention_mask(attention_mask)
+    if attention_mask is not None and attention_mask.shape != input_ids.shape:
+        raise ValueError(
+            f"attention_mask must have the shape of input_ids {list(input_ids.shape)}, "
+            f"got {list(attention_mask.shape)}"
+        )
+
+
 def _view(
     input_ids: Tensor,
     hidden: Tensor,
@@ -85,11 +97,10 @@ def full_mask_views(
 
     Raises:
         TypeError: If a mask is not ``torch.bool``.
-        ValueError: If ``target_mask`` does not have the shape of
-            ``input_ids`` or ``prompt_mask_prob`` is outside ``[0, 1]``.
+        ValueError: If a mask does not have the shape of ``input_ids``
+            or ``prompt_mask_prob`` is outside ``[0, 1]``.
     """
-    check_target_mask(target_mask, input_ids)
-    check_attention_mask(attention_mask)
+    _check_masks(input_ids, target_mask, attention_mask)
     if not 0 <= prompt_mask_prob <= 1:
         raise ValueError(f"prompt_mask_prob must be in [0, 1], got {prompt_mask_prob}")
     u = torch.rand(input_ids.shape, generator=generator, device=input_ids.device)
@@ -143,12 +154,10 @@ def coupled_views(
 
     Raises:
         TypeError: If a mask is not ``torch.bool``.
-        ValueError: If ``target_mask`` does not have the shape of
-            ``input_ids`` or ``mask_ratio_range`` is not ``0 < low <= high <
-            1``.
+        ValueError: If a mask does not have the shape of ``input_ids``
+            or ``mask_ratio_range`` is not ``0 < low <= high < 1``.
     """
-    check_target_mask(target_mask, input_ids)
-    check_attention_mask(attention_mask)
+    _check_masks(input_ids, target_mask, attention_mask)
     low, high = mask_ratio_range
     if not 0 < low <= high < 1:
         raise ValueError(

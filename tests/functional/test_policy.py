@@ -216,5 +216,50 @@ def test_wd1_stops_where_the_advantages_are_equal() -> None:
 def test_wd1_refuses_rows_that_are_not_groups() -> None:
     with pytest.raises(ValueError, match="sequence_log_probs has 4 rows"):
         wd1_loss(torch.zeros(4), torch.zeros(4), 3)
-    with pytest.raises(ValueError, match="advantages has 4 rows"):
-        wd1_loss(torch.zeros(3), torch.zeros(4), 3)
+
+
+@pytest.mark.parametrize("shape", [(3,), (4,), (6, 1), (1, 6)])
+def test_wd1_refuses_advantages_of_another_shape(shape: tuple[int, ...]) -> None:
+    # Those of one group would broadcast over the two.
+    with pytest.raises(ValueError, match=r"advantages must have the shape \[6\]"):
+        wd1_loss(torch.zeros(6), torch.zeros(shape), 3)
+
+
+def test_wd1_refuses_an_empty_batch() -> None:
+    with pytest.raises(ValueError, match="sequence_log_probs is empty"):
+        wd1_loss(torch.zeros(0), torch.zeros(0), 3)
+
+
+@pytest.mark.parametrize(
+    ("name", "shape"),
+    [
+        ("old_log_probs", (1, 3)),
+        ("ref_log_probs", (2, 1)),
+        ("mask", (1, 3)),
+        ("mask", (3,)),
+        ("advantages", (1,)),
+        ("advantages", (2, 1)),
+    ],
+)
+def test_grpo_refuses_arguments_that_would_broadcast(
+    name: str, shape: tuple[int, ...]
+) -> None:
+    arguments = {
+        "log_probs": torch.zeros(2, 3),
+        "old_log_probs": torch.zeros(2, 3),
+        "ref_log_probs": torch.zeros(2, 3),
+        "mask": torch.ones(2, 3, dtype=torch.bool),
+        "advantages": torch.zeros(2),
+    }
+    arguments[name] = torch.ones(shape, dtype=arguments[name].dtype)
+    with pytest.raises(ValueError, match=f"{name} must have the shape"):
+        grpo_loss(**arguments, clip_epsilon=0.2, kl_coef=0.1)
+
+
+def test_grpo_refuses_other_ranks_and_masks_that_are_not_bool() -> None:
+    row, mask = torch.zeros(3), torch.ones(3, dtype=torch.bool)
+    with pytest.raises(ValueError, match=r"log_probs must be \[B, L\]"):
+        grpo_loss(row, row, row, mask, clip_epsilon=0.2)
+    rows = torch.zeros(2, 3)
+    with pytest.raises(TypeError, match=r"mask must be torch\.bool"):
+        grpo_loss(rows, rows, torch.zeros(2), torch.ones(2, 3), clip_epsilon=0.2)
