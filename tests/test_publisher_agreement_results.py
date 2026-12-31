@@ -456,12 +456,16 @@ def test_the_follow_up_checks_quote_the_records() -> None:
     )
 
 
-def _sci(value: float) -> str:
+def _sci(value: float, *, bound: bool = False) -> str:
     """Two significant digits times a power of ten, as the documents write
-    them (``1.2``, the multiplication sign, ``10`` and a superscript exponent)."""
+    them (``1.2``, the multiplication sign, ``10`` and a superscript exponent):
+    the nearest, or, for a ``bound`` ("within"), rounded up."""
     exponent = math.floor(math.log10(abs(value)))
     superscript = str(exponent).translate(str.maketrans("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹"))
-    return f"{value / 10**exponent:.1f} \u00d7 10{superscript}"
+    digits = value / 10**exponent
+    if bound:
+        digits = math.ceil(digits * 10) / 10
+    return f"{digits:.1f} \u00d7 10{superscript}"
 
 
 def test_the_udlm_and_duo_page_quotes_the_agreement_records() -> None:
@@ -476,9 +480,10 @@ def test_the_udlm_and_duo_page_quotes_the_agreement_records() -> None:
         assert network["argmax_agreement"] == 1.0
         steps = trace["ancestral"] if name == "duo" else trace
         assert f"{_sci(network['max_abs_logit_difference'])} for {label}" in networks
-        step = _sci(steps["max_abs_step_probability_difference"])
+        step = _sci(steps["max_abs_step_probability_difference"], bound=True)
         assert f"{step} ({label}" in chains, name
-        assert f"within {_sci(steps['max_abs_time_input_difference'])}" in chains
+        time = _sci(steps["max_abs_time_input_difference"], bound=True)
+        assert f"within {time}" in chains
         assert f"p = {dist['p_value']:.2f} ({label})" in chains
         assert f"{dist['samples_each']:,} samples on each side" in chains
     assert _json(RESULTS / "chain" / "duo_chain_trace.json")["greedy"][
