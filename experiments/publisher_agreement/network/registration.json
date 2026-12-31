@@ -45,7 +45,7 @@
     }
    },
    "inputs_sha256": "af6658a7b2242022ff11d6e8b8a18197a15c56b60e89a99c4f9e9538cf38e7c4",
-   "outputs_sha256": null,
+   "outputs_sha256": "fbece2d68779146356f701daf81fdda6f4cc1675d8c152464d9eb80866b16d16",
    "control_case": "text-0.25-0.75",
    "cases": {
     "text-0.001-1": {
@@ -96,7 +96,7 @@
     }
    },
    "inputs_sha256": "69d7beaaba1681515f248d0c2a8c1d2148bfb9801e75145af76389f5d56da9d5",
-   "outputs_sha256": null,
+   "outputs_sha256": "d0df975f38f58e90940c0371919700d7b2dd46d535ca6017f5d1c08dff86ffc6",
    "control_case": "text-0.25-0.75",
    "cases": {
     "text-0.001-1": {
@@ -156,7 +156,7 @@
     }
    },
    "inputs_sha256": "69d7beaaba1681515f248d0c2a8c1d2148bfb9801e75145af76389f5d56da9d5",
-   "outputs_sha256": null,
+   "outputs_sha256": "148c2fcbabeecbb7fffddc338afb5e848ad966df2385e17c18c7d5b528d19b70",
    "control_case": "text-0.25-0.75",
    "cases": {
     "text-0.001-1": {
