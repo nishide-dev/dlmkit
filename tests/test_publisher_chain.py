@@ -13,15 +13,15 @@ import copy
 import hashlib
 import importlib
 import json
+import os
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
 import pytest
 import torch
-from experiment_records import manifest, records
+from experiment_records import ROOT, VARIABLE
 
-ROOT = Path(__file__).resolve().parents[1]
 CHAIN = ROOT / "experiments" / "publisher_agreement" / "chain"
 REGISTRATION = json.loads((CHAIN / "registration.json").read_text(encoding="utf-8"))
 JUDGEMENT = json.loads(
@@ -146,16 +146,6 @@ def test_the_judgement_follows_from_its_values_by_the_registered_rule(
         assert entry["passed"] == all(entry["verdicts"].values()), name
 
 
-def test_the_manifest_lists_the_registered_files() -> None:
-    listed = {
-        entry["path"]: {"sha256": entry["sha256"], "size": entry["size"]}
-        for entry in manifest(CHAIN, "results")["files"]
-    }
-    assert listed == {
-        f"traces/{name}": entry for name, entry in REGISTRATION["traces"].items()
-    }
-
-
 def test_the_udlm_and_duo_page_quotes_the_judgement() -> None:
     page = (ROOT / "docs" / "models" / "udlm-and-duo.md").read_text(encoding="utf-8")
     start = "- **Sampling chains, with the current methods and samplers.**"
@@ -184,7 +174,8 @@ def test_the_udlm_and_duo_page_quotes_the_judgement() -> None:
 
 @pytest.mark.experiment_records
 def test_the_recorded_traces_are_still_followed(chain: ModuleType) -> None:
-    directory = records(CHAIN, "results") / "traces"
+    # The registration holds the files' hashes, which `load` checks.
+    directory = Path(os.environ[VARIABLE]) / CHAIN.relative_to(ROOT) / "traces"
     duo = chain.load(directory, "pub_duo_trace.pt", REGISTRATION)
     udlm = chain.load(directory, "pub_udlm_trace.pt", REGISTRATION)
     published = {
