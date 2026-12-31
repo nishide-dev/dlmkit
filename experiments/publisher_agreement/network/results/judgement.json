@@ -1,0 +1,522 @@
+{
+ "commit": "4bb92b6890f1c28c51be1eef80285bb7bf8837b1",
+ "environment": {
+  "python": "3.11.17",
+  "torch": "2.15.0+cu132",
+  "transformers": "5.26.0",
+  "device": "cpu",
+  "dtype": "float32",
+  "threads": 1
+ },
+ "targets": {
+  "udlm-lm1b": {
+   "verdict": "pass",
+   "problems": [],
+   "judged": 8,
+   "elements": 62509056,
+   "not_passed": [],
+   "largest": {
+    "case": "random-0.25-0.75",
+    "boundary": "logits",
+    "elements": 7813632,
+    "passed": 7813632,
+    "failed": 0,
+    "scale": 3.249661217873262,
+    "largest": 6.382947326247995e-06,
+    "outcome": "pass",
+    "max_abs_difference": 2.0742416381835938e-05,
+    "max_abs_reference": 28.8378849029541
+   },
+   "control": {
+    "elements": 7813632,
+    "passed": 15544,
+    "failed": 6813496,
+    "scale": 3.679132045284818,
+    "largest": 8.430074375516869,
+    "outcome": "fail"
+   },
+   "control_times": {
+    "elements": 7813632,
+    "passed": 59244,
+    "failed": 4300361,
+    "scale": 3.679132045284818,
+    "largest": 2.2713615074229567,
+    "outcome": "fail"
+   },
+   "largest_logit": {
+    "text-0.001-1": {
+     "tokens": 256,
+     "differ": 0
+    },
+    "text-0.25-0.75": {
+     "tokens": 256,
+     "differ": 0
+    },
+    "text-0.5-0.9": {
+     "tokens": 256,
+     "differ": 0
+    },
+    "random-0.25-0.75": {
+     "tokens": 256,
+     "differ": 0
+    }
+   },
+   "items": [
+    {
+     "case": "text-0.001-1",
+     "boundary": "logits",
+     "elements": 7813632,
+     "passed": 7813632,
+     "failed": 0,
+     "scale": 4.19952791193144,
+     "largest": 4.541816777532204e-06,
+     "outcome": "pass",
+     "max_abs_difference": 1.9073486328125e-05,
+     "max_abs_reference": 28.499631881713867
+    },
+    {
+     "case": "text-0.001-1",
+     "boundary": "log_x_theta",
+     "elements": 7813632,
+     "passed": 7813632,
+     "failed": 0,
+     "scale": 15.281507284042801,
+     "largest": 1.2481416900570957e-06,
+     "outcome": "pass",
+     "max_abs_difference": 1.9073486328125e-05,
+     "max_abs_reference": 34.39562225341797
+    },
+    {
+     "case": "text-0.25-0.75",
+     "boundary": "logits",
+     "elements": 7813632,
+     "passed": 7813632,
+     "failed": 0,
+     "scale": 3.679132045284818,
+     "largest": 5.443447095137043e-06,
+     "outcome": "pass",
+     "max_abs_difference": 2.002716064453125e-05,
+     "max_abs_reference": 28.202543258666992
+    },
+    {
+     "case": "text-0.25-0.75",
+     "boundary": "log_x_theta",
+     "elements": 7813632,
+     "passed": 7813632,
+     "failed": 0,
+     "scale": 14.958710261558691,
+     "largest": 1.1475680319463448e-06,
+     "outcome": "pass",
+     "max_abs_difference": 1.71661376953125e-05,
+     "max_abs_reference": 38.70515823364258
+    },
+    {
+     "case": "text-0.5-0.9",
+     "boundary": "logits",
+     "elements": 7813632,
+     "passed": 7813632,
+     "failed": 0,
+     "scale": 3.433092418200779,
+     "largest": 5.277985502416219e-06,
+     "outcome": "pass",
+     "max_abs_difference": 1.811981201171875e-05,
+     "max_abs_reference": 28.579723358154297
+    },
+    {
+     "case": "text-0.5-0.9",
+     "boundary": "log_x_theta",
+     "elements": 7813632,
+     "passed": 7813632,
+     "failed": 0,
+     "scale": 14.233506879996217,
+     "largest": 1.2060371235312223e-06,
+     "outcome": "pass",
+     "max_abs_difference": 1.71661376953125e-05,
+     "max_abs_reference": 37.31217575073242
+    },
+    {
+     "case": "random-0.25-0.75",
+     "boundary": "logits",
+     "elements": 7813632,
+     "passed": 7813632,
+     "failed": 0,
+     "scale": 3.249661217873262,
+     "largest": 6.382947326247995e-06,
+     "outcome": "pass",
+     "max_abs_difference": 2.0742416381835938e-05,
+     "max_abs_reference": 28.8378849029541
+    },
+    {
+     "case": "random-0.25-0.75",
+     "boundary": "log_x_theta",
+     "elements": 7813632,
+     "passed": 7813632,
+     "failed": 0,
+     "scale": 13.58390390857461,
+     "largest": 1.6849488738875884e-06,
+     "outcome": "pass",
+     "max_abs_difference": 2.288818359375e-05,
+     "max_abs_reference": 31.68981170654297
+    }
+   ]
+  },
+  "duo": {
+   "verdict": "pass",
+   "problems": [],
+   "judged": 10,
+   "elements": 308785152,
+   "not_passed": [],
+   "largest": {
+    "case": "random-0.25-0.75",
+    "boundary": "logits",
+    "elements": 12866048,
+    "passed": 12866048,
+    "failed": 0,
+    "scale": 2.4921999251222013,
+    "largest": 0.0002869977364555197,
+    "outcome": "pass",
+    "max_abs_difference": 0.0007152557373046875,
+    "max_abs_reference": 19.0306396484375
+   },
+   "control": {
+    "elements": 12866048,
+    "passed": 18526,
+    "failed": 11679381,
+    "scale": 4.731849460808942,
+    "largest": 6.489305196609408,
+    "outcome": "fail"
+   },
+   "control_times": {
+    "elements": 12866048,
+    "passed": 94090,
+    "failed": 7462004,
+    "scale": 4.731849460808942,
+    "largest": 3.1378018901641243,
+    "outcome": "fail"
+   },
+   "largest_logit": {
+    "text-0.001-1": {
+     "tokens": 256,
+     "differ": 0
+    },
+    "text-0.25-0.75": {
+     "tokens": 256,
+     "differ": 0
+    },
+    "text-0.5-0.9": {
+     "tokens": 256,
+     "differ": 0
+    },
+    "random-0.25-0.75": {
+     "tokens": 256,
+     "differ": 0
+    },
+    "text-1024-0.25-0.75": {
+     "tokens": 2048,
+     "differ": 0
+    }
+   },
+   "items": [
+    {
+     "case": "text-0.001-1",
+     "boundary": "logits",
+     "elements": 12866048,
+     "passed": 12866048,
+     "failed": 0,
+     "scale": 4.649362516974547,
+     "largest": 9.435491079588722e-06,
+     "outcome": "pass",
+     "max_abs_difference": 4.38690185546875e-05,
+     "max_abs_reference": 39.50092697143555
+    },
+    {
+     "case": "text-0.001-1",
+     "boundary": "log_x_theta",
+     "elements": 12866048,
+     "passed": 12866048,
+     "failed": 0,
+     "scale": 20.044013541551788,
+     "largest": 3.6160047435920724e-06,
+     "outcome": "pass",
+     "max_abs_difference": 7.2479248046875e-05,
+     "max_abs_reference": 66.59615325927734
+    },
+    {
+     "case": "text-0.25-0.75",
+     "boundary": "logits",
+     "elements": 12866048,
+     "passed": 12866048,
+     "failed": 0,
+     "scale": 4.731849460808942,
+     "largest": 7.658659541810972e-06,
+     "outcome": "pass",
+     "max_abs_difference": 3.62396240234375e-05,
+     "max_abs_reference": 31.966842651367188
+    },
+    {
+     "case": "text-0.25-0.75",
+     "boundary": "log_x_theta",
+     "elements": 12866048,
+     "passed": 12866048,
+     "failed": 0,
+     "scale": 19.042814986631655,
+     "largest": 2.4038655639744285e-06,
+     "outcome": "pass",
+     "max_abs_difference": 4.57763671875e-05,
+     "max_abs_reference": 58.027950286865234
+    },
+    {
+     "case": "text-0.5-0.9",
+     "boundary": "logits",
+     "elements": 12866048,
+     "passed": 12866048,
+     "failed": 0,
+     "scale": 3.8326236368525364,
+     "largest": 4.926847312445952e-05,
+     "outcome": "pass",
+     "max_abs_difference": 0.0001888275146484375,
+     "max_abs_reference": 29.566089630126953
+    },
+    {
+     "case": "text-0.5-0.9",
+     "boundary": "log_x_theta",
+     "elements": 12866048,
+     "passed": 12866048,
+     "failed": 0,
+     "scale": 16.10492449884368,
+     "largest": 9.748486206790431e-06,
+     "outcome": "pass",
+     "max_abs_difference": 0.0001569986343383789,
+     "max_abs_reference": 57.47688674926758
+    },
+    {
+     "case": "random-0.25-0.75",
+     "boundary": "logits",
+     "elements": 12866048,
+     "passed": 12866048,
+     "failed": 0,
+     "scale": 2.4921999251222013,
+     "largest": 0.0002869977364555197,
+     "outcome": "pass",
+     "max_abs_difference": 0.0007152557373046875,
+     "max_abs_reference": 19.0306396484375
+    },
+    {
+     "case": "random-0.25-0.75",
+     "boundary": "log_x_theta",
+     "elements": 12866048,
+     "passed": 12866048,
+     "failed": 0,
+     "scale": 13.247853115087105,
+     "largest": 7.011541991825444e-05,
+     "outcome": "pass",
+     "max_abs_difference": 0.0009288787841796875,
+     "max_abs_reference": 33.85139846801758
+    },
+    {
+     "case": "text-1024-0.25-0.75",
+     "boundary": "logits",
+     "elements": 102928384,
+     "passed": 102928384,
+     "failed": 0,
+     "scale": 4.683040034767426,
+     "largest": 7.738482642554916e-06,
+     "outcome": "pass",
+     "max_abs_difference": 3.62396240234375e-05,
+     "max_abs_reference": 47.33263397216797
+    },
+    {
+     "case": "text-1024-0.25-0.75",
+     "boundary": "log_x_theta",
+     "elements": 102928384,
+     "passed": 102928384,
+     "failed": 0,
+     "scale": 19.601773094395206,
+     "largest": 2.91914709495011e-06,
+     "outcome": "pass",
+     "max_abs_difference": 5.7220458984375e-05,
+     "max_abs_reference": 64.99632263183594
+    }
+   ]
+  },
+  "duo-distilled": {
+   "verdict": "pass",
+   "problems": [],
+   "judged": 10,
+   "elements": 308785152,
+   "not_passed": [],
+   "largest": {
+    "case": "text-0.5-0.9",
+    "boundary": "logits",
+    "elements": 12866048,
+    "passed": 12866048,
+    "failed": 0,
+    "scale": 4.999157725262139,
+    "largest": 4.044260377232315e-05,
+    "outcome": "pass",
+    "max_abs_difference": 0.000202178955078125,
+    "max_abs_reference": 33.7668571472168
+   },
+   "control": {
+    "elements": 12866048,
+    "passed": 19919,
+    "failed": 11583873,
+    "scale": 6.0835409441392585,
+    "largest": 6.7855928194590565,
+    "outcome": "fail"
+   },
+   "control_times": {
+    "elements": 12866048,
+    "passed": 90575,
+    "failed": 7160817,
+    "scale": 6.0835409441392585,
+    "largest": 2.7295862664184574,
+    "outcome": "fail"
+   },
+   "largest_logit": {
+    "text-0.001-1": {
+     "tokens": 256,
+     "differ": 0
+    },
+    "text-0.25-0.75": {
+     "tokens": 256,
+     "differ": 0
+    },
+    "text-0.5-0.9": {
+     "tokens": 256,
+     "differ": 0
+    },
+    "random-0.25-0.75": {
+     "tokens": 256,
+     "differ": 0
+    },
+    "text-1024-0.25-0.75": {
+     "tokens": 2048,
+     "differ": 0
+    }
+   },
+   "items": [
+    {
+     "case": "text-0.001-1",
+     "boundary": "logits",
+     "elements": 12866048,
+     "passed": 12866048,
+     "failed": 0,
+     "scale": 5.764535338284548,
+     "largest": 8.602786095137838e-06,
+     "outcome": "pass",
+     "max_abs_difference": 4.9591064453125e-05,
+     "max_abs_reference": 48.618553161621094
+    },
+    {
+     "case": "text-0.001-1",
+     "boundary": "log_x_theta",
+     "elements": 12866048,
+     "passed": 12866048,
+     "failed": 0,
+     "scale": 25.484167538845625,
+     "largest": 2.694400383162775e-06,
+     "outcome": "pass",
+     "max_abs_difference": 6.866455078125e-05,
+     "max_abs_reference": 80.13877868652344
+    },
+    {
+     "case": "text-0.25-0.75",
+     "boundary": "logits",
+     "elements": 12866048,
+     "passed": 12866048,
+     "failed": 0,
+     "scale": 6.0835409441392585,
+     "largest": 8.778729724865232e-06,
+     "outcome": "pass",
+     "max_abs_difference": 5.340576171875e-05,
+     "max_abs_reference": 36.883453369140625
+    },
+    {
+     "case": "text-0.25-0.75",
+     "boundary": "log_x_theta",
+     "elements": 12866048,
+     "passed": 12866048,
+     "failed": 0,
+     "scale": 23.372006366321255,
+     "largest": 3.1011136532684084e-06,
+     "outcome": "pass",
+     "max_abs_difference": 7.2479248046875e-05,
+     "max_abs_reference": 65.0876693725586
+    },
+    {
+     "case": "text-0.5-0.9",
+     "boundary": "logits",
+     "elements": 12866048,
+     "passed": 12866048,
+     "failed": 0,
+     "scale": 4.999157725262139,
+     "largest": 4.044260377232315e-05,
+     "outcome": "pass",
+     "max_abs_difference": 0.000202178955078125,
+     "max_abs_reference": 33.7668571472168
+    },
+    {
+     "case": "text-0.5-0.9",
+     "boundary": "log_x_theta",
+     "elements": 12866048,
+     "passed": 12866048,
+     "failed": 0,
+     "scale": 18.98994985620017,
+     "largest": 1.2052787799372238e-05,
+     "outcome": "pass",
+     "max_abs_difference": 0.0002288818359375,
+     "max_abs_reference": 63.15369415283203
+    },
+    {
+     "case": "random-0.25-0.75",
+     "boundary": "logits",
+     "elements": 12866048,
+     "passed": 12866048,
+     "failed": 0,
+     "scale": 5.556101216889717,
+     "largest": 2.4459343842545423e-05,
+     "outcome": "pass",
+     "max_abs_difference": 0.00013589859008789062,
+     "max_abs_reference": 37.42022705078125
+    },
+    {
+     "case": "random-0.25-0.75",
+     "boundary": "log_x_theta",
+     "elements": 12866048,
+     "passed": 12866048,
+     "failed": 0,
+     "scale": 22.417607643961247,
+     "largest": 9.359087416533147e-06,
+     "outcome": "pass",
+     "max_abs_difference": 0.000209808349609375,
+     "max_abs_reference": 67.0714340209961
+    },
+    {
+     "case": "text-1024-0.25-0.75",
+     "boundary": "logits",
+     "elements": 102928384,
+     "passed": 102928384,
+     "failed": 0,
+     "scale": 6.102979140176795,
+     "largest": 3.1877801984628636e-05,
+     "outcome": "pass",
+     "max_abs_difference": 0.000194549560546875,
+     "max_abs_reference": 58.23566436767578
+    },
+    {
+     "case": "text-1024-0.25-0.75",
+     "boundary": "log_x_theta",
+     "elements": 102928384,
+     "passed": 102928384,
+     "failed": 0,
+     "scale": 25.26237649960918,
+     "largest": 1.3439276255180401e-05,
+     "outcome": "pass",
+     "max_abs_difference": 0.000339508056640625,
+     "max_abs_reference": 80.34709930419922
+    }
+   ]
+  }
+ }
+}

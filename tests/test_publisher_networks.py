@@ -1,6 +1,7 @@
 """The registered comparison of ``UDLM`` and ``DUO`` with the publishers'
 networks (experiments/publisher_agreement/network/dlmkit_networks.py): that its
-verdict can fail.
+verdict can fail, and that the committed judgement and the page that quotes it
+follow from the measured values.
 
 The publishers' outputs are not in the repository. Here a small network's own
 outputs take their place, so these tests say nothing about the publishers.
@@ -8,6 +9,7 @@ CPU only; nothing published is read."""
 
 import importlib
 import json
+import math
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -150,3 +152,36 @@ def test_the_inputs_are_noised_at_their_times(scripts) -> None:
     # Five standard errors, and the chance of drawing the same id.
     assert ((kept - alpha).abs() <= 5 * (alpha / 5000).sqrt() + 1e-4).all()
     assert torch.equal(inputs["a.sigma"], (-alpha.log()).float())
+
+
+def _up(value: float) -> str:
+    """Two significant digits, rounded up, as the page writes a bound."""
+    exponent = math.floor(math.log10(value))
+    digits = math.ceil(value / 10**exponent * 10) / 10
+    superscript = str(exponent).translate(str.maketrans("-0123456789", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹"))
+    return f"{digits:.1f} \u00d7 10{superscript}"
+
+
+def test_the_judgement_follows_from_its_items_and_the_page_quotes_it(scripts) -> None:
+    judgement = json.loads((NETWORK / "results" / "judgement.json").read_text())
+    assert list(judgement["targets"]) == list(REGISTRATION["targets"])
+    figures = []
+    for target, entry in judgement["targets"].items():
+        cases = list(REGISTRATION["targets"][target]["cases"])
+        assert len(entry["items"]) == 2 * len(cases)
+        again = scripts[0].judged({**entry, "other_inputs": []}, cases)
+        assert again == entry
+        assert entry["verdict"] == "pass"
+        assert all(count["differ"] == 0 for count in entry["largest_logit"].values())
+        largest = max(
+            item["max_abs_difference"]
+            for item in entry["items"]
+            if item["boundary"] == "logits"
+        )
+        figures.append((_up(largest), target))
+    page = (ROOT / "docs" / "models" / "udlm-and-duo.md").read_text(encoding="utf-8")
+    start = "- **Networks, with the current classes.**"
+    (text,) = (line for line in page.splitlines() if line.startswith(start))
+    assert f"commit `{judgement['commit'][:7]}`" in text
+    for figure, target in figures:
+        assert f"{figure} (`{target}`)" in text
