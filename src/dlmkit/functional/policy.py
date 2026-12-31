@@ -25,7 +25,7 @@ def _groups(values: Tensor, num_generations: int, name: str) -> Tensor:
     return values.view(-1, num_generations)
 
 
-def _check_shape(values: Tensor, shape: torch.Size, name: str) -> None:
+def _check_shape(values: Tensor, shape: tuple[int, ...], name: str) -> None:
     # Broadcasting would otherwise give a value for the wrong tokens or rows.
     if values.shape != shape:
         raise ValueError(
