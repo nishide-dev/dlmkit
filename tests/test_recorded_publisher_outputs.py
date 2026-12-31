@@ -4,7 +4,10 @@
 Its rule on literal values, and its script on tiny random files in the
 published layouts, with the network's own outputs in the place of the recorded
 ones: they pass, a changed value or another input does not, and a file with
-another SHA-256 is refused. CPU only; nothing published is read."""
+another SHA-256 is refused. The committed judgement is of the registered
+configuration, and the figures of the pages are its own. With the records
+(marker ``experiment_records``) it is the one that the script gives for them.
+CPU only; nothing published is read."""
 
 import hashlib
 import importlib.util
@@ -16,6 +19,7 @@ from typing import Any
 
 import pytest
 import torch
+from experiment_records import manifest, records
 from safetensors.torch import save
 from torch import Tensor
 
@@ -337,3 +341,66 @@ def test_the_last_attempt_is_judged_and_every_one_is_listed(
     record["control"] = {"outcome": "fail"}
     record["items"].pop()
     assert run.rule.verdict(record, cases)["verdict"] == "invalid"
+
+
+# --- the result ---------------------------------------------------------------------
+
+RESULTS = "results"
+PAGE = (
+    Path(__file__).resolve().parents[1] / "docs" / "validation" / "published-ports.md"
+)
+COMMIT = "fa851eecd1c2fb376e4621d527092c9b46867334"
+
+
+@pytest.fixture(scope="module")
+def judgement() -> dict[str, Any]:
+    return json.loads((EXPERIMENT / RESULTS / "judgement.json").read_text())
+
+
+def test_the_judgement_is_of_the_registered_configuration(
+    judgement: dict[str, Any],
+) -> None:
+    assert set(judgement) == set(CONFIG["targets"])
+    listed = manifest(EXPERIMENT, RESULTS)
+    assert listed["code_commit"] == COMMIT
+    for target, judged in judgement.items():
+        assert judged["config_sha256"] == _digest(EXPERIMENT / "config.json")
+        assert [a["commit"] for a in judged["attempts"]] == [COMMIT]
+        assert judged["environment"]["threads"] == CONFIG["targets"][target]["threads"]
+        assert f"outputs/{judged['record']}" in {f["path"] for f in listed["files"]}
+
+
+def test_the_pages_give_the_judgements_figures(judgement: dict[str, Any]) -> None:
+    readme, page = (EXPERIMENT / "README.md").read_text(), PAGE.read_text()
+    for target, judged in judgement.items():
+        largest = judged["largest"]["largest"]
+        figure = f"{largest:.1e}".replace("e-0", "e-") if largest else "0"
+        (row,) = (
+            line
+            for line in readme.splitlines()
+            if line.startswith(f"| `{target}` | **")
+        )
+        assert f"**{judged['verdict']}** | {judged['judged']} arrays, " in row
+        assert f"{judged['elements']:,} elements | {figure} " in row
+        rows = [
+            line
+            for line in page.splitlines()
+            if line.startswith(f"| `{target}` |") and "_method(" in line
+        ]
+        assert len(rows) == 1
+        assert rows[0].endswith(f"| {judged['verdict']} | {figure} |")
+    noise = judgement["sedd-small"]["reported"]["noise"]
+    assert noise["outcome"] == "inconclusive"
+    assert f"{noise['largest']:.1e}" == "1.9e-06"
+    assert judgement["sedd-noeos-owt"]["reported"]["earlier_rule"]["outcome"] == "pass"
+    counts = judgement["elf-b"]["reported"]["largest_logit"].values()
+    assert sum(c["tokens"] for c in counts) == 8192
+    assert sum(c["differ"] for c in counts) == 0
+
+
+@pytest.mark.experiment_records
+def test_the_judgement_is_the_records(
+    run: ModuleType, judgement: dict[str, Any]
+) -> None:
+    directory = records(EXPERIMENT, RESULTS) / "outputs"
+    assert run.judgement(directory) == judgement

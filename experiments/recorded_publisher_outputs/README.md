@@ -1,6 +1,6 @@
 # The networks of ELF-B and SEDD against recorded publishers' outputs
 
-Status: registered, not run.
+Status: registered, then run once per target and judged; the result is in [Result of the registered run](#result-of-the-registered-run), added after the run. Apart from this status line and that section, this file is the registration as committed at `fa851ee`, the commit of the run.
 
 This file, `config.json`, `rule.py` and `run.py` are the registration. They are committed before any output of DLMKit's present classes was compared with the recorded outputs.
 
@@ -74,3 +74,22 @@ The script computes one element with `exp` first, on one thread: the first call 
 - Anything beyond these inputs, float32, the CPU and the releases of the run: sampling, training, generated text, padding, bfloat16, a GPU.
 - ELF's encoder (T5-small), which these inputs do not use. The predecessor also recorded one stochastic sampler step of ELF; it is not compared here.
 - That the publishers' code gives these outputs today or elsewhere: it was run by the predecessor, in the environments of its records, and is not run again.
+
+## Result of the registered run
+
+One attempt per target, at commit `fa851eecd1c2fb376e4621d527092c9b46867334` from an unmodified tree, on the CPU in float32, with Python 3.11.17, torch 2.15.0 and transformers 5.26.0. The judgement is `results/judgement.json`.
+
+| Target | Verdict | Compared | Largest `max |a - r| / s` | Beside the verdict |
+|---|---|---|---|---|
+| `elf-b` | **pass** | 16 arrays, 275,546,112 elements | 6.8e-5 | the most likely token is the recorded one at all 8,192 decoded positions |
+| `sedd-small` | **pass** | 556 arrays, 523,576,745 elements | 1.9e-3 (block 10) | the total noise under the earlier limit: inconclusive, 1.9e-6 at `t = 1` against 9.5e-7, as before |
+| `sedd-noeos-owt` | **pass** | 528 arrays, 474,073,600 elements | 0 | the older rule and its limits: pass |
+
+The altered network was told apart for each target, and DLMKit's total noise had the recorded bits in every SEDD case.
+
+**After the result, and not registered**, two things were looked at, with a script kept with the records. They change no verdict.
+
+- For `sedd-noeos-owt` every element has the bits of the recorded one. For `sedd-small` 79,410,032 of the 523,576,745 have; where the rest of the difference comes from was not examined.
+- The predecessor's network computed the rotary frequencies as `10000^(-2j / d)`, and `BD3LM` computes them as `1 / 10000^(2j / d)`, as the publisher does. With the first expression put into `BD3LM`, the difference from the recorded outputs of `sedd-noeos-owt` is again at most 5.8e-3 in blocks 9 to 12, the size that made the predecessor's result inconclusive. So on these inputs that expression accounts for that difference.
+
+The records of the run are kept by the maintainers; `results/records-manifest.json` lists them.
