@@ -92,4 +92,6 @@ The altered network was told apart for each target, and DLMKit's total noise had
 - For `sedd-noeos-owt` every element has the bits of the recorded one. For `sedd-small` 79,410,032 of the 523,576,745 have; where the rest of the difference comes from was not examined.
 - The predecessor's network computed the rotary frequencies as `10000^(-2j / d)`, and `BD3LM` computes them as `1 / 10000^(2j / d)`, as the publisher does. With the first expression put into `BD3LM`, the difference from the recorded outputs of `sedd-noeos-owt` is again at most 5.8e-3 in blocks 9 to 12, the size that made the predecessor's result inconclusive. So on these inputs that expression accounts for that difference.
 
+**What `compare` prints was changed after the run.** At `fa851ee` it printed the verdict alone; now it prints what is reported beside the verdict as well, as `judge` writes it. The computation, the records and the judgement are unchanged.
+
 The records of the run are kept by the maintainers; `results/records-manifest.json` lists them.

@@ -345,6 +345,35 @@ def test_the_last_attempt_is_judged_and_every_one_is_listed(
     assert run.rule.verdict(record, cases)["verdict"] == "invalid"
 
 
+def test_the_comparison_prints_what_is_reported_beside_the_verdict(
+    run: ModuleType,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    target = "sedd-small"
+    cases = CONFIG["targets"][target]["cases"]
+    item = run.rule.compare(torch.ones(4), torch.ones(4), RULE) | {"boundary": "B9"}
+    compared = {
+        "items": [{"case": case, **item} for case in cases],
+        "other_inputs": [],
+        "control": {"outcome": "fail"},
+        "reported": {"noise_error": {cases[0]: 2e-6, cases[1]: 0.0}},
+    }
+    monkeypatch.setattr(run, "RECORDS", tmp_path)
+    monkeypatch.setattr(run, "_git", lambda *arguments: "")
+    monkeypatch.setattr(run, "compare_sedd", lambda *arguments: compared)
+    monkeypatch.setattr(torch, "set_num_threads", lambda threads: None)
+    monkeypatch.setattr(torch, "use_deterministic_algorithms", lambda mode: None)
+    run.compare(target, tmp_path, tmp_path)
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["verdict"] == "pass"
+    noise = printed["reported"]["noise"]
+    assert noise["outcome"] == "inconclusive"
+    assert noise["not_passed"] == {cases[0]: 2e-6}
+    assert printed.items() <= run.judgement(tmp_path)[target].items()
+
+
 # --- the result ---------------------------------------------------------------------
 
 RESULTS = "results"

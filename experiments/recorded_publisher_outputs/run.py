@@ -359,7 +359,7 @@ def compare(target: str, references: Path, weights: Path) -> None:
     finally:
         with path.open("x") as file:
             file.write(json.dumps(record, indent=1) + "\n")
-    print(json.dumps(rule.verdict(record, settings["cases"]), indent=1))
+    print(json.dumps(judged(target, record), indent=1))
 
 
 def reported(target: str, record: Mapping[str, Any]) -> dict[str, Any]:
@@ -391,10 +391,19 @@ def reported(target: str, record: Mapping[str, Any]) -> dict[str, Any]:
     return result
 
 
+def judged(target: str, record: Mapping[str, Any]) -> dict[str, Any]:
+    """The verdict on a complete record, with what is reported beside it."""
+    return {
+        **rule.verdict(record, CONFIG["targets"][target]["cases"]),
+        "control": record["control"],
+        "reported": reported(target, record),
+    }
+
+
 def judgement(directory: Path) -> dict[str, Any]:
     """The verdict on the last attempt of every target, and every attempt."""
     result = {}
-    for target, settings in CONFIG["targets"].items():
+    for target in CONFIG["targets"]:
         attempts = []
         while (path := directory / f"{target}-{len(attempts) + 1}.json").exists():
             attempts.append((path.name, json.loads(path.read_text())))
@@ -402,17 +411,13 @@ def judgement(directory: Path) -> dict[str, Any]:
             result[target] = {"verdict": "not run", "attempts": []}
             continue
         name, record = attempts[-1]
-        judged = (
+        outcome = (
             {"verdict": "invalid", "problems": [record["error"]]}
             if "error" in record
-            else {
-                **rule.verdict(record, settings["cases"]),
-                "control": record["control"],
-                "reported": reported(target, record),
-            }
+            else judged(target, record)
         )
         result[target] = {
-            **judged,
+            **outcome,
             "record": name,
             "commit": record["commit"],
             "config_sha256": record["config_sha256"],
