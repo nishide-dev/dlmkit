@@ -1,0 +1,211 @@
+{
+  "rule": {
+    "alpha": 0.0009765625,
+    "rho": 0.0009765625,
+    "alpha_fail": 0.0625,
+    "rho_fail": 0.0625,
+    "scale_floor": 0.0009765625,
+    "tau_sigma": 9.5367431640625e-07,
+    "sigma_floor": 9.313225746154785e-10,
+    "tau_fail": 0.0625
+  },
+  "targets": {
+    "elf-b": {
+      "weights": {
+        "directory": "elf_weights_check/ELF-B-owt-torch-146f841",
+        "files": {
+          "config.yml": "cce48467f0a54b99d9512e2d0bc670f9cddcc211436c98a0076591f0be9ebfa8",
+          "checkpoint_95085": "52c21bfb7f920e785e0e780645c411c94e4541af4cee8f85b6f555f826d4c283"
+        }
+      },
+      "encoder": {
+        "directory": "elf_data_encoder_check/t5-small-df1b051",
+        "files": {
+          "config.json": "530e25060e3a8d5f7b0fcf53bfea9f3601165161f3b1914676e98d97cf07bcf1",
+          "model.safetensors": "bd944e5f1b3ad9b70dd9d00010a517059e19265671076b8b0a4a58d9491842bc"
+        }
+      },
+      "references": {
+        "protocol.json": "474411c67da5a95d6e3e385f85ced5ee5a26ee306098579449e5ad77242f93b3",
+        "output-1/manifest.json": "f8c0ece2f880011c79abf20827a574b6b605c41702ff8f14ec695a07cd033d58",
+        "inputs/z.f32": "eee340ff4c82256d8b480751b486c753c3dafee270c5b9ddd43db3499b3c07bd",
+        "inputs/self_condition_random.f32": "5d9349c6fa334537bba90dfd393e7932efa8fe80bc95074a9a909dfd5d22349e"
+      },
+      "threads": 4,
+      "control_case": "denoise-tau0.25-omega3-random-sc",
+      "cases": [
+        "denoise-tau0.25-omega1-zero-sc",
+        "denoise-tau0.25-omega1-random-sc",
+        "denoise-tau0.25-omega3-zero-sc",
+        "denoise-tau0.25-omega3-random-sc",
+        "denoise-tau0.5-omega1-zero-sc",
+        "denoise-tau0.5-omega1-random-sc",
+        "denoise-tau0.5-omega3-zero-sc",
+        "denoise-tau0.5-omega3-random-sc",
+        "denoise-tau0.75-omega1-zero-sc",
+        "denoise-tau0.75-omega1-random-sc",
+        "denoise-tau0.75-omega3-zero-sc",
+        "denoise-tau0.75-omega3-random-sc",
+        "decode-tau1-omega1-zero-sc",
+        "decode-tau1-omega1-random-sc",
+        "decode-tau1-omega3-zero-sc",
+        "decode-tau1-omega3-random-sc"
+      ]
+    },
+    "sedd-small": {
+      "weights": {
+        "directory": "pretrained/models--louaaron--sedd-small/snapshots/bf0d9f70a1617e52b452d181f6734cd7ecffc20b",
+        "files": {
+          "config.json": "0dd2ade4935414ac3190fcf8e7ac6d38d4451c3ca83030a3410b33401439cfcb",
+          "pytorch_model.bin": "4a93557e3508c3e1ce7a179f5b5d361a822f038751806027246484ba9b4d01ee"
+        }
+      },
+      "references": {
+        "protocol.json": "0b21e31f109cc855abad2e8a1b40aa1b9a7bce8c6387598e56d304446ef9c5d2",
+        "output-1-0.bin": "7700d6cbddd82395178e9eab0a00de4b8e960c10c405009fc2549c3fe40c101a"
+      },
+      "threads": 4,
+      "boundaries": [
+        "E",
+        "C",
+        "B1",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9",
+        "B10",
+        "B11",
+        "B12",
+        "F",
+        "R",
+        "S"
+      ],
+      "control_case": "seq0-t0.5",
+      "cases": [
+        "seq0-t0.001",
+        "seq0-t0.01",
+        "seq0-t0.1",
+        "seq0-t0.9",
+        "seq0-t1",
+        "seq1-t0.001",
+        "seq1-t0.01",
+        "seq1-t0.1",
+        "seq1-t0.5",
+        "seq1-t0.9",
+        "seq1-t1",
+        "seq2-t0.001",
+        "seq2-t0.01",
+        "seq2-t0.1",
+        "seq2-t0.5",
+        "seq2-t0.9",
+        "seq2-t1",
+        "seq3-t0.001",
+        "seq3-t0.01",
+        "seq3-t0.1",
+        "seq3-t0.5",
+        "seq3-t0.9",
+        "seq3-t1",
+        "seq0-unmasked",
+        "seq0-allmasked",
+        "y1-t0.1",
+        "y1-t0.9",
+        "y2-t0.1",
+        "y2-t0.9",
+        "batch-t0.5",
+        "seq0-t0.5",
+        "seq0-head128-t0.5",
+        "seq0-t0.5-again"
+      ]
+    },
+    "sedd-noeos-owt": {
+      "weights": {
+        "directory": "pretrained/models--kuleshov-group--sedd-noeos-owt/snapshots/96e01180f8b5eb37515bc052911f0c05dd7e54f4",
+        "files": {
+          "config.json": "77a66a47998cf97fd8deb00d57425706a56656ef69df6bcc496c965f0fb958f7",
+          "model.safetensors": "86e7d46b80e20feafd5d75b303cf1ad305b02aba4c4a4a8ad8cdf847a53169db"
+        }
+      },
+      "references": {
+        "protocol.json": "ce0465b9f3b42679f24d9289a470ac286312ff12504763d2c6bf4c1470ad362c",
+        "stream.bin": "347e998e27b543e8d87fb396d02f73abe31eaa2c9b5586d2d6154df61be7d4a6"
+      },
+      "threads": 8,
+      "boundaries": [
+        "E",
+        "C",
+        "B1",
+        "B2",
+        "B3",
+        "B4",
+        "B5",
+        "B6",
+        "B7",
+        "B8",
+        "B9",
+        "B10",
+        "B11",
+        "B12",
+        "F",
+        "R"
+      ],
+      "control_case": "seq0-t0.5",
+      "cases": [
+        "seq0-t0.001",
+        "seq0-t0.01",
+        "seq0-t0.1",
+        "seq0-t0.9",
+        "seq0-t1",
+        "seq1-t0.001",
+        "seq1-t0.01",
+        "seq1-t0.1",
+        "seq1-t0.5",
+        "seq1-t0.9",
+        "seq1-t1",
+        "seq2-t0.001",
+        "seq2-t0.01",
+        "seq2-t0.1",
+        "seq2-t0.5",
+        "seq2-t0.9",
+        "seq2-t1",
+        "seq3-t0.001",
+        "seq3-t0.01",
+        "seq3-t0.1",
+        "seq3-t0.5",
+        "seq3-t0.9",
+        "seq3-t1",
+        "seq0-unmasked",
+        "seq0-allmasked",
+        "y1-t0.1",
+        "y1-t0.9",
+        "y2-t0.1",
+        "y2-t0.9",
+        "batch-t0.5",
+        "seq0-t0.5",
+        "seq0-head128-t0.5",
+        "seq0-t0.5-again"
+      ],
+      "earlier_limits": {
+        "E": 0.0009765625,
+        "C": 0.0009765625,
+        "B1": 0.0009765625,
+        "B2": 0.0009765625,
+        "B3": 0.0009765625,
+        "B4": 0.0009765625,
+        "B5": 0.0009765625,
+        "B6": 0.0009765625,
+        "B7": 0.0009765625,
+        "B8": 0.0009765625,
+        "B9": 0.0014584159538962545,
+        "B10": 0.001463584857178774,
+        "B11": 0.0014669427621270099,
+        "B12": 0.0014610343436252094,
+        "F": 0.0009765625,
+        "R": 0.0009765625
+      }
+    }
+  }
+}
