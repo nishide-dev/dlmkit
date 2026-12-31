@@ -145,7 +145,7 @@ Checkpoints: `udlm-lm1b`, `duo`, `duo-distilled`. Status: **validated**.
 
 ### Evidence: MDLM
 
-Checkpoint: `mdlm-owt`. Status: **loading checked**.
+Checkpoints: `mdlm-owt`. Status: **loading checked**.
 
 - **Why not validated.** For 0.5.0 no comparison with the publisher's output was registered for it, and none has been made with this class.
 - **The run for 0.5.0** (E): the loading and saving below, one test; it passed. The test checks the file's SHA-256.
