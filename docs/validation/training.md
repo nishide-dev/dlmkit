@@ -80,7 +80,9 @@ The functions of [Log-probabilities for reward-based training](../concepts/rewar
 | Advantages | yes | yes | yes |
 | The loss, with clipping and the KL penalty where the method has them, and its gradient in every parameter of the network | yes | yes | yes |
 
-The criterion of the tests is an absolute difference of at most `5e-6 + 5e-6 |value|`. In one run with torch 2.15.0 on the CPU, the log-probabilities and the advantages were equal bit for bit, and the losses and gradients differed by at most 2e-6 (the largest value was 8.2).
+The criteria of the tests are an absolute difference of at most `5e-6 + 5e-6 |value|` for the log-probabilities and the advantages, `2e-5 + 2e-5 |value|` for the losses, and `2e-5` of the largest entry of the batch's gradient for the gradients. The last two were first `5e-6` as well; coupled-GRPO's gradients missed that on a CPU without AVX-512, and the bound was then set from the rounding below.
+
+With torch 2.15.0 on a CPU with AVX-512, as in the recordings, the log-probabilities and the advantages were equal bit for bit, and the losses and gradients differed by at most 2e-6 (the largest value was 8.2). With the kernels of the same CPU restricted to older instruction sets, the same code gave log-probabilities up to 5.7e-6 away (the largest value was 14.6) and gradients up to 6.8e-5, which is 8.2e-6 of the largest entry. A deliberate change of 1% in the KL coefficient or the clipping range fails the tests.
 
 - The publishers' environments had torch 2.6.0, with the TRL releases nearest to the commits they pin (0.16.0 for d1 and wd1, 0.17.0 for DiffuCoder; the pinned commits themselves were not installed) and transformers 4.49.0 and 4.51.3. The versions are in the recorded files, and the commands in `experiments/publisher_agreement/README.md`.
 - wd1's loss was compared on batches of one group. On a batch of two groups the published code gives another value by design ([the differences](../concepts/reward-based-training.md#differences-from-the-published-implementations)), which a test shows.

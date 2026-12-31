@@ -34,6 +34,13 @@ BASELINE: dict[str, Literal["mean", "leave_one_out"]] = {
 # The two sides sum and scale the float32 terms in another order, under other
 # releases of torch: a few units in the last place of the largest terms.
 ABSOLUTE, RELATIVE = 5e-6, 5e-6
+# The losses exponentiate differences of log-probabilities and their gradients
+# cancel, so they carry the rounding further, by an amount that depends on the
+# CPU's instruction set: with the kernels restricted to SSE4.2, AVX2 or
+# AVX-512, unchanged code gave gradients up to 8.2e-6 of the largest entry away
+# from the records. A change of 1% in the KL coefficient or the clipping range
+# moves the loss or a gradient by more than twice this bound.
+LOSS_TOLERANCE = 2e-5
 
 
 class _Network(nn.Module):
@@ -218,11 +225,18 @@ def test_the_losses_and_their_gradients_are_the_publishers(
         ratios += ratio
         loss.backward()
 
-        _close(loss, case["loss"])
+        expected_loss = torch.tensor(case["loss"])
+        torch.testing.assert_close(
+            loss.detach(), expected_loss, atol=LOSS_TOLERANCE, rtol=LOSS_TOLERANCE
+        )
         gradients = dict(current.model.network.named_parameters())
         assert gradients.keys() == case["gradients"].keys()
-        for name, expected in case["gradients"].items():
-            _close(gradients[name].grad, expected)
+        recorded_gradients = {n: torch.tensor(g) for n, g in case["gradients"].items()}
+        largest = max(g.abs().max().item() for g in recorded_gradients.values())
+        for name, expected in recorded_gradients.items():
+            torch.testing.assert_close(
+                gradients[name].grad, expected, atol=LOSS_TOLERANCE * largest, rtol=0
+            )
     if ratios:
         # The records reach both ends of the clipping range and its inside.
         epsilon = recorded[method]["settings"]["epsilon"]
@@ -251,7 +265,10 @@ def test_wd1_normalises_each_group_where_the_publisher_takes_the_batch(
 
     # The mean of the publisher's losses of the two groups, each in a batch of
     # its own.
-    _close(loss, (first["loss"] + second["loss"]) / 2)
+    expected = torch.tensor((first["loss"] + second["loss"]) / 2)
+    torch.testing.assert_close(
+        loss.detach(), expected, atol=LOSS_TOLERANCE, rtol=LOSS_TOLERANCE
+    )
     # Not its loss of a batch that holds both, on the masks of that batch.
     log_probs = response_log_probs(
         bound, recorded["ids"], _views(recorded, "wd1", 0, both["masked_ids"])
