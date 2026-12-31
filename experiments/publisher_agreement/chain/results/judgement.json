@@ -1,0 +1,179 @@
+{
+ "commit": "1de74541f9803995af06fad20ff66faa56ad151a",
+ "registration_sha256": "1efd14b14be90c32250a40a82270ddba5c0da92199b585951711dcb87dbb04b8",
+ "environment": {
+  "dlmkit": "0.5.1",
+  "python": "3.11.17",
+  "torch": "2.15.0+cu132",
+  "transformers": "5.26.0",
+  "device": "cpu",
+  "threads": 1
+ },
+ "cases": {
+  "trace/duo_ancestral": {
+   "measured": {
+    "publisher_calls": 9,
+    "dlmkit_calls": 9,
+    "dlmkit_nfe": 9,
+    "publisher_draws": 9,
+    "dlmkit_draws": 9,
+    "time_input": {
+     "max_abs": 1.2874603271484375e-05,
+     "max_rel": 0.0023548371890798844,
+     "per_step_max_abs": [
+      1.2874603271484375e-05,
+      0.0,
+      0.0,
+      0.0,
+      5.960464477539063e-08,
+      2.9802322387695312e-08,
+      2.9802322387695312e-08,
+      2.9802322387695312e-08,
+      2.358046913286671e-08
+     ]
+    },
+    "step_probability": {
+     "max_abs": 3.1100643516079884e-07,
+     "max_rel": 0.0023578140403125183,
+     "per_step_max_abs": [
+      1.3911891658113795e-07,
+      3.632076650550431e-08,
+      1.7115058814631823e-08,
+      1.374664763131861e-07,
+      2.166047985419084e-08,
+      6.31094683178901e-08,
+      5.0720858513209066e-08,
+      2.1850607090367902e-07,
+      3.1100643516079884e-07
+     ]
+    }
+   },
+   "verdicts": {
+    "network_calls": true,
+    "draws": true,
+    "time_input": true,
+    "step_probability": true
+   },
+   "passed": true
+  },
+  "trace/duo_greedy": {
+   "measured": {
+    "publisher_calls": 9,
+    "dlmkit_calls": 9,
+    "dlmkit_nfe": 9,
+    "publisher_draws": 8,
+    "dlmkit_draws": 8,
+    "time_input": {
+     "max_abs": 1.2874603271484375e-05,
+     "max_rel": 0.0023548371890798844,
+     "per_step_max_abs": [
+      1.2874603271484375e-05,
+      0.0,
+      0.0,
+      0.0,
+      5.960464477539063e-08,
+      2.9802322387695312e-08,
+      2.9802322387695312e-08,
+      2.9802322387695312e-08,
+      2.358046913286671e-08
+     ]
+    },
+    "step_probability": {
+     "max_abs": 1.4916666679631874e-07,
+     "max_rel": 1.197134658790673e-05,
+     "per_step_max_abs": [
+      1.4916666679631874e-07,
+      3.9933335083119914e-08,
+      2.3996520215341377e-08,
+      1.405585394742559e-07,
+      3.0252110261308474e-08,
+      2.537978815997377e-08,
+      5.6571268530758445e-08,
+      1.3315010838343966e-07
+     ]
+    },
+    "final_tokens_equal": true
+   },
+   "verdicts": {
+    "network_calls": true,
+    "draws": true,
+    "time_input": true,
+    "step_probability": true,
+    "final_tokens": true
+   },
+   "passed": true
+  },
+  "trace/udlm": {
+   "measured": {
+    "publisher_calls": 8,
+    "dlmkit_calls": 8,
+    "dlmkit_nfe": 8,
+    "publisher_draws": 8,
+    "dlmkit_draws": 8,
+    "time_input": {
+     "max_abs": 1.2874603271484375e-05,
+     "max_rel": 1.8637862195788671e-06,
+     "per_step_max_abs": [
+      1.2874603271484375e-05,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0
+     ]
+    },
+    "step_probability": {
+     "max_abs": 4.980497558260133e-07,
+     "max_rel": 0.00017300452171029238,
+     "per_step_max_abs": [
+      1.7234234231389145e-07,
+      2.6691519494637106e-07,
+      1.318362189417499e-07,
+      1.8904586229773201e-07,
+      2.544472982313195e-07,
+      2.3395449277874292e-07,
+      4.980497558260133e-07,
+      2.0877332640445445e-07
+     ]
+    }
+   },
+   "verdicts": {
+    "network_calls": true,
+    "draws": true,
+    "time_input": true,
+    "step_probability": true
+   },
+   "passed": true
+  },
+  "distribution/duo_ancestral": {
+   "measured": {
+    "samples_each": 200000,
+    "cells": 125,
+    "chi2": 132.13529553656497,
+    "dof": 124,
+    "p_value": 0.2919039086733194,
+    "total_variation": 0.01249
+   },
+   "verdicts": {
+    "distribution": true
+   },
+   "passed": true
+  },
+  "distribution/udlm": {
+   "measured": {
+    "samples_each": 200000,
+    "cells": 125,
+    "chi2": 136.07675226774427,
+    "dof": 124,
+    "p_value": 0.2161329011851277,
+    "total_variation": 0.01314
+   },
+   "verdicts": {
+    "distribution": true
+   },
+   "passed": true
+  }
+ }
+}
