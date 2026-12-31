@@ -204,8 +204,8 @@ NOT_CHOSEN_FOR_THE_LOWER_BOUNDS = {
     "tests/evaluation/test_words.py",
     # Training, loading and adapters of more models through the paths that the
     # chosen files of the same directories take (test_trainer.py,
-    # test_device_map.py, test_module.py, test_lora.py), and the grouping of an
-    # experiment's rows.
+    # test_device_map.py, test_module.py, test_lora.py), the grouping of an
+    # experiment's rows, and an experiment's loading of a published adapter.
     "tests/extras/accelerate/test_block_diffusion.py",
     "tests/extras/accelerate/test_conditioning.py",
     "tests/extras/accelerate/test_published_device_map.py",
@@ -214,6 +214,7 @@ NOT_CHOSEN_FOR_THE_LOWER_BOUNDS = {
     "tests/extras/lightning/test_conditioning.py",
     "tests/extras/lightning/test_ema.py",
     "tests/extras/peft/test_documented_examples.py",
+    "tests/extras/peft/test_espo_adapters.py",
     # The maintainers' tools for comparisons with published weights.
     "tests/models/ports/test_complete_loading.py",
     "tests/models/ports/test_progress.py",
