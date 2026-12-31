@@ -139,7 +139,7 @@ Checkpoints: `mdlm-owt`, `udlm-lm1b`, `duo`, `duo-distilled`. Status: **loading 
   - the logits of `udlm-lm1b` and `duo` against the publishers' networks on the CPU, at commit `d138b12`, on other inputs than those of the comparison above ([UDLM and Duo](../models/udlm-and-duo.md#agreement-with-the-publishers-code)). The current methods and samplers of UDLM and Duo were compared with the publishers' sampling loops, on a stand-in network and not on these files (same section);
   - published numbers, for `mdlm-owt`, `duo` and `udlm-lm1b` ([Comparisons with published numbers](published-numbers.md)).
 - **Not verified:**
-  - for `udlm-lm1b`, `duo` and `duo-distilled`, everything beyond the inputs of their comparison above;
+  - for `udlm-lm1b`, `duo` and `duo-distilled`, what the comparison of `UDLM` and `DUO` with the publishers' networks does not establish: other inputs and lengths, padding, a GPU, bfloat16, the losses, and sampling with these weights. The comparisons with the composed model and of the sampling loops, above, are separate evidence, each for what it compared;
   - that `MDLM` on `mdlm-owt` agrees with its publisher's network: no direct comparison was made with this class. DLMKit's predecessor compared its own network with the publisher's on `mdlm-owt`, on one GPU in float32, and its rule gave a pass; that network is no longer in DLMKit.
 - **`generate`:** the classes have none.
 
