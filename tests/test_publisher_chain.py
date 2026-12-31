@@ -1,13 +1,16 @@
 """The comparison of the sampling chains with the publishers' recorded loops
 (experiments/publisher_agreement/chain/dlmkit_chain.py): that its rule can
-fail.
+fail, and that the committed judgement and the page that quotes it follow from
+the measured values.
 
-The recorded files are not in the repository. Here a record of the same shape
-is made with DLMKit's own sampler, so these tests say nothing about the
-publishers; they change one part of the record at a time and require the
-verdict on that part, and no other, to fail."""
+The recorded files are not in the repository. For the first, a record of the
+same shape is made with DLMKit's own sampler, so those tests say nothing about
+the publishers; they change one part of the record at a time and require the
+verdict on that part to fail. With the recorded files (marker
+``experiment_records``), the traces are compared again."""
 
 import copy
+import hashlib
 import importlib
 import json
 from pathlib import Path
@@ -16,10 +19,14 @@ from typing import Any
 
 import pytest
 import torch
+from experiment_records import manifest, records
 
 ROOT = Path(__file__).resolve().parents[1]
 CHAIN = ROOT / "experiments" / "publisher_agreement" / "chain"
 REGISTRATION = json.loads((CHAIN / "registration.json").read_text(encoding="utf-8"))
+JUDGEMENT = json.loads(
+    (CHAIN / "results" / "judgement.json").read_text(encoding="utf-8")
+)
 CASES = ("duo_ancestral", "duo_greedy", "udlm")
 
 
@@ -116,3 +123,74 @@ def test_another_file_is_refused(chain: ModuleType, tmp_path: Path) -> None:
     (tmp_path / "pub_udlm_dist.pt").write_bytes(b"another file")
     with pytest.raises(ValueError, match="not the registered file"):
         chain.load(tmp_path, "pub_udlm_dist.pt", REGISTRATION)
+
+
+def _judged(chain: ModuleType, name: str, measured: dict[str, Any]) -> dict[str, bool]:
+    kind = name.split("/")[0]
+    judge = {"trace": chain.judge_trace, "distribution": chain.judge_distribution}
+    return judge[kind](measured, REGISTRATION[kind])
+
+
+def test_the_judgement_follows_from_its_values_by_the_registered_rule(
+    chain: ModuleType,
+) -> None:
+    content = (CHAIN / "registration.json").read_bytes()
+    assert JUDGEMENT["registration_sha256"] == hashlib.sha256(content).hexdigest()
+    assert set(JUDGEMENT["cases"]) == {
+        *(f"trace/{case}" for case in CASES),
+        "distribution/duo_ancestral",
+        "distribution/udlm",
+    }
+    for name, entry in JUDGEMENT["cases"].items():
+        assert entry["verdicts"] == _judged(chain, name, entry["measured"]), name
+        assert entry["passed"] == all(entry["verdicts"].values()), name
+
+
+def test_the_manifest_lists_the_registered_files() -> None:
+    listed = {
+        entry["path"]: {"sha256": entry["sha256"], "size": entry["size"]}
+        for entry in manifest(CHAIN, "results")["files"]
+    }
+    assert listed == {
+        f"traces/{name}": entry for name, entry in REGISTRATION["traces"].items()
+    }
+
+
+def test_the_udlm_and_duo_page_quotes_the_judgement() -> None:
+    page = (ROOT / "docs" / "models" / "udlm-and-duo.md").read_text(encoding="utf-8")
+    start = "- **Sampling chains, with the current methods and samplers.**"
+    lines = [line for line in page.splitlines() if line.startswith(start)]
+    assert len(lines) == 1
+    text = lines[0]
+    cases = {name: entry["measured"] for name, entry in JUDGEMENT["cases"].items()}
+    assert f"commit `{JUDGEMENT['commit'][:7]}`" in text
+    assert all(entry["passed"] for entry in JUDGEMENT["cases"].values())
+    assert "All five cases passed" in text
+    labels = {
+        "duo_ancestral": "Duo, ancestral ending",
+        "duo_greedy": "Duo, greedy ending",
+        "udlm": "UDLM",
+    }
+    for case, label in labels.items():
+        step = cases[f"trace/{case}"]["step_probability"]["max_abs"]
+        assert f"{step * 1e7:.1f} \u00d7 10⁻⁷ ({label})" in text
+    time = max(cases[f"trace/{case}"]["time_input"]["max_abs"] for case in CASES)
+    assert f"time inputs within {time * 1e5:.1f} \u00d7 10⁻⁵" in text
+    for case, label in (("duo_ancestral", "Duo"), ("udlm", "UDLM")):
+        measured = cases[f"distribution/{case}"]
+        assert f"p = {measured['p_value']:.2f} ({label})" in text
+        assert f"{measured['samples_each']:,} new samples" in text
+
+
+@pytest.mark.experiment_records
+def test_the_recorded_traces_are_still_followed(chain: ModuleType) -> None:
+    directory = records(CHAIN, "results") / "traces"
+    duo = chain.load(directory, "pub_duo_trace.pt", REGISTRATION)
+    udlm = chain.load(directory, "pub_udlm_trace.pt", REGISTRATION)
+    published = {
+        "duo_ancestral": duo["ancestral"],
+        "duo_greedy": duo["greedy"],
+        "udlm": udlm,
+    }
+    for case, record in published.items():
+        assert all(_verdicts(chain, case, record).values()), case

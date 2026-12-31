@@ -112,7 +112,7 @@ Nothing below was run, or no agreement was judged.
 
 **SEDD, UDLM and Duo**
 
-- An agreement of `SEDD`, `UDLM` and `DUO` with the publishers' code. The [comparison with that code](../models/udlm-and-duo.md#agreement-with-the-publishers-code) for UDLM and Duo was made with the `DiffusionLanguageModel` of that release; for SEDD the publishers' source was read and not run, so that the time input and the training times of `sedd_method` are those its publishers used is not verified.
+- An agreement of `SEDD`, `UDLM` and `DUO` with the publishers' code. The [comparison with that code](../models/udlm-and-duo.md#agreement-with-the-publishers-code) for the networks of UDLM and Duo was made with the `DiffusionLanguageModel` of that release; their current methods and samplers agreed with the publishers' recorded sampling loops, on a stand-in network only; for SEDD the publishers' source was read and not run, so that the time input and the training times of `sedd_method` are those its publishers used is not verified.
 - On the published weights: a GPU, bfloat16, the presets' samplers at their full number of steps, and the likelihood bounds. `louaaron/sedd-medium` was not read.
 - Muon; training Duo and `BD3LM` in the layout of `sedd-noeos-owt` through the entry points, and LoRA with them; the lm-evaluation-harness adapter beyond the texts of one small SEDD.
 
