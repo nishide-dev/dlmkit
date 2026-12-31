@@ -1,5 +1,7 @@
 # Agreement with the publishers' code (UDLM, Duo, ReMDM)
 
+The estimators of d1, wd1 and coupled-GRPO, recorded later, have [a section of their own](#the-estimators-of-d1-wd1-and-coupled-grpo); the rest of this page is not about them.
+
 Scripts that run the publishers' own code beside DLMKit's on the same inputs, and the records of the runs that were made. They are not part of the package and not part of the test suite: each was run by hand, once for the records here. The repository's test `tests/test_publisher_agreement_results.py` checks the committed records (the publisher's scoring against DLMKit's, the decoding effect against the summary; when the per-sample records kept outside the repository are given, also the summaries and the decoding effect recomputed from the per-sample values and the hashes covering the chunks) and, against them, the follow-up's two tables on the benchmarks page and the figures of its three checks, of the decoding effect, of the agreement of the publisher's scoring and of its conclusions; the figures of the agreement checks for UDLM and Duo on their page (the differences, the p-values and the numbers of samples). The same figures repeated on other pages (the validation page, the samplers and mathematics pages, the release note, docstrings) are not checked. It runs none of these scripts. `tests/test_publisher_chain.py` does call the functions of `chain/dlmkit_chain.py`: it checks that its rule can fail, and its committed judgement. `tests/test_publisher_networks.py` does the same for `network/dlmkit_networks.py`.
 
 What the records support is written in `docs/models/udlm-and-duo.md` ("Agreement with the publishers' code") and in `docs/concepts/evaluation/benchmarks.md` ("Follow-up: the publisher's code at the pinned revision"). The GPU part is an exploratory follow-up of the registered ReMDM comparison, made after its result had been read; it has no verdict and changes none of its statuses.
@@ -101,3 +103,38 @@ Every script above was run once, as described; the records are committed in `res
 - Kept outside the repository, in the maintainers' records (in the repository's history up to commit `6b5c371`; `experiments/README.md`, "Records kept outside the repository"): in `g3-samples/<variant>/` and `g3-samples-remdm/<variant>/`, the per-sample values of each chunk of 8 (`chunk-<k>.dlmkit.json`, as `g3_score.py` wrote them) with the SHA-256 of each chunk's token record (`chunk-records-sha256.json`). `results/records-manifest.json` lists the SHA-256 and size of each of these files, and so pins the files that hold the token records' hashes, not the token records themselves; the tests that recompute the two summaries and the decoding effect from them run only when they are given.
 
 Not committed, as for the registered run: the token records of the G3 samples (each chunk's token ids and the publisher's per-sample entropies; their SHA-256 are in the `chunk-records-sha256.json` files kept outside the repository, above, and in the repository's history at commit `6b5c371`), the inputs of `gpu/` (about 2 GB, written again by `gpu/make_inputs.py`), the network inputs and outputs (`.pt` files, written again by the scripts), and the registered tokens files the scoring and nucleus checks read.
+
+## The estimators of d1, wd1 and coupled-GRPO
+
+`rl/` records what the published estimators and losses of three methods for reward-based training give on a small random network. DLMKit's side is not a script here but a test in the suite, `tests/rl/test_recorded_estimators.py`, which reads the records in `tests/rl/recorded/`. What they support is written in `docs/validation/training.md` ("Estimates for reward-based training").
+
+| Script | What it does | Runs in |
+|---|---|---|
+| `rl/tiny_network.py` | The network both sides evaluate (plain torch), and the reading and writing of the records | Any |
+| `rl/make_inputs.py` | Writes `inputs.json`: the weights of three policies, token ids, rewards and mask seeds | Any with torch |
+| `rl/record.py` | Imports a publisher's trainer file unedited, and records its log-probabilities, masks, advantages, losses and gradients | That publisher's |
+
+| Repository | Revision | File | Licence |
+|---|---|---|---|
+| `dllm-reasoning/d1` | `faf85d6dcea40477c722c467023c73b08a46cb82` | `diffu-grpo/diffu_grpo_trainer.py` | Apache-2.0 |
+| `xiaohangt/wd1` | `1a2e254fa8d258822a63942fd7eac680100b1789` | `wd1/trainers/rev_grpo_trainer.py` | Apache-2.0 |
+| `apple-aiml-research/ml-diffucoder` | `9f3451068adb7569e5bb34cd116a9b6100d9aa37` | `src/open_r1/coupled_grpo.py` | Apple's own terms |
+
+No code of the three is included. `record.py` makes the trainer object without calling its `__init__` and gives it only the attributes that `forward_process`, `get_logits`, `_get_per_token_logps` and `compute_loss` read; `forward_process` is wrapped to keep a copy of what it returns. The advantages are computed in the middle of the publishers' `_generate_and_score_completions`, which also generates and scores: it is not called, and its consecutive statements that compute the advantages are compiled from the file and executed on the recorded rewards. DiffuCoder's hard-coded CUDA autocast turns itself off without a GPU, with a warning, so its values are in float32 as well.
+
+Two environments with Python 3.10, from the package index:
+
+- d1 and wd1: torch 2.6.0, transformers 4.49.0, accelerate 1.4.0, peft 0.15.1, trl 0.16.0, datasets 3.3.2, numpy 1.25.0, wandb 0.15.3, `sentry-sdk` below 2 (for that wandb), `setuptools` below 70.
+- DiffuCoder: torch 2.6.0, transformers 4.51.3, accelerate 1.4.0, peft 0.15.1, trl 0.17.0, datasets 3.3.2, numpy 1.26.4, wandb 0.32.0, `setuptools` below 70.
+
+The publishers pin commits of TRL (`0f88c17` and `1bca495`) and, for DiffuCoder, of transformers; the releases above are the nearest on the index. The functions that were run take from TRL only a profiling decorator and, for DiffuCoder's metrics, two helpers.
+
+```bash
+# In rl/, with no network, no GPU, a clean environment and an empty home directory
+RUN='unshare -rn env -i PATH=/usr/bin:/bin HOME=<empty directory> CUDA_VISIBLE_DEVICES= HF_HUB_OFFLINE=1 WANDB_MODE=disabled PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1'
+OUT=../../../tests/rl/recorded
+$RUN <d1 python> make_inputs.py --output $OUT/inputs.json
+$RUN <d1 python> record.py --method d1 --source <d1 clone>/diffu-grpo --inputs $OUT/inputs.json --output $OUT/d1.json
+$RUN <d1 python> record.py --method wd1 --source <wd1 clone>/wd1/trainers --inputs $OUT/inputs.json --output $OUT/wd1.json
+$RUN <DiffuCoder python> record.py --method coupled_grpo --source <ml-diffucoder clone>/src/open_r1 --inputs $OUT/inputs.json --output $OUT/coupled_grpo.json
+```

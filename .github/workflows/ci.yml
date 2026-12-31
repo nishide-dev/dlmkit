@@ -99,7 +99,7 @@ jobs:
             paths: >-
               tests/baseline tests/data tests/evaluation tests/functional
               tests/golden tests/methods tests/objectives
-              tests/parameterizations tests/processes tests/samplers
+              tests/parameterizations tests/processes tests/rl tests/samplers
               tests/schedules tests/training
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

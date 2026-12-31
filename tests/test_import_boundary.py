@@ -93,6 +93,7 @@ COMPONENT_PACKAGES = (
     "schedules",
     "parameterizations",
     "objectives",
+    "rl",
 )
 
 

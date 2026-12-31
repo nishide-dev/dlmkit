@@ -45,7 +45,7 @@ The three processes turn the same tokens into noise in different ways:
 
 `dlmkit.methods` holds a process, a parameterization and an objective together outside the model (`DiffusionMethod`), with functions that return the method or the sampler of a model family ([Models and methods](methods.md)).
 
-The mathematics is in pure functions of `dlmkit.functional` (`masked`, `interpolating`, `uniform`, `gaussian`, and family-independent categorical sampling). The derivation of the discrete-diffusion formulas and their cross-check against the papers are in [discrete-diffusion.md](../discrete-diffusion.md), whose sections the code's docstrings cite; those of the continuous (Gaussian and ELF) components are in [continuous-diffusion.md](../continuous-diffusion.md).
+The mathematics is in pure functions of `dlmkit.functional` (`masked`, `interpolating`, `uniform`, `gaussian`, `policy` for the losses of [reward-based training](reward-based-training.md), and family-independent categorical sampling). The derivation of the discrete-diffusion formulas and their cross-check against the papers are in [discrete-diffusion.md](../discrete-diffusion.md), whose sections the code's docstrings cite; those of the continuous (Gaussian and ELF) components are in [continuous-diffusion.md](../continuous-diffusion.md).
 
 The names the components share are in four top-level modules, imported on first attribute access like the subpackages:
 
