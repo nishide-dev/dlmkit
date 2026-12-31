@@ -68,3 +68,23 @@ Within this measurement, computing the projections and heads in bf16 showed no d
 ## The lm-evaluation-harness exit
 
 **Tests** (`tests/extras/lm-eval/`). A small random LLaDA and a word-level tokenizer built in the test are used. The harness runs two tasks defined in the test (JSON Lines written to `tmp_path` and read with the harness's `json` loader; generation and multiple choice) without network access. The tests check the content of the record, and that each method agrees with the result of passing the same requests directly to the sampler or the bound function it uses, with a generator of the same seed (left-padded batches, empty contexts, trailing whitespace in the context, splitting with a small BPE tokenizer that merges across the boundary, truncation, the rejections including the cache, and not using the global generator).
+
+## Estimates for reward-based training
+
+The functions of [Log-probabilities for reward-based training](../concepts/reward-based-training.md) were compared with the published implementations of d1 (`dllm-reasoning/d1` at `faf85d6`), wd1 (`xiaohangt/wd1` at `1a2e254`) and coupled-GRPO (`apple-aiml-research/ml-diffucoder` at `9f34510`). Their functions were run once, unedited, on the CPU in float32, on a random network of 330 parameters, two prompts with three responses of 8 tokens each, and two inner updates. The inputs, the masks they drew and their outputs are in `tests/rl/recorded/`, and `tests/rl/test_recorded_estimators.py` compares DLMKit with them in CI:
+
+| What | d1 | wd1 | coupled-GRPO |
+|---|---|---|---|
+| Log-probability of each response token under three policies, on the recorded masks | yes | yes | yes |
+| The masks that `full_mask_views` draws from the same uniform numbers | equal | equal | not compared |
+| Advantages | yes | yes | yes |
+| The loss, with clipping and the KL penalty where the method has them, and its gradient in every parameter of the network | yes | yes | yes |
+
+The criterion of the tests is an absolute difference of at most `5e-6 + 5e-6 |value|`. In one run with torch 2.15.0 on the CPU, the log-probabilities and the advantages were equal bit for bit, and the losses and gradients differed by at most 2e-6 (the largest value was 8.2).
+
+- The publishers' environments had torch 2.6.0, with the TRL releases nearest to the commits they pin (0.16.0 for d1 and wd1, 0.17.0 for DiffuCoder; the pinned commits themselves were not installed) and transformers 4.49.0 and 4.51.3. The versions are in the recorded files, and the commands in `experiments/publisher_agreement/README.md`.
+- wd1's loss was compared on batches of one group. On a batch of two groups the published code gives another value by design ([the differences](../concepts/reward-based-training.md#differences-from-the-published-implementations)), which a test shows.
+- The mask that ends a response at its end-of-sequence token was an input, not compared.
+- The distribution of the masks that DLMKit draws is tested against its definition, not against the publishers' code.
+
+Not verified: any published checkpoint or adapter, a GPU, bfloat16 or float16 (the published configurations train in bfloat16), the publishers' generation, reward functions and trainers, PEFT, distributed training, a training run, and whether training with these losses reproduces a published result.

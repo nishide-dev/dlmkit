@@ -20,3 +20,6 @@ and [models](../models/index.md) pages describe every public name and how the pa
   entropy, block diffusion and FLUNG.
 - [Training](training.md): the collator, `DiffusionModule` for Lightning and
   `DiffusionTrainer` for transformers' `Trainer`.
+- [Reward-based training](rl.md): the views and the log-probability estimates
+  of masked diffusion (`dlmkit.rl`), and the advantages and losses
+  (`dlmkit.functional.policy`).
