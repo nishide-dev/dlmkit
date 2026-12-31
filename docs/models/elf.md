@@ -2,7 +2,7 @@
 
 This page covers ELF (`embedded-language-flows/ELF-B-owt-torch`): the class, the conversion of the published checkpoint, the frozen T5 encoder, the method and the sampler. The mathematics is in [The mathematics of continuous diffusion](../continuous-diffusion.md).
 
-Status: implemented. `ELFConfig` and `ELF` as described here, and the method outside the model, since 0.4.0; 0.3.0 converted the same checkpoint into a `DiffusionLanguageModel`, a class that 0.4.0 removed. For 0.5.0 the conversion, saving and reading back of ELF-B were checked again ([the evidence](../validation/published-ports.md#evidence-mdlm-sedd-udlm-duo-and-elf)); the other results on published weights on this page are from the code of 0.4.0 or earlier and were not repeated.
+Status: implemented. `ELFConfig` and `ELF` as described here, and the method outside the model, since 0.4.0; 0.3.0 converted the same checkpoint into a `DiffusionLanguageModel`, a class that 0.4.0 removed. For 0.5.0 the conversion, saving and reading back of ELF-B were checked again ([the evidence](../validation/published-ports.md#evidence-elf-b-and-sedd)). After 0.5.0 the network was compared with outputs recorded from the publisher's network, in float32 on the CPU, and `elf-b` has the status validated on that basis (same evidence); the other results on published weights on this page are from the code of 0.4.0 or earlier and were not repeated.
 
 ## The model
 
