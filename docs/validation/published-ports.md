@@ -10,7 +10,7 @@
 
 Every row of the table of [known checkpoints](../models/loading.md#known-checkpoints) links to its evidence here. There are three statuses.
 
-**The statuses are results of 0.5.0, except three.** `elf-b`, `sedd-small` and `sedd-noeos-owt` were raised from loading checked to validated after it, by [a later comparison](#evidence-elf-b-and-sedd). On 29 December 2026 the comparisons [registered for 0.5.0](registration-0.5.0.md), named A to H there, were each run once on the published weights, at one commit, `805d988dce4b9797adc0dafe58ec15848661212d`, from an unmodified tree. All passed ([the counts and the conditions](registration-0.5.0.md#the-results)). Below, *the run for 0.5.0* is this run. 0.5.0 has the `src/`, the dependencies, the references and the comparison tools of that commit. The reports are kept outside the repository; [their SHA-256 and sizes](registration-0.5.0.records-manifest.json) are in it. The 17 checkpoints without a registered comparison were not run. The other runs named below were made earlier, except that later comparison, at the commits given with them.
+**The statuses are results of 0.5.0, except six.** They were raised from loading checked to validated after it, by two later comparisons: `elf-b`, `sedd-small` and `sedd-noeos-owt` by [one](#evidence-elf-b-and-sedd), and `udlm-lm1b`, `duo` and `duo-distilled` by [the other](#evidence-udlm-and-duo). On 29 December 2026 the comparisons [registered for 0.5.0](registration-0.5.0.md), named A to H there, were each run once on the published weights, at one commit, `805d988dce4b9797adc0dafe58ec15848661212d`, from an unmodified tree. All passed ([the counts and the conditions](registration-0.5.0.md#the-results)). Below, *the run for 0.5.0* is this run. 0.5.0 has the `src/`, the dependencies, the references and the comparison tools of that commit. The reports are kept outside the repository; [their SHA-256 and sizes](registration-0.5.0.records-manifest.json) are in it. The 17 checkpoints without a registered comparison were not run. The other runs named below were made earlier, except those two later comparisons, at the commits given with them.
 
 | Status | Meaning |
 |---|---|
@@ -125,20 +125,36 @@ Checkpoints: `elf-b`, `sedd-small`, `sedd-noeos-owt`. Status: **validated**.
 - **Not verified:** other inputs, padding, a GPU, bfloat16, the samplers against the publishers', the losses, and ELF's encoder.
 - **`generate`:** the classes have none.
 
-### Evidence: MDLM, UDLM and Duo
+### Evidence: UDLM and Duo
 
-Checkpoints: `mdlm-owt`, `udlm-lm1b`, `duo`, `duo-distilled`. Status: **loading checked**.
+Checkpoints: `udlm-lm1b`, `duo`, `duo-distilled`. Status: **validated**.
 
-- **Why not validated.** For 0.5.0 no comparison with a publisher's output was registered for any of the four, and none has been made with these classes.
-- **The run for 0.5.0** (E): the loading and saving below, one test for each of the four; all passed. The tests check the files' SHA-256.
-- **Loading**, in float32 on the CPU: `AutoModel` reads the four with nothing missing, unexpected or mismatched. A save of each reads back. Earlier runs: commits `cb8a656` ([MDLM](#the-publisher-named-mdlm-and-bd3-lm-models-on-the-published-files)) and `e0453d7` ([the other three](#the-publisher-named-sedd-udlm-duo-and-elf-models-on-the-published-files)), and the CPU run at `dba5e63`.
-- **Tests**, with local weights: `tests/models/ports/test_published_ddit.py::test_the_file_is_read_and_saved_as_it_is`, `tests/models/ports/test_published_score_ddit.py::test_the_file_is_read_and_saved_as_it_is`.
-- **Compared with DLMKit's earlier implementation, not with a publisher**, and not repeated for 0.5.0: recorded predictions at two times and a four-step sample, for `mdlm-owt`. No such record exists for `udlm-lm1b`, `duo` and `duo-distilled`.
-- **Compared with the publishers, but with the composed model only**, and not repeated with these classes:
-  - the logits of `udlm-lm1b` and `duo` against the publishers' networks on the CPU, at commit `d138b12` ([UDLM and Duo](../models/udlm-and-duo.md#agreement-with-the-publishers-code)). `duo-distilled` was not compared. The current methods and samplers of UDLM and Duo were compared with the publishers' sampling loops, on a stand-in network and not on these files (same section);
-  - published numbers, for `mdlm-owt`, `duo` and `udlm-lm1b` ([Comparisons with published numbers](published-numbers.md)).
-- **Not verified:** that `MDLM` on `mdlm-owt`, `UDLM` and `DUO` agree with their publishers' networks: no direct comparison was made with these classes. DLMKit's predecessor compared its own network with the publisher's on `mdlm-owt`, on one GPU in float32, and its rule gave a pass; that network is no longer in DLMKit.
+- **Raised after 0.5.0.** In 0.5.0 the three were loading checked: no comparison with a publisher's output was registered for them. The status rests on the one registered and run since (next), and on nothing else.
+- **Compared with the publishers' networks**: the publishers' network code was run on the published weights and compared with `UDLM` with `udlm_method(...)` and `DUO` with `duo_method(...)`, in float32 on the CPU, on four inputs for `udlm-lm1b` and five for each of the others. The rule, a tolerance for every element, was registered before the run, which was made once at commit `4bb92b6`. All three passed. The largest logit difference was at most 2.1 × 10⁻⁵, 7.2 × 10⁻⁴ and 2.1 × 10⁻⁴ ([UDLM and Duo](../models/udlm-and-duo.md#agreement-with-the-publishers-code)).
+- **One dependence.** flash-attn's GPU kernels were replaced by PyTorch computations. For `udlm-lm1b` that includes the attention, so the attention is not an independent reference there. Duo's code calls PyTorch's attention itself.
+- **Outside the comparison**: the publishers' noise schedules. Both networks were given the total noise that DLMKit's method computes. The status does not cover it.
+- **The run for 0.5.0** (E): the loading and saving below, one test for each of the three; all passed. The tests check the files' SHA-256.
+- **Loading**, in float32 on the CPU: `AutoModel` reads the three with nothing missing, unexpected or mismatched. A save of each reads back. Earlier runs: commit `e0453d7` ([record](#the-publisher-named-sedd-udlm-duo-and-elf-models-on-the-published-files)) and the CPU run at `dba5e63`.
+- **Tests** of the loading, with local weights: `tests/models/ports/test_published_score_ddit.py::test_the_file_is_read_and_saved_as_it_is`. The comparison with the publishers' networks is not a test: its scripts and judgement are in `experiments/publisher_agreement/network/`.
+- **On a stand-in network, not on these files**: the current methods and samplers against the publishers' recorded sampling loops ([UDLM and Duo](../models/udlm-and-duo.md#agreement-with-the-publishers-code)).
+- **With the composed model only**, and not repeated with these classes, except as stated:
+  - the logits of `udlm-lm1b` and `duo` against the publishers' networks on the CPU, at commit `d138b12`, on other inputs than those of the comparison above (same section);
+  - published numbers, for `duo` and `udlm-lm1b` ([Comparisons with published numbers](published-numbers.md)).
+- **Not verified** by the comparison that the status rests on: other inputs and lengths, padding, a GPU, bfloat16, flash-attn's GPU kernels, the losses, and sampling with these weights.
 - **`generate`:** the classes have none.
+
+### Evidence: MDLM
+
+Checkpoints: `mdlm-owt`. Status: **loading checked**.
+
+- **Why not validated.** For 0.5.0 no comparison with the publisher's output was registered for it, and none has been made with this class.
+- **The run for 0.5.0** (E): the loading and saving below, one test; it passed. The test checks the file's SHA-256.
+- **Loading**, in float32 on the CPU: `AutoModel` reads it with nothing missing, unexpected or mismatched. A save reads back. Earlier runs: commit `cb8a656` ([record](#the-publisher-named-mdlm-and-bd3-lm-models-on-the-published-files)) and the CPU run at `dba5e63`.
+- **Test**, with local weights: `tests/models/ports/test_published_ddit.py::test_the_file_is_read_and_saved_as_it_is`.
+- **Compared with DLMKit's earlier implementation, not with a publisher**, and not repeated for 0.5.0: recorded predictions at two times and a four-step sample.
+- **With the composed model only**, and not repeated with this class: published numbers ([Comparisons with published numbers](published-numbers.md)).
+- **Not verified:** that `MDLM` on `mdlm-owt` agrees with its publisher's network: no direct comparison was made with this class. DLMKit's predecessor compared its own network with the publisher's on `mdlm-owt`, on one GPU in float32, and its rule gave a pass; that network is no longer in DLMKit.
+- **`generate`:** the class has none.
 
 ### Evidence: checkpoints without a run
 
@@ -773,7 +789,7 @@ The methods are the presets' (`sedd_method`, `udlm_method`, `duo_method` and `el
 
 What this does and does not show:
 
-- **No publisher's code was run.** (A later comparison, with outputs recorded from the publishers' networks, is in [the next section](#the-elf-b-and-sedd-networks-against-the-publishers-recorded-outputs).) The recorded outputs are those of DLMKit's earlier implementation. The publisher-named and the composed models shared the computation of the network, the prediction and the loss, so an error in it would not have shown in the comparisons between them. The [comparison of `udlm-lm1b` and `duo` with the publishers' networks](../models/udlm-and-duo.md#agreement-with-the-publishers-code) was made with the composed models and was not repeated.
+- **No publisher's code was run.** (A later comparison, with outputs recorded from the publishers' networks, is in [the next section](#the-elf-b-and-sedd-networks-against-the-publishers-recorded-outputs).) The recorded outputs are those of DLMKit's earlier implementation. The publisher-named and the composed models shared the computation of the network, the prediction and the loss, so an error in it would not have shown in the comparisons between them. The [comparison of `udlm-lm1b` and `duo` with the publishers' networks](../models/udlm-and-duo.md#agreement-with-the-publishers-code) was made with the composed models. After 0.5.0 the present classes were compared with those networks as well, on `duo-distilled` too (same section).
 - For UDLM and Duo the composed model was the only reference here. The tests of today have none for them.
 - The equal samples are weak evidence: few steps and discrete tokens can hide small differences of the logits.
 - **The files' identity.** Each file's SHA-256 is checked before it is read. What each expected value was itself checked against:
