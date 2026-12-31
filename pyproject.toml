@@ -2,7 +2,7 @@
 # The import name is `dlmkit`. PyPI refuses that as the distribution's name: its
 # rule for similar names reads it like the existing project `dimkit`.
 name = "dlmkit-torch"
-version = "0.5.1"
+version = "0.5.2"
 description = "Discrete and continuous diffusion language models on the Hugging Face ecosystem."
 # README.md with its relative links made absolute: see
 # [tool.hatch.metadata.hooks.fancy-pypi-readme] below.
