@@ -1,0 +1,86 @@
+{
+ "code_commit": "d548dae40b2c735f4400ff612e615934ba756892",
+ "description": "The records of the twelve registered runs, written under outputs/espo_adapters/ and never committed to this repository, and of the four pilot runs on problems outside the registered ones (outputs/pilot/): each file's path relative to this comparison's directory as the maintainers' records keep it (outputs/ for outputs/espo_adapters/), its SHA-256 and its size in bytes. Each record holds the problems, every answer with its tokens, the scores and the conditions. code_commit is the commit whose tree made the registered runs; the pilot runs were made before it, from a tree with uncommitted changes, and the commit they name is the one that tree was based on. The weights and the publisher's data files are not kept with these records. The files are kept in the maintainers' records outside the repository.",
+ "files": [
+  {
+   "path": "outputs/countdown-adapter-128.json",
+   "sha256": "eb37149ab4f9dd5725205e7fcaf32733b2fae90e69ea9e5435024cc888ce4817",
+   "size": 541331
+  },
+  {
+   "path": "outputs/countdown-adapter-256.json",
+   "sha256": "b0d76d13b3c3422fc6e0dd1c5ba91d38e600b2df53ce9e0fc2f19b36e1d739a8",
+   "size": 889298
+  },
+  {
+   "path": "outputs/countdown-adapter-512.json",
+   "sha256": "e7401ac568a603a02cdb2f871a84c850523bcec0e35e53fe1905891e628a46b0",
+   "size": 1665429
+  },
+  {
+   "path": "outputs/countdown-base-128.json",
+   "sha256": "7d20d6d6c4cfb3899233f575606c6d27f352cb94dc1c8454e2a4a763039811a9",
+   "size": 597353
+  },
+  {
+   "path": "outputs/countdown-base-256.json",
+   "sha256": "bec6c96859206ba2c8dad705f41357c9e2574f276dafde00b68a7500c6844f4f",
+   "size": 937533
+  },
+  {
+   "path": "outputs/countdown-base-512.json",
+   "sha256": "9ed142cdc5e9e999262a20fd306210d3af982c360134d77e49794d77c39b5f01",
+   "size": 1784459
+  },
+  {
+   "path": "outputs/pilot/countdown-adapter-128.json",
+   "sha256": "0d1e9dfff3181e1779e464d3c9eac536638a11ab2a19006d3b7daea7a9294b0a",
+   "size": 11347
+  },
+  {
+   "path": "outputs/pilot/countdown-base-512.json",
+   "sha256": "0d2410db42ebc83380cc7548243c5141743fee907ce9c9d9bea68c1b53565e2d",
+   "size": 39247
+  },
+  {
+   "path": "outputs/pilot/sudoku-adapter-128.json",
+   "sha256": "489909502c521fd70e5da745316021605562b7840b752017664c261808dff70c",
+   "size": 10324
+  },
+  {
+   "path": "outputs/pilot/sudoku-base-128.json",
+   "sha256": "6ad615da2fcbfd118f9688881ae817f2f9d34d6d7ec86a5ea5f2cfc867e0da8c",
+   "size": 10172
+  },
+  {
+   "path": "outputs/sudoku-adapter-128.json",
+   "sha256": "a3f49755e6bd1e255477406dd3d8f8e9bee9143042187041b7e988091252950e",
+   "size": 461834
+  },
+  {
+   "path": "outputs/sudoku-adapter-256.json",
+   "sha256": "0fa1c11a961a6342324c036e02a3ec39c7ca6899608147d86b36db708305df49",
+   "size": 855686
+  },
+  {
+   "path": "outputs/sudoku-adapter-512.json",
+   "sha256": "1458bece5456864bf49c28efaf936cc74887abfec784a54b58ec19803ed6f348",
+   "size": 1510518
+  },
+  {
+   "path": "outputs/sudoku-base-128.json",
+   "sha256": "a6149df012087ec18e56015e79c1e4a2433636132b4a69cde3d08e31d9385e13",
+   "size": 460112
+  },
+  {
+   "path": "outputs/sudoku-base-256.json",
+   "sha256": "efd208e0fbe12e56fcd13880d29f97fba3d5da77328839859add7b976890cf1f",
+   "size": 819360
+  },
+  {
+   "path": "outputs/sudoku-base-512.json",
+   "sha256": "534b421778096a947d9c6639ff7c990ed4ff9f4f4fc896c3d107a07a26a0d6f0",
+   "size": 1492131
+  }
+ ]
+}

@@ -1,6 +1,6 @@
 # Comparisons with published numbers
 
-**Which model the results are about.** DLMKit's runs on this page were made with the `DiffusionLanguageModel` of the release or commit they name, a class that has since been removed. They were not repeated with the models under the publishers' names. What was compared with those on the same checkpoints, on the CPU in float32, is not the numbers of this page: for `mdlm-owt`, the predictions with the `DiffusionLanguageModel` of that commit, and predictions and four-step samples with the recorded outputs of DLMKit's earlier implementation ([record](published-ports.md#the-publisher-named-mdlm-and-bd3-lm-models-on-the-published-files)); for `sedd-small`, `udlm-lm1b` and `duo`, the predictions, a short sample, and the loss, metrics and gradients of one batch with the `DiffusionLanguageModel` of that commit, and for `sedd-small` also predictions and four-step samples with the earlier implementation's recorded outputs ([record](published-ports.md#the-publisher-named-sedd-udlm-duo-and-elf-models-on-the-published-files)). No publisher's code was run in these comparisons.
+**Which model the results are about.** DLMKit's runs on this page, but for those of [ESPO's adapters](#espos-adapters-for-llada-8b-instruct-against-the-published-accuracies), were made with the `DiffusionLanguageModel` of the release or commit they name, a class that has since been removed. They were not repeated with the models under the publishers' names. What was compared with those on the same checkpoints, on the CPU in float32, is not the numbers of this page: for `mdlm-owt`, the predictions with the `DiffusionLanguageModel` of that commit, and predictions and four-step samples with the recorded outputs of DLMKit's earlier implementation ([record](published-ports.md#the-publisher-named-mdlm-and-bd3-lm-models-on-the-published-files)); for `sedd-small`, `udlm-lm1b` and `duo`, the predictions, a short sample, and the loss, metrics and gradients of one batch with the `DiffusionLanguageModel` of that commit, and for `sedd-small` also predictions and four-step samples with the earlier implementation's recorded outputs ([record](published-ports.md#the-publisher-named-sedd-udlm-duo-and-elf-models-on-the-published-files)). No publisher's code was run in these comparisons.
 
 ## MDLM against the BD3-LMs paper's Table 4 (the whole OpenWebText validation split)
 
@@ -292,3 +292,30 @@ Not verified for this comparison:
 - That DLMKit's rows are the publisher's rows on the whole split: they were compared with the publisher's encoding on 20,453 sentences only, and the publisher's evaluation was not run on the split.
 - The publisher's network precision and kernels: the float32 pair measures only the effect of DLMKit's bfloat16 autocast against float32.
 - Other seeds and GPUs: one run with one seed.
+
+## ESPO's adapters for LLaDA-8B-Instruct against the published accuracies
+
+ESPO (Ou et al., 2025, arXiv:2512.03759) fine-tunes LLaDA-8B-Instruct with a reward and publishes LoRA adapters for Countdown and 4 x 4 Sudoku. The two adapters (`GSAI-ML/ESPO-Countdown` at `c8851b8`, `GSAI-ML/ESPO-Sudoku` at `38c144b`) were loaded with PEFT onto DLMKit's `LLaDAModelLM` and evaluated with `LLaDASampler` under the publisher's prompts and settings: half as many steps as positions, blocks of 32, temperature 0, one problem at a time, float16 autocast. The base model without an adapter is the control. The rule was committed before the run: a cell agrees if the accuracy is within 1.96 binomial standard errors (256 problems, at the published accuracy) of the published one, and if the adapter's gain over the control is above 1.96 of its own standard errors. The margin is a yardstick fixed in advance: it takes the problems as independent draws and the published accuracy as the true one, while both evaluations use the same problems as far as the publisher's code shows, so no probability is attached to it. The published accuracies are those of arXiv:2512.03759v1, Table 1, row "+ ESPO (ours)" under LLaDA. Nothing was trained, and no publisher's code was run.
+
+**Results.** One run per cell with DLMKit 0.5.2 and development code of the experiment, on one NVIDIA RTX 6000 Ada Generation GPU, with torch 2.15.0, transformers 5.26.0 and PEFT 0.22.0. All six cells agree. Countdown is the share of answers that the checker accepts. It follows ESPO's released script and is more lenient than the prompt (it would accept `**`, `//` and decimals made of the given digits); counted after the run, no accepted answer uses any of these. Sudoku is the share of the empty cells that are right; differences and margins are in points.
+
+| Task | Positions | Base | Adapter | Published | Difference | Margin | Outcome |
+|---|---|---|---|---|---|---|---|
+| Countdown | 128 | 32.03 % | 78.12 % | 81.6 % | -3.47 | 4.75 | agrees |
+| Countdown | 256 | 16.80 % | 81.64 % | 82.0 % | -0.36 | 4.71 | agrees |
+| Countdown | 512 | 21.09 % | 76.17 % | 79.3 % | -3.13 | 4.96 | agrees |
+| Sudoku | 128 | 25.20 % | 93.02 % | 92.7 % | +0.32 | 3.19 | agrees |
+| Sudoku | 256 | 16.89 % | 88.13 % | 84.7 % | +3.43 | 4.41 | agrees |
+| Sudoku | 512 | 5.71 % | 79.69 % | 80.5 % | -0.81 | 4.85 | agrees |
+
+**What this shows.** On 256 problems, the accuracies of the published adapters on DLMKit's network and sampler fall within the registered margins around the published ones. That is not proof that there is no difference: all three Countdown values are below the published ones, two of them by more than 3 points, and the cause was not examined. Sudoku says little about reasoning: every solution of the test puzzles is among the solutions of the training file in ESPO's repository.
+
+The registration, the known differences from the publisher's setup and the judgement are in [`experiments/espo_adapters/`](https://github.com/nishide-dev/dlmkit/blob/main/experiments/espo_adapters/README.md).
+
+Not verified for this comparison:
+
+- Agreement with the publisher's answers, which are not published, and with the publisher's network and generation loop run on the same inputs.
+- Which training step the published adapters are from, how the evaluated checkpoint was chosen, and which revision of the base model the publisher used: none is documented.
+- That the released evaluation script produced the paper's Table 1, which does not say whether Sudoku counts cells or puzzles, and that the released Sudoku prompt used here, whose instruction holds one solved example, is the one behind the table.
+- The base model's accuracies under these prompts, against a published value.
+- Training with a reward; ESPO's other adapters and its full model; other GPUs, seeds and precisions.

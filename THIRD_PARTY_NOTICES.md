@@ -12,6 +12,15 @@ DLMKit is licensed under the Apache License, Version 2.0 (`LICENSE`). The reposi
   - `src/dlmkit/evaluation/tasks/countdown.py`: the Countdown instruction text (`SYSTEM_PROMPT`) and question format, copied verbatim from `eval/countdown.py`; the allowed-character, equation and answer patterns, taken from `eval/parse_and_get_acc.py` (without their anchors, and with the expression before `=` matched on its own).
 - **Why copied:** the prompted tasks reproduce d1's evaluation convention, which is defined by these exact strings.
 
+## ESPO
+
+- **Source:** ESPO, the code of "Principled RL for Diffusion LLMs Emerges from a Sequence-Level Perspective" (Ou et al., 2025), https://github.com/ML-GSAI/ESPO, commit `b5f2dac4c54073a2f36c00bb28bc754a99730159`.
+- **Licence:** Apache License, Version 2.0. Its text is the same as DLMKit's `LICENSE`, which this distribution includes.
+- **Notice:** The ESPO repository's `LICENSE` leaves its copyright line as the licence's unfilled template, and the repository has no `NOTICE` file and no copyright headers in the files used. The material is © the ESPO authors.
+- **Material and where it is:**
+  - `experiments/espo_adapters/tasks.py` (an experiment script, not part of the distribution): the Countdown and 4 x 4 Sudoku instruction texts (`COUNTDOWN_FORMAT`, `SUDOKU_PROMPT` and the text in `EspoCountdown.examples`), copied verbatim from `eval/data_utils.py`; the answer and equation patterns and the order in which an answer is read (`countdown_expression`), taken from `eval/parse_and_get_acc.py` and `eval/parse_utils.py`.
+- **Why copied:** ESPO's released evaluation is defined by these exact strings.
+
 ## Score Entropy Discrete Diffusion
 
 - **Source:** Score Entropy Discrete Diffusion, the code of "Discrete Diffusion Modeling by Estimating the Ratios of the Data Distribution" (Lou, Meng and Ermon, 2024), https://github.com/louaaron/Score-Entropy-Discrete-Diffusion, commit `0605786da5ccb5747545e26d66fdf477187598b6`.
