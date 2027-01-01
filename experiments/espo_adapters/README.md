@@ -1,6 +1,6 @@
 # ESPO's published LoRA adapters against the publisher's accuracies
 
-Status: registered; the registered problems have not been run.
+Status: registered, then run once and judged; the result is in [Result of the registered run](#result-of-the-registered-run), added after the run. Apart from this status line and that section, this file is the registration as committed at `d548dae`, the commit of the runs.
 
 This file, `config.json`, `tasks.py`, `rule.py` and `run.py` are the registration. They are committed before any answer to a registered problem was generated.
 
@@ -89,3 +89,26 @@ $RUN judge
 ```
 
 Each run writes `outputs/espo_adapters/<task>-<model>-<length>.json`, with every answer, and `judge` writes `outputs/espo_adapters/judgement.json`.
+
+## Result of the registered run
+
+**The comparison agrees: all six cells are within their margins.** The twelve runs were made once each, at commit `d548dae40b2c735f4400ff612e615934ba756892` from an unmodified tree, on one NVIDIA RTX 6000 Ada Generation GPU with Python 3.11.17, torch 2.15.0 (CUDA 13.2), transformers 5.26.0, PEFT 0.22.0 and DLMKit 0.5.2. None stopped with an error. The judgement is `results/judgement.json`. Each row is on 256 problems (for Sudoku, 2,048 cells); differences and margins are in points.
+
+| Task | Positions | Base | Adapter | Published | Difference | Margin | Outcome |
+|---|---|---|---|---|---|---|---|
+| Countdown | 128 | 32.03 % | 78.12 % | 81.6 % | -3.47 | 4.75 | agrees |
+| Countdown | 256 | 16.80 % | 81.64 % | 82.0 % | -0.36 | 4.71 | agrees |
+| Countdown | 512 | 21.09 % | 76.17 % | 79.3 % | -3.13 | 4.96 | agrees |
+| Sudoku | 128 | 25.20 % | 93.02 % | 92.7 % | +0.32 | 3.19 | agrees |
+| Sudoku | 256 | 16.89 % | 88.13 % | 84.7 % | +3.43 | 4.41 | agrees |
+| Sudoku | 512 | 5.71 % | 79.69 % | 80.5 % | -0.81 | 4.85 | agrees |
+
+- The adapter's gain over the control is between 46.1 and 74.0 points, each more than 12 of its standard errors, so every cell has a conclusion.
+- The Countdown accuracies are 200, 209 and 195 correct answers of 256, where the published ones are 209, 210 and 203 after rounding. All three are below the published value and two by more than 3 points; for Sudoku the signs differ. The rule does not judge the signs, and the cause of the differences was not examined.
+- The adapter solves 83.2, 71.5 and 60.9 % of the Sudoku puzzles completely at the three lengths, the base at most 0.4 %.
+
+What this shows is that the published adapters, on DLMKit's network and sampler, give accuracies that 256 problems do not tell apart from the published ones under the rule. It does not show that DLMKit gives the publisher's answers, which are not published, or that a difference of a few points is absent.
+
+**Sudoku says little about reasoning.** A 4 x 4 Sudoku has only 288 solved boards. The file of a million training puzzles in ESPO's repository holds all of them, so every test puzzle's solution is among the training solutions, and 44 of the 500 test puzzles are themselves in that file. This was counted after the run and changes no verdict.
+
+The records of the runs, with every answer, are kept by the maintainers; `results/records-manifest.json` lists them.

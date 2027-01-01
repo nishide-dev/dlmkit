@@ -1,0 +1,154 @@
+{
+ "verdict": "agrees",
+ "cells": {
+  "countdown-128": {
+   "outcome": "agrees",
+   "published": 81.6,
+   "adapter": 78.125,
+   "difference": -3.4749999999999943,
+   "margin": 4.746681367018436,
+   "adapter_standard_error": 2.588802717435981,
+   "base": 32.03125,
+   "base_standard_error": 2.9219413526596236,
+   "gain": 46.09375,
+   "gain_standard_error": 3.621350745145069,
+   "metrics": {
+    "base": {
+     "correct": 0.3203125,
+     "uses_numbers": 0.703125
+    },
+    "adapter": {
+     "correct": 0.78125,
+     "uses_numbers": 0.8359375
+    }
+   }
+  },
+  "countdown-256": {
+   "outcome": "agrees",
+   "published": 82.0,
+   "adapter": 81.640625,
+   "difference": -0.359375,
+   "margin": 4.7062963145131445,
+   "adapter_standard_error": 2.424443214519351,
+   "base": 16.796875,
+   "base_standard_error": 2.341067705325738,
+   "gain": 64.84375,
+   "gain_standard_error": 3.1883138859041185,
+   "metrics": {
+    "base": {
+     "correct": 0.16796875,
+     "uses_numbers": 0.4296875
+    },
+    "adapter": {
+     "correct": 0.81640625,
+     "uses_numbers": 0.86328125
+    }
+   }
+  },
+  "countdown-512": {
+   "outcome": "agrees",
+   "published": 79.3,
+   "adapter": 76.171875,
+   "difference": -3.128124999999997,
+   "margin": 4.963155189745733,
+   "adapter_standard_error": 2.6679160987075003,
+   "base": 21.09375,
+   "base_standard_error": 2.55483295255114,
+   "gain": 55.078125,
+   "gain_standard_error": 3.305795651303029,
+   "metrics": {
+    "base": {
+     "correct": 0.2109375,
+     "uses_numbers": 0.48046875
+    },
+    "adapter": {
+     "correct": 0.76171875,
+     "uses_numbers": 0.83203125
+    }
+   }
+  },
+  "sudoku-128": {
+   "outcome": "agrees",
+   "published": 92.7,
+   "adapter": 93.017578125,
+   "difference": 0.31757812499999716,
+   "margin": 3.1866721572041254,
+   "adapter_standard_error": 1.0391219227696413,
+   "base": 25.1953125,
+   "base_standard_error": 1.2625153754099179,
+   "gain": 67.822265625,
+   "gain_standard_error": 1.6852729634952355,
+   "metrics": {
+    "base": {
+     "cell_accuracy": 0.251953125,
+     "solved": 0.00390625,
+     "answer_found": 0.99609375
+    },
+    "adapter": {
+     "cell_accuracy": 0.93017578125,
+     "solved": 0.83203125,
+     "answer_found": 1.0
+    }
+   }
+  },
+  "sudoku-256": {
+   "outcome": "agrees",
+   "published": 84.7,
+   "adapter": 88.134765625,
+   "difference": 3.434765624999997,
+   "margin": 4.409846872341488,
+   "adapter_standard_error": 1.3596407114998856,
+   "base": 16.89453125,
+   "base_standard_error": 1.0965468606132072,
+   "gain": 71.240234375,
+   "gain_standard_error": 1.790797108237786,
+   "metrics": {
+    "base": {
+     "cell_accuracy": 0.1689453125,
+     "solved": 0.0,
+     "answer_found": 0.98828125
+    },
+    "adapter": {
+     "cell_accuracy": 0.88134765625,
+     "solved": 0.71484375,
+     "answer_found": 1.0
+    }
+   }
+  },
+  "sudoku-512": {
+   "outcome": "agrees",
+   "published": 80.5,
+   "adapter": 79.6875,
+   "difference": -0.8125,
+   "margin": 4.853458657236095,
+   "adapter_standard_error": 1.945911925817614,
+   "base": 5.712890625,
+   "base_standard_error": 0.6875963330563206,
+   "gain": 73.974609375,
+   "gain_standard_error": 2.090183291290702,
+   "metrics": {
+    "base": {
+     "cell_accuracy": 0.05712890625,
+     "solved": 0.0,
+     "answer_found": 1.0
+    },
+    "adapter": {
+     "cell_accuracy": 0.796875,
+     "solved": 0.609375,
+     "answer_found": 0.99609375
+    }
+   }
+  }
+ },
+ "commit": "d548dae40b2c735f4400ff612e615934ba756892",
+ "config_sha256": "96998c8f6ae9f4a49cb69894634f53292cc5c7a6e09b46927bd6ff008f24e56d",
+ "environment": {
+  "python": "3.11.17",
+  "dlmkit": "0.5.2",
+  "torch": "2.15.0+cu132",
+  "transformers": "5.26.0",
+  "gpu": "NVIDIA RTX 6000 Ada Generation",
+  "cuda": "13.2",
+  "peft": "0.22.0"
+ }
+}

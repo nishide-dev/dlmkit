@@ -12,6 +12,7 @@ CONTENT = b'{"value": 1}\n'
 # The comparisons whose records were written after the move and never
 # committed to the repository.
 NEVER_COMMITTED = {
+    "espo_adapters",
     "flung_mdlm_owt",
     "recorded_publisher_outputs",
     "udlm_lm1b_bound",
@@ -51,7 +52,7 @@ def test_a_missing_or_altered_file_is_reported(
 
 def test_every_manifest_lists_distinct_files_outside_the_repository() -> None:
     manifests = sorted((ROOT / "experiments").rglob(MANIFEST))
-    assert len(manifests) == 9
+    assert len(manifests) == 10
     for path in manifests:
         record = json.loads(path.read_text())
         # Paths are relative to the experiment's directory.

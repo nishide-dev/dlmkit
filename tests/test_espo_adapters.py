@@ -1,7 +1,9 @@
 """The comparison with ESPO's published accuracies
 (experiments/espo_adapters/): its prompts, its reading of a Countdown answer,
 its choice of problems and its rule, on literal values. CPU only; nothing
-published is read."""
+published is read. The committed judgement is of the registered configuration,
+and the figures of the pages are its own; with the records (marker
+``experiment_records``) it is the one that the script gives for them."""
 
 import importlib.util
 import json
@@ -10,12 +12,15 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from experiment_records import manifest, records
 
 from dlmkit.evaluation.tasks.prompted import sha256_text
 
 EXPERIMENT = Path(__file__).resolve().parents[1] / "experiments" / "espo_adapters"
 CONFIG = json.loads((EXPERIMENT / "config.json").read_text())
 RULE = CONFIG["rule"]
+PAGE = EXPERIMENT.parents[1] / "docs" / "validation" / "published-numbers.md"
+COMMIT = "d548dae40b2c735f4400ff612e615934ba756892"
 
 
 @pytest.fixture(scope="module")
@@ -205,3 +210,45 @@ def test_the_judgement_reads_the_twelve_records(run: Any, tmp_path: Path) -> Non
         path.write_text(json.dumps(record | change))
         with pytest.raises(ValueError, match=message):
             run.judgement(tmp_path)
+
+
+# --- the committed result ---------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def committed() -> dict[str, Any]:
+    return json.loads((EXPERIMENT / "results" / "judgement.json").read_text())
+
+
+def test_the_committed_judgement_is_of_the_registration(
+    run: Any, committed: dict[str, Any]
+) -> None:
+    listed = manifest(EXPERIMENT, "results")
+    assert listed["code_commit"] == committed["commit"] == COMMIT
+    assert committed["config_sha256"] == run.sha256(EXPERIMENT / "config.json")
+    names = {f["path"] for f in listed["files"]}
+    for task in run.TASKS:
+        for length in CONFIG["lengths"]:
+            for model in run.MODELS:
+                assert f"outputs/{run.record_name(task, model, length)}" in names
+    assert committed["verdict"] == run.rule.verdict(committed["cells"]) == "agrees"
+
+
+def test_the_pages_give_the_judgements_figures(committed: dict[str, Any]) -> None:
+    for page in (EXPERIMENT / "README.md", PAGE):
+        lines = page.read_text().splitlines()
+        for name, cell in committed["cells"].items():
+            task, length = name.split("-")
+            row = (
+                f"| {task.capitalize()} | {length} | {cell['base']:.2f} % "
+                f"| {cell['adapter']:.2f} % | {cell['published']} % "
+                f"| {cell['difference']:+.2f} | {cell['margin']:.2f} "
+                f"| {cell['outcome']} |"
+            )
+            assert lines.count(row) == 1, (page.name, row)
+
+
+@pytest.mark.experiment_records
+def test_the_judgement_is_the_records(run: Any, committed: dict[str, Any]) -> None:
+    directory = records(EXPERIMENT, "results") / "outputs"
+    assert run.judgement(directory) == committed
