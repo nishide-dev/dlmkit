@@ -1,6 +1,6 @@
 # ESPO's published LoRA adapters against the publisher's accuracies
 
-Status: registered, then run once and judged; the result is in [Result of the registered run](#result-of-the-registered-run), added after the run. Apart from this status line and that section, this file is the registration as committed at `d548dae`, the commit of the runs.
+Status: registered, then run once and judged; the result is in [Result of the registered run](#result-of-the-registered-run), added after the run. Three statements of the registration were corrected after the run, and limits of what it checks were added, in [Errata and notes after the run](#errata-and-notes-after-the-run). Apart from this status line, those two sections and the corrected passages, which are marked, this file is the registration as committed at `d548dae`, the commit of the runs. The rule, the settings and the other registered files are unchanged.
 
 This file, `config.json`, `tasks.py`, `rule.py` and `run.py` are the registration. They are committed before any answer to a registered problem was generated.
 
@@ -37,8 +37,8 @@ The comparison as a whole *differs* if a cell differs, has *no conclusion* if no
 
 What the margin is and is not:
 
-- It is the binomial sampling error of one accuracy on 256 problems. For Sudoku, whose score of a puzzle can lie between 0 and 1, it is the largest that this error can be.
-- The publisher's evaluation takes the same 256 problems, as far as its code shows, so the two accuracies share the choice of problems. The margin is therefore a yardstick for how much an accuracy on 256 problems says, not the error of the difference. If the setups were the same, a difference this large would be rarer than one in twenty.
+- It is a yardstick fixed before the run: 1.96 binomial standard errors of an accuracy on 256 problems, computed as if the true accuracy were the published one ([corrected](#errata-and-notes-after-the-run)).
+- The publisher's evaluation takes the same 256 problems, as far as its code shows, so the two accuracies share the choice of problems. The margin is therefore not the error of the difference, and no probability is attached to falling inside or outside it ([corrected](#errata-and-notes-after-the-run)).
 - Agreement does not show that the answers are the same, nor that a difference smaller than the margin is absent.
 - The six cells are not independent (three lengths of one adapter on the same problems), and no correction for their number is made.
 
@@ -52,7 +52,7 @@ A run that stops with an error is started again unchanged, and this is stated. A
 - **The revision of the base model.** The adapter's configuration names a local directory.
 - Which run, environment and problems gave the published table. That it used 256 problems and the settings above is read from the evaluation script. The Countdown accuracies are multiples of 1/256 after rounding (209, 210 and 203 correct), which fits.
 
-The published accuracies were noted from the paper when this comparison was planned; they are not in the publisher's repository, and the paper was not read again for this registration.
+The published accuracies are those of the paper, arXiv:2512.03759v1, Table 1 (section 5.2), row "+ ESPO (ours)" under LLaDA; Table 5 (appendix G.3) repeats the Sudoku values. They are not in the publisher's repository ([source added after the run](#errata-and-notes-after-the-run)).
 
 ## Known differences from the publisher's setup
 
@@ -107,8 +107,53 @@ Each run writes `outputs/espo_adapters/<task>-<model>-<length>.json`, with every
 - The Countdown accuracies are 200, 209 and 195 correct answers of 256, where the published ones are 209, 210 and 203 after rounding. All three are below the published value and two by more than 3 points; for Sudoku the signs differ. The rule does not judge the signs, and the cause of the differences was not examined.
 - The adapter solves 83.2, 71.5 and 60.9 % of the Sudoku puzzles completely at the three lengths, the base at most 0.4 %.
 
-What this shows is that the published adapters, on DLMKit's network and sampler, give accuracies that 256 problems do not tell apart from the published ones under the rule. It does not show that DLMKit gives the publisher's answers, which are not published, or that a difference of a few points is absent.
+What this shows is that the published adapters, on DLMKit's network and sampler, give accuracies within the registered margins around the published ones. It does not show that DLMKit gives the publisher's answers, which are not published, or that a difference of a few points is absent.
 
 **Sudoku says little about reasoning.** A 4 x 4 Sudoku has only 288 solved boards. The file of a million training puzzles in ESPO's repository holds all of them, so every test puzzle's solution is among the training solutions, and 44 of the 500 test puzzles are themselves in that file. This was counted after the run and changes no verdict.
 
 The records of the runs, with every answer, are kept by the maintainers; `results/records-manifest.json` lists them.
+
+## Errata and notes after the run
+
+Written after the result was known. Nothing here changes the rule, the runs or the verdict.
+
+**Corrected statements.** The registration, as committed at `d548dae`, said more than it could support in two places, and did not give its source in a third. The first also stands in the docstring of `margin` in `rule.py`, which is left as registered.
+
+- *The margin for Sudoku* was called the largest that the sampling error can be. The formula gives the largest standard error of the mean of 256 independent scores between 0 and 1 **if their true mean is the published accuracy**. The true mean is unknown, and at one nearer to 50 % the bound is larger.
+- *"If the setups were the same, a difference this large would be rarer than one in twenty"* is withdrawn. Generation is deterministic and both evaluations use the same problems, as far as the publisher's code shows, so no sampling model that gives such a probability was stated or is supported. The band is a yardstick fixed in advance and built on a binomial formula, which takes the problems as independent draws and the published accuracy as the true one. It is not a test with a known error rate.
+- *The source of the published accuracies* was given as a note taken from the paper. It is now cited by table and row.
+
+**What the hash check covers.** `run.py` checks the files that `config.json` lists before it reads them. It does not look for other files in the directories it is given, although a loader may read some when they exist, such as a chat template or added tokens beside the tokenizer. So its docstring's "every file is checked" holds for the listed files only. These other files were in the directories, as listed after the run. They were not part of the registration:
+
+| Directory | File | SHA-256 |
+|---|---|---|
+| base | `configuration_llada.py` | `c947a64d8b735affa69d5adeb416c83ce607c8925270884e4471ae11068e2bfe` |
+| base | `modeling_llada.py` | `98bac7e53fef0bb7ca01e3716c11a7f710d183e10dbb9783b88db9dbba2e3766` |
+| `ESPO-Countdown` | `README.md` | `288f55977f70ba4ca5866a423f3a80de0b269f93dc306010b0bcccc6c933e0d1` |
+| `ESPO-Countdown` | `.gitattributes` | `11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361` |
+| `ESPO-Sudoku` | `README.md` | `7487e9fe29483856755fac007c1a208ac6c768c0a637569ce84a28f6806081c1` |
+| `ESPO-Sudoku` | `.gitattributes` | `11ad7efa24975ee4b0c3c3a38ed18737f0658a5f75a0a96787b576a78a023361` |
+
+The adapter directories also had a `.cache/huggingface/` directory with the download's own bookkeeping (empty lock files, metadata, a file list), which differs from one download to another. No chat template file, added-tokens file or generation configuration was in any of them. The two Python files are the publisher's network code; the script loads DLMKit's own class and does not ask transformers to run code from the directory.
+
+**What counts as a correct Countdown answer.** The prompt allows `+`, `-`, `*` and `/`, with every number used once. The checker is more lenient: it also evaluates `**` and `//`, and it compares the runs of digits in the expression with the given numbers, so that `1.2` counts as using 1 and 2. The metric is therefore the convention's, not strict adherence to the prompt. By reading, ESPO's `parse_and_get_acc.py` accepts the same cases: its character set allows repeated operators and points, it finds the numbers as runs of digits, and it evaluates the text as Python.
+
+*Analysis after the registration, separate from the verdict:* the retained answers were scored again with `scoring_cases.py`, which gave the recorded score for every answer, and the accepted ones that rely on such a case were counted.
+
+| Model | Positions | Accepted | With `**` | With `//` | With a decimal point |
+|---|---|---|---|---|---|
+| base | 128 | 82 | 0 | 0 | 0 |
+| base | 256 | 43 | 0 | 0 | 0 |
+| base | 512 | 54 | 0 | 0 | 0 |
+| adapter | 128 | 200 | 0 | 0 | 0 |
+| adapter | 256 | 209 | 0 | 0 | 0 |
+| adapter | 512 | 195 | 0 | 0 | 0 |
+
+So none of these cases contributes to the Countdown accuracies here. Other leniencies, such as an answer that adds `= number` or is not in the tags, were not counted.
+
+**What the paper leaves open.**
+
+- *The Sudoku metric.* Table 1 does not say whether it counts cells or puzzles. The share of the empty cells, pooled over the puzzles, is a reading of the released `eval/parse_and_get_acc.py`. That this script produced Table 1 is likely and not verified.
+- *The Sudoku prompt.* Appendix H.1 shows a one-shot prompt, while the released `eval.py` defaults to `few_shot=0`. The prompt used here is the released default, the same text byte for byte. Its instruction itself contains one solved example (the puzzle `0401002010030310`, its solution and both grids), so it is one-shot in that sense although `few_shot` is 0. The released class has no text for a larger `few_shot`: it refers to an attribute that the repository does not define. Whether the prompt of appendix H.1 and the one behind Table 1 are this one is unresolved; they were not compared word for word.
+- *The checkpoint.* The paper does not say how the evaluated checkpoint was chosen.
+- *The lengths.* The paper trains at length 256 only, so 128 and 512 positions are other lengths than the training's.

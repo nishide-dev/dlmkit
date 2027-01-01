@@ -252,3 +252,57 @@ def test_the_pages_give_the_judgements_figures(committed: dict[str, Any]) -> Non
 def test_the_judgement_is_the_records(run: Any, committed: dict[str, Any]) -> None:
     directory = records(EXPERIMENT, "results") / "outputs"
     assert run.judgement(directory) == committed
+
+
+# --- the analysis after the run -----------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def scoring_cases() -> Any:
+    spec = importlib.util.spec_from_file_location(
+        "espo_adapters_scoring_cases", EXPERIMENT / "scoring_cases.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_lenient_cases_are_counted(scoring_cases: Any) -> None:
+    cases = [
+        ([2, 3], 8, "2**3", 1.0),
+        ([7, 2], 3, "7//2", 1.0),
+        ([1, 5, 2], 3, "1.5*2", 1.0),
+        ([2, 3], 5, "2+3", 1.0),
+        ([2, 3], 5, "2**3", 0.0),
+    ]
+    record: dict[str, Any] = {
+        "examples": [{"numbers": n, "target": t} for n, t, _, _ in cases],
+        "answers": [f"<answer>{text}</answer>" for _, _, text, _ in cases],
+        "per_example": [{"correct": correct} for *_, correct in cases],
+    }
+    assert scoring_cases.count(record) == {
+        "accepted": 4,
+        "exponent": 1,
+        "floor_division": 1,
+        "decimal_point": 1,
+        "any": 3,
+    }
+    record["per_example"][-1] = {"correct": 1.0}
+    with pytest.raises(ValueError, match="another score"):
+        scoring_cases.count(record)
+
+
+@pytest.mark.experiment_records
+def test_the_readme_gives_the_counted_cases(scoring_cases: Any) -> None:
+    directory = records(EXPERIMENT, "results") / "outputs"
+    lines = (EXPERIMENT / "README.md").read_text().splitlines()
+    for model in ("base", "adapter"):
+        for length in CONFIG["lengths"]:
+            path = directory / f"countdown-{model}-{length}.json"
+            counts = scoring_cases.count(json.loads(path.read_text()))
+            row = (
+                f"| {model} | {length} | {counts['accepted']} | {counts['exponent']} "
+                f"| {counts['floor_division']} | {counts['decimal_point']} |"
+            )
+            assert lines.count(row) == 1, row

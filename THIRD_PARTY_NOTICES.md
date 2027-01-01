@@ -19,7 +19,7 @@ DLMKit is licensed under the Apache License, Version 2.0 (`LICENSE`). The reposi
 - **Notice:** The ESPO repository's `LICENSE` leaves its copyright line as the licence's unfilled template, and the repository has no `NOTICE` file and no copyright headers in the files used. The material is © the ESPO authors.
 - **Material and where it is:**
   - `experiments/espo_adapters/tasks.py` (an experiment script, not part of the distribution): the Countdown and 4 x 4 Sudoku instruction texts (`COUNTDOWN_FORMAT`, `SUDOKU_PROMPT` and the text in `EspoCountdown.examples`), copied verbatim from `eval/data_utils.py`; the answer and equation patterns and the order in which an answer is read (`countdown_expression`), taken from `eval/parse_and_get_acc.py` and `eval/parse_utils.py`.
-- **Why copied:** the accuracies that ESPO published are defined by these exact strings.
+- **Why copied:** ESPO's released evaluation is defined by these exact strings.
 
 ## Score Entropy Discrete Diffusion
 
