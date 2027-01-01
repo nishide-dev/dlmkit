@@ -134,6 +134,11 @@ PUBLIC = {
         "score_entropy_from_log_score",
         "total_noise",
     },
+    "dlmkit.functional.policy": {
+        "group_advantages",
+        "grpo_loss",
+        "wd1_loss",
+    },
     "dlmkit.functional.uniform": {
         "plug_in_log_probs",
         "plug_in_log_score",
@@ -222,6 +227,12 @@ PUBLIC = {
         "reject_target_mask",
         "scored_positions",
         "two_stream_state",
+    },
+    "dlmkit.rl": {
+        "MaskedView",
+        "coupled_views",
+        "full_mask_views",
+        "response_log_probs",
     },
     "dlmkit.samplers": {
         "AnalyticScoreSampler",

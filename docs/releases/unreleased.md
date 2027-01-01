@@ -1,1 +1,6 @@
 Changes on `main` since DLMKit 0.5.2 that no release contains yet. At the next release this file becomes the note of that version.
+
+## Added
+
+- **Estimates and losses for reward-based training of masked-diffusion models.** `dlmkit.rl` estimates the log-probability of a generated response from corrupted copies of it, differentiably and on the same copies for several policies: `full_mask_views` (d1, wd1), `coupled_views` (coupled-GRPO), `MaskedView` and `response_log_probs`. `dlmkit.functional.policy` has `group_advantages`, `grpo_loss` and `wd1_loss`. There is no trainer for them. On the recorded inputs (a small random network, on the CPU in float32), with the masks that the publishers' code drew given to DLMKit, the log-probabilities, advantages, losses and gradients agree with those of the published implementations up to float32 rounding ([the criteria](https://github.com/nishide-dev/dlmkit/blob/main/docs/validation/training.md#estimates-for-reward-based-training)). `wd1_loss` normalises its weights in each group of `num_generations` rows, where the published code does so over the batch: the two agree for a batch of one group and differ for more. Published weights, GPUs, lower precision and training were not checked. See [Log-probabilities for reward-based training](https://github.com/nishide-dev/dlmkit/blob/main/docs/concepts/reward-based-training.md).
+

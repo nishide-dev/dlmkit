@@ -34,6 +34,7 @@ nav = [
     { "Samplers" = "concepts/samplers.md" },
     { "Block diffusion" = "concepts/block-diffusion.md" },
     { "Data and training" = "concepts/data-and-training.md" },
+    { "Log-probabilities for reward-based training" = "concepts/reward-based-training.md" },
     { "Evaluation" = [
       "concepts/evaluation/index.md",
       { "Likelihood bound" = "concepts/evaluation/likelihood-bound.md" },
@@ -92,6 +93,7 @@ nav = [
     { "Samplers" = "api/samplers.md" },
     { "Objectives" = "api/objectives.md" },
     { "Training" = "api/training.md" },
+    { "Reward-based training" = "api/rl.md" },
   ] },
 ]
 

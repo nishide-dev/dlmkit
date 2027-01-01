@@ -12,6 +12,8 @@ own ``__all__``:
   routines of LLaDA and Dream (masked diffusion).
 - :mod:`dlmkit.functional.block`: the attention structures and the two-stream
   input of block diffusion.
+- :mod:`dlmkit.functional.policy`: the advantages and losses of group-based
+  policy optimization, whatever the process.
 
 This package itself exports only what belongs to no family: categorical
 sampling, the end-of-sequence rule of variable-length output (``eos_end``),

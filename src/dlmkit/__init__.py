@@ -23,6 +23,7 @@ SUBPACKAGES = (
     "objectives",
     "parameterizations",
     "processes",
+    "rl",
     "samplers",
     "schedules",
     "training",
@@ -48,6 +49,7 @@ if TYPE_CHECKING:
     from dlmkit import processes as processes
     from dlmkit import protocols as protocols
     from dlmkit import registry as registry
+    from dlmkit import rl as rl
     from dlmkit import samplers as samplers
     from dlmkit import schedules as schedules
     from dlmkit import training as training
