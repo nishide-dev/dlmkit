@@ -19,7 +19,7 @@
 
 | 場所 | 内容 |
 |---|---|
-| `src/dlmkit/` | 配布物 `dlmkit-torch`(1つ)の、import するパッケージ `dlmkit`。サブパッケージは `functional`、`processes`、`schedules`、`parameterizations`、`objectives`、`samplers`、`models`、`data`、`evaluation`、`training`、`integrations`、`methods` |
+| `src/dlmkit/` | 配布物 `dlmkit-torch`(1つ)の、import するパッケージ `dlmkit`。サブパッケージは `functional`、`processes`、`schedules`、`parameterizations`、`objectives`、`samplers`、`models`、`data`、`evaluation`、`training`、`integrations`、`methods`、`rl` |
 | `src/dlmkit/_optional.py` | 任意のライブラリと extra の表。`import_optional` |
 | `tests/` | テスト。リポジトリの検査(言語、引用、文書のコード例、リリースノート、パッケージ、import の境界)を含む |
 | `tests/golden/` | 以前の実装(別のコードの v0.5.0。このリポジトリの 0.5.0 ではない)の固定値(ゴールデン)と、それを読む `golden_case`。作り方と一致の基準は `tests/golden/README.md` |
