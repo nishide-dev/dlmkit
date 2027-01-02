@@ -138,7 +138,7 @@ The library versions are fixed by `uv.lock`, and the script checks these: torch 
 
 The runs below were made on one GPU. Unless said otherwise, the Hub kernels were on and a step was on 12 completions (2 prompts, 2 accumulation steps):
 
-- **Training with wd1, seed 42:** one rollout, then three rollouts (36 steps), and the third rollout twice more from a checkpoint. Their completions, rewards and losses were looked at. Of the 36 completions of the three rollouts, 3 had the reward 1, 28 the reward 0.1 and 5 the reward 0. The registered run has the same seed, so its prompts begin with the 6 of these rollouts.
+- **Training with wd1, seed 42:** one rollout, then three rollouts (36 steps), and the third rollout twice more from a checkpoint; while the defect below was traced, parts of these were repeated on the same kind of prompts. Their completions, rewards and losses were looked at. Of the 36 completions of the three rollouts, 3 had the reward 1, 28 the reward 0.1 and 5 the reward 0. The registered run has the same seed, so its prompts begin with the 6 of these rollouts.
 - **Training with d1's diffu-GRPO:** one rollout of 12 completions, 8 steps.
 - **Test problems:** the first 8 were answered by the adapter after 36 steps at 128, 256 and 512 positions (2, 2 and 1 correct) and by the base model at 256 (1 correct), and these answers were looked at.
 - **The base model's accuracy on the 256 test problems** is known from DLMKit's [earlier comparison](../../docs/validation/by-use.md#the-prompted-tasks-against-d1) (21.09 % at 128 and at 256 positions, without autocast), and with ESPO's prompt from `espo_adapters/`. So the base side of the comparison is not new information, and its registered values are expected to be close to these.
