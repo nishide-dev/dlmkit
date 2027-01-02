@@ -516,6 +516,10 @@ class DiffusionRLTrainer(DiffusionTrainer):
         self._at = (step, slot)
         update = step % self.args.updates_per_rollout
         if update == 0:
+            # Before the first rollout too, as the step before leaves it: the
+            # change of mode is when transformers chooses the implementation of
+            # some layers (its Hub kernels) for the device the weights are on.
+            model.train()
             if slot == 0:
                 self._rollouts = []
             self._rollouts.append(self._roll_out(inputs, slot))

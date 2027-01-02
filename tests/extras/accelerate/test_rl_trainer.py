@@ -32,6 +32,7 @@ from dlmkit.methods import (
     llada_method,
     sedd_uniform_method,
 )
+from dlmkit.models import LLaDAModelLM
 from dlmkit.rl import WD1, CoupledGRPO, DiffuGRPO, response_log_probs, task_reward
 from dlmkit.rl._algorithms import Algorithm
 from dlmkit.samplers import DreamSampler, LLaDASampler, SamplerOutput
@@ -605,6 +606,47 @@ def test_a_resumed_run_is_the_uninterrupted_one(
         assert_same(ours["loss"], theirs["loss"], "loss")
     for name, value in whole.trained.state_dict().items():
         assert_same(resumed.trained.state_dict()[name], value, name)
+
+
+class SwitchedByTraining(LLaDAModelLM):
+    """Computes with another implementation from the first ``train()`` on, as
+    transformers' models on a GPU do when they were loaded on the CPU and the
+    package ``kernels`` is installed: layers are replaced when the mode
+    changes, for the device that the weights are on at that time."""
+
+    switched = False
+
+    def train(self, mode: bool = True) -> "SwitchedByTraining":
+        self.switched = self.switched or mode
+        return super().train(mode)
+
+    def forward(self, *args: Any, **kwargs: Any) -> Any:
+        output = super().forward(*args, **kwargs)
+        if self.switched:
+            assert output.logits is not None
+            output.logits = output.logits.flip(-1)
+        return output
+
+
+def test_a_resumed_run_generates_with_the_implementation_of_the_whole_run(
+    tmp_path: Path,
+) -> None:
+    def network() -> SwitchedByTraining:
+        model = SwitchedByTraining(rollouts.model().config)
+        model.load_state_dict(rollouts.model().state_dict())
+        model.switched = False
+        return model.eval()
+
+    options = {"max_steps": 4, "save_strategy": "steps", "save_steps": 2}
+    whole = trainer(tmp_path, WD1(), model=network(), **options)
+    whole.train()
+    resumed = trainer(tmp_path, WD1(), model=network(), **options)
+    resumed.train(resume_from_checkpoint=str(tmp_path / "checkpoint-2"))
+    for ours, theirs in zip(resumed.seen, whole.seen[2:], strict=True):
+        assert_same(
+            ours["rollout"].input_ids, theirs["rollout"].input_ids, "completions"
+        )
+        assert_same(ours["loss"], theirs["loss"], "loss")
 
 
 def test_checkpoints_of_whole_epochs_can_be_resumed(tmp_path: Path) -> None:
