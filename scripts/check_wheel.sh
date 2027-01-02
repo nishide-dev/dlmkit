@@ -134,6 +134,7 @@ TESTS=(
     "tests/extras/accelerate/test_documented_examples.py::test_the_blocks_of_the_extra_run[docs/concepts/methods.md]"
     "tests/extras/accelerate/test_documented_examples.py::test_the_blocks_of_the_extra_run[docs/guides/train-and-sample.md]"
     tests/extras/accelerate/test_evaluation_callback.py
+    tests/extras/accelerate/test_rl_trainer.py
     tests/extras/accelerate/test_sigma_offload.py
     tests/extras/accelerate/test_trainer.py
     tests/extras/accelerate/test_evaluation_trainer_callback.py
@@ -152,6 +153,7 @@ TESTS=(
     tests/extras/peft/test_diffusion_gemma_adapters.py
     tests/extras/peft/test_flung_adapters.py
     tests/extras/peft/test_lora.py
+    tests/extras/peft/test_rl_trainer.py
     tests/extras/peft/test_sigma_adapters.py
     tests/extras/peft/test_published_adapters.py
     tests/models/ports/test_8b_validation.py

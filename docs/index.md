@@ -203,6 +203,8 @@ More examples, each on the page that describes it:
 - [Fine-tune on chat data](guides/sft.md): supervised fine-tuning with a
   chat template, the prompt kept clean and the response noised, with
   transformers' `Trainer` and LoRA through PEFT.
+- [Train with a reward](guides/reward-based-training.md): the algorithms of d1
+  and wd1, with reward functions of your own and LoRA.
 - [Start from an autoregressive checkpoint](guides/from-causal-lm.md): read
   the weights of a Qwen2, Ministral 3 or Llama causal language model into the
   Dream, Nemotron-Labs-Diffusion or LLaDA port, and check the result.

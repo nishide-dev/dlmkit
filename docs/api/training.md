@@ -6,6 +6,10 @@
 
 ::: dlmkit.training.DiffusionTrainer
 
+::: dlmkit.training.DiffusionRLTrainer
+
+::: dlmkit.training.DiffusionRLArguments
+
 ::: dlmkit.training.StepSeedCallback
 
 ::: dlmkit.training.EMACallback

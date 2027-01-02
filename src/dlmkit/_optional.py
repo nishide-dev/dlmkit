@@ -48,6 +48,7 @@ installations still resolve."""
 MODULES_WITH_EXTRAS = {
     "dlmkit.training._lightning": "lightning",
     "dlmkit.training._diffusion_trainer": "accelerate",
+    "dlmkit.training._rl_trainer": "accelerate",
     "dlmkit.integrations.lm_eval._harness": "lm-eval",
 }
 """The private modules that import an optional library when they are

@@ -8,6 +8,9 @@
   steps.
 - :class:`DiffusionTrainer` (extra ``accelerate``): transformers' ``Trainer``
   for a model with a :class:`dlmkit.methods.DiffusionMethod`.
+- :class:`DiffusionRLTrainer` with :class:`DiffusionRLArguments` (extra
+  ``accelerate``): reward-based training of a masked-diffusion model with an
+  algorithm of :mod:`dlmkit.rl`.
 - :class:`DiffusionCollator` (defined in :mod:`dlmkit.data`, also
   reachable here): pads examples into a batch of ``input_ids``,
   ``attention_mask`` and, for prompt-completion data, ``labels`` with ``-100``
@@ -42,6 +45,10 @@ if TYPE_CHECKING:
     )
     from dlmkit.training._muon import Muon as Muon
     from dlmkit.training._muon import muon_param_groups as muon_param_groups
+    from dlmkit.training._rl_trainer import (
+        DiffusionRLArguments as DiffusionRLArguments,
+    )
+    from dlmkit.training._rl_trainer import DiffusionRLTrainer as DiffusionRLTrainer
     from dlmkit.training._seeds import derive_seed as derive_seed
     from dlmkit.training._trainer import EMATrainerCallback as EMATrainerCallback
     from dlmkit.training._trainer import (
@@ -52,6 +59,8 @@ if TYPE_CHECKING:
 _DEFINED_IN = {
     "DiffusionCollator": "dlmkit.data._collator",
     "DiffusionModule": "dlmkit.training._lightning",
+    "DiffusionRLArguments": "dlmkit.training._rl_trainer",
+    "DiffusionRLTrainer": "dlmkit.training._rl_trainer",
     "DiffusionTrainer": "dlmkit.training._diffusion_trainer",
     "EMACallback": "dlmkit.training._lightning",
     "EMATrainerCallback": "dlmkit.training._trainer",
@@ -67,6 +76,8 @@ _DEFINED_IN = {
 __all__ = [
     "DiffusionCollator",
     "DiffusionModule",
+    "DiffusionRLArguments",
+    "DiffusionRLTrainer",
     "DiffusionTrainer",
     "EMACallback",
     "EMATrainerCallback",

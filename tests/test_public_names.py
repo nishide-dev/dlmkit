@@ -229,10 +229,13 @@ PUBLIC = {
         "two_stream_state",
     },
     "dlmkit.rl": {
+        "DiffuGRPO",
+        "WD1",
         "MaskedView",
         "coupled_views",
         "full_mask_views",
         "response_log_probs",
+        "task_reward",
     },
     "dlmkit.samplers": {
         "AnalyticScoreSampler",
@@ -415,6 +418,8 @@ PUBLIC = {
     "dlmkit.training": {
         "DiffusionCollator",
         "DiffusionModule",
+        "DiffusionRLArguments",
+        "DiffusionRLTrainer",
         "DiffusionTrainer",
         "EMACallback",
         "EMATrainerCallback",
@@ -649,6 +654,8 @@ print(json.dumps({{k: [named(c), named(models[c])] for k, c in types.items()}}))
     [
         ("DiffusionModule", "dlmkit.training._lightning", "lightning"),
         ("DiffusionTrainer", "dlmkit.training._diffusion_trainer", "accelerate"),
+        ("DiffusionRLArguments", "dlmkit.training._rl_trainer", "accelerate"),
+        ("DiffusionRLTrainer", "dlmkit.training._rl_trainer", "accelerate"),
     ],
 )
 def test_the_training_entry_points_are_their_modules_classes(
