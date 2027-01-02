@@ -13,6 +13,7 @@ functions are written anew. d1 is licensed under the Apache License, Version
 (Zhao et al., 2025, arXiv:2504.12216). THIRD_PARTY_NOTICES.md lists it.
 """
 
+import hashlib
 import json
 import re
 from collections.abc import Sequence
@@ -29,6 +30,12 @@ FORMAT = (
 CORRECT = 1.0
 WRONG = 0.1
 """The reward of an answer between the tags that is not correct."""
+
+PILOT_ROWS = [
+    {"input": f"{a},{a + 1},{a + 2}", "output": str(a * (a + 1) + a + 2)}
+    for a in range(2, 10)
+]
+"""Eight problems made here, for a check of the evaluation's pipeline."""
 
 _ANSWER = re.compile(r"<answer>(.*?)</answer>", re.DOTALL)
 
@@ -115,6 +122,14 @@ def training_rows(
     counts["in_the_test_file"] = len(rows) - len(keep)
     counts["used"] = len(keep)
     return rows.select(keep), counts
+
+
+def rows_sha256(rows: Any) -> str:
+    """The SHA-256 of the problems in their order."""
+    digest = hashlib.sha256()
+    for nums, target in zip(rows["nums"], rows["target"], strict=True):
+        digest.update((json.dumps([list(nums), target]) + "\n").encode())
+    return digest.hexdigest()
 
 
 def prompts(rows: Any) -> Any:
