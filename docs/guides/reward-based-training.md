@@ -248,6 +248,10 @@ it only.
   numbers of their own are outside this. It was tested on the CPU in float32, in
   one process, for the three algorithms: without an adapter, and with a LoRA adapter with
   dropout.
+- On a GPU the gradients need not be reproducible. In one resumed run there
+  (wd1, LLaDA-8B-Instruct with LoRA in bfloat16), the 12 completions of the
+  first rollout after the checkpoint and the first loss were those of the
+  uninterrupted run, and the later losses differed.
 - `Trainer`'s own evaluation is refused, because there is no loss to compute on
   a dataset without completions. To evaluate a task during training, pass an
   [`EvaluationTrainerCallback`](../concepts/data-and-training.md); it
@@ -357,6 +361,22 @@ trainer = DiffusionRLTrainer(
 trainer.train()
 ```
 
+- **The first optimizer step has a learning rate of 0** with these warm-up
+  settings: transformers' schedule warms up for one step, from 0.
+- **Memory.** In a short run on one NVIDIA RTX 6000 Ada Generation (48 GB), with
+  the base in bfloat16 instead of 4 bits, these LoRA layers and rank, a
+  dropout of 0.05, a batch of 6 and completions of 256 positions, torch
+  reserved about 46 GiB.
+- **The implementation of some layers can change the completions.**
+  transformers 5.26 replaces layers of a model on a GPU, for LLaDA the RMS
+  normalisations and the activation, with kernels from the Hub where it can
+  load them. To keep torch's own, pass `use_kernels=False` to
+  `from_pretrained`, or set the environment variable `USE_HUB_KERNELS=0`. With
+  LLaDA-8B-Instruct in bfloat16 on one GPU, the logits differed with and
+  without the kernels; with either setting the layers stayed torch's, and the
+  logits were the same before and after a change of mode. No training was run
+  with the kernels turned off. See
+  [Hub kernels](../concepts/reward-based-training.md#hub-kernels).
 - **Where it is not d1's run.** The published configuration has a LoRA dropout
   of 0.05, the number of steps comes from 10 epochs, and it trains in several
   processes, whose total batch is larger. Its Countdown run also has another
