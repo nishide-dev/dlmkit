@@ -32,6 +32,7 @@ WRITERS = [
     "experiments/remdm_mauve/run.py",
     "experiments/recorded_publisher_outputs/run.py",
     "experiments/espo_adapters/run.py",
+    "experiments/rl_countdown/run.py",
     "experiments/sudoku_validation/run.py",
 ]
 

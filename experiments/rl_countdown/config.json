@@ -1,0 +1,133 @@
+{
+ "rule": {
+  "z": 1.96,
+  "num_examples": 256,
+  "primary_length": 256,
+  "secondary_lengths": [
+   128,
+   512
+  ]
+ },
+ "training": {
+  "algorithm": "wd1",
+  "settings": {
+   "prompt_mask_prob": 0.15
+  },
+  "updates_per_rollout": 12,
+  "rollouts": 84,
+  "save_rollouts": 4
+ },
+ "versions": {
+  "torch": "2.15.0",
+  "transformers": "5.26.0",
+  "peft": "0.22.0",
+  "accelerate": "1.16.0",
+  "datasets": "5.2.0",
+  "tokenizers": "0.23.3",
+  "safetensors": "0.8.0"
+ },
+ "allocator": {
+  "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"
+ },
+ "base": {
+  "repository": "GSAI-ML/LLaDA-8B-Instruct",
+  "revision": "08b83a6feb34df1a6011b80c3c00c7563e963b07",
+  "dtype": "bfloat16",
+  "use_kernels": false,
+  "files": {
+   "config.json": "5f99fefe855fdb5100bb6cadb57bdb09fae723ad54811f95c00ecacf29d58a6a",
+   "model-00001-of-00006.safetensors": "ff6699df9635a267fb4ac801ea8012d39b21bb22ed290d5a57128521b889c230",
+   "model-00002-of-00006.safetensors": "b8ddf571b47f57ce654913877f3625d2c7b9a4c3f81cb6f41f6c3055473b0281",
+   "model-00003-of-00006.safetensors": "8347db2fd61a3b5bad2970c2f83ecb84b93632e276a41ca169dcc5efae15462c",
+   "model-00004-of-00006.safetensors": "93d8706872e7432d5cd40c9a61f9f9d270c101828cef2adaf27c67743d3dcf1a",
+   "model-00005-of-00006.safetensors": "ff5f765eb7ec8bfdbe3b962a9e920d71de43d55e04eb4844710c0efcc8855092",
+   "model-00006-of-00006.safetensors": "f25d4cc57b24a79a840d49c3b25d9a22dd5caf3a9766f591e4625377901194e2",
+   "model.safetensors.index.json": "28b4ec27206e42e7ade630450e6ce618bd197acf34d35120e8e86d2bb910a408",
+   "special_tokens_map.json": "e9f1f0f6fa133da3169ae69b1969c51cced047a900050893d7a0711c6bd063aa",
+   "tokenizer.json": "071eb20fe7bd601550b1b7838ff696d6c93b88f51257f753303d3df23163c381",
+   "tokenizer_config.json": "b9a6102c39a4f42f47f0d63fc6cee58a2381199d90f2a4f39b3f6871f32b4119",
+   "configuration_llada.py": "c947a64d8b735affa69d5adeb416c83ce607c8925270884e4471ae11068e2bfe",
+   "modeling_llada.py": "98bac7e53fef0bb7ca01e3716c11a7f710d183e10dbb9783b88db9dbba2e3766"
+  }
+ },
+ "data": {
+  "repository": "Jiayi-Pan/Countdown-Tasks-3to4",
+  "revision": "408f70d177020686d34a56bba5952feb45aaaee4",
+  "name": "data/train-00000-of-00001.parquet",
+  "sha256": "a1b37bea0f439c858b11b908daa682e521f13f9592f1866b08650f58b730d126",
+  "count_of_numbers": 3,
+  "shuffle_seed": 42,
+  "held_out": 500,
+  "rows_sha256": "65c2b8ff26b4586da1f9132fac316961f42ae9ba7ae9853f95d6a8fc7292aa12"
+ },
+ "test": {
+  "repository": "https://github.com/dllm-reasoning/d1",
+  "commit": "faf85d6dcea40477c722c467023c73b08a46cb82",
+  "name": "dataset/countdown_cd3_test.jsonl",
+  "sha256": "9916f614621e26fb2b035ed4ea641e35e4fff0d533bb9b9c7bcaaa61017d88c6",
+  "problems_sha256": "6c62b1af4be702d0187536bcd075da630559b789e27e9f1a0c469383ae89bae5"
+ },
+ "lora": {
+  "r": 128,
+  "lora_alpha": 64,
+  "lora_dropout": 0.05,
+  "target_modules": [
+   "q_proj",
+   "k_proj",
+   "v_proj",
+   "up_proj"
+  ]
+ },
+ "sampler": {
+  "num_steps": 128,
+  "block_length": 32,
+  "temperature": 0.9,
+  "remasking": "low_confidence",
+  "cfg_scale": 0.0
+ },
+ "arguments": {
+  "max_completion_length": 256,
+  "num_generations": 6,
+  "per_device_train_batch_size": 6,
+  "gradient_accumulation_steps": 8,
+  "learning_rate": 3e-06,
+  "lr_scheduler_type": "constant_with_warmup",
+  "warmup_steps": 0.0001,
+  "adam_beta1": 0.9,
+  "adam_beta2": 0.99,
+  "weight_decay": 0.1,
+  "max_grad_norm": 0.2,
+  "bf16": true,
+  "seed": 42,
+  "logging_steps": 1
+ },
+ "evaluation": {
+  "sampler": {
+   "block_length": 32,
+   "temperature": 0.0,
+   "remasking": "low_confidence",
+   "cfg_scale": 0.0
+  },
+  "batch_size": 8,
+  "autocast": "float16",
+  "seed": 42
+ },
+ "reference_percent": {
+  "source": "Table 1 of arXiv:2512.03759v1 (the ESPO paper), which marks them as taken from the original papers; the wd1 paper itself was not read",
+  "base": {
+   "128": 20.7,
+   "256": 19.5,
+   "512": 16.0
+  },
+  "d1": {
+   "128": 33.2,
+   "256": 31.3,
+   "512": 37.1
+  },
+  "wd1": {
+   "128": 47.7,
+   "256": 51.2,
+   "512": 46.1
+  }
+ }
+}
