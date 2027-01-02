@@ -368,14 +368,14 @@ trainer.train()
   dropout of 0.05, a batch of 6 and completions of 256 positions, torch
   reserved about 46 GiB.
 - **The implementation of some layers can change the completions.**
-  transformers 5.26 replaces layers of a model on a GPU, for LLaDA the RMS
-  normalisations and the activation, with kernels from the Hub where it can
-  load them. To keep torch's own, pass `use_kernels=False` to
-  `from_pretrained`, or set the environment variable `USE_HUB_KERNELS=0`. With
-  LLaDA-8B-Instruct in bfloat16 on one GPU, the logits differed with and
-  without the kernels; with either setting the layers stayed torch's, and the
-  logits were the same before and after a change of mode. No training was run
-  with the kernels turned off. See
+  According to the source of transformers 5.26.0, the library replaces some
+  layers of a model on a GPU by default, for LLaDA the RMS normalisations and
+  the activation, with kernels from the Hub where it can load them. To keep
+  torch's own, pass `use_kernels=False` to `from_pretrained`, or set the
+  environment variable `USE_HUB_KERNELS=0`. With LLaDA-8B-Instruct in bfloat16
+  on one GPU, the logits differed with and without the kernels; with either
+  setting the layers stayed torch's, and the logits were the same before and
+  after a change of mode. No training was run with the kernels turned off. See
   [Hub kernels](../concepts/reward-based-training.md#hub-kernels).
 - **Where it is not d1's run.** The published configuration has a LoRA dropout
   of 0.05, the number of steps comes from 10 epochs, and it trains in several
