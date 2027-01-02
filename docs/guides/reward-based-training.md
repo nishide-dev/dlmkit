@@ -378,9 +378,11 @@ The published configuration of coupled-GRPO trains all weights of
 DiffuCoder-7B-Instruct, with a KL penalty to a second copy of the model. The
 trainer has no such reference: with a KL penalty it needs an adapter. **The
 published run can therefore not be reproduced with it.** What can be set is the
-same algorithm and sampling with LoRA, as below, or the training of all weights
-without the KL penalty (`CoupledGRPO(kl_coef=0)` on the model itself). Neither is
-a published run, and neither was tried.
+same algorithm with LoRA and the sampling settings that the published code and
+configuration state, as below (the published generation's `top_k` was not
+determined), or the training of all weights without the KL penalty
+(`CoupledGRPO(kl_coef=0)` on the model itself). Neither is a published run, and
+neither was tried.
 
 ```python downloads
 import torch

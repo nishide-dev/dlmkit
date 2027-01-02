@@ -170,8 +170,10 @@ class CoupledGRPO(_ClippedLoss):
         kl_coef: The coefficient of the KL penalty to the reference policy,
             which is the model with its PEFT adapter disabled. With 0, no
             reference is evaluated and the model need not have an adapter.
-        mask_ratio_range: The range of the ratio of masked response tokens in
-            the second view, inside ``(0, 1)``; the third masks the others.
+        mask_ratio_range: The range, inside ``(0, 1)``, from which each
+            update draws the probability of masking each response token in the
+            second view, one for the whole batch; the third view masks the
+            other tokens. The share that is masked can lie outside the range.
             transformers' ``HfArgumentParser`` cannot read it from a command
             line.
 

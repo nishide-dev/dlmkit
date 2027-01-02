@@ -179,7 +179,7 @@ By reading the published trainer, `DiffusionRLTrainer` differs from it in these 
 | Long prompts | Cut to their last 200 tokens | Not cut |
 | Padding | Attended to in the estimates, not in the generation | Not attended to in either |
 | Tokens whose random number equals the ratio | Scored in neither of the pair | Scored in the third view |
-| Sampling options | `DreamSampler(256, eps=1e-12, algorithm="entropy", temperature=1.0, top_p=0.95)` in DLMKit's terms; `top_k` is not passed | Those of the `sampler` you give |
+| Sampling options | `DreamSampler(256, eps=1e-12, algorithm="entropy", temperature=1.0, top_p=0.95)` in DLMKit's terms, except `top_k`: the published code does not pass it, and the value that its generation used was not determined | Those of the `sampler` you give |
 | Several processes | DeepSpeed (ZeRO stage 2), 8 processes | DistributedDataParallel |
 | A checkpoint inside a rollout | The rollout is made again at the next step | Refused |
 | Logged values | `clip_ratio/region_mean`, and the two sides of the range with their extremes | `clip_ratio`, with the definition of `region_mean` |
