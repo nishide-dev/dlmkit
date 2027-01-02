@@ -7,6 +7,7 @@ The changes of each version are recorded in one file per version. The body of th
 | Version | Note |
 |---|---|
 | (unreleased) | [unreleased.md](unreleased.md) |
+| 0.5.3 | [v0.5.3.md](v0.5.3.md) |
 | 0.5.2 | [v0.5.2.md](v0.5.2.md) |
 | 0.5.1 | [v0.5.1.md](v0.5.1.md) |
 | 0.5.0 | [v0.5.0.md](v0.5.0.md) |
@@ -79,24 +80,24 @@ An upload cannot be replaced: PyPI never accepts a file name again, even after t
 
 ### Setting it up, once
 
-The owner does this before pushing the tag of the first version to upload. If the variable is not set when the tag is pushed, `build` and `publish` are skipped, and that version is not uploaded.
+This was done before the first upload, and is kept for reference. If the variable is not set when a tag is pushed, `build` and `publish` are skipped, and that version is not uploaded.
 
 - [x] Make the repository public. The page on PyPI links to files of the repository at the version's tag, and `release.yml` does not upload from a private repository.
 - [x] On GitHub, create the environment `pypi`, limit it to tags matching `v*`, and require the owner's approval.
-- [ ] On PyPI, with two-factor authentication on, create an API token whose scope is the entire account. The first upload needs this scope: the project does not exist yet, and a token can be limited only to a project that exists.
-- [ ] Store the token as a secret of the environment, not of the repository. The command asks for the value; do not write it on the command line or in a file.
+- [x] On PyPI, with two-factor authentication on, create an API token whose scope is the entire account. The first upload needed this scope: the project did not exist yet, and a token can be limited only to a project that exists.
+- [x] Store the token as a secret of the environment, not of the repository. The command asks for the value; do not write it on the command line or in a file.
 
   ```bash
   gh secret set PYPI_API_TOKEN --env pypi --repo nishide-dev/dlmkit
   ```
 
-- [ ] Set the repository variable that switches the upload on.
+- [x] Set the repository variable that switches the upload on.
 
   ```bash
   gh variable set PYPI_PUBLISH --body true --repo nishide-dev/dlmkit
   ```
 
-The first version to upload is 0.5.1. Its documents and its note say that DLMKit is on PyPI, so the upload is part of the release: before the tag, upload the two files that `scripts/check_dist.sh` built to TestPyPI by hand, which tests the name and the metadata, and do the setup above. The tags up to `v0.5.0` hold the earlier workflow and a long description with relative links, so they are not uploaded.
+The first version on PyPI is 0.5.1, and 0.5.2 followed: `release.yml` uploaded both, as `dlmkit-torch`, after the owner's approval. The tags up to `v0.5.0` hold the earlier workflow and a long description with relative links, so they are not uploaded.
 
 ### After the first upload
 
@@ -109,7 +110,7 @@ Replace the token of the entire account, which can upload to every project of th
 
 The distribution is named `dlmkit-torch`, and the package it installs is `dlmkit`. The name `dlmkit` is not available: PyPI refuses a name that reads like the name of an existing project, taking `l`, `i` and `1` as one character, `o` and `0` as one, and ignoring `-`, `_` and `.`, and under this rule `dlmkit` reads like the existing project `dimkit`. TestPyPI, the test instance of PyPI, refused an upload of 0.5.1 under the name `dlmkit` as too similar to an existing project. The versions up to 0.5.0, which are only in the Git repository, are named `dlmkit`.
 
-PyPI checks the name of a new project at the first upload, not before, so `dlmkit-torch` is settled only when that upload has succeeded.
+PyPI checks the name of a new project at the first upload, not before. It accepted `dlmkit-torch` with the upload of 0.5.1.
 
 ### If the upload fails
 

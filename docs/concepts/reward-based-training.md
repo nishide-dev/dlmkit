@@ -1,6 +1,6 @@
 # Log-probabilities for reward-based training
 
-Status: the estimates, advantages and losses on this page are implemented, and so is a trainer for d1, wd1 and coupled-GRPO (not in a release yet).
+Status: the estimates, advantages and losses on this page are implemented, and so is a trainer for d1, wd1 and coupled-GRPO (since 0.5.3).
 
 Policy-gradient methods such as GRPO need the log-probability of a generated response under several versions of the model: the current one, the one that generated the response, and often a reference. A masked-diffusion model does not give it in closed form. The published methods estimate it from a few corrupted copies of the response, called *views* here, and evaluate every version on the same views.
 
