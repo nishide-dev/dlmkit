@@ -70,6 +70,8 @@ The evaluation here uses batches of 8 at every length; d1's script uses 4 for 51
 - **Evaluation during training.** wd1 evaluates every 1,000 steps; here adapters are evaluated after the training.
 - **The trainer's own differences** (one view for each update with accumulation, no dropout in the generation, hidden padding, the random numbers, the reward on the text up to the first end-of-sequence token) are in [The trainer](../../docs/concepts/reward-based-training.md#the-trainer). wd1 cuts prompts to their last 200 tokens; the first 2,000 prompts here have 167 to 171 tokens, and the others were not counted.
 
+**The layers' implementation depends on the installation.** transformers 5.26 (which installs the package `kernels`) replaces some layers on a GPU, here the RMS normalisations and the activation, with implementations from the Hub, if they can be loaded. In bfloat16 the completions can differ with and without them. Which ones a run uses is not recorded by the script; a registered run should fix it (`use_kernels=False`, or the environment variable `USE_HUB_KERNELS=0`).
+
 With these warm-up settings the first optimizer step has a learning rate of 0 (transformers' schedule).
 
 ## Commands
