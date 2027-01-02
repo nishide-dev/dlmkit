@@ -192,7 +192,7 @@ Outside the trainer nothing does this: a model loaded on the CPU, moved to a GPU
 
 ### Run with published weights
 
-On one GPU (NVIDIA RTX 6000 Ada Generation), with LLaDA-8B-Instruct in bfloat16, LoRA and bfloat16 autocast, a short run of wd1 (3 rollouts, 36 optimizer steps) and one rollout of d1 with the KL penalty (8 steps) were made on three-number Countdown. The rollouts, the updates, saving, resuming from a checkpoint and evaluating the saved adapter on a few problems ran, and the losses were finite. After a resume the completions of the next rollout were those of the uninterrupted run; the later losses differed, since the gradients on the GPU were not reproducible. **These runs say nothing about learning or accuracy.**
+On one GPU (NVIDIA RTX 6000 Ada Generation), with LLaDA-8B-Instruct in bfloat16, LoRA and bfloat16 autocast, a short run of wd1 (3 rollouts, 36 optimizer steps) and one rollout of d1 with the KL penalty (8 steps) were made on three-number Countdown. The rollouts, the updates and saving ran, and the losses were finite; for wd1, so did resuming from a checkpoint and evaluating the saved adapter on a few problems. After the resume the completions of the next rollout were those of the uninterrupted run; the later losses differed, since the gradients on the GPU were not reproducible. **These runs say nothing about learning or accuracy.**
 
 ### Not verified for the trainer
 
