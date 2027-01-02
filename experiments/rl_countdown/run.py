@@ -324,19 +324,31 @@ def attempt(
     complete checkpoint. ``build`` makes the trainer that records its
     completions in a given file. Each start is an ``attempt-<n>.json``, which
     states where it began and how it ended (null if the process was killed);
-    ``training.json`` is written at the end of the whole run. After two starts
+    ``training.json`` is written at the end of the whole run, and then the last
+    start is marked as complete; if the process stops between the two, the next
+    call only does the latter. After two starts
     in a row without a new checkpoint the run is over: the next call starts
     nothing and writes ``not-completed.json``."""
-    if (directory / "training.json").exists():
-        raise SystemExit("the training is complete")
-    if (directory / "not-completed.json").exists():
-        raise SystemExit("the training has ended: not completed")
     before = [read(path) for path in attempts(directory)]
-    if any(each["ended"] == NOT_FINITE for each in before):
-        raise SystemExit(f"the training failed: {NOT_FINITE}")
     for each in before:
         if {name: each[name] for name in header} != dict(header):
             raise SystemExit("an earlier attempt had another commit or environment")
+    if (directory / "training.json").exists():
+        written = {**header, "attempts": len(before)}
+        result = read(directory / "training.json")
+        if (
+            before
+            and before[-1]["ended"] is None
+            and {name: result[name] for name in written} == written
+        ):
+            path = attempts(directory)[-1]
+            write(path, {**before[-1], "ended": COMPLETE}, new=False)
+            return
+        raise SystemExit("the training is complete")
+    if (directory / "not-completed.json").exists():
+        raise SystemExit("the training has ended: not completed")
+    if any(each["ended"] == NOT_FINITE for each in before):
+        raise SystemExit(f"the training failed: {NOT_FINITE}")
     resumed = last_checkpoint(directory)
     last = None if resumed is None else resumed.name
     if [each["resumed_from"] for each in before[-2:]] == [last, last]:
@@ -366,8 +378,8 @@ def attempt(
         ended = NOT_FINITE if isinstance(error, FloatingPointError) else None
         write(path, {**record, "ended": ended or type(error).__name__}, new=False)
         raise
-    write(path, {**record, "ended": COMPLETE}, new=False)
     write(directory / "training.json", result)
+    write(path, {**record, "ended": COMPLETE}, new=False)
 
 
 def attempts(directory: Path) -> list[Path]:
@@ -444,8 +456,8 @@ def same_run(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 def training_starts(directory: Path, *, ended: str | None) -> list[dict[str, Any]]:
     """The records of the starts, once they can be those of one run: the first
     from the beginning, each later one from a registered checkpoint and not
-    before the last one's, and only the last with the end ``ended`` (None for
-    a run without one)."""
+    before the last one's, none after two in a row without a new checkpoint,
+    and only the last with the end ``ended`` (None for a run without one)."""
     registered = CONFIG["training"]
     updates = registered["updates_per_rollout"]
     interval = registered["save_rollouts"] * updates
@@ -463,6 +475,10 @@ def training_starts(directory: Path, *, ended: str | None) -> list[dict[str, Any
         or steps[0] != 0
         or steps != sorted(steps)
         or any(step not in allowed for step in steps)
+        # Two starts that the next one's beginning shows to have saved nothing.
+        or any(
+            a == b == c for a, b, c in zip(steps, steps[1:], steps[2:], strict=False)
+        )
         or final != ([] if ended is None else [ended])
         or (ended is not None and starts[-1]["ended"] != ended)
     ):

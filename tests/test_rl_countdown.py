@@ -397,6 +397,68 @@ def test_a_loss_that_is_not_finite_is_the_verdict(run: Any, records: Path) -> No
     assert run.judgement(records)["verdict"] == "training failed"
 
 
+def _starts(run: Any, training: Path, *starts: tuple[str | None, str | None]) -> None:
+    """Replace the records of the starts by these: from where, and the end."""
+    first = run.read(training / "attempt-1.json")
+    for number, (resumed, ended) in enumerate(starts, 1):
+        run.write(
+            training / f"attempt-{number}.json",
+            {**first, "resumed_from": resumed, "ended": ended},
+            new=False,
+        )
+
+
+@pytest.mark.parametrize("last", ["complete", "the loss was not finite"])
+@pytest.mark.parametrize(
+    "before",
+    [
+        [None, None],
+        ["checkpoint-48", "checkpoint-48"],
+    ],
+)
+def test_a_start_after_the_end_of_the_run_is_refused(
+    run: Any, records: Path, before: list[str | None], last: str
+) -> None:
+    """Two starts in a row without a new checkpoint end the run, whatever a
+    later one does."""
+    training = records / "training"
+    stops = [(None, "OSError")] + [(resumed, None) for resumed in before]
+    starts = [*stops, (before[-1], "OSError"), ("checkpoint-96", last)]
+    _starts(run, training, *starts)
+    _change(run, training / "training.json", attempts=len(starts))
+    if last != "complete":
+        (training / "training.json").unlink()
+    with pytest.raises(ValueError, match="starts"):
+        run.judgement(records)
+
+
+@pytest.mark.parametrize("last", ["complete", "the loss was not finite"])
+def test_a_third_start_from_the_same_place_is_refused(
+    run: Any, records: Path, last: str
+) -> None:
+    training = records / "training"
+    _starts(run, training, (None, "OSError"), (None, None), (None, last))
+    _change(run, training / "training.json", attempts=3)
+    if last != "complete":
+        (training / "training.json").unlink()
+    with pytest.raises(ValueError, match="starts"):
+        run.judgement(records)
+
+
+def test_single_starts_without_a_new_checkpoint_do_not_end_the_run(
+    run: Any, records: Path
+) -> None:
+    training = records / "training"
+    at = "checkpoint-48"
+    _starts(
+        run,
+        training,
+        *[(None, "OSError"), (None, None), (at, None), (at, "complete")],
+    )
+    _change(run, training / "training.json", attempts=4)
+    assert run.judgement(records)["verdict"] == "improves"
+
+
 def test_a_run_that_is_not_completed_has_no_verdict(run: Any, records: Path) -> None:
     training = records / "training"
     (training / "training.json").unlink()

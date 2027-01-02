@@ -268,3 +268,49 @@ def test_two_starts_without_a_new_checkpoint_end_the_run(
     assert len(run.attempts(directory)) == 4
     with pytest.raises(SystemExit, match="not completed"):
         _attempt(run, directory)
+
+
+@pytest.mark.parametrize("number", [1, 2])
+def test_a_stop_while_the_end_is_recorded_is_finished_by_the_next_call(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, number: int
+) -> None:
+    """Stopped at either of the two last writes, the run ends in records that
+    are accepted as those of one completed run."""
+    config = {**run.CONFIG["training"], "rollouts": 2, "save_rollouts": 1}
+    monkeypatch.setitem(run.CONFIG, "training", config)
+    header = {
+        "pilot": False,
+        "commit": "c",
+        "config_sha256": run.sha256(SCRIPT.with_name("config.json")),
+        "environment": run.required_environment(),
+        "rows": {"used": 16},
+    }
+    write = run.write
+
+    directory = tmp_path / "stopped"
+
+    def build(completions: Path) -> Any:
+        return _build(run, directory, completions)
+
+    ends: list[str] = []
+
+    def stopping(path: Path, record: Any, *, new: bool = True) -> None:
+        last = path.name == "training.json" or record.get("ended") == run.COMPLETE
+        ends.extend([path.name] if last else [])
+        if last and len(ends) == number:
+            raise KeyboardInterrupt
+        write(path, record, new=new)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(run, "write", stopping)
+        with pytest.raises(KeyboardInterrupt):
+            run.attempt(directory, build, header)
+    assert len(ends) == number
+    with pytest.raises(SystemExit, match="another commit"):
+        run.attempt(directory, build, {**header, "commit": "d"})
+    run.attempt(directory, build, header)
+    record = run.training_record(directory)
+    assert record["steps"] == 24
+    assert run.completed_training(directory, header)[1] == record["adapter"]
+    with pytest.raises(SystemExit, match="complete"):
+        run.attempt(directory, build, header)

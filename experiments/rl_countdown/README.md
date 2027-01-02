@@ -58,7 +58,7 @@ They are shown beside the result and are **not part of the verdict**. Accuracies
 
 ## Stopping, continuing and invalid runs
 
-- **A training run that stops** with an error or is killed is started again with the same command, unchanged. It continues from its last complete checkpoint; one is saved every 4 rollouts (48 steps), always between two rollouts. Without one it starts from the beginning. The rollouts after the checkpoint are made again. Every start is recorded (`attempt-<n>.json`: where it began and how it ended) with its own file of completions, and the number of starts is stated with the result. The gradients on a GPU need not be reproducible, so a continued run is not the run that would have been without the stop.
+- **A training run that stops** with an error or is killed is started again with the same command, unchanged. It continues from its last complete checkpoint; one is saved every 4 rollouts (48 steps), always between two rollouts. Without one it starts from the beginning. The rollouts after the checkpoint are made again. Every start is recorded (`attempt-<n>.json`: where it began and how it ended) with its own file of completions, and the number of starts is stated with the result. At the end, `training.json` is written and then the last start is marked as complete; if the process stops between the two, the same command does only the latter. The gradients on a GPU need not be reproducible, so a continued run is not the run that would have been without the stop.
 - **Not completed.** If two consecutive starts end without writing a new checkpoint, the run ends as *not completed*: there is no verdict, nothing is evaluated, and any changed setting needs a new registration. The next call of the command starts nothing and records this end. A start counts from the moment its record is written; a refusal before that (a wrong file, environment or tree) is not a start.
 - **Training failed** is another end, and a verdict: the loss was not finite. The script refuses to continue the run, and it is not repeated.
 - **No look at the rewards changes anything.** The training reward is logged and may be watched, but the run is not stopped early, prolonged or repeated because of it.
@@ -73,10 +73,12 @@ What the script refuses:
 
 What `judge` checks. It gives no verdict, and the run is invalid, unless:
 
-- there is a record of every start, numbered without a gap; the first began from the beginning, each later one from a multiple of 48 steps and not before the last one's; only the last ended as complete (or with a loss that is not finite); and `training.json` has step 1,008 and the same number of starts;
+- there is a record of every start, numbered without a gap; the first began from the beginning, each later one from a multiple of 48 steps and not before the last one's; no start follows two consecutive ones that wrote no new checkpoint, whatever it ended with; only the last ended as complete (or with a loss that is not finite); and `training.json` has step 1,008 and the same number of starts;
 - the records of the starts, the training and the six evaluations have one commit, this `config.json`, one environment (library versions, allocator setting, number of GPUs and processes, CUDA version, GPU model), and none is of a pilot; the library versions, the allocator setting, the one GPU and the one process are the registered ones;
 - each evaluation is of the model and length of its name, and the adapter's hashes are those of `training.json`;
 - each evaluation holds the 256 registered test problems in their order, by their hash (`problems_sha256`), each with its answer and its score, and the score is the one that the checker gives that answer again.
+
+The end *not completed* has no verdict either: `judge` reports it if the last two starts of the records are two consecutive ones without a new checkpoint and the script recorded that end.
 
 It reads the records only: that the recorded commit and environment are those of the run is taken from them.
 
