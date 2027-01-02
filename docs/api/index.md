@@ -18,8 +18,9 @@ and [models](../models/index.md) pages describe every public name and how the pa
 - [Objectives](objectives.md): the objective base class, the helpers an
   objective uses for its target mask, and the objectives of MDLM, D3PM, score
   entropy, block diffusion and FLUNG.
-- [Training](training.md): the collator, `DiffusionModule` for Lightning and
-  `DiffusionTrainer` for transformers' `Trainer`.
+- [Training](training.md): the collator, `DiffusionModule` for Lightning,
+  `DiffusionTrainer` for transformers' `Trainer` and `DiffusionRLTrainer` for
+  training with a reward.
 - [Reward-based training](rl.md): the views and the log-probability estimates
-  of masked diffusion (`dlmkit.rl`), and the advantages and losses
+  of masked diffusion and the trainer's algorithms (`dlmkit.rl`), and the advantages and losses
   (`dlmkit.functional.policy`).

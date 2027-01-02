@@ -1,6 +1,6 @@
 # Log-probabilities for reward-based training
 
-Status: the estimates, advantages and losses on this page are implemented (not in a release yet). There is no trainer for them: DLMKit does not generate rollouts for training, call reward functions or run the updates.
+Status: the estimates, advantages and losses on this page are implemented, and a trainer for d1 and wd1 (not in a release yet). There is no trainer for coupled-GRPO.
 
 Policy-gradient methods such as GRPO need the log-probability of a generated response under several versions of the model: the current one, the one that generated the response, and often a reference. A masked-diffusion model does not give it in closed form. The published methods estimate it from a few corrupted copies of the response, called *views* here, and evaluate every version on the same views.
 
@@ -10,9 +10,12 @@ Policy-gradient methods such as GRPO need the log-probability of a generated res
 | `dlmkit.rl.full_mask_views` | The view of d1 and wd1 |
 | `dlmkit.rl.coupled_views` | The three views of coupled-GRPO |
 | `dlmkit.rl.response_log_probs` | The estimate per token under a bound model, with gradients |
+| `dlmkit.rl.DiffuGRPO`, `dlmkit.rl.WD1` | The settings of d1's and wd1's algorithms, for the trainer |
+| `dlmkit.rl.task_reward` | A reward function from an evaluation task |
+| `dlmkit.training.DiffusionRLTrainer` | The trainer: completions, rewards and updates, on transformers' `Trainer` ([guide](../guides/reward-based-training.md)) |
 | `dlmkit.functional.policy` | `group_advantages`, `grpo_loss`, `wd1_loss`: functions of rewards and log-probabilities only |
 
-They are pieces for writing a training step, so they take the bound model (`method.bind(model)`), as objectives and samplers do.
+The estimates and losses are pieces for writing a training step of your own, so they take the bound model (`method.bind(model)`), as objectives and samplers do.
 
 ## The estimate
 
@@ -134,5 +137,35 @@ DLMKit differs from the published code in these points:
 - **An empty `mask`** gives a loss of 0 in `grpo_loss`; d1's code divides by zero.
 
 Not provided: d1's and wd1's option of classifier-free guidance in the estimate (off in their configurations), dividing the advantages by the standard deviation of the group (an option of DiffuCoder's code, off in its configuration), and separate clipping ranges below and above 1.
+
+## The trainer
+
+`DiffusionRLTrainer` runs the updates of d1 and wd1 on transformers' `Trainer`; the [guide](../guides/reward-based-training.md) shows its use. Its defaults for the number of completions (6), updates (12) and positions (256), the clipping range, the KL coefficient and the probability of masking a prompt token are those of d1's `diffu-grpo/slurm_scripts/train.yaml` (wd1's `wd1/train.yaml` and `run/wll_NP_countdown.sh` have the same values where the method has them). By reading the published trainers, it differs from them in these points:
+
+| Point | The published trainers | `DiffusionRLTrainer` |
+|---|---|---|
+| Mode | They do not switch the model to evaluation mode, so LoRA's dropout (0.05) is probably active when they generate and when they evaluate the old and the reference policy (not run) | No dropout in these three; the model's dropout in the current policy |
+| Text given to the reward functions | All generated positions | Up to the first end-of-sequence token, as in the loss |
+| Prompts while a rollout is reused | The loader goes on, and the prompts it gives are not used | Each batch is repeated for its updates, so every prompt that fills a rollout is used once in an epoch |
+| Views with gradient accumulation | The index of the view goes on with every micro-batch: with two accumulation steps, as published, each micro-batch uses half of its views, each twice | One view for each update of each micro-batch |
+| Long prompts | Cut to their last 200 tokens | Not cut |
+| Padding | Attended to | Not attended to |
+| A checkpoint inside a rollout | d1 warns | Refused: `save_steps` is a multiple of `updates_per_rollout` |
+| Several processes | DeepSpeed in the published launch files | DistributedDataParallel; DeepSpeed and FSDP are refused |
+| `clip_ratio` | The share of tokens outside the clipping range whose loss is the unclipped term | The share of tokens whose loss is the clipped term |
+
+- **The reference policy** is the model without its adapter, for the whole run. d1's configuration also has `sync_ref_model`; whether it has an effect with an adapter was not examined.
+- **Randomness.** Completions and views have generators of their own, seeded from the run's seed, the step, the process and the accumulation step. Their numbers are not those of the published code.
+- **The sampler** draws its Gumbel noise in float64; the published code draws it in the model's dtype.
+
+Not provided: coupled-GRPO, `Trainer`'s evaluation, evaluation during training in several processes, moving averages of the weights, iterable datasets, asynchronous reward functions and reward models, and a reference policy for a model without an adapter.
+
+### Not verified for the trainer
+
+The tests run a tiny random LLaDA on the CPU, in float32 and in one test under bfloat16 autocast, with and without LoRA, in one process and in two (DistributedDataParallel over gloo, without LoRA). In float32 and one process, they compare the loss of each update with the one assembled by hand from the functions of this page (d1 without the KL penalty and wd1 without an adapter; d1 with the KL penalty under LoRA, where the gradients are compared too), and a resumed run with an uninterrupted one. They also check that the reward rises on a small task (the share of one word in four positions).
+
+Nothing was compared with a published training result, or with a run of the published trainers. Not run: published weights, a GPU, bfloat16 weights, a 4-bit base, several GPUs, LoRA in several processes, Dream or DiffuCoder, `gradient_checkpointing`, and reward functions under TRL.
+
+## What was compared with the published code
 
 What was compared with the published code, and how closely it agrees, is in [Estimates for reward-based training](../validation/training.md#estimates-for-reward-based-training).

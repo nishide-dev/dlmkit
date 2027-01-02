@@ -8,6 +8,12 @@
 
 ::: dlmkit.rl.response_log_probs
 
+::: dlmkit.rl.DiffuGRPO
+
+::: dlmkit.rl.WD1
+
+::: dlmkit.rl.task_reward
+
 ::: dlmkit.functional.policy.group_advantages
 
 ::: dlmkit.functional.policy.grpo_loss

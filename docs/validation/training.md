@@ -91,4 +91,6 @@ With torch 2.15.0 on a CPU with AVX-512, as in the recordings, the log-probabili
 - The mask that ends a response at its end-of-sequence token was an input, not compared.
 - The distribution of the masks that DLMKit draws is tested against its definition, not against the publishers' code.
 
-Not verified: any published checkpoint or adapter, a GPU, bfloat16 or float16 (the published configurations train in bfloat16), the publishers' generation, reward functions and trainers, PEFT, distributed training, a training run, whether training with these losses reproduces a published result, and the tests of these functions at the declared lower-bound versions of the dependencies (the lower-bound check in CI does not include them).
+Not verified: any published checkpoint or adapter, a GPU, bfloat16 or float16 (the published configurations train in bfloat16), the publishers' generation, reward functions and trainers, whether training with these losses reproduces a published result, and the tests of these functions at the declared lower-bound versions of the dependencies (the lower-bound check in CI does not include them).
+
+`DiffusionRLTrainer`, which trains with these functions, was compared with no published code or result. What its tests check, and what was not run, is in [Not verified for the trainer](../concepts/reward-based-training.md#not-verified-for-the-trainer).

@@ -11,10 +11,16 @@ same views:
 - :func:`response_log_probs`: the estimate per token under a bound model,
   differentiable in the model's parameters.
 
-The advantages and the losses are in :mod:`dlmkit.functional.policy`. There
-is no trainer here.
+The advantages and the losses are in :mod:`dlmkit.functional.policy`.
+
+:class:`~dlmkit.training.DiffusionRLTrainer` (extra ``accelerate``) trains with
+them. It takes an algorithm from here, :class:`DiffuGRPO` (d1) or
+:class:`WD1`; :func:`task_reward` makes a reward function from an evaluation
+task.
 """
 
+from dlmkit.rl._algorithms import WD1, DiffuGRPO
+from dlmkit.rl._rewards import task_reward
 from dlmkit.rl._views import (
     MaskedView,
     coupled_views,
@@ -23,8 +29,11 @@ from dlmkit.rl._views import (
 )
 
 __all__ = [
+    "WD1",
+    "DiffuGRPO",
     "MaskedView",
     "coupled_views",
     "full_mask_views",
     "response_log_probs",
+    "task_reward",
 ]
