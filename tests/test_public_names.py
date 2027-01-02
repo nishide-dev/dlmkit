@@ -229,6 +229,7 @@ PUBLIC = {
         "two_stream_state",
     },
     "dlmkit.rl": {
+        "CoupledGRPO",
         "DiffuGRPO",
         "WD1",
         "MaskedView",

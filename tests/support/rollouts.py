@@ -1,5 +1,5 @@
-"""A tiny LLaDA, a word-level tokenizer with a chat template, prompts and
-arguments for the tests of ``DiffusionRLTrainer``.
+"""A tiny LLaDA and a tiny Dream, a word-level tokenizer with a chat template,
+prompts and arguments for the tests of ``DiffusionRLTrainer``.
 
 It imports the trainer's module, so accelerate must be installed.
 """
@@ -12,7 +12,7 @@ from tokenizers import Tokenizer, models, pre_tokenizers
 from torch import Tensor, nn
 from transformers import PreTrainedTokenizerFast
 
-from dlmkit.models import LLaDAConfig, LLaDAModelLM
+from dlmkit.models import DreamConfig, DreamModel, LLaDAConfig, LLaDAModelLM
 from dlmkit.samplers import LLaDASampler, SamplerOutput
 from dlmkit.training import DiffusionRLArguments, DiffusionRLTrainer
 
@@ -62,6 +62,26 @@ def model(**options: Any) -> LLaDAModelLM:
         **options,
     }
     return LLaDAModelLM(LLaDAConfig(**values))
+
+
+def dream_model() -> DreamModel:
+    """The network of Dream and DiffuCoder, small and random."""
+    torch.manual_seed(0)
+    return DreamModel(
+        DreamConfig(
+            hidden_size=16,
+            intermediate_size=24,
+            num_hidden_layers=1,
+            num_attention_heads=2,
+            num_key_value_heads=1,
+            vocab_size=len(VOCABULARY),
+            max_position_embeddings=64,
+            mask_token_id=MASK,
+            bos_token_id=None,
+            eos_token_id=EOS,
+            pad_token_id=PAD,
+        )
+    )
 
 
 def sampler(temperature: float = 1.0) -> LLaDASampler:

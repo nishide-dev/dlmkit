@@ -3,8 +3,9 @@
 This guide trains a masked diffusion language model on a reward, such as
 whether an answer is right, with `DiffusionRLTrainer`: DLMKit's subclass of
 transformers' `Trainer` for the algorithms of d1
-([Zhao et al., 2025](https://arxiv.org/abs/2504.12216)) and wd1
-([Tang et al., 2025](https://arxiv.org/abs/2507.08838)). It needs the extra
+([Zhao et al., 2025](https://arxiv.org/abs/2504.12216)), wd1
+([Tang et al., 2025](https://arxiv.org/abs/2507.08838)) and coupled-GRPO
+([Gong et al., 2025](https://arxiv.org/abs/2506.20639)). It needs the extra
 `accelerate`, and `peft` for the adapter. The blocks up to
 [With a real model](#with-a-real-model) run on the CPU with a tiny random
 LLaDA and a word-level tokenizer built in memory.
@@ -19,10 +20,11 @@ Nothing here has been compared with a published training result
 
 1. The sampler generates `num_generations` completions of each prompt.
 2. The reward functions score them. A completion's advantage is its reward
-   minus the mean of its prompt's completions.
-3. The trainer draws `updates_per_rollout` views of the completions (d1's view
-   masks the whole completion and a few tokens of the prompt), and takes one
-   optimizer step on each.
+   minus the mean of its prompt's completions (for coupled-GRPO, of the other
+   ones).
+3. The trainer draws the views of `updates_per_rollout` updates (d1's view masks
+   the whole completion and a few tokens of the prompt; coupled-GRPO has three
+   views for each update), and takes one optimizer step for each.
 
 Then it generates again. `max_steps`, `save_steps` and the learning-rate
 schedule count optimizer steps, not rollouts.
@@ -189,6 +191,28 @@ trainer = train(WD1(prompt_mask_prob=0.15))
 assert "kl" not in trainer.state.log_history[0]
 ```
 
+## coupled-GRPO
+
+coupled-GRPO, the algorithm of DiffuCoder, has the clipped loss and the KL
+penalty of d1, so it needs an adapter too unless `kl_coef=0`. It differs in two
+points: each update reads three views (the whole completion masked, a random
+part of it, and the rest), and the baseline is the mean of the prompt's other
+completions. Each policy then takes three calls of the model for an update,
+and the gradient keeps three graphs in memory.
+
+```python extra=peft
+from dlmkit.rl import CoupledGRPO
+
+coupled = CoupledGRPO(clip_epsilon=0.5, kl_coef=0.01, mask_ratio_range=(0.2, 0.8))
+trainer = train(coupled)
+assert "kl" in trainer.state.log_history[0]
+```
+
+These values are the defaults, and those that DiffuCoder publishes. Its 10
+completions of a prompt and 2 updates are not: they are `num_generations` and
+`updates_per_rollout`, whose defaults are d1's 6 and 12. Set them, as in
+[DiffuCoder's settings](#diffucoders-settings).
+
 ## What is logged
 
 `Trainer` logs these with the loss, as means over all processes since the last
@@ -203,8 +227,8 @@ tokens each has:
 | `rewards/<name>` | Each reward function, without its weight |
 | `zero_std_ratio` | The share of prompts whose completions all have the same reward. They give no gradient, except through the KL penalty. If it stays near 1, the reward is too rare or too easy |
 | `completion_length` | Tokens up to and including the first end-of-sequence token |
-| `clip_ratio` | d1: the share of tokens whose loss is the clipped term |
-| `kl` | d1: the KL penalty, before its coefficient |
+| `clip_ratio` | d1, coupled-GRPO: the share of tokens whose loss is the clipped term |
+| `kl` | d1, coupled-GRPO: the KL penalty, before its coefficient |
 
 With `logging_steps=1`, the keys of a rollout appear at the step that generated
 it only.
@@ -222,7 +246,7 @@ it only.
   deterministic, a resumed run generates the same completions and views as the
   uninterrupted one. Reward functions and callbacks with a state or random
   numbers of their own are outside this. It was tested on the CPU in float32, in
-  one process, for d1 and wd1: without an adapter, and with a LoRA adapter with
+  one process, for the three algorithms: without an adapter, and with a LoRA adapter with
   dropout.
 - `Trainer`'s own evaluation is refused, because there is no loss to compute on
   a dataset without completions. To evaluate a task during training, pass an
@@ -232,8 +256,8 @@ it only.
 
 ## With a real model
 
-The block below is not run by the tests, and was not run by hand: it shows the
-settings that d1 publishes, written out. They are not the defaults of
+The blocks from here on are not run by the tests, and were not run by hand. This
+one shows the settings that d1 publishes, written out. They are not the defaults of
 `DiffusionRLArguments`, whose optimizer settings are those of
 `TrainingArguments`.
 
@@ -347,3 +371,104 @@ trainer.train()
 - **Several processes** (`torchrun`, `accelerate launch`) train with
   DistributedDataParallel. DeepSpeed, which d1's launcher uses, and FSDP are
   refused.
+
+### DiffuCoder's settings
+
+The published configuration of coupled-GRPO trains all weights of
+DiffuCoder-7B-Instruct, with a KL penalty to a second copy of the model. The
+trainer has no such reference: with a KL penalty it needs an adapter. **The
+published run can therefore not be reproduced with it.** What can be set is the
+same algorithm with LoRA and the sampling settings that the published code and
+configuration state, as below (the published generation's `top_k` was not
+determined), or the training of all weights without the KL penalty
+(`CoupledGRPO(kl_coef=0)` on the model itself). Neither is a published run, and
+neither was tried.
+
+```python downloads
+import torch
+from datasets import load_dataset
+from peft import LoraConfig, get_peft_model
+from transformers import Qwen2Tokenizer
+
+from dlmkit.methods import dream_method
+from dlmkit.models import DreamModel
+from dlmkit.rl import CoupledGRPO
+from dlmkit.samplers import DreamSampler
+from dlmkit.training import DiffusionRLArguments, DiffusionRLTrainer
+
+NAME = "apple/DiffuCoder-7B-Instruct"
+tokenizer = Qwen2Tokenizer.from_pretrained(NAME)
+# The published code ends a completion at this token, whatever the
+# tokenizer's own end-of-sequence token is.
+tokenizer.eos_token = "<|im_end|>"
+# An adapter of your choice: the published run has none.
+model = get_peft_model(
+    DreamModel.from_pretrained(NAME, dtype=torch.bfloat16),
+    LoraConfig(r=64, lora_alpha=64, target_modules=["q_proj", "k_proj", "v_proj"]),
+)
+
+
+def as_messages(row: dict) -> dict:
+    return {
+        "prompt": [
+            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "user", "content": row["question"]},
+        ]
+    }
+
+
+def code_block(*, completions, **columns) -> list[float]:
+    """1 if the answer has a Python code block, else 0."""
+    return [float("```python" in message["content"]) for (message,) in completions]
+
+
+trainer = DiffusionRLTrainer(
+    model,
+    dream_method(),
+    CoupledGRPO(clip_epsilon=0.5, kl_coef=0.01, mask_ratio_range=(0.2, 0.8)),
+    DiffusionRLArguments(
+        output_dir="coupled-grpo",
+        num_generations=10,
+        updates_per_rollout=2,
+        per_device_train_batch_size=10,  # published: 5, with 2 accumulation steps
+        max_completion_length=256,
+        num_train_epochs=1,
+        save_steps=2000,
+        logging_steps=10,
+        bf16=True,
+        learning_rate=1e-6,
+        lr_scheduler_type="cosine_with_min_lr",
+        lr_scheduler_kwargs={"min_lr_rate": 0.1},
+        warmup_steps=0.0001,  # a share of the steps
+        adam_beta1=0.9,
+        adam_beta2=0.99,
+        weight_decay=0.1,
+        max_grad_norm=0.2,
+        seed=42,
+    ),
+    sampler=DreamSampler(
+        256, eps=1e-12, algorithm="entropy", temperature=1.0, top_p=0.95, top_k=None
+    ),
+    reward_funcs=code_block,
+    train_dataset=load_dataset("json", data_files="train.jsonl")["train"].map(
+        as_messages
+    ),
+    processing_class=tokenizer,
+)
+trainer.train()
+```
+
+- **The group stays in one micro-batch.** The published configuration splits the
+  10 completions of a prompt over two micro-batches of 5. Here
+  `per_device_train_batch_size` is a multiple of `num_generations`, so a
+  micro-batch has 10, and needs the memory for it.
+- **The rewards are not the published ones.** Those are the share of tests that
+  pass, run in a sandbox (weight 2.0), and the format of the code (weight 0.5).
+  DLMKit has no reward that runs code; write one and pass both with
+  `reward_weights=[2.0, 0.5]`.
+- **The published run also** uses eight processes under DeepSpeed, gradient
+  checkpointing, prompts cut to their last 200 tokens, and test cases appended to
+  some questions. The published code does not pass `top_k`, and the value that
+  its generation used was not determined.
+- **DiffuCoder's weights** are licensed for non-commercial research only
+  ([licences](../licensing.md)).

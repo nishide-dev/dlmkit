@@ -29,7 +29,7 @@ from dlmkit.exceptions import IncompatibleComponentsError  # noqa: E402
 from dlmkit.functional.policy import group_advantages  # noqa: E402
 from dlmkit.methods.method import DiffusionMethod  # noqa: E402
 from dlmkit.protocols import HasMaskingSchedule  # noqa: E402
-from dlmkit.rl._algorithms import WD1, DiffuGRPO, Update  # noqa: E402
+from dlmkit.rl._algorithms import Algorithm, Update  # noqa: E402
 from dlmkit.rl._views import MaskedView, response_log_probs  # noqa: E402
 from dlmkit.samplers.base import Sampler, sampling_mode  # noqa: E402
 from dlmkit.training._diffusion_trainer import DiffusionTrainer  # noqa: E402
@@ -196,8 +196,9 @@ class DiffusionRLTrainer(DiffusionTrainer):
     ``num_generations`` completions of each prompt with ``sampler``, scores
     them with the reward functions, and draws the views of that many updates.
     Each step evaluates the loss of ``algorithm``, a
-    :class:`~dlmkit.rl.DiffuGRPO` (d1) or :class:`~dlmkit.rl.WD1`, on the next
-    of these views. The method's training objective is not used.
+    :class:`~dlmkit.rl.DiffuGRPO` (d1), :class:`~dlmkit.rl.WD1` or
+    :class:`~dlmkit.rl.CoupledGRPO`, on the next of these views. The
+    method's training objective is not used.
 
     **Data.** Each row has a ``prompt``: a string, encoded as it is (without
     adding special tokens), or a list of chat messages, to which the
@@ -235,10 +236,11 @@ class DiffusionRLTrainer(DiffusionTrainer):
     the share of groups whose rewards are all equal, which give no gradient
     but the KL penalty's; ``completion_length``; ``rewards/<name>`` for each
     reward function, without its weight, where it applies. They are logged
-    with the first log after the rollout. For ``DiffuGRPO``, ``clip_ratio``
-    and ``kl`` are means over each micro-batch's counted tokens, as in the
-    loss, and then over the micro-batches of all processes since the last log,
-    each with equal weight.
+    with the first log after the rollout. For ``DiffuGRPO`` and
+    ``CoupledGRPO``, ``clip_ratio`` and ``kl`` are means over each
+    micro-batch's counted tokens, as in the loss, and then over the
+    micro-batches of all processes since the last log, each with equal
+    weight.
 
     **Checkpoints** hold no rollout, so a run can be resumed only from a step
     that is a multiple of ``updates_per_rollout``.
@@ -282,7 +284,7 @@ class DiffusionRLTrainer(DiffusionTrainer):
         self,
         model: nn.Module,
         method: DiffusionMethod,
-        algorithm: DiffuGRPO | WD1,
+        algorithm: Algorithm,
         args: DiffusionRLArguments | None = None,
         *,
         sampler: Sampler,
@@ -293,9 +295,9 @@ class DiffusionRLTrainer(DiffusionTrainer):
         optimizers: tuple[Any, Any] = (None, None),
     ) -> None:
         args = DiffusionRLArguments() if args is None else args
-        if not isinstance(algorithm, DiffuGRPO | WD1):
+        if not isinstance(algorithm, Algorithm):
             raise TypeError(
-                "algorithm must be a DiffuGRPO or a WD1, got "
+                "algorithm must be a DiffuGRPO, a WD1 or a CoupledGRPO, got "
                 f"{type(algorithm).__name__}"
             )
         if not isinstance(args, DiffusionRLArguments):
@@ -307,9 +309,10 @@ class DiffusionRLTrainer(DiffusionTrainer):
         if getattr(sampler, "temperature", None) == 0:
             raise ValueError(
                 "the sampler's temperature is 0, which DiffusionRLTrainer refuses: "
-                "every token is then the most probable one, and unless the sampler "
-                "draws the positions it reveals, the completions of a prompt are "
-                "equal and their rewards give no signal"
+                "DLMKit's LLaDASampler and DreamSampler then take the most probable "
+                "tokens, and where they do not draw the positions they reveal "
+                "either, the completions of a prompt are equal and their rewards "
+                "give no signal"
             )
         if algorithm._uses_reference and not _has_peft_adapter(model):
             raise ValueError(
@@ -588,7 +591,9 @@ class DiffusionRLTrainer(DiffusionTrainer):
         self._record("completion_length", counted.sum(1))
 
         update = Update(
-            advantages=group_advantages(rewards, args.num_generations).float(),
+            advantages=group_advantages(
+                rewards, args.num_generations, baseline=self._algorithm._baseline
+            ).float(),
             counted=counted,
             num_generations=args.num_generations,
         )

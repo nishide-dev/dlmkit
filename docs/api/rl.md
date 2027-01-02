@@ -12,6 +12,8 @@
 
 ::: dlmkit.rl.WD1
 
+::: dlmkit.rl.CoupledGRPO
+
 ::: dlmkit.rl.task_reward
 
 ::: dlmkit.functional.policy.group_advantages

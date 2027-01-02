@@ -1,6 +1,6 @@
 # Log-probabilities for reward-based training
 
-Status: the estimates, advantages and losses on this page are implemented, and a trainer for d1 and wd1 (not in a release yet). There is no trainer for coupled-GRPO.
+Status: the estimates, advantages and losses on this page are implemented, and so is a trainer for d1, wd1 and coupled-GRPO (not in a release yet).
 
 Policy-gradient methods such as GRPO need the log-probability of a generated response under several versions of the model: the current one, the one that generated the response, and often a reference. A masked-diffusion model does not give it in closed form. The published methods estimate it from a few corrupted copies of the response, called *views* here, and evaluate every version on the same views.
 
@@ -10,7 +10,7 @@ Policy-gradient methods such as GRPO need the log-probability of a generated res
 | `dlmkit.rl.full_mask_views` | The view of d1 and wd1 |
 | `dlmkit.rl.coupled_views` | The three views of coupled-GRPO |
 | `dlmkit.rl.response_log_probs` | The estimate per token under a bound model, with gradients |
-| `dlmkit.rl.DiffuGRPO`, `dlmkit.rl.WD1` | The settings of d1's and wd1's algorithms, for the trainer |
+| `dlmkit.rl.DiffuGRPO`, `dlmkit.rl.WD1`, `dlmkit.rl.CoupledGRPO` | The settings of the algorithms of d1, wd1 and coupled-GRPO, for the trainer |
 | `dlmkit.rl.task_reward` | A reward function from an evaluation task |
 | `dlmkit.training.DiffusionRLTrainer` | The trainer: completions, rewards and updates, on transformers' `Trainer` ([guide](../guides/reward-based-training.md)) |
 | `dlmkit.functional.policy` | `group_advantages`, `grpo_loss`, `wd1_loss`: functions of rewards and log-probabilities only |
@@ -140,7 +140,7 @@ Not provided: d1's and wd1's option of classifier-free guidance in the estimate 
 
 ## The trainer
 
-`DiffusionRLTrainer` runs the updates of d1 and wd1 on transformers' `Trainer`; the [guide](../guides/reward-based-training.md) shows its use. Its defaults for the number of completions (6), updates (12) and positions (256), the clipping range, the KL coefficient and the probability of masking a prompt token are those of d1's `diffu-grpo/slurm_scripts/train.yaml` (wd1's `wd1/train.yaml` and `run/wll_NP_countdown.sh` have the same values where the method has them). By reading the published trainers, it differs from them in these points:
+`DiffusionRLTrainer` runs the updates of d1, wd1 and coupled-GRPO on transformers' `Trainer`; the [guide](../guides/reward-based-training.md) shows its use. Its defaults for the number of completions (6), updates (12) and positions (256), the clipping range, the KL coefficient and the probability of masking a prompt token are those of d1's `diffu-grpo/slurm_scripts/train.yaml` (wd1's `wd1/train.yaml` and `run/wll_NP_countdown.sh` have the same values where the method has them). By reading the published trainers, it differs from those of d1 and wd1 in these points (for DiffuCoder's see [below](#coupled-grpo-in-the-trainer)):
 
 | Point | The published trainers | `DiffusionRLTrainer` |
 |---|---|---|
@@ -154,17 +154,41 @@ Not provided: d1's and wd1's option of classifier-free guidance in the estimate 
 | Several processes | DeepSpeed in the published launch files | DistributedDataParallel; DeepSpeed and FSDP are refused |
 | `clip_ratio` | The share of tokens outside the clipping range whose loss is the unclipped term | The share of tokens whose loss is the clipped term |
 
-- **The reference policy** is the model without its adapter, for the whole run. d1's configuration also has `sync_ref_model`; whether it has an effect with an adapter was not examined.
+- **The reference policy** is the model without its adapter, for the whole run. d1's configuration also has `sync_ref_model`. By reading TRL 0.16.1 and 0.19.1, it does nothing when the model has an adapter; the commit that d1 pins was not read.
 - **Randomness.** Completions and views have generators of their own, seeded from the run's seed, the step, the process and the accumulation step. Their numbers are not those of the published code.
 - **The sampler** draws its Gumbel noise in float64; the published code draws it in the model's dtype.
 
-Not provided: coupled-GRPO, `Trainer`'s evaluation, evaluation during training in several processes, moving averages of the weights, iterable datasets, asynchronous reward functions and reward models, and a reference policy for a model without an adapter.
+Not provided: `Trainer`'s evaluation, evaluation during training in several processes, moving averages of the weights, iterable datasets, asynchronous reward functions and reward models, and a reference policy for a model without an adapter.
+
+### coupled-GRPO in the trainer
+
+`CoupledGRPO`'s defaults are those of DiffuCoder: `clip_epsilon=0.5` and `kl_coef=0.01` are `epsilon` and `beta` in `recipes/config_coupled_code.yaml`, and `mask_ratio_range=(0.2, 0.8)` and the leave-one-out baseline are fixed in `src/open_r1/coupled_grpo.py`. The same file sets 10 completions of a prompt, 2 updates and 256 positions; `DiffusionRLArguments` has 256 by default, and the other two are arguments to set (`num_generations=10, updates_per_rollout=2`).
+
+**The published run trains all weights with a KL penalty, which the trainer refuses**, because its only reference policy is a model without its adapter. With LoRA it runs the same estimate, baseline, loss and penalty; without an adapter it runs them without the penalty. Neither is the published run.
+
+By reading the published trainer, `DiffusionRLTrainer` differs from it in these points:
+
+| Point | The published trainer | `DiffusionRLTrainer` |
+|---|---|---|
+| Reference policy | A second copy of the model. The configuration sets `sync_ref_model` with 64 steps; by reading TRL 0.16.1 and 0.19.1 (not the pinned commit), every 64 optimizer steps the copy becomes 0.4 times itself plus 0.6 times the current policy | The model without its adapter, for the whole run |
+| The completions of a prompt | 10, over two micro-batches of 5 (gradient accumulation); the loss is the mean of the two token means | In one micro-batch, with one token mean. `per_device_train_batch_size` must be a multiple of `num_generations` |
+| Views with gradient accumulation | The index of the view goes on with every micro-batch: with the published 2 updates and 2 accumulation steps, each half of the completions has one view, the same in both updates | A new view for each update of each micro-batch |
+| One update for each rollout, with the KL penalty | Reads a variable that is set only for more than one update | Runs |
+| The end of a completion | The first `<\|im_end\|>`, written in the code | The first `eos_token_id` of the tokenizer: set `tokenizer.eos_token` |
+| Text given to the reward functions | All generated positions; the functions also receive `step` and `run_name` | Up to the first end-of-sequence token; the functions receive `completion_ids` |
+| Long prompts | Cut to their last 200 tokens | Not cut |
+| Padding | Attended to in the estimates, not in the generation | Not attended to in either |
+| Tokens whose random number equals the ratio | Scored in neither of the pair | Scored in the third view |
+| Sampling options | `DreamSampler(256, eps=1e-12, algorithm="entropy", temperature=1.0, top_p=0.95)` in DLMKit's terms, except `top_k`: the published code does not pass it, and the value that its generation used was not determined | Those of the `sampler` you give |
+| Several processes | DeepSpeed (ZeRO stage 2), 8 processes | DistributedDataParallel |
+| A checkpoint inside a rollout | The rollout is made again at the next step | Refused |
+| Logged values | `clip_ratio/region_mean`, and the two sides of the range with their extremes | `clip_ratio`, with the definition of `region_mean` |
 
 ### Not verified for the trainer
 
-The tests run a tiny random LLaDA on the CPU, in float32 and in one test under bfloat16 autocast, with and without LoRA, in one process and in two (DistributedDataParallel over gloo, without LoRA). In float32 and one process, they compare the loss of each update with the one assembled by hand from the functions of this page (d1 without the KL penalty and wd1 without an adapter; d1 with the KL penalty under LoRA, where the gradients are compared too), and a resumed run with an uninterrupted one. They also check that the reward rises on a small task (the share of one word in four positions).
+The tests run a tiny random LLaDA on the CPU, in float32 and in one test under bfloat16 autocast, with and without LoRA, in one process and in two (DistributedDataParallel over gloo, without LoRA). In float32 and one process, they compare the loss of each update with the one assembled by hand from the functions of this page (without an adapter: wd1, and d1 and coupled-GRPO without the KL penalty; under LoRA: d1 and coupled-GRPO with it, where the gradients are compared too), and a resumed run with an uninterrupted one. In two processes, the gradients of d1 and coupled-GRPO without the KL penalty are the mean of those of each process. coupled-GRPO also runs on a tiny random network of DiffuCoder's type (`DreamModel`) with completions of `diffucoder_sampler()` and of a `DreamSampler` with the options that DiffuCoder's trainer passes, without an adapter and, with the latter, under LoRA with the KL penalty. The tests also check that the reward rises on a small task (the share of one word in four positions).
 
-Nothing was compared with a published training result, or with a run of the published trainers. Not run: published weights, a GPU, bfloat16 weights, a 4-bit base, several GPUs, LoRA in several processes, Dream or DiffuCoder, `gradient_checkpointing`, and reward functions under TRL.
+Nothing was compared with a published training result, or with a run of the published trainers. Not run: published weights, a GPU, bfloat16 weights, a 4-bit base, several GPUs, LoRA in several processes, d1 or wd1 on a `DreamModel`, code as completions and rewards that run it, `gradient_checkpointing`, and reward functions under TRL.
 
 ## What was compared with the published code
 
