@@ -18,8 +18,10 @@ pytest.importorskip("accelerate")
 from peft import LoraConfig, PeftModel, get_peft_model
 
 from dlmkit.functional.policy import group_advantages, grpo_loss
-from dlmkit.methods import llada_method
-from dlmkit.rl import WD1, DiffuGRPO, response_log_probs
+from dlmkit.methods import dream_method, llada_method
+from dlmkit.rl import WD1, CoupledGRPO, DiffuGRPO, response_log_probs
+from dlmkit.rl._algorithms import Algorithm
+from dlmkit.samplers import DreamSampler
 from tests.support import rollouts
 from tests.support.comparisons import assert_same
 from tests.support.rollouts import LENGTH, MASK, VOCABULARY, Recording
@@ -27,8 +29,8 @@ from tests.support.rollouts import LENGTH, MASK, VOCABULARY, Recording
 pytestmark = pytest.mark.filterwarnings("error")
 
 
-def adapted(dropout: float = 0.0) -> PeftModel:
-    base = rollouts.model()
+def adapted(dropout: float = 0.0, base: Any = None) -> PeftModel:
+    base = rollouts.model() if base is None else base
     config = LoraConfig(
         r=4, lora_alpha=8, lora_dropout=dropout, target_modules=["q_proj", "v_proj"]
     )
@@ -38,7 +40,7 @@ def adapted(dropout: float = 0.0) -> PeftModel:
 
 
 def trainer(
-    work: Path, algorithm: DiffuGRPO | WD1, model: PeftModel, **options: Any
+    work: Path, algorithm: Algorithm, model: PeftModel, **options: Any
 ) -> Recording:
     return Recording(
         model,
@@ -85,11 +87,18 @@ class Gradients(TrainerCallback):
         )
 
 
-def test_the_loss_and_gradient_with_the_kl_penalty(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "algorithm",
+    [DiffuGRPO(kl_coef=0.5), CoupledGRPO(kl_coef=0.5)],
+    ids=lambda a: type(a).__name__,
+)
+def test_the_loss_and_gradient_with_the_kl_penalty(
+    algorithm: Algorithm, tmp_path: Path
+) -> None:
     """Assembled from the recorded weights and completions, with three
     networks: the current policy, the one that began the rollout, and the base
     model without an adapter."""
-    under_test = trainer(tmp_path, DiffuGRPO(kl_coef=0.5), adapted(), max_grad_norm=0)
+    under_test = trainer(tmp_path, algorithm, adapted(), max_grad_norm=0)
     gradients = Gradients()
     under_test.add_callback(gradients)
     under_test.train()
@@ -105,6 +114,9 @@ def test_the_loss_and_gradient_with_the_kl_penalty(tmp_path: Path) -> None:
         former.load_state_dict(first["weights"])
         counted = rollouts.counted(ids)
         rewards = ((ids == VOCABULARY.index("a")) & counted).sum(1) / LENGTH
+        advantages = group_advantages(rewards, 2)
+        if isinstance(algorithm, CoupledGRPO):  # Leave-one-out, for two.
+            advantages = 2 * advantages
         log_probs = response_log_probs(method.bind(current), ids, views)
         with torch.no_grad():
             old = response_log_probs(method.bind(former), ids, views)
@@ -113,7 +125,7 @@ def test_the_loss_and_gradient_with_the_kl_penalty(tmp_path: Path) -> None:
             grpo_loss(
                 log_probs,
                 old,
-                group_advantages(rewards, 2),
+                advantages,
                 counted,
                 clip_epsilon=0.5,
                 ref_log_probs=reference,
@@ -136,6 +148,35 @@ def test_the_loss_and_gradient_with_the_kl_penalty(tmp_path: Path) -> None:
                 not torch.allclose(a, b, rtol=1e-2)
                 for a, b in zip(with_kl, without, strict=True)
             )
+
+
+def test_coupled_grpo_with_an_adapter_on_the_network_of_diffucoder(
+    tmp_path: Path,
+) -> None:
+    def alternate(**_: Any) -> list[float]:
+        return [0.0, 1.0] * 2  # Every rollout gives a gradient.
+
+    method = dream_method(mask_token_id=MASK)
+    under_test = Recording(
+        adapted(base=rollouts.dream_model()),
+        method,
+        CoupledGRPO(),
+        rollouts.arguments(tmp_path),
+        sampler=DreamSampler(4, eps=1e-12, algorithm="entropy", top_p=0.95),
+        reward_funcs=alternate,
+        train_dataset=rollouts.prompts(8),
+        processing_class=rollouts.tokenizer(),
+    )
+    under_test.train()
+    base = method.bind(rollouts.dream_model().eval())
+    for each in under_test.seen:
+        rollout, index = each["rollout"], each["update"]
+        with torch.no_grad():
+            expected = response_log_probs(base, rollout.input_ids, rollout.views[index])
+        assert_same(rollout.updates[index].reference, expected, "reference")
+    logged = [entry["kl"] for entry in under_test.state.log_history if "kl" in entry]
+    assert logged[0] == 0
+    assert all(value > 0 for value in logged[1:])
 
 
 def test_the_old_policy_has_no_dropout_and_the_current_one_has(tmp_path: Path) -> None:
@@ -169,10 +210,10 @@ def test_the_calls_of_the_model(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "algorithm", [DiffuGRPO(), WD1()], ids=lambda a: type(a).__name__
+    "algorithm", [DiffuGRPO(), WD1(), CoupledGRPO()], ids=lambda a: type(a).__name__
 )
 def test_only_the_adapter_is_trained_and_saved_and_a_run_resumes(
-    algorithm: DiffuGRPO | WD1, tmp_path: Path
+    algorithm: Algorithm, tmp_path: Path
 ) -> None:
     options: dict[str, Any] = {"save_strategy": "steps", "save_steps": 2}
     whole = trainer(tmp_path, algorithm, adapted(0.1), **options)

@@ -26,9 +26,15 @@ from transformers import HfArgumentParser, Trainer, TrainerCallback
 from dlmkit.evaluation import CountdownPrompted
 from dlmkit.exceptions import IncompatibleComponentsError
 from dlmkit.functional.policy import group_advantages, grpo_loss, wd1_loss
-from dlmkit.methods import llada_method, sedd_uniform_method
-from dlmkit.rl import WD1, DiffuGRPO, response_log_probs, task_reward
-from dlmkit.samplers import LLaDASampler, SamplerOutput
+from dlmkit.methods import (
+    diffucoder_sampler,
+    dream_method,
+    llada_method,
+    sedd_uniform_method,
+)
+from dlmkit.rl import WD1, CoupledGRPO, DiffuGRPO, response_log_probs, task_reward
+from dlmkit.rl._algorithms import Algorithm
+from dlmkit.samplers import DreamSampler, LLaDASampler, SamplerOutput
 from dlmkit.training import (
     DiffusionRLArguments,
     DiffusionRLTrainer,
@@ -46,11 +52,16 @@ pytestmark = pytest.mark.filterwarnings("error")
 
 SCRIPT = Path(__file__).with_name("rl_trainer_ddp_script.py")
 GRPO = DiffuGRPO(kl_coef=0)
-ALGORITHMS = [pytest.param(GRPO, id="grpo"), pytest.param(WD1(), id="wd1")]
+COUPLED = CoupledGRPO(kl_coef=0)
+ALGORITHMS = [
+    pytest.param(GRPO, id="grpo"),
+    pytest.param(WD1(), id="wd1"),
+    pytest.param(COUPLED, id="coupled"),
+]
 
 
 def trainer(
-    work: Path, algorithm: DiffuGRPO | WD1 = GRPO, *, rows: Any = None, **options: Any
+    work: Path, algorithm: Algorithm = GRPO, *, rows: Any = None, **options: Any
 ) -> Recording:
     """The trainer under test; ``options`` beyond its own arguments go to
     ``DiffusionRLArguments``."""
@@ -150,7 +161,7 @@ def test_each_rollout_serves_its_updates_and_each_prompt_its_epoch(
 
 @pytest.mark.parametrize("algorithm", ALGORITHMS)
 def test_the_loss_is_the_one_assembled_by_hand(
-    algorithm: DiffuGRPO | WD1, tmp_path: Path
+    algorithm: Algorithm, tmp_path: Path
 ) -> None:
     under_test = trainer(tmp_path, algorithm, gradient_accumulation_steps=2)
     under_test.train()
@@ -167,7 +178,10 @@ def test_the_loss_is_the_one_assembled_by_hand(
         ended += int((counted.sum(1) < LENGTH).sum())
         rewards = ((ids == words.index("a")) & counted).sum(1) / LENGTH
         advantages = group_advantages(rewards, 2)
-        if isinstance(algorithm, DiffuGRPO):
+        if algorithm is COUPLED:  # Leave-one-out, for two: the difference.
+            pairs = rewards.view(-1, 2)
+            advantages = (pairs - pairs.flip(1)).view(-1)
+        if not isinstance(algorithm, WD1):
             first = next(s for s in under_test.seen if s["rollout"] is rollout)
             network.load_state_dict(first["weights"])
             with torch.no_grad():
@@ -203,6 +217,132 @@ def test_the_views_of_a_rollout(tmp_path: Path) -> None:
         assert (view.weight[:, :-LENGTH] == 0).all()
         assert (view.weight[:, -LENGTH:] == 1).all()
     assert not torch.equal(first.state.x, second.state.x)
+
+
+def test_the_views_of_coupled_grpo(tmp_path: Path) -> None:
+    """Three views for each update: the whole response masked, a part, and
+    the rest, weighted by the inverse of the ratio, which is another in each
+    update; neither the prompt nor the padding is masked or scored."""
+    low, high = 0.3, 0.6
+    under_test = trainer(
+        tmp_path,
+        CoupledGRPO(kl_coef=0, mask_ratio_range=(low, high)),
+        rows=[{"prompt": "a b c d"}, {"prompt": "e"}] * 4,
+        max_steps=3,
+        updates_per_rollout=3,
+        per_device_train_batch_size=16,
+    )
+    under_test.train()
+    rollout = under_test.seen[0]["rollout"]
+    ids = rollout.input_ids
+    assert len(rollout.views) == 3
+    ratios = []
+    for views in rollout.views:
+        masked = [view.state.x != ids for view in views]
+        full, first, second = masked
+        scored = [view.weight != 0 for view in views]
+        # A mask token in the completion would be equal in every view.
+        plain = ids != MASK
+        assert not any(mask[:, :-LENGTH].any() for mask in masked + scored)
+        assert torch.equal(full[:, -LENGTH:], plain[:, -LENGTH:])
+        assert torch.equal(first ^ second, full)
+        assert scored[0][:, -LENGTH:].all()
+        assert torch.equal(scored[1] ^ scored[2], scored[0])
+        assert all(
+            torch.equal(m, s & plain) for m, s in zip(masked, scored, strict=True)
+        )
+        padding = ~views[0].state.attention_mask
+        assert padding.any()
+        assert all(torch.equal(~view.state.attention_mask, padding) for view in views)
+        assert (views[0].weight[scored[0]] == 0.5).all()
+        (one,), (two,) = (v.weight[v.weight != 0].unique() for v in views[1:])
+        ratio = 0.5 / one.item()
+        assert low <= ratio <= high
+        assert two.item() == pytest.approx(0.5 / (1 - ratio))
+        ratios.append(ratio)
+    assert len(set(ratios)) == 3
+
+
+def test_the_leave_one_out_baseline(tmp_path: Path) -> None:
+    """Groups of four: each reward minus the mean of the three others."""
+    rewards = [1.0, 2.0, 3.0, 6.0]
+    under_test = trainer(
+        tmp_path,
+        COUPLED,
+        rows=rollouts.prompts(1),
+        sampler=Scripted(COMPLETIONS),
+        reward_funcs=lambda **_: rewards,
+        num_generations=4,
+        max_steps=2,
+    )
+    under_test.train()
+    advantages = under_test.seen[0]["rollout"].updates[0].advantages
+    expected = [1 - 11 / 3, 2 - 10 / 3, 0.0, 6 - 2]
+    torch.testing.assert_close(advantages, torch.tensor(expected))
+    logged = under_test.state.log_history[0]
+    assert logged["reward"] == 3.0
+    assert logged["reward_std"] == pytest.approx(torch.tensor(rewards).std().item())
+    assert logged["zero_std_ratio"] == 0
+    assert logged["clip_ratio"] == 0
+    assert "kl" not in logged
+
+
+@pytest.mark.parametrize(
+    "sampler",
+    [
+        pytest.param(diffucoder_sampler(), id="diffucoder_sampler"),
+        # With the options that DiffuCoder's trainer passes.
+        pytest.param(
+            DreamSampler(
+                LENGTH,
+                eps=1e-12,
+                algorithm="entropy",
+                temperature=1.0,
+                top_p=0.95,
+                top_k=None,
+            ),
+            id="entropy",
+        ),
+    ],
+)
+def test_coupled_grpo_on_the_network_of_diffucoder(
+    sampler: DreamSampler, tmp_path: Path
+) -> None:
+    """Completions of its samplers, prompts of different lengths; the loss is
+    the one assembled from the recorded weights."""
+    under_test = trainer(
+        tmp_path,
+        COUPLED,
+        model=rollouts.dream_model(),
+        method=dream_method(mask_token_id=MASK),
+        sampler=sampler,
+        rows=rollouts.prompts(4),
+        per_device_train_batch_size=8,
+        max_steps=4,
+    )
+    under_test.train()
+    assert len(under_test.seen) == 4
+    method = dream_method(mask_token_id=MASK)
+    network, former = rollouts.dream_model().eval(), rollouts.dream_model().eval()
+    for each in under_test.seen:
+        rollout, index = each["rollout"], each["update"]
+        ids, views = rollout.input_ids, rollout.views[index]
+        assert not views[0].state.attention_mask.all()
+        first = next(s for s in under_test.seen if s["rollout"] is rollout)
+        network.load_state_dict(each["weights"])
+        former.load_state_dict(first["weights"])
+        with torch.no_grad():
+            log_probs = response_log_probs(method.bind(network), ids, views)
+            old = response_log_probs(method.bind(former), ids, views)
+        counted = rollouts.counted(ids)
+        pairs = ((ids == rollouts.VOCABULARY.index("a")) & counted).sum(1) / LENGTH
+        pairs = pairs.view(-1, 2)
+        advantages = (pairs - pairs.flip(1)).view(-1)
+        loss = grpo_loss(log_probs, old, advantages, counted, clip_epsilon=0.5)
+        torch.testing.assert_close(each["loss"], loss)
+    assert not torch.equal(
+        under_test.seen[0]["log_probs"], under_test.seen[1]["log_probs"]
+    )
 
 
 def test_the_padding_of_a_shorter_prompt_changes_nothing(tmp_path: Path) -> None:
@@ -297,20 +437,24 @@ def test_the_completions_are_the_samplers(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("algorithm", "passes"),
-    [pytest.param(GRPO, 2, id="grpo"), pytest.param(WD1(), 1, id="wd1")],
+    ("algorithm", "views", "passes"),
+    [
+        pytest.param(GRPO, 1, 2, id="grpo"),
+        pytest.param(WD1(), 1, 1, id="wd1"),
+        pytest.param(COUPLED, 3, 2, id="coupled"),
+    ],
 )
 def test_the_calls_of_the_model(
-    algorithm: DiffuGRPO | WD1, passes: int, tmp_path: Path
+    algorithm: Algorithm, views: int, passes: int, tmp_path: Path
 ) -> None:
-    """Two sampling steps for each rollout, one call for each update, and with
-    GRPO one more for the old policy."""
+    """Two sampling steps for each rollout, one call for each view of each
+    update, and with GRPO as many again for the old policy."""
     network = rollouts.model()
     calls: list[bool] = []
     network.register_forward_hook(lambda *_: calls.append(torch.is_grad_enabled()))
     trainer(tmp_path, algorithm, model=network, updates_per_rollout=4).train()
-    assert calls.count(True) == 4
-    assert calls.count(False) == 2 + 4 * (passes - 1)
+    assert calls.count(True) == 4 * views
+    assert calls.count(False) == 2 + 4 * views * (passes - 1)
 
 
 # --- rewards ----------------------------------------------------------------------
@@ -440,7 +584,7 @@ class SaveAt(TrainerCallback):
 
 @pytest.mark.parametrize("algorithm", ALGORITHMS)
 def test_a_resumed_run_is_the_uninterrupted_one(
-    algorithm: DiffuGRPO | WD1, tmp_path: Path
+    algorithm: Algorithm, tmp_path: Path
 ) -> None:
     options = {
         "max_steps": 12,
@@ -573,11 +717,12 @@ def test_a_trainer_without_arguments(
 
 
 @pytest.mark.parametrize("algorithm", ALGORITHMS)
-def test_the_reward_rises(algorithm: DiffuGRPO | WD1, tmp_path: Path) -> None:
+def test_the_reward_rises(algorithm: Algorithm, tmp_path: Path) -> None:
     """Fifteen rollouts raise the share of one word from about one in fifteen.
     The margin of 0.5 was set after trying seeds 7, 8 and 9, which
     this test does not use; they rose by more than 0.8 in as many rollouts
-    of a run twice as long."""
+    of a run twice as long. Those of coupled-GRPO rose by more than 0.7 in a run
+    of this length."""
     under_test = trainer(
         tmp_path,
         algorithm,
@@ -610,6 +755,7 @@ async def _async_reward(**_: Any) -> list[float]:
     [
         ({"algorithm": "d1"}, TypeError, "algorithm must be"),
         ({"algorithm": DiffuGRPO()}, ValueError, "not a PeftModel"),
+        ({"algorithm": CoupledGRPO()}, ValueError, "not a PeftModel"),
         ({"sampler": "llada"}, TypeError, "sampler must be"),
         ({"sampler": rollouts.sampler(0.0)}, ValueError, "temperature is 0"),
         ({"reward_funcs": []}, ValueError, "reward_funcs is empty"),
@@ -753,6 +899,11 @@ def test_a_loss_that_is_not_finite_stops_the_run(tmp_path: Path) -> None:
         under_test.train()
 
 
+def test_one_completion_of_a_prompt_has_no_baseline(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="num_generations must be at least 2, got 1"):
+        rollouts.arguments(tmp_path, num_generations=1)
+
+
 @pytest.mark.parametrize(
     "name", ["num_generations", "updates_per_rollout", "max_completion_length"]
 )
@@ -773,17 +924,20 @@ def _script() -> ModuleType:
 
 
 @pytest.mark.ddp
-def test_two_processes_train_on_the_mean_of_their_gradients(tmp_path: Path) -> None:
+@pytest.mark.parametrize("name", ["grpo", "coupled"])
+def test_two_processes_train_on_the_mean_of_their_gradients(
+    name: str, tmp_path: Path
+) -> None:
     environment = {
         **os.environ,
         "CUDA_VISIBLE_DEVICES": "",
         "OMP_NUM_THREADS": "1",
         "MKL_NUM_THREADS": "1",
     }
-    for name in ("MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK", "RANK", "WORLD_SIZE"):
-        environment.pop(name, None)
+    for variable in ("MASTER_ADDR", "MASTER_PORT", "LOCAL_RANK", "RANK", "WORLD_SIZE"):
+        environment.pop(variable, None)
     launcher = [sys.executable, "-m", "torch.distributed.run", "--standalone"]
-    command = [*launcher, "--nproc_per_node", "2", str(SCRIPT), str(tmp_path)]
+    command = [*launcher, "--nproc_per_node", "2", str(SCRIPT), str(tmp_path), name]
     result = run_sessions(
         {"launcher": command}, output=tmp_path, seconds=300, env=environment
     )["launcher"]
@@ -817,15 +971,15 @@ def test_two_processes_train_on_the_mean_of_their_gradients(tmp_path: Path) -> N
             loss.backward()
             gradients.append({n: p.grad for n, p in network.named_parameters()})
         assert not torch.equal(steps[0]["input_ids"], steps[1]["input_ids"])
-        for name, value in steps[0]["gradients"].items():
-            assert_same(value, steps[1]["gradients"][name], f"{index}/{name}")
-            first, second = gradients[0][name], gradients[1][name]
+        for key, value in steps[0]["gradients"].items():
+            assert_same(value, steps[1]["gradients"][key], f"{index}/{key}")
+            first, second = gradients[0][key], gradients[1][key]
             assert first is not None and second is not None
             torch.testing.assert_close(
                 value, (first + second) / 2, rtol=1e-4, atol=1e-6
             )
-    for name, value in runs[0]["final"].items():
-        assert_same(value, runs[1]["final"][name], name)
+    for key, value in runs[0]["final"].items():
+        assert_same(value, runs[1]["final"][key], key)
     # Both log the mean over the processes.
     logged = [[e.get("reward") for e in run["log_history"]] for run in runs]
     assert logged[0] == logged[1]

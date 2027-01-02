@@ -3,8 +3,8 @@ torch's launcher started (CPU, gloo, two processes), and save, from each
 process, what the test compares.
 
 Usage: python -m torch.distributed.run --standalone --nproc_per_node 2
-rl_trainer_ddp_script.py OUTPUT_DIRECTORY. Each process writes
-``rank<r>.pt``: for every step, its rollout, view and weights, and the
+rl_trainer_ddp_script.py OUTPUT_DIRECTORY ALGORITHM. Each process writes
+``rank<r>.pt``: for every step, its rollout, views and weights, and the
 synchronised gradients; the prompts' indices and the rewards of its rollouts;
 the logs and the final weights.
 """
@@ -21,20 +21,25 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from dlmkit.methods import llada_method  # noqa: E402
-from dlmkit.rl import DiffuGRPO, MaskedView  # noqa: E402
+from dlmkit.rl import CoupledGRPO, DiffuGRPO, MaskedView  # noqa: E402
 from dlmkit.types import DiffusionState  # noqa: E402
 from tests.support import rollouts  # noqa: E402
 
 STEPS = 4
+ALGORITHMS = {"grpo": DiffuGRPO(kl_coef=0), "coupled": CoupledGRPO(kl_coef=0)}
 
 
 def views(step: dict[str, Any]) -> list[MaskedView]:
     """The views of a saved step."""
-    fields = step["view"]
-    state = DiffusionState(
-        x=fields["x"], t=fields["t"], attention_mask=fields["attention_mask"]
-    )
-    return [MaskedView(state=state, weight=fields["weight"])]
+    return [
+        MaskedView(
+            state=DiffusionState(
+                x=fields["x"], t=fields["t"], attention_mask=fields["attention_mask"]
+            ),
+            weight=fields["weight"],
+        )
+        for fields in step["views"]
+    ]
 
 
 class Gradients(TrainerCallback):
@@ -55,7 +60,7 @@ class Gradients(TrainerCallback):
         )
 
 
-def main(output: Path) -> None:
+def main(output: Path, algorithm: str) -> None:
     indices: list[int] = []
     rewards: list[list[float]] = []
 
@@ -76,7 +81,7 @@ def main(output: Path) -> None:
     trainer = rollouts.Recording(
         rollouts.model(),
         llada_method(mask_token_id=rollouts.MASK),
-        DiffuGRPO(kl_coef=0),
+        ALGORITHMS[algorithm],
         arguments,
         sampler=rollouts.sampler(),
         reward_funcs=reward,
@@ -88,19 +93,21 @@ def main(output: Path) -> None:
     steps = []
     for seen, synchronised in zip(trainer.seen, gradients.steps, strict=True):
         rollout, index = seen["rollout"], seen["update"]
-        (view,) = rollout.views[index]
         update = rollout.updates[index]
         steps.append(
             {
                 "model": seen["model"],
                 "weights": seen["weights"],
                 "input_ids": rollout.input_ids,
-                "view": {
-                    "x": view.state.x,
-                    "t": view.state.t,
-                    "attention_mask": view.state.attention_mask,
-                    "weight": view.weight,
-                },
+                "views": [
+                    {
+                        "x": view.state.x,
+                        "t": view.state.t,
+                        "attention_mask": view.state.attention_mask,
+                        "weight": view.weight,
+                    }
+                    for view in rollout.views[index]
+                ],
                 "fields": {"old": update.old, "advantages": update.advantages},
                 "gradients": synchronised,
             }
@@ -118,4 +125,4 @@ def main(output: Path) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), sys.argv[2])

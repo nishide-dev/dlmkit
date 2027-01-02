@@ -14,12 +14,12 @@ same views:
 The advantages and the losses are in :mod:`dlmkit.functional.policy`.
 
 :class:`~dlmkit.training.DiffusionRLTrainer` (extra ``accelerate``) trains with
-them. It takes an algorithm from here, :class:`DiffuGRPO` (d1) or
-:class:`WD1`; :func:`task_reward` makes a reward function from an evaluation
-task.
+them. It takes an algorithm from here, :class:`DiffuGRPO` (d1),
+:class:`WD1` or :class:`CoupledGRPO`; :func:`task_reward` makes a reward
+function from an evaluation task.
 """
 
-from dlmkit.rl._algorithms import WD1, DiffuGRPO
+from dlmkit.rl._algorithms import WD1, CoupledGRPO, DiffuGRPO
 from dlmkit.rl._rewards import task_reward
 from dlmkit.rl._views import (
     MaskedView,
@@ -30,6 +30,7 @@ from dlmkit.rl._views import (
 
 __all__ = [
     "WD1",
+    "CoupledGRPO",
     "DiffuGRPO",
     "MaskedView",
     "coupled_views",

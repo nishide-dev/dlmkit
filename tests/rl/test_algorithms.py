@@ -8,8 +8,8 @@ import torch
 
 from dlmkit.evaluation import CountdownPrompted, Sudoku4x4Prompted
 from dlmkit.functional.policy import grpo_loss, wd1_loss
-from dlmkit.rl import WD1, DiffuGRPO, task_reward
-from dlmkit.rl._algorithms import Update
+from dlmkit.rl import WD1, CoupledGRPO, DiffuGRPO, task_reward
+from dlmkit.rl._algorithms import Algorithm, Update
 from tests.evaluation.stand_ins import CharTokenizer
 
 
@@ -18,6 +18,10 @@ def test_the_defaults_are_the_published_settings() -> None:
     grpo = DiffuGRPO()
     assert (grpo.clip_epsilon, grpo.kl_coef, grpo.prompt_mask_prob) == (0.5, 0.04, 0.15)
     assert WD1().prompt_mask_prob == 0.15
+    # DiffuCoder's config_coupled_code.yaml, and the range in its trainer.
+    coupled = CoupledGRPO()
+    assert (coupled.clip_epsilon, coupled.kl_coef) == (0.5, 0.01)
+    assert coupled.mask_ratio_range == (0.2, 0.8)
 
 
 @pytest.mark.parametrize(
@@ -28,6 +32,11 @@ def test_the_defaults_are_the_published_settings() -> None:
         (lambda: DiffuGRPO(kl_coef=float("nan")), "kl_coef"),
         (lambda: DiffuGRPO(prompt_mask_prob=1.1), "prompt_mask_prob"),
         (lambda: WD1(prompt_mask_prob=-0.1), "prompt_mask_prob"),
+        (lambda: CoupledGRPO(clip_epsilon=0.0), "clip_epsilon"),
+        (lambda: CoupledGRPO(kl_coef=-0.1), "kl_coef"),
+        (lambda: CoupledGRPO(mask_ratio_range=(0.0, 0.8)), "mask_ratio_range"),
+        (lambda: CoupledGRPO(mask_ratio_range=(0.2, 1.0)), "mask_ratio_range"),
+        (lambda: CoupledGRPO(mask_ratio_range=(0.8, 0.2)), "mask_ratio_range"),
     ],
 )
 def test_settings_out_of_range_are_refused(build: Any, name: str) -> None:
@@ -65,8 +74,11 @@ def test_the_losses_are_those_of_the_functions() -> None:
         ref_log_probs=update.reference,
         kl_coef=0.2,
     )
-    algorithm = DiffuGRPO(clip_epsilon=0.3, kl_coef=0.2)
-    assert torch.equal(algorithm._loss(log_probs, update), expected)
+    for algorithm in (
+        DiffuGRPO(clip_epsilon=0.3, kl_coef=0.2),
+        CoupledGRPO(clip_epsilon=0.3, kl_coef=0.2),
+    ):
+        assert torch.equal(algorithm._loss(log_probs, update), expected)
     expected = wd1_loss((log_probs * update.counted).sum(-1), update.advantages, 2)
     assert torch.equal(WD1()._loss(log_probs, update), expected)
 
@@ -78,12 +90,19 @@ def test_wd1_ignores_a_value_that_is_not_finite_outside_the_counted_tokens() -> 
 
 
 def test_the_policies_each_algorithm_compares() -> None:
-    def used(algorithm: DiffuGRPO | WD1) -> tuple[bool, bool]:
+    def used(algorithm: Algorithm) -> tuple[bool, bool]:
         return algorithm._uses_old, algorithm._uses_reference
 
     assert used(DiffuGRPO()) == (True, True)
     assert used(DiffuGRPO(kl_coef=0)) == (True, False)
     assert used(WD1()) == (False, False)
+    assert used(CoupledGRPO()) == (True, True)
+    assert used(CoupledGRPO(kl_coef=0)) == (True, False)
+
+
+def test_the_baseline_of_each_algorithm() -> None:
+    assert DiffuGRPO()._baseline == WD1()._baseline == "mean"
+    assert CoupledGRPO()._baseline == "leave_one_out"
 
 
 def test_the_metrics_of_grpo() -> None:
@@ -98,10 +117,11 @@ def test_the_metrics_of_grpo() -> None:
         old=torch.zeros(2, 3),
         reference=log_probs + 1.0,
     )
-    metrics = DiffuGRPO()._metrics(log_probs, update)
-    assert metrics.keys() == {"clip_ratio", "kl"}
-    assert metrics["clip_ratio"].item() == pytest.approx(2 / 5)
-    assert metrics["kl"].item() == pytest.approx(torch.e - 2, rel=1e-5)
+    for algorithm in (DiffuGRPO(), CoupledGRPO()):
+        metrics = algorithm._metrics(log_probs, update)
+        assert metrics.keys() == {"clip_ratio", "kl"}
+        assert metrics["clip_ratio"].item() == pytest.approx(2 / 5)
+        assert metrics["kl"].item() == pytest.approx(torch.e - 2, rel=1e-5)
     assert WD1()._metrics(log_probs, update) == {}
 
 
