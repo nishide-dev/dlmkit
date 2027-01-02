@@ -162,7 +162,7 @@ Not provided: coupled-GRPO, `Trainer`'s evaluation, evaluation during training i
 
 ### Not verified for the trainer
 
-The tests run a tiny random LLaDA on the CPU, in float32 and in one test under bfloat16 autocast, with and without LoRA, in one process and in two (DistributedDataParallel over gloo, without LoRA). They compare each update with the one assembled by hand from the functions of this page, a resumed run with an uninterrupted one, and check that the reward rises on a small task (the share of one word in four positions).
+The tests run a tiny random LLaDA on the CPU, in float32 and in one test under bfloat16 autocast, with and without LoRA, in one process and in two (DistributedDataParallel over gloo, without LoRA). In float32 and one process, they compare the loss of each update with the one assembled by hand from the functions of this page (d1 without the KL penalty and wd1 without an adapter; d1 with the KL penalty under LoRA, where the gradients are compared too), and a resumed run with an uninterrupted one. They also check that the reward rises on a small task (the share of one word in four positions).
 
 Nothing was compared with a published training result, or with a run of the published trainers. Not run: published weights, a GPU, bfloat16 weights, a 4-bit base, several GPUs, LoRA in several processes, Dream or DiffuCoder, `gradient_checkpointing`, and reward functions under TRL.
 

@@ -1,5 +1,6 @@
 """``DiffusionRLTrainer`` with a LoRA adapter on a tiny random LLaDA (CPU,
-float32): the reference policy of the KL penalty is the base model; the
+float32): the reference policy of the KL penalty is the base model; the loss
+and its gradient, KL penalty included, are those assembled by hand; the
 policies it is compared with are computed without dropout; only the adapter is
 trained and saved; a resumed run is the uninterrupted one."""
 
@@ -9,16 +10,19 @@ from typing import Any
 import pytest
 import torch
 from safetensors.torch import load_file
+from torch import Tensor
+from transformers import TrainerCallback
 
 pytest.importorskip("accelerate")
 
 from peft import LoraConfig, PeftModel, get_peft_model
 
+from dlmkit.functional.policy import group_advantages, grpo_loss
 from dlmkit.methods import llada_method
 from dlmkit.rl import WD1, DiffuGRPO, response_log_probs
 from tests.support import rollouts
 from tests.support.comparisons import assert_same
-from tests.support.rollouts import MASK, Recording
+from tests.support.rollouts import LENGTH, MASK, VOCABULARY, Recording
 
 pytestmark = pytest.mark.filterwarnings("error")
 
@@ -64,6 +68,74 @@ def test_the_reference_is_the_base_model(tmp_path: Path) -> None:
     assert all(value > 0 for value in logged[1:])
     old = under_test.seen[2]["rollout"].updates[0]
     assert not torch.equal(old.old, old.reference)
+
+
+class Gradients(TrainerCallback):
+    """Keeps the gradients of every optimizer step."""
+
+    def __init__(self) -> None:
+        self.kept: list[dict[str, Tensor]] = []
+
+    def on_pre_optimizer_step(
+        self, args: Any, state: Any, control: Any, **kwargs: Any
+    ) -> None:
+        parameters = kwargs["model"].named_parameters()
+        self.kept.append(
+            {n: p.grad.clone() for n, p in parameters if p.grad is not None}
+        )
+
+
+def test_the_loss_and_gradient_with_the_kl_penalty(tmp_path: Path) -> None:
+    """Assembled from the recorded weights and completions, with three
+    networks: the current policy, the one that began the rollout, and the base
+    model without an adapter."""
+    under_test = trainer(tmp_path, DiffuGRPO(kl_coef=0.5), adapted(), max_grad_norm=0)
+    gradients = Gradients()
+    under_test.add_callback(gradients)
+    under_test.train()
+    method = llada_method(mask_token_id=MASK)
+    base = rollouts.model().eval()
+    assert len(under_test.seen) == len(gradients.kept) == 4
+    for each, kept in zip(under_test.seen, gradients.kept, strict=True):
+        rollout, index = each["rollout"], each["update"]
+        ids, views = rollout.input_ids, rollout.views[index]
+        first = next(s for s in under_test.seen if s["rollout"] is rollout)
+        current, former = adapted().eval(), adapted().eval()
+        current.load_state_dict(each["weights"])
+        former.load_state_dict(first["weights"])
+        counted = rollouts.counted(ids)
+        rewards = ((ids == VOCABULARY.index("a")) & counted).sum(1) / LENGTH
+        log_probs = response_log_probs(method.bind(current), ids, views)
+        with torch.no_grad():
+            old = response_log_probs(method.bind(former), ids, views)
+            reference = response_log_probs(method.bind(base), ids, views)
+        losses = [
+            grpo_loss(
+                log_probs,
+                old,
+                group_advantages(rewards, 2),
+                counted,
+                clip_epsilon=0.5,
+                ref_log_probs=reference,
+                kl_coef=coefficient,
+            )
+            for coefficient in (0.5, 0.0)
+        ]
+        torch.testing.assert_close(each["loss"], losses[0].detach())
+        names = [n for n, p in current.named_parameters() if p.requires_grad]
+        parameters = [p for p in current.parameters() if p.requires_grad]
+        with_kl, without = (
+            torch.autograd.grad(loss, parameters, retain_graph=True) for loss in losses
+        )
+        assert set(names) == kept.keys()
+        for name, expected in zip(names, with_kl, strict=True):
+            torch.testing.assert_close(kept[name], expected, msg=name)
+        if each["step"]:  # The adapter is no longer zero: the penalty counts.
+            assert (losses[0] - losses[1]).item() > 1e-5
+            assert any(
+                not torch.allclose(a, b, rtol=1e-2)
+                for a, b in zip(with_kl, without, strict=True)
+            )
 
 
 def test_the_old_policy_has_no_dropout_and_the_current_one_has(tmp_path: Path) -> None:

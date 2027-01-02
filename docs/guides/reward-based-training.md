@@ -160,14 +160,19 @@ assert "rewards/says_it" in rollouts[0] and "kl" in rollouts[0]
 ```
 
 - **The sampler** is any `LLaDASampler` or `DreamSampler`; its steps, blocks and
-  temperature are set there. A temperature of 0 is refused, because all
-  completions of a prompt would be the same. `max_completion_length` must be a
-  length the sampler takes (for `LLaDASampler`, a multiple of its
-  `block_length`, and steps that divide over the blocks).
+  temperature are set there. A temperature of 0 is refused: every token is then
+  the most probable one, and with `LLaDASampler`'s default low-confidence
+  remasking all completions of a prompt are the same. The refusal is
+  conservative, since samplers that draw the positions they reveal, such as
+  `LLaDASampler(remasking="random")`, can still give different completions.
+  `max_completion_length` must be a length the sampler takes (for
+  `LLaDASampler`, a multiple of its `block_length`, and steps that divide over
+  the blocks).
 - **The batch size** counts completions, and is a multiple of
   `num_generations`, so that the completions of a prompt stay in one process.
-  One rollout is `per_device_train_batch_size * gradient_accumulation_steps`
-  completions in each process.
+  By default both are 6. One rollout is
+  `per_device_train_batch_size * gradient_accumulation_steps` completions in
+  each process.
 - **Dropout.** The completions, the old policy and the reference are computed
   without dropout, the current policy with the model's. With LoRA dropout, the
   ratio to the old policy is not 1 in the first update; the examples use 0.
@@ -186,8 +191,11 @@ assert "kl" not in trainer.state.log_history[0]
 
 ## What is logged
 
-`Trainer` logs these with the loss, as means over the processes and since the
-last log:
+`Trainer` logs these with the loss, as means over all processes since the last
+log. The values of a rollout are averaged over its completions or prompts.
+`clip_ratio` and `kl` are averaged over the counted tokens of each micro-batch,
+as in the loss, and then over the micro-batches with equal weight, however many
+tokens each has:
 
 | Key | Meaning |
 |---|---|
@@ -205,9 +213,17 @@ it only.
 
 - A checkpoint holds the model (with PEFT, the adapter), the optimizer, the
   scheduler and `Trainer`'s state, but no rollout. `save_steps` and `max_steps`
-  must be multiples of `updates_per_rollout`, and resuming from another step is
-  refused. Resuming continues with the same completions and views as the
-  uninterrupted run.
+  must be multiples of `updates_per_rollout`. By default `save_steps` is 480 and
+  `updates_per_rollout` is 12. Without `max_steps`,
+  `num_train_epochs` must be a whole number; an epoch is made of whole rollouts.
+  Resuming from a step inside a rollout is refused, and so is
+  `ignore_data_skip=True`.
+- With the same weights, arguments, seeds and data, and where the computation is
+  deterministic, a resumed run generates the same completions and views as the
+  uninterrupted one. Reward functions and callbacks with a state or random
+  numbers of their own are outside this. It was tested on the CPU in float32, in
+  one process, for d1 and wd1: without an adapter, and with a LoRA adapter with
+  dropout.
 - `Trainer`'s own evaluation is refused, because there is no loss to compute on
   a dataset without completions. To evaluate a task during training, pass an
   [`EvaluationTrainerCallback`](../concepts/data-and-training.md); it

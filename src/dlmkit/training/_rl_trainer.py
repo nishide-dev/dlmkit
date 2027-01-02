@@ -52,8 +52,10 @@ class DiffusionRLArguments(TrainingArguments):
     ``num_generations``. ``max_steps``, ``save_steps``, ``logging_steps`` and
     the learning-rate schedule count optimizer steps, of which there are
     ``updates_per_rollout`` for each rollout; ``max_steps`` and ``save_steps``
-    are multiples of it. The optimizer's defaults are those of
-    ``TrainingArguments``, not those of a published run.
+    are multiples of it. Without ``max_steps``, ``num_train_epochs`` is a whole
+    number: an epoch is made of whole rollouts, a part of one need not be. The
+    optimizer's defaults are those of ``TrainingArguments``, not those of a
+    published run.
 
     Args:
         num_generations: The number of completions of each prompt, at least 2.
@@ -65,6 +67,8 @@ class DiffusionRLArguments(TrainingArguments):
             default 1 for each.
         remove_unused_columns: False, and only False is supported: the reward
             functions receive the dataset's columns.
+        per_device_train_batch_size: 6 by default (``TrainingArguments`` has
+            8), one prompt with the default ``num_generations``.
         save_steps: 480 by default (``TrainingArguments`` has 500), a multiple
             of the default ``updates_per_rollout``.
 
@@ -90,6 +94,13 @@ class DiffusionRLArguments(TrainingArguments):
     remove_unused_columns: bool = field(
         default=False,
         metadata={"help": "Must be False: reward functions receive the columns."},
+    )
+    per_device_train_batch_size: int = field(
+        default=6,
+        metadata={
+            "help": "Number of completions in a micro-batch of each process, a "
+            "multiple of num_generations."
+        },
     )
     save_steps: float = field(
         default=480,
@@ -218,14 +229,16 @@ class DiffusionRLTrainer(DiffusionTrainer):
     ``seed``, the step, the process and the accumulation step. Dropout draws
     from torch's default generators.
 
-    **Logged** besides ``Trainer``'s values, as means over processes and since
-    the last log: ``reward``; ``reward_std``, the standard deviation within
-    the group of a prompt; ``zero_std_ratio``, the share of groups whose
-    rewards are all equal, which give no gradient but the KL penalty's;
-    ``completion_length``; ``rewards/<name>`` for each reward function,
-    without its weight, where it applies; and, for ``DiffuGRPO``,
-    ``clip_ratio`` and ``kl``. Those of a rollout are logged with the first
-    log after it.
+    **Logged** besides ``Trainer``'s values, as means over the completions (or
+    groups) of all processes since the last log: ``reward``; ``reward_std``,
+    the standard deviation within the group of a prompt; ``zero_std_ratio``,
+    the share of groups whose rewards are all equal, which give no gradient
+    but the KL penalty's; ``completion_length``; ``rewards/<name>`` for each
+    reward function, without its weight, where it applies. They are logged
+    with the first log after the rollout. For ``DiffuGRPO``, ``clip_ratio``
+    and ``kl`` are means over each micro-batch's counted tokens, as in the
+    loss, and then over the micro-batches of all processes since the last log,
+    each with equal weight.
 
     **Checkpoints** hold no rollout, so a run can be resumed only from a step
     that is a multiple of ``updates_per_rollout``.
@@ -244,8 +257,9 @@ class DiffusionRLTrainer(DiffusionTrainer):
         algorithm: The algorithm and its settings.
         args: The arguments.
         sampler: What generates the completions, such as ``LLaDASampler`` or
-            ``DreamSampler``, without an end-of-sequence rule. Its
-            ``temperature`` must not be 0.
+            ``DreamSampler``, without an end-of-sequence rule. A
+            ``temperature`` of 0 is refused, also for a sampler that draws
+            the positions it reveals.
         reward_funcs: One reward function or several. Their names
             (``__name__``) must differ.
         train_dataset: The prompts.
@@ -292,8 +306,10 @@ class DiffusionRLTrainer(DiffusionTrainer):
             raise TypeError(f"sampler must be a Sampler, got {type(sampler).__name__}")
         if getattr(sampler, "temperature", None) == 0:
             raise ValueError(
-                "the sampler's temperature is 0, with which the completions of a "
-                "prompt are all equal and no reward differs within a group"
+                "the sampler's temperature is 0, which DiffusionRLTrainer refuses: "
+                "every token is then the most probable one, and unless the sampler "
+                "draws the positions it reveals, the completions of a prompt are "
+                "equal and their rewards give no signal"
             )
         if algorithm._uses_reference and not _has_peft_adapter(model):
             raise ValueError(
@@ -348,10 +364,17 @@ class DiffusionRLTrainer(DiffusionTrainer):
                 f"{args.per_device_train_batch_size}"
             )
         updates = args.updates_per_rollout
-        if args.max_steps > 0 and args.max_steps % updates:
+        if args.max_steps == 0 or (args.max_steps > 0 and args.max_steps % updates):
             raise ValueError(
-                "max_steps counts optimizer steps and must be a multiple of "
+                "max_steps counts optimizer steps and must be a positive multiple of "
                 f"updates_per_rollout={updates}, got {args.max_steps}"
+            )
+        # Whole epochs are whole rollouts (RolloutOrder).
+        if args.max_steps < 0 and args.num_train_epochs % 1:
+            raise ValueError(
+                "num_train_epochs must be a whole number, so that training ends "
+                f"with a rollout, got {args.num_train_epochs}: set max_steps for "
+                "another length"
             )
         if args.save_strategy == "steps" and args.save_steps % updates:
             raise ValueError(
@@ -362,6 +385,9 @@ class DiffusionRLTrainer(DiffusionTrainer):
         loading: Any = args.accelerator_config
         unsupported = {
             "remove_unused_columns=True": args.remove_unused_columns,
+            "ignore_data_skip=True, with which a resumed run takes other prompts": (
+                args.ignore_data_skip
+            ),
             "auto_find_batch_size": args.auto_find_batch_size,
             f"eval_strategy={str(args.eval_strategy)!r}": args.eval_strategy != "no",
             "train_sampling_strategy other than 'random'": (
@@ -397,6 +423,8 @@ class DiffusionRLTrainer(DiffusionTrainer):
                 f"reward_weights has {len(weights)} weights for {len(listed)} "
                 "reward functions"
             )
+        if not all(math.isfinite(weight) for weight in weights):
+            raise ValueError(f"reward_weights must be finite, got {weights}")
         names = [_reward_name(function) for function in listed]
         if len(set(names)) != len(names):
             raise ValueError(
@@ -427,7 +455,8 @@ class DiffusionRLTrainer(DiffusionTrainer):
             )
 
     def _check_callback(self, callback: Any) -> None:
-        if isinstance(callback, EMATrainerCallback):
+        kind = callback if isinstance(callback, type) else type(callback)
+        if issubclass(kind, EMATrainerCallback):
             raise ValueError("DiffusionRLTrainer does not support EMATrainerCallback")
         super()._check_callback(callback)
 

@@ -21,7 +21,6 @@ from typing import Any
 
 import pytest
 import torch
-from torch import Tensor
 from transformers import HfArgumentParser, Trainer, TrainerCallback
 
 from dlmkit.evaluation import CountdownPrompted
@@ -40,7 +39,7 @@ from dlmkit.training import (
 from dlmkit.training._rl_trainer import RolloutOrder
 from tests.support import rollouts
 from tests.support.comparisons import assert_same
-from tests.support.rollouts import EOS, LENGTH, MASK, PAD, Recording, Scripted
+from tests.support.rollouts import LENGTH, MASK, PAD, Recording, Scripted
 from tests.support.sessions import run_sessions
 
 pytestmark = pytest.mark.filterwarnings("error")
@@ -149,16 +148,6 @@ def test_each_rollout_serves_its_updates_and_each_prompt_its_epoch(
 # --- an update --------------------------------------------------------------------
 
 
-def _counted(input_ids: Tensor) -> Tensor:
-    counted = torch.zeros_like(input_ids, dtype=torch.bool)
-    for row, tokens in enumerate(input_ids.tolist()):
-        for position in range(len(tokens) - LENGTH, len(tokens)):
-            counted[row, position] = True
-            if tokens[position] == EOS:
-                break
-    return counted
-
-
 @pytest.mark.parametrize("algorithm", ALGORITHMS)
 def test_the_loss_is_the_one_assembled_by_hand(
     algorithm: DiffuGRPO | WD1, tmp_path: Path
@@ -174,7 +163,7 @@ def test_the_loss_is_the_one_assembled_by_hand(
         ids, views = rollout.input_ids, rollout.views[index]
         network.load_state_dict(each["weights"])
         log_probs = response_log_probs(method.bind(network), ids, views)
-        counted = _counted(ids)
+        counted = rollouts.counted(ids)
         ended += int((counted.sum(1) < LENGTH).sum())
         rewards = ((ids == words.index("a")) & counted).sum(1) / LENGTH
         advantages = group_advantages(rewards, 2)
@@ -474,6 +463,27 @@ def test_a_resumed_run_is_the_uninterrupted_one(
         assert_same(resumed.trained.state_dict()[name], value, name)
 
 
+def test_checkpoints_of_whole_epochs_can_be_resumed(tmp_path: Path) -> None:
+    """Nine prompts in blocks of two: one is left out, and an epoch is four
+    rollouts of three steps."""
+    options: dict[str, Any] = {
+        "rows": rollouts.prompts(9),
+        "max_steps": -1,
+        "num_train_epochs": 2,
+        "updates_per_rollout": 3,
+        "save_strategy": "epoch",
+    }
+    whole = trainer(tmp_path, **options)
+    whole.train()
+    names = {path.name for path in tmp_path.glob("checkpoint-*")}
+    assert names == {"checkpoint-12", "checkpoint-24"}
+    resumed = trainer(tmp_path, **options)
+    resumed.train(resume_from_checkpoint=str(tmp_path / "checkpoint-12"))
+    assert [each["step"] for each in resumed.seen] == list(range(12, 24))
+    for name, value in whole.trained.state_dict().items():
+        assert_same(resumed.trained.state_dict()[name], value, name)
+
+
 def test_resuming_inside_a_rollout_is_refused(tmp_path: Path) -> None:
     trainer(tmp_path, callbacks=[SaveAt(3)]).train()
     with pytest.raises(ValueError, match="step 3 is inside a rollout"):
@@ -541,8 +551,25 @@ def test_the_default_arguments(tmp_path: Path) -> None:
     assert arguments.max_completion_length == 256
     assert arguments.reward_weights is None
     assert arguments.remove_unused_columns is False
-    # They fit together, but for the batch size (8 in TrainingArguments).
-    assert arguments.save_steps % arguments.updates_per_rollout == 0
+    assert arguments.per_device_train_batch_size == 6
+    assert arguments.save_steps == 480
+
+
+def test_a_trainer_without_arguments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)  # The default output_dir is relative.
+    under_test = DiffusionRLTrainer(
+        rollouts.model(),
+        llada_method(mask_token_id=MASK),
+        GRPO,
+        sampler=rollouts.sampler(),
+        reward_funcs=rollouts.share_of_a,
+        train_dataset=rollouts.prompts(8),
+        processing_class=rollouts.tokenizer(),
+    )
+    # Each of the eight prompts fills a rollout.
+    assert len(under_test.get_train_dataloader()) == 8 * 12
 
 
 @pytest.mark.parametrize("algorithm", ALGORITHMS)
@@ -590,8 +617,17 @@ async def _async_reward(**_: Any) -> list[float]:
         ({"reward_funcs": _async_reward}, TypeError, "not async"),
         ({"reward_funcs": [rollouts.share_of_a] * 2}, ValueError, "must differ"),
         ({"reward_weights": [1.0, 2.0]}, ValueError, "2 weights for 1"),
+        ({"reward_weights": [float("nan")]}, ValueError, "must be finite"),
+        ({"reward_weights": [float("inf")]}, ValueError, "must be finite"),
         ({"per_device_train_batch_size": 3}, ValueError, "multiple of num_gener"),
         ({"max_steps": 3}, ValueError, "max_steps counts optimizer steps"),
+        ({"max_steps": 0}, ValueError, "max_steps counts optimizer steps"),
+        (
+            {"max_steps": -1, "num_train_epochs": 1.5},
+            ValueError,
+            "num_train_epochs must be a whole number",
+        ),
+        ({"ignore_data_skip": True}, ValueError, "ignore_data_skip"),
         (
             {"save_strategy": "steps", "save_steps": 3},
             ValueError,
@@ -616,6 +652,7 @@ async def _async_reward(**_: Any) -> list[float]:
             "split_batches",
         ),
         ({"callbacks": [EMATrainerCallback(0.9)]}, ValueError, "EMATrainerCallback"),
+        ({"callbacks": [EMATrainerCallback]}, ValueError, "EMATrainerCallback"),
         ({"rows": Rows()}, ValueError, "iterable datasets"),
         ({"rows": [{"text": "a"}] * 8}, ValueError, "needs a column 'prompt'"),
         (
@@ -641,9 +678,13 @@ def test_what_is_not_supported_is_refused(
         trainer(tmp_path, algorithm, **options)
 
 
-def test_an_ema_callback_added_later_is_refused(tmp_path: Path) -> None:
+@pytest.mark.parametrize("callback", [EMATrainerCallback(0.9), EMATrainerCallback])
+def test_an_ema_callback_added_later_is_refused(callback: Any, tmp_path: Path) -> None:
+    under_test = trainer(tmp_path)
     with pytest.raises(ValueError, match="EMATrainerCallback"):
-        trainer(tmp_path).add_callback(EMATrainerCallback(0.9))
+        under_test.add_callback(callback)
+    callbacks = under_test.callback_handler.callbacks
+    assert not any(isinstance(each, EMATrainerCallback) for each in callbacks)
 
 
 def test_plain_training_arguments_are_refused(tmp_path: Path) -> None:
@@ -762,7 +803,7 @@ def test_two_processes_train_on_the_mean_of_their_gradients(tmp_path: Path) -> N
             network = rollouts.model()
             network.load_state_dict(step["weights"])
             ids, update = step["input_ids"], step["fields"]
-            counted = _counted(ids)
+            counted = rollouts.counted(ids)
             log_probs = response_log_probs(
                 method.bind(network), ids, script.views(step)
             )

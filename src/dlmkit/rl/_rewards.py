@@ -25,7 +25,9 @@ def task_reward(task: ScoresAnswers, metric: str) -> Callable[..., list[float]]:
         )
         reward = task_reward(task, "correct")
 
-    The example given to ``score_answer`` is made of the columns; the answer
+    The example given to ``score_answer`` is made of the columns other than
+    ``prompt``, which :class:`~dlmkit.evaluation.CountdownPrompted` and
+    :class:`~dlmkit.evaluation.Sudoku4x4Prompted` do not read; the answer
     is the completion's text as the trainer decodes it (up to the first
     end-of-sequence token, without special tokens), while
     :func:`~dlmkit.evaluation.evaluate` scores the text of all generated

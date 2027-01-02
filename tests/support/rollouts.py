@@ -84,6 +84,17 @@ def share_of_a(*, completions: list[str], **columns: Any) -> list[float]:
     return [text.split().count("a") / LENGTH for text in completions]
 
 
+def counted(input_ids: Tensor) -> Tensor:
+    """The completions' positions up to and including the first end."""
+    marked = torch.zeros_like(input_ids, dtype=torch.bool)
+    for row, tokens in enumerate(input_ids.tolist()):
+        for position in range(len(tokens) - LENGTH, len(tokens)):
+            marked[row, position] = True
+            if tokens[position] == EOS:
+                break
+    return marked
+
+
 def arguments(work: Path, **options: Any) -> DiffusionRLArguments:
     values: dict[str, Any] = {
         "output_dir": str(work),
