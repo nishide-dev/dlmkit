@@ -190,23 +190,53 @@ def test_only_the_primary_length_enters_the_verdict(run: Any) -> None:
 # --- the judgement ----------------------------------------------------------------
 
 
+PROBLEMS = [
+    {"input": f"{a},{a + 1},{a + 2}", "output": str(a * (a + 1) + a + 2)}
+    for a in range(1, 257)
+]
+
+
+def _results(scores: list[float]) -> list[dict[str, Any]]:
+    """A right answer where the score is 1, else one that uses no number."""
+    results = []
+    for problem, score in zip(PROBLEMS, scores, strict=True):
+        a, b, c = problem["input"].split(",")
+        answer = f"\\boxed{{{a}*{b}+{c}}}" if score else "none"
+        results.append(
+            {**problem, "answer": answer, "correct": score, "uses_numbers": score}
+        )
+    return results
+
+
 @pytest.fixture
-def records(run: Any, tmp_path: Path) -> Path:
+def records(run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The records of a whole run in which the adapter solves 50 problems more
     at 256 positions, and as many as the base model at the other lengths."""
+    monkeypatch.setitem(
+        run.CONFIG["test"], "problems_sha256", run.tasks.problems_sha256(PROBLEMS)
+    )
     header = {
         "pilot": False,
         "commit": "c",
         "config_sha256": run.sha256(EXPERIMENT / "config.json"),
-        "environment": {"gpu": "g"},
+        "environment": {**run.required_environment(), "cuda": "1", "gpu": "g"},
     }
     training = tmp_path / "training"
+    rows = {"used": 1}
+    for number, (resumed, ended) in enumerate(
+        [(None, "OSError"), ("checkpoint-48", "complete")], 1
+    ):
+        run.write(
+            training / f"attempt-{number}.json",
+            {**header, "rows": rows, "resumed_from": resumed, "ended": ended},
+        )
+    adapter = training / "checkpoint-1008"
+    adapter.mkdir()
+    (adapter / "adapter_model.safetensors").write_text("weights")
+    files = run.hashes(adapter)
     run.write(
-        training / "attempt-1.json",
-        {**header, "resumed_from": None, "ended": "complete"},
-    )
-    run.write(
-        training / "training.json", {**header, "steps": 1008, "adapter": {"f": "h"}}
+        training / "training.json",
+        {**header, "rows": rows, "steps": 1008, "attempts": 2, "adapter": files},
     )
     for length in (128, 256, 512):
         pair = _scores(50, 50 if length == 256 else 0, 0)
@@ -217,12 +247,15 @@ def records(run: Any, tmp_path: Path) -> Path:
                     **header,
                     "model": model,
                     "length": length,
-                    "adapter": {"f": "h"} if model == "adapter" else None,
-                    "problems": ["p"],
-                    "per_example": [{"correct": score} for score in scores],
+                    "adapter": files if model == "adapter" else None,
+                    "results": _results(scores),
                 },
             )
     return tmp_path
+
+
+def _change(run: Any, path: Path, **change: Any) -> None:
+    run.write(path, {**run.read(path), **change}, new=False)
 
 
 def test_the_judgement_of_a_run(run: Any, records: Path) -> None:
@@ -233,65 +266,304 @@ def test_the_judgement_of_a_run(run: Any, records: Path) -> None:
         256: "improves",
         512: "no difference shown",
     }
-    assert (result["attempts"], result["commit"]) == (1, "c")
+    assert (result["attempts"], result["commit"]) == (2, "c")
 
 
 @pytest.mark.parametrize(
     ("name", "change", "message"),
     [
-        ("training/training.json", {"steps": 996}, "number of steps"),
+        ("training/training.json", {"steps": 996}, "steps"),
         ("training/training.json", {"pilot": True}, "one commit"),
+        ("training/training.json", {"rows": {"used": 2}}, "one commit"),
+        ("training/training.json", {"attempts": 1}, "starts"),
         ("training/attempt-1.json", {"commit": "d"}, "one commit"),
+        ("training/attempt-1.json", {"resumed_from": "checkpoint-48"}, "starts"),
+        ("training/attempt-1.json", {"ended": "complete"}, "starts"),
+        ("training/attempt-2.json", {"resumed_from": "checkpoint-50"}, "starts"),
+        ("training/attempt-2.json", {"ended": "OSError"}, "starts"),
         ("base-128.json", {"config_sha256": "x"}, "one commit"),
         ("base-512.json", {"environment": {"gpu": "h"}}, "one commit"),
         ("adapter-256.json", {"adapter": {"f": "other"}}, "not what its name says"),
         ("base-256.json", {"length": 128}, "not what its name says"),
-        ("base-256.json", {"problems": ["q"]}, "same problems"),
     ],
 )
 def test_records_that_do_not_fit_are_refused(
     run: Any, records: Path, name: str, change: dict[str, Any], message: str
 ) -> None:
-    run.write(records / name, {**run.read(records / name), **change}, new=False)
+    _change(run, records / name, **change)
     with pytest.raises(ValueError, match=message):
         run.judgement(records)
 
 
+@pytest.mark.parametrize("name", ["attempt-1.json", "attempt-2.json"])
+def test_a_judgement_needs_the_record_of_every_start(
+    run: Any, records: Path, name: str
+) -> None:
+    (records / "training" / name).unlink()
+    with pytest.raises(ValueError, match="starts"):
+        run.judgement(records)
+
+
+@pytest.mark.parametrize("change", [{"visible_gpus": 2}, {"world_size": 4}])
+def test_records_of_one_other_environment_are_refused(
+    run: Any, records: Path, change: dict[str, int]
+) -> None:
+    for path in [*records.glob("*.json"), *records.glob("training/*.json")]:
+        environment = run.read(path)["environment"]
+        _change(run, path, environment={**environment, **change})
+    with pytest.raises(ValueError, match="registered environment"):
+        run.judgement(records)
+
+
+def _shared_wrong_list(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{**results[0], "input": "3,2,1", "output": "5"}, *results[1:]]
+
+
+def _reordered(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return results[::-1]
+
+
+def _one_less(results: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return results[:-1]
+
+
+@pytest.mark.parametrize("change", [_shared_wrong_list, _reordered, _one_less])
+def test_other_problems_are_refused_also_when_all_evaluations_share_them(
+    run: Any, records: Path, change: Any
+) -> None:
+    for path in records.glob("*.json"):
+        _change(run, path, results=change(run.read(path)["results"]))
+    with pytest.raises(ValueError, match="registered test problems"):
+        run.judgement(records)
+
+
+def test_scores_moved_to_other_problems_are_refused(run: Any, records: Path) -> None:
+    path = records / "adapter-256.json"
+    results = run.read(path)["results"]
+    scores = [each["correct"] for each in results][::-1]
+    _change(
+        run,
+        path,
+        results=[
+            {**each, "correct": score}
+            for each, score in zip(results, scores, strict=True)
+        ],
+    )
+    with pytest.raises(ValueError, match="not that of its answer"):
+        run.judgement(records)
+
+
+def test_an_evaluation_has_one_score_for_each_problem(run: Any) -> None:
+    scores = [{"correct": 1.0, "uses_numbers": 1.0}] * 2
+    given = run.results(PROBLEMS[:2], ["a", "b"], scores)
+    assert given[1] == {**PROBLEMS[1], "answer": "b", **scores[1]}
+    for rows, answers, values in (
+        (PROBLEMS[:3], ["a", "b"], scores),
+        (PROBLEMS[:2], ["a"], scores),
+        (PROBLEMS[:2], ["a", "b"], scores[:1]),
+    ):
+        with pytest.raises(ValueError, match="zip"):
+            run.results(rows, answers, values)
+
+
+def test_the_accepted_answers_beyond_the_prompts_rules_are_counted(run: Any) -> None:
+    def result(numbers: str, target: int, answer: str, score: float) -> dict[str, Any]:
+        problem = {"input": numbers, "output": str(target)}
+        return {**problem, "answer": f"\\boxed{{{answer}}}", "correct": score}
+
+    given = [
+        result("2,3,4", 10, "2*3+4", 1.0),
+        result("2,3,4", 12, "2**3+4", 1.0),
+        result("9,2,4", 8, "9//2+4", 1.0),
+        result("1,2,3", 4, "1.2+3", 0.0),
+        result("5,0,3", 8, "5.0+3", 1.0),
+        result("2,3,4", 99, "2**3+4", 0.0),
+    ]
+    assert run.tasks.accepted_forms(given) == {
+        "accepted": 4,
+        "exponent": 1,
+        "floor_division": 1,
+        "decimal_point": 1,
+        "any": 3,
+    }
+
+
 def test_a_loss_that_is_not_finite_is_the_verdict(run: Any, records: Path) -> None:
-    path = records / "training" / "attempt-1.json"
-    run.write(path, {**run.read(path), "ended": run.NOT_FINITE}, new=False)
+    training = records / "training"
+    _change(run, training / "attempt-2.json", ended=run.NOT_FINITE)
+    with pytest.raises(ValueError, match="starts"):
+        run.judgement(records)
+    (training / "training.json").unlink()
     assert run.judgement(records)["verdict"] == "training failed"
+
+
+def test_a_run_that_is_not_completed_has_no_verdict(run: Any, records: Path) -> None:
+    training = records / "training"
+    (training / "training.json").unlink()
+    for number in (1, 2):
+        _change(run, training / f"attempt-{number}.json", resumed_from=None, ended=None)
+    with pytest.raises(FileNotFoundError):
+        run.judgement(records)
+    header = run.read(training / "attempt-1.json")
+    run.write(
+        training / "not-completed.json",
+        {k: v for k, v in header.items() if k not in ("resumed_from", "ended")}
+        | {"last_checkpoint": None},
+    )
+    result = run.judgement(records)
+    assert (result["verdict"], result["outcome"]) == (None, "not completed")
+    _change(run, training / "not-completed.json", last_checkpoint="checkpoint-48")
+    with pytest.raises(ValueError, match="starts"):
+        run.judgement(records)
+
+
+# --- an evaluation ----------------------------------------------------------------
+
+
+def _header(run: Any, records: Path) -> dict[str, Any]:
+    record = run.read(records / "base-128.json")
+    return {k: record[k] for k in ("pilot", "commit", "config_sha256", "environment")}
+
+
+def test_an_evaluation_needs_the_completed_training(run: Any, records: Path) -> None:
+    header = _header(run, records)
+    path, files = run.completed_training(records / "training", header)
+    assert path == records / "training" / "checkpoint-1008"
+    assert files == run.hashes(path)
+    with pytest.raises(ValueError, match="one commit"):
+        run.completed_training(records / "training", {**header, "commit": "d"})
+    (path / "chat_template.jinja").write_text("x")
+    with pytest.raises(ValueError, match="chat_template"):
+        run.completed_training(records / "training", header)
+
+
+@pytest.mark.parametrize("model", ["base", "adapter"])
+def test_an_early_evaluation_is_refused(
+    run: Any, records: Path, model: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(run, "provenance", lambda pilot: _header(run, records))
+    monkeypatch.setattr(run, "load", lambda directory: pytest.fail("a model is read"))
+    (records / f"{model}-256.json").unlink()
+    (records / "training" / "training.json").unlink()
+    given = ["evaluate", "--model", model, "--length", "256", "--base", "b"]
+    arguments = run.parser().parse_args(
+        [*given, "--test", "t", "--records", str(records)]
+    )
+    with pytest.raises(SystemExit, match="the training is not complete"):
+        run.evaluate(arguments)
+
+
+def test_a_record_appears_whole_or_not_at_all(
+    run: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "base-256.json"
+
+    def stop(*paths: Any) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(run.os, "replace", stop)
+        with pytest.raises(KeyboardInterrupt):
+            run.write(path, {"a": 1})
+    assert not path.exists()
+    run.write(path, {"a": 2})
+    assert run.read(path) == {"a": 2}
+    assert [each.name for each in tmp_path.iterdir()] == [path.name]
+    with pytest.raises(FileExistsError):
+        run.write(path, {"a": 3})
 
 
 # --- the settings -----------------------------------------------------------------
 
 
-def test_another_allocator_or_library_version_is_refused(
-    run: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    name, value = "PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True"
-    monkeypatch.delenv("PYTORCH_ALLOC_CONF", raising=False)
-    monkeypatch.delenv(name, raising=False)
-    with pytest.raises(SystemExit, match="allocator"):
-        run.provenance(pilot=True)
-    monkeypatch.setenv(name, value)
+@pytest.fixture
+def registered_environment(run: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("PYTORCH_ALLOC_CONF", "WORLD_SIZE", "OMPI_COMM_WORLD_SIZE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
     monkeypatch.setattr(torch.cuda, "get_device_name", lambda: "g")
-    versions = {"torch": "0"}
-    monkeypatch.setattr(run.importlib.metadata, "version", lambda name: versions[name])
-    monkeypatch.setitem(run.CONFIG, "versions", {"torch": "0"})
-    environment = run.provenance(pilot=True)["environment"]
-    assert environment == {
-        "torch": "0",
-        name: value,
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(
+        run.importlib.metadata, "version", lambda name: run.CONFIG["versions"][name]
+    )
+
+
+@pytest.mark.usefixtures("registered_environment")
+def test_the_environment_is_recorded(run: Any) -> None:
+    assert run.provenance(pilot=True)["environment"] == {
+        **run.CONFIG["versions"],
+        "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+        "visible_gpus": 1,
+        "world_size": 1,
         "cuda": torch.version.cuda,
         "gpu": "g",
     }
-    versions["torch"] = "1"
-    with pytest.raises(SystemExit, match="library versions"):
+
+
+@pytest.mark.usefixtures("registered_environment")
+@pytest.mark.parametrize("gpus", [0, 2])
+def test_another_number_of_gpus_is_refused(
+    run: Any, monkeypatch: pytest.MonkeyPatch, gpus: int
+) -> None:
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: gpus)
+    with pytest.raises(SystemExit, match="visible_gpus"):
         run.provenance(pilot=True)
-    monkeypatch.setenv("PYTORCH_ALLOC_CONF", value)
-    with pytest.raises(SystemExit, match="allocator"):
+
+
+@pytest.mark.usefixtures("registered_environment")
+@pytest.mark.parametrize(
+    ("name", "value", "message"),
+    [
+        ("WORLD_SIZE", "2", "world_size"),
+        ("OMPI_COMM_WORLD_SIZE", "4", "world_size"),
+        ("PYTORCH_CUDA_ALLOC_CONF", "", "PYTORCH_CUDA_ALLOC_CONF"),
+        ("PYTORCH_ALLOC_CONF", "expandable_segments:True", "PYTORCH_ALLOC_CONF"),
+    ],
+)
+def test_another_environment_is_refused(
+    run: Any, monkeypatch: pytest.MonkeyPatch, name: str, value: str, message: str
+) -> None:
+    monkeypatch.setenv(name, value)
+    with pytest.raises(SystemExit, match=message):
         run.provenance(pilot=True)
+
+
+@pytest.mark.usefixtures("registered_environment")
+def test_another_library_version_is_refused(
+    run: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(run.importlib.metadata, "version", lambda name: "0")
+    with pytest.raises(SystemExit, match="transformers"):
+        run.provenance(pilot=True)
+
+
+# --- the model directories --------------------------------------------------------
+
+
+def test_a_directory_with_an_unlisted_file_is_refused(run: Any, tmp_path: Path) -> None:
+    (tmp_path / "tokenizer.json").write_text("{}")
+    files = {"tokenizer.json": run.sha256(tmp_path / "tokenizer.json")}
+    run.checked_directory(tmp_path, files)
+    (tmp_path / "chat_template.jinja").write_text("{{ messages }}")
+    with pytest.raises(ValueError, match=r"chat_template\.jinja"):
+        run.checked_directory(tmp_path, files)
+    (tmp_path / "chat_template.jinja").unlink()
+    (tmp_path / "additional_chat_templates").mkdir()
+    with pytest.raises(ValueError, match="additional_chat_templates"):
+        run.checked_directory(tmp_path, files)
+    with pytest.raises(ValueError, match="missing"):
+        run.checked_directory(tmp_path, {**files, "config.json": "0"})
+    (tmp_path / "additional_chat_templates").rmdir()
+    with pytest.raises(ValueError, match=r"tokenizer\.json is not the registered file"):
+        run.checked_directory(tmp_path, {"tokenizer.json": "0"})
+
+
+def test_nothing_is_loaded_from_another_base_directory(
+    run: Any, tmp_path: Path
+) -> None:
+    (tmp_path / "chat_template.jinja").write_text("{{ messages }}")
+    with pytest.raises(ValueError, match=r"chat_template\.jinja"):
+        run.load(tmp_path)
 
 
 def test_the_settings_are_those_of_the_readme(run: Any) -> None:
@@ -346,6 +618,7 @@ def test_the_settings_are_those_of_the_readme(run: Any) -> None:
     readme = (EXPERIMENT / "README.md").read_text(encoding="utf-8")
     for key in ("revision", "sha256", "rows_sha256"):
         assert config["data"][key] in readme
-    assert config["test"]["sha256"] in readme
+    for key in ("sha256", "problems_sha256"):
+        assert config["test"][key] in readme
     for version in config["versions"].values():
         assert version in readme

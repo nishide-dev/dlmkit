@@ -14,6 +14,7 @@ pytest.importorskip("datasets")
 
 import pyarrow
 import pyarrow.parquet
+import torch
 from datasets import Dataset
 from safetensors.torch import load_file
 from transformers import TrainerCallback
@@ -129,9 +130,8 @@ def test_a_whole_run(run: Any, whole: Path) -> None:
     problems = [line["target"] for line in lines]
     assert problems == [value for value in problems[::6] for _ in range(6)]
     assert len(set(problems)) == 16
-    adapter, files = run.trained_adapter(whole)
-    assert adapter == whole / "checkpoint-24"
-    assert files == {n: run.sha256(adapter / n) for n in run.ADAPTER_FILES}
+    assert record["adapter"] == run.hashes(whole / "checkpoint-24")
+    assert "adapter_model.safetensors" in record["adapter"]
     with pytest.raises(SystemExit, match="complete"):
         _attempt(run, whole)
 
@@ -181,7 +181,8 @@ def test_a_run_stopped_after_its_last_checkpoint_is_finished(
     _attempt(run, directory)
     record = run.read(directory / "training.json")
     assert (record["steps"], record["attempts"]) == (24, 2)
-    assert record["adapter"] == run.read(whole / "training.json")["adapter"]
+    name = "adapter_model.safetensors"
+    assert record["adapter"][name] == run.read(whole / "training.json")["adapter"][name]
     assert not (directory / "completions-2.jsonl").exists()
 
 
@@ -209,3 +210,61 @@ def test_a_run_is_not_continued_after_a_loss_that_is_not_finite_or_elsewhere(
     )
     with pytest.raises(SystemExit, match="another commit"):
         _attempt(run, other)
+
+
+class _Replaced(TrainerCallback):
+    """A layer computed by something else from one optimizer step on."""
+
+    def on_step_begin(self, args: Any, state: Any, control: Any, **kwargs: Any) -> None:
+        if state.global_step == 23:
+            layer = next(
+                m
+                for m in kwargs["model"].modules()
+                if isinstance(m, torch.nn.Embedding)
+            )
+            own = layer.forward
+
+            def forward(x: torch.Tensor) -> torch.Tensor:
+                return own(x)
+
+            forward.__module__ = "hub_kernel.layers"
+            layer.forward = forward
+
+
+def test_a_replaced_layer_at_the_last_step_leaves_nothing_to_finish_from(
+    run: Any, tmp_path: Path
+) -> None:
+    directory = tmp_path / "replaced"
+
+    def build(completions: Path) -> Any:
+        trainer = _build(run, directory, completions)
+        trainer.add_callback(_Replaced())
+        return trainer
+
+    for _ in range(2):
+        with pytest.raises(ValueError, match="computed by hub_kernel"):
+            run.attempt(directory, build, {"commit": "c"})
+        assert run.last_checkpoint(directory) == directory / "checkpoint-12"
+        assert not (directory / "checkpoint-24").exists()
+        assert not (directory / "training.json").exists()
+
+
+def test_two_starts_without_a_new_checkpoint_end_the_run(
+    run: Any, tmp_path: Path
+) -> None:
+    directory = tmp_path / "stuck"
+    with pytest.raises(OSError, match="stop"):
+        _attempt(run, directory, _Stop(5, OSError("stop")))
+    # This start writes checkpoint-12, so that the count begins again.
+    for _ in range(3):
+        with pytest.raises(OSError, match="stop"):
+            _attempt(run, directory, _Stop(14, OSError("stop")))
+    with pytest.raises(SystemExit, match="not completed"):
+        _attempt(run, directory)
+    assert run.read(directory / "not-completed.json") == {
+        "commit": "c",
+        "last_checkpoint": "checkpoint-12",
+    }
+    assert len(run.attempts(directory)) == 4
+    with pytest.raises(SystemExit, match="not completed"):
+        _attempt(run, directory)

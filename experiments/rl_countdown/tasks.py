@@ -16,11 +16,11 @@ functions are written anew. d1 is licensed under the Apache License, Version
 import hashlib
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from dlmkit.evaluation import check_countdown_answer
+from dlmkit.evaluation import check_countdown_answer, extract_countdown_expression
 
 FORMAT = (
     "\nRespond in the following format:\n<reasoning>\n...\n</reasoning>\n"
@@ -36,6 +36,14 @@ PILOT_ROWS = [
     for a in range(2, 10)
 ]
 """Eight problems made here, for a check of the evaluation's pipeline."""
+
+FORMS = {
+    "exponent": re.compile(r"\*\s*\*"),
+    "floor_division": re.compile(r"/\s*/"),
+    "decimal_point": re.compile(r"\."),
+}
+"""What the evaluation's checker accepts beyond the prompt's ``+ - * /`` on the
+given numbers."""
 
 _ANSWER = re.compile(r"<answer>(.*?)</answer>", re.DOTALL)
 
@@ -75,6 +83,35 @@ def read_test_rows(path: Path) -> list[dict[str, str]]:
     """The rows of d1's test file, such as
     ``{"input": "30,100,93", "output": "23"}``."""
     return [json.loads(line) for line in path.read_text().splitlines() if line]
+
+
+def problems_sha256(rows: Sequence[Mapping[str, Any]]) -> str:
+    """The SHA-256 of the test problems (``input`` and ``output``) in their
+    order."""
+    problems = [[row["input"], row["output"]] for row in rows]
+    return hashlib.sha256(json.dumps(problems).encode()).hexdigest()
+
+
+def score(result: Mapping[str, Any]) -> float:
+    """1 if the answer of a result is correct for its problem, else 0, as the
+    evaluation's task scores it."""
+    numbers = [int(n) for n in result["input"].split(",")]
+    expression = extract_countdown_expression(result["answer"])
+    _, correct = check_countdown_answer(expression, numbers, int(result["output"]))
+    return float(correct)
+
+
+def accepted_forms(results: Sequence[Mapping[str, Any]]) -> dict[str, int]:
+    """The number of accepted answers, of those with each of FORMS, and of
+    those with any."""
+    counts = dict.fromkeys(("accepted", *FORMS, "any"), 0)
+    for result in results:
+        if result["correct"]:
+            expression = extract_countdown_expression(result["answer"])
+            found = [name for name, form in FORMS.items() if form.search(expression)]
+            for name in ("accepted", *found, *(["any"] if found else [])):
+                counts[name] += 1
+    return counts
 
 
 def test_keys(rows: Sequence[dict[str, str]]) -> set[Any]:

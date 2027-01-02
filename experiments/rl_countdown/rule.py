@@ -11,6 +11,8 @@ IMPROVES = "improves"
 WORSE = "worse"
 NO_DIFFERENCE = "no difference shown"
 TRAINING_FAILED = "training failed"
+NOT_COMPLETED = "not completed"
+"""Not a verdict: the training stopped too often to reach its last step."""
 
 
 def _mean_and_error(values: Sequence[float]) -> tuple[float, float]:

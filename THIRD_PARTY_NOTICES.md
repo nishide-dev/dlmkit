@@ -13,6 +13,11 @@ DLMKit is licensed under the Apache License, Version 2.0 (`LICENSE`). The reposi
   - `experiments/rl_countdown/tasks.py` (an experiment script, not part of the distribution): the Countdown training prompt (`FORMAT` and the text in `question`), copied verbatim from `diffu-grpo/data_utils.py`; the values of the reward, its cases and the answer pattern, taken from `diffu-grpo/reward_func.py`.
 - **Why copied:** the prompted tasks reproduce d1's evaluation convention, which is defined by these exact strings, and the experiment trains with d1's prompt and reward.
 
+## Countdown-Tasks-3to4 (used by an experiment, not contained)
+
+- **Source:** the dataset `Jiayi-Pan/Countdown-Tasks-3to4`, https://huggingface.co/datasets/Jiayi-Pan/Countdown-Tasks-3to4, revision `408f70d177020686d34a56bba5952feb45aaaee4`. `experiments/rl_countdown/` trains on problems from a local copy; neither the repository nor the distribution contains the data.
+- **Licence:** the dataset card of `Jiayi-Pan/Countdown-Tasks-3to4` specifies no licence. The publisher's project, TinyZero (https://github.com/Jiayi-Pan/TinyZero), whose preprocessing script loads the dataset, is licensed under the Apache License, Version 2.0. The data is used on that basis; this does not say that the dataset itself is under that licence.
+
 ## ESPO
 
 - **Source:** ESPO, the code of "Principled RL for Diffusion LLMs Emerges from a Sequence-Level Perspective" (Ou et al., 2025), https://github.com/ML-GSAI/ESPO, commit `b5f2dac4c54073a2f36c00bb28bc754a99730159`.

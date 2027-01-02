@@ -13,14 +13,15 @@ Run from the repository root, on one GPU:
 
 ``--base`` is a local copy of the base model, ``--data`` the training problems
 and ``--test`` d1's test file, as config.json names them. Every file is checked
-against its registered SHA-256; nothing is downloaded and no publisher's code
-is run or imported. ``train`` and ``evaluate`` refuse a tree with changes or
-untracked files, and other library versions or another setting of torch's
-memory allocator than the registered ones, and never replace a record. The same
-``train`` command continues a run that stopped, from its last complete
-checkpoint. ``--pilot`` runs something short outside the registered run, for a
-check of the pipeline, and writes it apart. The records hold no path, host name
-or timing.
+against its registered SHA-256, and the base's directory must hold no other;
+nothing is downloaded and no publisher's code is run or imported. ``train`` and
+``evaluate`` refuse a tree with changes or untracked files, and another
+environment than the registered one (library versions, the setting of torch's
+memory allocator, one visible GPU, one process), and never replace a record.
+The same ``train`` command continues a run that stopped, from its last complete
+checkpoint. ``evaluate`` needs the completed training. ``--pilot`` runs
+something short outside the registered run, for a check of the pipeline, and
+writes it apart. The records hold no path, host name or timing.
 """
 
 import argparse
@@ -30,7 +31,7 @@ import importlib.util
 import json
 import os
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -44,8 +45,8 @@ CONFIG = json.loads((HERE / "config.json").read_text())
 RULE = CONFIG["rule"]
 LENGTHS = sorted([RULE["primary_length"], *RULE["secondary_lengths"]])
 MODELS = ("base", "adapter")
-ADAPTER_FILES = ("adapter_config.json", "adapter_model.safetensors")
 NOT_FINITE = "the loss was not finite"
+COMPLETE = "complete"
 
 
 def _load(name: str) -> ModuleType:
@@ -78,10 +79,37 @@ def checked(path: Path, expected: str) -> Path:
     return path
 
 
+def checked_directory(directory: Path, files: Mapping[str, str]) -> Path:
+    """The directory, once it holds the named files with their SHA-256 and
+    nothing else: a loader may read a file that is there and not named, such
+    as a chat template."""
+    found = {path.name for path in directory.iterdir()}
+    if found != set(files):
+        raise ValueError(
+            f"{directory.name}: missing {sorted(set(files) - found)}, "
+            f"not registered {sorted(found - set(files))}"
+        )
+    for name, expected in files.items():
+        checked(directory / name, expected)
+    return directory
+
+
+def hashes(directory: Path) -> dict[str, str]:
+    """The SHA-256 of every file of a directory."""
+    return {path.name: sha256(path) for path in sorted(directory.iterdir())}
+
+
 def write(path: Path, record: Mapping[str, Any], *, new: bool = True) -> None:
+    """Write a record whole or not at all: to another name first, then renamed."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("x" if new else "w", encoding="utf-8") as file:
-        file.write(json.dumps(record, indent=1) + "\n")
+    if new and path.exists():
+        raise FileExistsError(path.name)
+    unfinished = path.with_name(f"{path.name}.unfinished")
+    try:
+        unfinished.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
+        os.replace(unfinished, path)
+    finally:
+        unfinished.unlink(missing_ok=True)
 
 
 def read(path: Path) -> dict[str, Any]:
@@ -94,19 +122,38 @@ def _git(*arguments: str) -> str:
     ).stdout.strip()
 
 
+def required_environment() -> dict[str, Any]:
+    """The part of a record's environment that is registered."""
+    return {
+        **CONFIG["versions"],
+        **CONFIG["allocator"],
+        "visible_gpus": 1,
+        "world_size": 1,
+    }
+
+
 def provenance(*, pilot: bool) -> dict[str, Any]:
-    """What a record states of the code and the environment, once the library
-    versions and the allocator's setting are the registered ones and, outside
-    a pilot, the tree is clean."""
-    allocator = {name: os.environ.get(name) for name in CONFIG["allocator"]}
-    # The newer name of the same variable.
-    if allocator != CONFIG["allocator"] or "PYTORCH_ALLOC_CONF" in os.environ:
-        raise SystemExit(f"set only the registered allocator: {CONFIG['allocator']}")
-    versions = {name: importlib.metadata.version(name) for name in CONFIG["versions"]}
-    if versions != CONFIG["versions"]:
-        raise SystemExit(
-            f"the library versions are not the registered ones: {versions}"
-        )
+    """What a record states of the code and the environment, once the
+    registered part of the environment is right and, outside a pilot, the tree
+    is clean."""
+    # The launchers' variables that accelerate reads.
+    launchers = ("WORLD_SIZE", "OMPI_COMM_WORLD_SIZE", "PMI_SIZE")
+    environment = {
+        **{name: importlib.metadata.version(name) for name in CONFIG["versions"]},
+        **{name: os.environ.get(name) for name in CONFIG["allocator"]},
+        "visible_gpus": torch.cuda.device_count(),
+        "world_size": max(int(os.environ.get(name, "1")) for name in launchers),
+    }
+    wrong = {
+        name: environment[name]
+        for name, value in required_environment().items()
+        if environment[name] != value
+    }
+    # The newer name of the allocator's variable.
+    if "PYTORCH_ALLOC_CONF" in os.environ:
+        wrong["PYTORCH_ALLOC_CONF"] = os.environ["PYTORCH_ALLOC_CONF"]
+    if wrong:
+        raise SystemExit(f"not the registered environment: {wrong}")
     if not pilot and _git("status", "--porcelain"):
         raise SystemExit("the tree has changes or untracked files")
     return {
@@ -114,8 +161,7 @@ def provenance(*, pilot: bool) -> dict[str, Any]:
         "commit": _git("rev-parse", "HEAD"),
         "config_sha256": sha256(HERE / "config.json"),
         "environment": {
-            **versions,
-            **allocator,
+            **environment,
             "cuda": torch.version.cuda,
             "gpu": torch.cuda.get_device_name(),
         },
@@ -125,13 +171,15 @@ def provenance(*, pilot: bool) -> dict[str, Any]:
 # --- the model --------------------------------------------------------------
 
 
-def load_base(directory: Path) -> Any:
-    """The base network with transformers' Hub kernels turned off."""
+def load(directory: Path) -> tuple[Any, Any]:
+    """The base network, with transformers' Hub kernels turned off, and the
+    tokenizer, from a directory that holds the registered files only."""
+    from transformers import PreTrainedTokenizerFast
+
     from dlmkit.models import LLaDAModelLM
 
     registered = CONFIG["base"]
-    for name, expected in registered["files"].items():
-        checked(directory / name, expected)
+    checked_directory(directory, registered["files"])
     loader: Any = LLaDAModelLM
     network, loading = loader.from_pretrained(
         directory,
@@ -142,13 +190,7 @@ def load_base(directory: Path) -> Any:
     )
     if any(loading.values()):
         raise ValueError(f"the checkpoint does not fit the network: {loading}")
-    return network
-
-
-def load_tokenizer(directory: Path) -> Any:
-    from transformers import PreTrainedTokenizerFast
-
-    return PreTrainedTokenizerFast.from_pretrained(str(directory))
+    return network, PreTrainedTokenizerFast.from_pretrained(str(directory))
 
 
 def require_own_layers(model: torch.nn.Module) -> None:
@@ -219,7 +261,10 @@ def build_trainer(
     from dlmkit.training import DiffusionRLArguments, DiffusionRLTrainer
 
     class OwnLayers(TrainerCallback):
-        def on_save(self, args: Any, state: Any, control: Any, **kwargs: Any) -> None:
+        # At the end of each step, which is before its checkpoint is written.
+        def on_step_end(
+            self, args: Any, state: Any, control: Any, **kwargs: Any
+        ) -> None:
             require_own_layers(kwargs["model"])
 
     updates = CONFIG["training"]["updates_per_rollout"]
@@ -279,9 +324,13 @@ def attempt(
     complete checkpoint. ``build`` makes the trainer that records its
     completions in a given file. Each start is an ``attempt-<n>.json``, which
     states where it began and how it ended (null if the process was killed);
-    ``training.json`` is written at the end of the whole run."""
+    ``training.json`` is written at the end of the whole run. After two starts
+    in a row without a new checkpoint the run is over: the next call starts
+    nothing and writes ``not-completed.json``."""
     if (directory / "training.json").exists():
         raise SystemExit("the training is complete")
+    if (directory / "not-completed.json").exists():
+        raise SystemExit("the training has ended: not completed")
     before = [read(path) for path in attempts(directory)]
     if any(each["ended"] == NOT_FINITE for each in before):
         raise SystemExit(f"the training failed: {NOT_FINITE}")
@@ -289,10 +338,14 @@ def attempt(
         if {name: each[name] for name in header} != dict(header):
             raise SystemExit("an earlier attempt had another commit or environment")
     resumed = last_checkpoint(directory)
+    last = None if resumed is None else resumed.name
+    if [each["resumed_from"] for each in before[-2:]] == [last, last]:
+        write(directory / "not-completed.json", {**header, "last_checkpoint": last})
+        raise SystemExit("the training has ended: not completed")
     path = directory / f"attempt-{len(before) + 1}.json"
     record = {
         **header,
-        "resumed_from": None if resumed is None else resumed.name,
+        "resumed_from": last,
         "ended": None,
     }
     write(path, record)
@@ -302,30 +355,35 @@ def attempt(
         steps = trainer.state.global_step
         if steps != trainer.args.max_steps:
             raise RuntimeError(f"the training ended after {steps} steps")
-        adapter = directory / f"checkpoint-{steps}"
         result = {
             **header,
             "steps": steps,
             "attempts": len(before) + 1,
-            "adapter": {name: sha256(adapter / name) for name in ADAPTER_FILES},
+            "adapter": hashes(directory / f"checkpoint-{steps}"),
             "log": trainer.state.log_history,
         }
     except BaseException as error:
         ended = NOT_FINITE if isinstance(error, FloatingPointError) else None
         write(path, {**record, "ended": ended or type(error).__name__}, new=False)
         raise
-    write(path, {**record, "ended": "complete"}, new=False)
+    write(path, {**record, "ended": COMPLETE}, new=False)
     write(directory / "training.json", result)
 
 
 def attempts(directory: Path) -> list[Path]:
-    found = len(list(directory.glob("attempt-*.json")))
-    return [directory / f"attempt-{i + 1}.json" for i in range(found)]
+    """The records of the starts, in order."""
+    names = {path.name for path in directory.glob("attempt-*.json")}
+    ordered = [f"attempt-{i + 1}.json" for i in range(len(names))]
+    if set(ordered) != names:
+        raise ValueError(f"the records of the starts are not complete: {sorted(names)}")
+    return [directory / name for name in ordered]
 
 
 def train(arguments: argparse.Namespace) -> None:
     header = provenance(pilot=arguments.pilot is not None)
     dataset, counts = load_prompts(arguments.data, arguments.test)
+    # Here too, so that a wrong directory is not a start of the run.
+    checked_directory(arguments.base, CONFIG["base"]["files"])
     registered = CONFIG["training"]
     rollouts, save_rollouts = registered["rollouts"], registered["save_rollouts"]
     overrides = {}
@@ -337,9 +395,10 @@ def train(arguments: argparse.Namespace) -> None:
         directory = arguments.records / "pilot" / "training"
 
     def build(completions: Path) -> Any:
-        return build_trainer(
-            load_base(arguments.base),
-            load_tokenizer(arguments.base),
+        network, tokenizer = load(arguments.base)
+        trainer = build_trainer(
+            network,
+            tokenizer,
             dataset,
             rollouts=rollouts,
             save_rollouts=save_rollouts,
@@ -347,6 +406,9 @@ def train(arguments: argparse.Namespace) -> None:
             completions=completions,
             **overrides,
         )
+        if (trainer.args.n_gpu, trainer.args.world_size) != (1, 1):
+            raise ValueError("the trainer is not on one GPU in one process")
+        return trainer
 
     attempt(directory, build, {**header, "rows": counts})
 
@@ -358,18 +420,104 @@ def record_path(directory: Path, model: str, length: int) -> Path:
     return directory / f"{model}-{length}.json"
 
 
-def trained_adapter(directory: Path) -> tuple[Path, dict[str, str]]:
-    """The adapter of the last step, once its files are those that the end of
-    the training recorded, and their SHA-256."""
+def same_run(records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The commit, configuration and environment of the records, once they
+    are all the same, registered and not of a pilot. The records of the
+    training also agree on the counts of the rows."""
+    names = ("commit", "config_sha256", "environment")
+    first = {name: records[0][name] for name in names}
+    rows = [record["rows"] for record in records if "rows" in record]
+    if any(
+        record["pilot"] or any(record[name] != first[name] for name in names)
+        for record in records
+    ) or any(each != rows[0] for each in rows):
+        raise ValueError("the records are not of one commit and environment")
+    if first["config_sha256"] != sha256(HERE / "config.json"):
+        raise ValueError("the records are not of one commit: another config.json")
+    environment = first["environment"]
+    for name, value in required_environment().items():
+        if environment.get(name) != value:
+            raise ValueError(f"not the registered environment: {name}")
+    return first
+
+
+def training_starts(directory: Path, *, ended: str | None) -> list[dict[str, Any]]:
+    """The records of the starts, once they can be those of one run: the first
+    from the beginning, each later one from a registered checkpoint and not
+    before the last one's, and only the last with the end ``ended`` (None for
+    a run without one)."""
+    registered = CONFIG["training"]
+    updates = registered["updates_per_rollout"]
+    interval = registered["save_rollouts"] * updates
+    allowed = range(0, registered["rollouts"] * updates + 1, interval)
+    starts = [read(path) for path in attempts(directory)]
+    steps = [
+        0 if each["resumed_from"] is None else int(each["resumed_from"].split("-")[1])
+        for each in starts
+    ]
+    final = [
+        each["ended"] for each in starts if each["ended"] in (COMPLETE, NOT_FINITE)
+    ]
+    if (
+        not starts
+        or steps[0] != 0
+        or steps != sorted(steps)
+        or any(step not in allowed for step in steps)
+        or final != ([] if ended is None else [ended])
+        or (ended is not None and starts[-1]["ended"] != ended)
+    ):
+        raise ValueError("the records of the starts are not those of one run")
+    return starts
+
+
+def training_record(directory: Path) -> dict[str, Any]:
+    """``training.json``, once it is the end of the registered run and agrees
+    with the records of the starts."""
     record = read(directory / "training.json")
-    adapter = directory / f"checkpoint-{record['steps']}"
-    for name, expected in record["adapter"].items():
-        checked(adapter / name, expected)
-    return adapter, record["adapter"]
+    registered = CONFIG["training"]
+    if record["steps"] != registered["rollouts"] * registered["updates_per_rollout"]:
+        raise ValueError("not the registered number of steps")
+    starts = training_starts(directory, ended=COMPLETE)
+    if record["attempts"] != len(starts):
+        raise ValueError("training.json counts other starts than there are records")
+    same_run([record, *starts])
+    return record
+
+
+def completed_training(
+    directory: Path, header: Mapping[str, Any]
+) -> tuple[Path, dict[str, str]]:
+    """The directory of the registered run's last checkpoint and the SHA-256
+    of its files, once the training is complete, is of ``header``'s commit and
+    environment, and the files are those that its end recorded."""
+    if not (directory / "training.json").exists():
+        raise SystemExit("the training is not complete")
+    record = training_record(directory)
+    same_run([header, record])
+    return trained_adapter(directory, record), record["adapter"]
+
+
+def trained_adapter(directory: Path, record: Mapping[str, Any]) -> Path:
+    return checked_directory(
+        directory / f"checkpoint-{record['steps']}", record["adapter"]
+    )
+
+
+def results(
+    rows: Sequence[Mapping[str, str]],
+    answers: Sequence[str],
+    scores: Sequence[Mapping[str, float]],
+) -> list[dict[str, Any]]:
+    """Each problem with its answer and its scores."""
+    return [
+        {**row, "answer": answer, **each}
+        for row, answer, each in zip(rows, answers, scores, strict=True)
+    ]
 
 
 def evaluate(arguments: argparse.Namespace) -> None:
-    """``CountdownPrompted`` (d1's evaluation prompt) on the test problems."""
+    """``CountdownPrompted`` (d1's evaluation prompt) on the test problems,
+    after the training, for the base model too."""
     from dlmkit.evaluation import CountdownPrompted
     from dlmkit.evaluation import evaluate as run_evaluation
     from dlmkit.samplers import LLaDASampler
@@ -379,21 +527,26 @@ def evaluate(arguments: argparse.Namespace) -> None:
     path = record_path(records, arguments.model, arguments.length)
     if path.exists():
         raise SystemExit(f"{path.name} exists")
-    settings = CONFIG["evaluation"]
-    rows = tasks.PILOT_ROWS
+    training = records / "training"
+    directory = None
+    files = None
     if not arguments.pilot:
+        directory, files = completed_training(training, header)
         rows = tasks.read_test_rows(checked(arguments.test, CONFIG["test"]["sha256"]))
-    tokenizer = load_tokenizer(arguments.base)
+    else:
+        rows = tasks.PILOT_ROWS
+        if arguments.model == "adapter":
+            record = read(training / "training.json")
+            directory, files = trained_adapter(training, record), record["adapter"]
+    settings = CONFIG["evaluation"]
+    model, tokenizer = load(arguments.base)
     task = CountdownPrompted.from_rows(
         rows, tokenizer=tokenizer, gen_length=arguments.length
     )
     device = torch.device("cuda")
-    model = load_base(arguments.base)
-    adapter = None
     if arguments.model == "adapter":
         from peft import PeftModel
 
-        directory, adapter = trained_adapter(records / "training")
         model = PeftModel.from_pretrained(model, str(directory))
     model.to(device).eval()
     with torch.autocast(device.type, dtype=getattr(torch, settings["autocast"])):
@@ -407,18 +560,17 @@ def evaluate(arguments: argparse.Namespace) -> None:
             keep_tokens=True,
         )
     require_own_layers(model)
-    assert result.tokens is not None
+    assert result.tokens is not None and result.per_example is not None
+    answers = [task.answer_text(torch.tensor(row)) for row in result.tokens]
     write(
         path,
         {
             **header,
             "model": arguments.model,
             "length": arguments.length,
-            "adapter": adapter,
-            "problems": rows,
+            "adapter": files if arguments.model == "adapter" else None,
             "metrics": result.metrics,
-            "per_example": result.per_example,
-            "answers": [task.answer_text(torch.tensor(row)) for row in result.tokens],
+            "results": results(rows, answers, result.per_example),
         },
     )
 
@@ -426,47 +578,66 @@ def evaluate(arguments: argparse.Namespace) -> None:
 # --- the judgement ----------------------------------------------------------
 
 
+def evaluation_record(
+    directory: Path, model: str, length: int, adapter: Mapping[str, str]
+) -> dict[str, Any]:
+    """The record of one evaluation, once it is of this model, length and
+    adapter, holds the registered test problems in their order, and each score
+    is the one of the answer beside it."""
+    record = read(record_path(directory, model, length))
+    expected = (model, length, adapter if model == "adapter" else None)
+    if (record["model"], record["length"], record["adapter"]) != expected:
+        raise ValueError(f"{model}-{length}.json is not what its name says")
+    given = record["results"]
+    if tasks.problems_sha256(given) != CONFIG["test"]["problems_sha256"]:
+        raise ValueError(
+            f"{model}-{length}.json does not hold the registered test problems in "
+            "their order"
+        )
+    for each in given:
+        if each["correct"] != tasks.score(each):
+            raise ValueError(
+                f"{model}-{length}.json: a score is not that of its answer"
+            )
+    return record
+
+
 def judgement(directory: Path) -> dict[str, Any]:
     """The verdict on the records of the registered run."""
-    starts = [read(path) for path in attempts(directory / "training")]
-    config = sha256(HERE / "config.json")
-
-    def common(records: list[dict[str, Any]]) -> dict[str, Any]:
-        first = {k: records[0][k] for k in ("commit", "config_sha256", "environment")}
-        if first["config_sha256"] != config or any(
-            r["pilot"] or any(r[k] != v for k, v in first.items()) for r in records
-        ):
-            raise ValueError(
-                "the records are not of one commit, this configuration and one "
-                "environment, outside a pilot"
-            )
-        return first
-
+    training = directory / "training"
+    if (training / "not-completed.json").exists():
+        ended = read(training / "not-completed.json")
+        starts = training_starts(training, ended=None)
+        last = ended["last_checkpoint"]
+        if [each["resumed_from"] for each in starts[-2:]] != [last, last]:
+            raise ValueError("the records of the starts do not end the run")
+        return {
+            "verdict": None,
+            "outcome": rule.NOT_COMPLETED,
+            "attempts": len(starts),
+            **same_run([ended, *starts]),
+        }
+    starts = [read(path) for path in attempts(training)]
     if starts and starts[-1]["ended"] == NOT_FINITE:
+        if (training / "training.json").exists():
+            raise ValueError("the records of the starts do not fit training.json")
+        starts = training_starts(training, ended=NOT_FINITE)
         return {
             "verdict": rule.TRAINING_FAILED,
             "attempts": len(starts),
-            **common(starts),
+            **same_run(starts),
         }
-    training = read(directory / "training" / "training.json")
-    registered = CONFIG["training"]
-    if training["steps"] != registered["rollouts"] * registered["updates_per_rollout"]:
-        raise ValueError("not the registered number of steps")
-    evaluations = {}
-    for length in LENGTHS:
-        for model in MODELS:
-            record = read(record_path(directory, model, length))
-            adapter = training["adapter"] if model == "adapter" else None
-            named = (record["model"], record["length"], record["adapter"])
-            if named != (model, length, adapter):
-                raise ValueError(f"{model}-{length}.json is not what its name says")
-            evaluations[model, length] = record
-    if len({json.dumps(r["problems"]) for r in evaluations.values()}) != 1:
-        raise ValueError("the evaluations are not of the same problems")
+    record = training_record(training)
+    evaluations = {
+        (model, length): evaluation_record(directory, model, length, record["adapter"])
+        for length in LENGTHS
+        for model in MODELS
+    }
+    run = same_run([record, *evaluations.values()])
     cells = {
         length: rule.cell(
             *(
-                [row["correct"] for row in evaluations[model, length]["per_example"]]
+                [each["correct"] for each in evaluations[model, length]["results"]]
                 for model in ("adapter", "base")
             ),
             RULE,
@@ -477,9 +648,13 @@ def judgement(directory: Path) -> dict[str, Any]:
         "verdict": rule.verdict(cells, RULE),
         "primary_length": RULE["primary_length"],
         "cells": cells,
-        "attempts": len(starts),
-        "adapter": training["adapter"],
-        **common([*starts, training, *evaluations.values()]),
+        "accepted_forms": {
+            f"{model}-{length}": tasks.accepted_forms(each["results"])
+            for (model, length), each in evaluations.items()
+        },
+        "attempts": record["attempts"],
+        "adapter": record["adapter"],
+        **run,
     }
 
 

@@ -15,8 +15,8 @@ Does a LoRA adapter that DLMKit's `DiffusionRLTrainer` trains with wd1 improve L
 | Training | One run: seed 42, 1,008 optimizer steps (84 rollouts, 12 updates on each), 48 completions of 8 prompts in each step, one GPU |
 | Evaluated adapter | The one after step 1,008 (`checkpoint-1008`). No other checkpoint is evaluated on the test problems |
 | Evaluation | The base model and the base with the adapter, each on all 256 test problems at 128, 256 and 512 positions, with the same prompts, sampler, seed and batches: six evaluations |
-| Metric | The share of correct answers (`correct` of `CountdownPrompted`) |
-| Implementation of the layers | transformers' Hub kernels are off (`use_kernels=False`) in the training and the evaluation. The script refuses a model with a layer computed by anything but the installed libraries, at every checkpoint and after each evaluation |
+| Metric | The share of correct answers (`correct` of `CountdownPrompted`), under d1's convention of a correct answer (see [Prompt and reward](#prompt-and-reward)) |
+| Implementation of the layers | transformers' Hub kernels are off (`use_kernels=False`) in the training and the evaluation. The script refuses a layer computed by anything but the installed libraries |
 | Memory allocator | `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`, which the script requires and records. It is a setting of how torch reserves GPU memory |
 
 | File | Content |
@@ -36,13 +36,13 @@ For each length, let `d_i` be the adapter's score minus the base model's on prob
 
 **The verdict is the outcome at 256 positions**, and nothing else. The outcomes at 128 and 512 positions are secondary: they are reported whatever they are, and do not change the verdict or stand in for it.
 
-If the loss becomes infinite or not a number, the verdict is **training failed**, and nothing is evaluated.
+If the loss becomes infinite or not a number, the verdict is **training failed**, and nothing is evaluated. A training that stops too often to be finished has no verdict ([Stopping, continuing and invalid runs](#stopping-continuing-and-invalid-runs)).
 
 Why this rule:
 
-- *256 positions* is the length of the training's completions, and the only one of the three that the training sees. Choosing one length beforehand leaves no choice among three results afterwards, so no correction for their number is needed for the verdict; none is made for the secondary outcomes.
+- *256 positions* is the length of the training's completions, and the only one of the three that the training sees. Choosing one length beforehand leaves no choice among three results afterwards, and only the outcome at 256 positions decides the verdict. No correction is applied to the secondary outcomes, which are descriptive.
 - *Paired by problem*, because both models answer the same problems: how hard a problem is then drops out of the difference.
-- *1.96 standard errors* is a yardstick fixed beforehand, the one used for the gain in `espo_adapters/`. It is not a probability statement: the generation at temperature 0 is the same each time, the 256 problems are a given file and not a random sample, and a single training run is made. The margin depends on how many problems only one of the two models solves: if that is 10, 20 or 40 % of the 256, a gain must be above about 3.9, 5.5 or 7.7 points.
+- *1.96 standard errors* is a yardstick fixed beforehand, the one used for the gain in `espo_adapters/`. It is not a probability statement: the evaluation uses the greedy sampling setting (temperature 0) and is made once, the 256 problems are a given file and not a random sample, and a single training run is made. The margin depends on how many problems only one of the two models solves: if that is 10, 20 or 40 % of the 256, a gain must be above about 3.9, 5.5 or 7.7 points.
 
 What the verdict can say is about this one adapter on these problems. It says nothing about other seeds, other numbers of steps, other tasks, or wd1 against other methods. *No difference shown* does not show that there is none.
 
@@ -58,21 +58,42 @@ They are shown beside the result and are **not part of the verdict**. Accuracies
 
 ## Stopping, continuing and invalid runs
 
-- **A run that stops** with an error or is killed is continued with the same command, unchanged, from its last complete checkpoint. One is saved every 4 rollouts (48 steps), always between two rollouts; without one the run starts again. The rollouts after the checkpoint are made again. Every start is recorded (`attempt-<n>.json`: where it began and how it ended) with its own file of completions, and the number of starts is in the judgement and is stated with the result. The gradients on a GPU need not be reproducible, so a continued run is not the run that would have been without the stop.
-- **A loss that is not finite** is a result, not a stop: the script refuses to continue the run, and it is not repeated.
+- **A training run that stops** with an error or is killed is started again with the same command, unchanged. It continues from its last complete checkpoint; one is saved every 4 rollouts (48 steps), always between two rollouts. Without one it starts from the beginning. The rollouts after the checkpoint are made again. Every start is recorded (`attempt-<n>.json`: where it began and how it ended) with its own file of completions, and the number of starts is stated with the result. The gradients on a GPU need not be reproducible, so a continued run is not the run that would have been without the stop.
+- **Not completed.** If two consecutive starts end without writing a new checkpoint, the run ends as *not completed*: there is no verdict, nothing is evaluated, and any changed setting needs a new registration. The next call of the command starts nothing and records this end. A start counts from the moment its record is written; a refusal before that (a wrong file, environment or tree) is not a start.
+- **Training failed** is another end, and a verdict: the loss was not finite. The script refuses to continue the run, and it is not repeated.
 - **No look at the rewards changes anything.** The training reward is logged and may be watched, but the run is not stopped early, prolonged or repeated because of it.
-- **An evaluation that stops** leaves no record and is started again unchanged. A completed one is not repeated.
-- **The run is invalid, and `judge` gives no verdict,** if its records (every start, the training, the six evaluations) are not of one commit, this `config.json` and one environment (library versions, allocator setting, CUDA version, GPU model), if the training did not reach step 1,008, if an evaluated adapter's files are not those recorded at the end of the training, or if the evaluations are not of the same problems. The script does not start with files, training problems, library versions or an allocator setting other than the registered ones, or with changes in the tree.
+- **An evaluation that stops** leaves no record, because a record is written under another name and then renamed, and the evaluation is started again unchanged. A completed one is not repeated.
 - **Nothing in the registration changes after the registered run has started.** If a defect makes a change necessary, it is stated, the registration is replaced, and the training and all six evaluations are made again. The records of the abandoned run are kept and described.
+
+What the script refuses:
+
+- **Before a start of the training and before an evaluation:** a tree with changes or untracked files; library versions or an allocator setting other than the registered ones; more or less than one visible GPU, or more than one process; a data file or a file of the base model with another hash; and a directory of the base model with a file that `config.json` does not name (all are named, also those that are not used). The training problems must have the registered hash.
+- **At the end of each step,** before its checkpoint is written, **and after each evaluation:** a layer computed by anything but the installed libraries.
+- **Before every evaluation, of the base model too:** a training that is not complete at step 1,008, records of its starts that do not fit, another commit, configuration or environment than the training's, and a last checkpoint whose files are not exactly those whose hashes were recorded at the end of the training.
+
+What `judge` checks. It gives no verdict, and the run is invalid, unless:
+
+- there is a record of every start, numbered without a gap; the first began from the beginning, each later one from a multiple of 48 steps and not before the last one's; only the last ended as complete (or with a loss that is not finite); and `training.json` has step 1,008 and the same number of starts;
+- the records of the starts, the training and the six evaluations have one commit, this `config.json`, one environment (library versions, allocator setting, number of GPUs and processes, CUDA version, GPU model), and none is of a pilot; the library versions, the allocator setting, the one GPU and the one process are the registered ones;
+- each evaluation is of the model and length of its name, and the adapter's hashes are those of `training.json`;
+- each evaluation holds the 256 registered test problems in their order, by their hash (`problems_sha256`), each with its answer and its score, and the score is the one that the checker gives that answer again.
+
+It reads the records only: that the recorded commit and environment are those of the run is taken from them.
 
 ## Data
 
 | | Source | Licence |
 |---|---|---|
-| Training problems | [`Jiayi-Pan/Countdown-Tasks-3to4`](https://huggingface.co/datasets/Jiayi-Pan/Countdown-Tasks-3to4) at `408f70d177020686d34a56bba5952feb45aaaee4`, `data/train-00000-of-00001.parquet`, SHA-256 `a1b37bea0f439c858b11b908daa682e521f13f9592f1866b08650f58b730d126` | **The dataset itself states no licence.** It is used here under the licence of the publisher's project, [TinyZero](https://github.com/Jiayi-Pan/TinyZero) (Apache-2.0), whose preprocessing script loads it |
-| Test problems | `dataset/countdown_cd3_test.jsonl` of [d1](https://github.com/dllm-reasoning/d1) at `faf85d6`, SHA-256 `9916f614621e26fb2b035ed4ea641e35e4fff0d533bb9b9c7bcaaa61017d88c6` | Apache-2.0 |
+| Training problems | [`Jiayi-Pan/Countdown-Tasks-3to4`](https://huggingface.co/datasets/Jiayi-Pan/Countdown-Tasks-3to4) at `408f70d177020686d34a56bba5952feb45aaaee4`, `data/train-00000-of-00001.parquet`, SHA-256 `a1b37bea0f439c858b11b908daa682e521f13f9592f1866b08650f58b730d126` | See [the licence of the training problems](#the-licence-of-the-training-problems) |
+| Test problems | `dataset/countdown_cd3_test.jsonl` of [d1](https://github.com/dllm-reasoning/d1) at `faf85d6`, SHA-256 `9916f614621e26fb2b035ed4ea641e35e4fff0d533bb9b9c7bcaaa61017d88c6`. All 256, in the file's order; `problems_sha256` is `6c62b1af4be702d0187536bcd075da630559b789e27e9f1a0c469383ae89bae5` | Apache-2.0 |
 
 Neither file is in this repository, and the script downloads nothing: it takes local files and checks their hashes.
+
+### The licence of the training problems
+
+The dataset card of `Jiayi-Pan/Countdown-Tasks-3to4` specifies no licence. The publisher's project, [TinyZero](https://github.com/Jiayi-Pan/TinyZero), whose preprocessing script loads the dataset, is licensed under the Apache License, Version 2.0. The data is used here on that basis; this does not say that the dataset itself is under that licence. The data is not redistributed here.
+
+### The choice of the training problems
 
 The training problems are those that wd1's `run_train.py` takes, by reading it:
 
@@ -89,7 +110,7 @@ The training problems are those that wd1's `run_train.py` takes, by reading it:
 
 Both are those of d1 (`diffu-grpo/data_utils.py`, `diffu-grpo/reward_func.py`), and wd1's repository has the same. The reward reads the last `<answer>...</answer>`: 1 if it is an expression that uses each number once and equals the target, 0.1 for any other text between the tags, 0 without the tags. DLMKit's `check_countdown_answer` evaluates the expression, where the published code uses Python's `eval`; the expressions that it refuses for safety (see its documentation) get 0.1.
 
-The evaluation has another prompt, d1's evaluation prompt (`CountdownPrompted`), which asks for `\boxed{}` and opens the answer with `<reasoning>`. It takes the answer from `\boxed{}`, and from the `<answer>` tags if there is none. Like d1's, its checker is more lenient than the prompt: it would accept `**`, `//` and decimals made of the given digits.
+The evaluation has another prompt, d1's evaluation prompt (`CountdownPrompted`), which asks for `\boxed{}` and opens the answer with `<reasoning>`. It takes the answer from `\boxed{}`, and from the `<answer>` tags if there is none. **The score is under d1's convention**, whose checker is more lenient than the prompt: it also accepts `**`, `//` and decimals made of the given digits. It is the checker of the comparison with ESPO's published numbers (`espo_adapters/`), it is left as it is, and it is the same for both models. The results will report, for each evaluation, how many accepted answers rely on each of these forms (`accepted_forms` in the judgement).
 
 ## Settings and where they come from
 
@@ -141,7 +162,7 @@ The runs below were made on one GPU. Unless said otherwise, the Hub kernels were
 - **Training with wd1, seed 42:** one rollout, then three rollouts (36 steps), and the third rollout twice more from a checkpoint; while the defect below was traced, parts of these were repeated on the same kind of prompts. Their completions, rewards and losses were looked at. Of the 36 completions of the three rollouts, 3 had the reward 1, 28 the reward 0.1 and 5 the reward 0. The registered run has the same seed, so its prompts begin with the 6 of these rollouts.
 - **Training with d1's diffu-GRPO:** one rollout of 12 completions, 8 steps.
 - **Test problems:** the first 8 were answered by the adapter after 36 steps at 128, 256 and 512 positions (2, 2 and 1 correct) and by the base model at 256 (1 correct), and these answers were looked at.
-- **The base model's accuracy on the 256 test problems** is known from DLMKit's [earlier comparison](../../docs/validation/by-use.md#the-prompted-tasks-against-d1) (21.09 % at 128 and at 256 positions, without autocast), and with ESPO's prompt from `espo_adapters/`. So the base side of the comparison is not new information, and its registered values are expected to be close to these.
+- **The base model on all 256 test problems** was evaluated in earlier comparisons. With d1's evaluation prompt, as here: 21.09 % at 128 and at 256 positions, in bfloat16 without autocast ([the comparison](../../docs/validation/by-use.md#the-prompted-tasks-against-d1)); 512 positions were not run. With ESPO's prompt, in float16 autocast and one problem at a time (`espo_adapters/`): 32.03, 16.80 and 21.09 % at 128, 256 and 512 positions. The registered base measurements (d1's prompt, float16 autocast, batches of 8, Hub kernels off) are not known at any of the three lengths.
 - **Measurements of memory at the registered settings** (Hub kernels off, 48 completions in a step), on training problems with seed 43, so that the registered run's own beginning was not made:
   - The first, with torch's default allocator, stopped for lack of GPU memory (48 GB) in its second rollout. Of its 54 recorded completions, 7 had the reward 1, 44 the reward 0.1 and 3 the reward 0.
   - The second, with the registered allocator setting, ran its 4 rollouts (48 steps) to the end, and the memory that torch reserved did not grow after the second. The rewards 1, 0.1 and 0 were given 4, 41 and 3 times in the first rollout, then 12, 36 and 0, then 7, 40 and 1, then 9, 37 and 2 times. Its losses were finite and were looked at.
@@ -149,6 +170,15 @@ The runs below were made on one GPU. Unless said otherwise, the Hub kernels were
 - **A defect was found and fixed** through the first of these runs, before the measurements: the first rollout of a run was generated with other implementations of some layers than the later ones. The fix is in the trainer that is registered here.
 
 Decided after the first runs, for these reasons and not from any reward or accuracy: the batch of 48 (the size of wd1's), the Hub kernels off (a run should not depend on what can be loaded), the allocator's setting (the stop for lack of memory, after which it was chosen), 1,008 steps (what the time on one GPU allows). The rule was also written after them. It was not chosen with the values above in view, but they were known.
+
+**Changes after a review.** The registration was reviewed before the run, and changed: the checks of the script and of `judge`, the end *not completed*, and the wording of this file. The rule of the verdict and the settings of the training and the evaluation did not change. No new output on test problems was made or seen between the first version and this one. The changed script was tried with one rollout of training problems with seed 43, whose 48 completions were those of the second measurement's first rollout, and with its adapter and the base model on the eight problems made by the script at 128 positions (4 and 3 correct).
+
+## What is not verified
+
+- **No learning effect is shown.** The runs above are short, and their rewards and answers say nothing about whether the training improves the model.
+- **Memory** is shown to suffice for 4 rollouts at the registered settings, not for 84.
+- **Resuming on a GPU at the registered settings** was not tried. It was tried with the settings of the first runs, and is tested on the CPU with a tiny random model.
+- **The whole evaluation** of 256 problems was not run with the registered settings, only its pipeline on eight problems made by the script.
 
 ## Commands
 
