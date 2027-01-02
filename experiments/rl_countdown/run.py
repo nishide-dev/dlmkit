@@ -334,13 +334,8 @@ def attempt(
         if {name: each[name] for name in header} != dict(header):
             raise SystemExit("an earlier attempt had another commit or environment")
     if (directory / "training.json").exists():
-        written = {**header, "attempts": len(before)}
-        result = read(directory / "training.json")
-        if (
-            before
-            and before[-1]["ended"] is None
-            and {name: result[name] for name in written} == written
-        ):
+        if before and before[-1]["ended"] is None:
+            same_run([header, training_record(directory, pending=True)])
             path = attempts(directory)[-1]
             write(path, {**before[-1], "ended": COMPLETE}, new=False)
             return
@@ -486,14 +481,15 @@ def training_starts(directory: Path, *, ended: str | None) -> list[dict[str, Any
     return starts
 
 
-def training_record(directory: Path) -> dict[str, Any]:
+def training_record(directory: Path, *, pending: bool = False) -> dict[str, Any]:
     """``training.json``, once it is the end of the registered run and agrees
-    with the records of the starts."""
+    with the records of the starts. With ``pending``, the last start is not yet
+    marked as complete."""
     record = read(directory / "training.json")
     registered = CONFIG["training"]
     if record["steps"] != registered["rollouts"] * registered["updates_per_rollout"]:
         raise ValueError("not the registered number of steps")
-    starts = training_starts(directory, ended=COMPLETE)
+    starts = training_starts(directory, ended=None if pending else COMPLETE)
     if record["attempts"] != len(starts):
         raise ValueError("training.json counts other starts than there are records")
     same_run([record, *starts])
@@ -622,6 +618,8 @@ def judgement(directory: Path) -> dict[str, Any]:
     """The verdict on the records of the registered run."""
     training = directory / "training"
     if (training / "not-completed.json").exists():
+        if (training / "training.json").exists():
+            raise ValueError("not-completed.json stands beside training.json")
         ended = read(training / "not-completed.json")
         starts = training_starts(training, ended=None)
         last = ended["last_checkpoint"]

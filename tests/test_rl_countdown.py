@@ -479,6 +479,57 @@ def test_a_run_that_is_not_completed_has_no_verdict(run: Any, records: Path) -> 
         run.judgement(records)
 
 
+def test_an_end_beside_another_end_is_refused(run: Any, records: Path) -> None:
+    training = records / "training"
+    pending = run.read(training / "training.json")
+    _starts(run, training, (None, None), (None, None))
+    first = run.read(training / "attempt-1.json")
+    ended = {k: v for k, v in first.items() if k not in ("resumed_from", "ended")}
+    run.write(training / "not-completed.json", {**ended, "last_checkpoint": None})
+    with pytest.raises(ValueError, match=r"training\.json"):
+        run.judgement(records)
+    (training / "training.json").unlink()
+    assert run.judgement(records)["outcome"] == "not completed"
+    _starts(run, training, (None, None), (None, run.NOT_FINITE))
+    with pytest.raises(ValueError, match="starts"):
+        run.judgement(records)
+    run.write(training / "training.json", pending)
+    with pytest.raises(ValueError, match=r"training\.json"):
+        run.judgement(records)
+
+
+@pytest.mark.parametrize(
+    ("steps", "starts", "message"),
+    [
+        (1008, [None, "checkpoint-48"], None),
+        (996, [None, "checkpoint-48"], "steps"),
+        (1008, [None, None, None], "starts"),
+        (1008, [None, None, None, "checkpoint-48"], "starts"),
+    ],
+)
+def test_only_a_registered_end_is_finished(
+    run: Any, records: Path, steps: int, starts: list[str | None], message: str | None
+) -> None:
+    """A training.json whose last start is not marked as complete."""
+    training = records / "training"
+    _starts(run, training, *[(resumed, None) for resumed in starts])
+    _change(run, training / "training.json", steps=steps, attempts=len(starts))
+    last = training / f"attempt-{len(starts)}.json"
+    before = run.read(last)
+    header = {k: v for k, v in before.items() if k not in ("resumed_from", "ended")}
+
+    def build(completions: Path) -> Any:
+        pytest.fail("the training is started")
+
+    if message is None:
+        run.attempt(training, build, header)
+        assert run.read(last) == {**before, "ended": "complete"}
+    else:
+        with pytest.raises(ValueError, match=message):
+            run.attempt(training, build, header)
+        assert run.read(last) == before
+
+
 # --- an evaluation ----------------------------------------------------------------
 
 

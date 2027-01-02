@@ -71,14 +71,21 @@ What the script refuses:
 - **At the end of each step,** before its checkpoint is written, **and after each evaluation:** a layer computed by anything but the installed libraries.
 - **Before every evaluation, of the base model too:** a training that is not complete at step 1,008, records of its starts that do not fit, another commit, configuration or environment than the training's, and a last checkpoint whose files are not exactly those whose hashes were recorded at the end of the training.
 
-What `judge` checks. It gives no verdict, and the run is invalid, unless:
+What `judge` checks. For every end of the training:
 
-- there is a record of every start, numbered without a gap; the first began from the beginning, each later one from a multiple of 48 steps and not before the last one's; no start follows two consecutive ones that wrote no new checkpoint, whatever it ended with; only the last ended as complete (or with a loss that is not finite); and `training.json` has step 1,008 and the same number of starts;
-- the records of the starts, the training and the six evaluations have one commit, this `config.json`, one environment (library versions, allocator setting, number of GPUs and processes, CUDA version, GPU model), and none is of a pilot; the library versions, the allocator setting, the one GPU and the one process are the registered ones;
-- each evaluation is of the model and length of its name, and the adapter's hashes are those of `training.json`;
-- each evaluation holds the 256 registered test problems in their order, by their hash (`problems_sha256`), each with its answer and its score, and the score is the one that the checker gives that answer again.
+- there is a record of every start, numbered without a gap; the first began from the beginning, each later one from a multiple of 48 steps and not before the last one's; no start follows two consecutive ones that wrote no new checkpoint, whatever it ended with;
+- the records have one commit, this `config.json`, one environment (library versions, allocator setting, number of GPUs and processes, CUDA version, GPU model), and none is of a pilot; the library versions, the allocator setting, the one GPU and the one process are the registered ones.
 
-The end *not completed* has no verdict either: `judge` reports it if the last two starts of the records are two consecutive ones without a new checkpoint and the script recorded that end.
+Then, by the end of the training:
+
+- **Not completed** (no verdict): the script recorded this end, the last two starts are two consecutive ones without a new checkpoint, no start ended as complete or with a loss that is not finite, and there is no `training.json`. No evaluation is read.
+- **Training failed:** the last start, and no other, ended with a loss that is not finite, no start ended as complete, and there is no `training.json`. No evaluation is read.
+- **Improves, worse or no difference shown:** these need `training.json` and the six evaluations.
+  - Only the last start ended as complete, and `training.json` has step 1,008 and the same number of starts.
+  - Each evaluation is of the model and length of its name, and the adapter's hashes are those of `training.json`.
+  - Each evaluation holds the 256 registered test problems in their order, by their hash (`problems_sha256`), each with its answer and its score, and the score is the one that the checker gives that answer again.
+
+If a check fails, `judge` gives no verdict, and the run is invalid.
 
 It reads the records only: that the recorded commit and environment are those of the run is taken from them.
 
