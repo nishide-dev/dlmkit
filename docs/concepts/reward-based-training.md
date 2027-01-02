@@ -184,11 +184,21 @@ By reading the published trainer, `DiffusionRLTrainer` differs from it in these 
 | A checkpoint inside a rollout | The rollout is made again at the next step | Refused |
 | Logged values | `clip_ratio/region_mean`, and the two sides of the range with their extremes | `clip_ratio`, with the definition of `region_mean` |
 
+### Hub kernels
+
+transformers 5.26.0 requires the package `kernels` and by default replaces some layers with implementations from the Hub. By reading its source, it chooses them when the model is loaded and again when `train()` or `eval()` changes the model's mode, each time for the device that the weights are on at that moment. A model that is loaded on the CPU and then moved to a GPU therefore keeps torch's layers until its mode first changes. `DiffusionRLTrainer` puts the model in training mode before each rollout, so that the first rollout of a run, or after a resume, uses the same layers as the later ones; the sampler then switches to evaluation mode.
+
+Outside the trainer nothing does this: a model loaded on the CPU, moved to a GPU and sampled without a change of mode uses torch's layers. The logits of LLaDA-8B-Instruct in bfloat16 differed between the two. How to turn the kernels off is in the [guide](../guides/reward-based-training.md#with-a-real-model).
+
+### Run with published weights
+
+On one GPU (NVIDIA RTX 6000 Ada Generation), with LLaDA-8B-Instruct in bfloat16, LoRA and bfloat16 autocast, a short run of wd1 (3 rollouts, 36 optimizer steps) and one rollout of d1 with the KL penalty (8 steps) were made on three-number Countdown. The rollouts, the updates and saving ran, and the losses were finite; for wd1, so did resuming from a checkpoint and evaluating the saved adapter on a few problems. After the resume the completions of the next rollout were those of the uninterrupted run; the later losses differed, since the gradients on the GPU were not reproducible. **These runs say nothing about learning or accuracy.**
+
 ### Not verified for the trainer
 
 The tests run a tiny random LLaDA on the CPU, in float32 and in one test under bfloat16 autocast, with and without LoRA, in one process and in two (DistributedDataParallel over gloo, without LoRA). In float32 and one process, they compare the loss of each update with the one assembled by hand from the functions of this page (without an adapter: wd1, and d1 and coupled-GRPO without the KL penalty; under LoRA: d1 and coupled-GRPO with it, where the gradients are compared too), and a resumed run with an uninterrupted one. In two processes, the gradients of d1 and coupled-GRPO without the KL penalty are the mean of those of each process. coupled-GRPO also runs on a tiny random network of DiffuCoder's type (`DreamModel`) with completions of `diffucoder_sampler()` and of a `DreamSampler` with the options that DiffuCoder's trainer passes, without an adapter and, with the latter, under LoRA with the KL penalty. The tests also check that the reward rises on a small task (the share of one word in four positions).
 
-Nothing was compared with a published training result, or with a run of the published trainers. Not run: published weights, a GPU, bfloat16 weights, a 4-bit base, several GPUs, LoRA in several processes, d1 or wd1 on a `DreamModel`, code as completions and rewards that run it, `gradient_checkpointing`, and reward functions under TRL.
+Nothing was compared with a published training result, or with a run of the published trainers. Not run: published weights other than those of the [short runs above](#run-with-published-weights), coupled-GRPO on a GPU, training with the Hub kernels turned off, a 4-bit base, several GPUs, LoRA in several processes, d1 or wd1 on a `DreamModel`, code as completions and rewards that run it, `gradient_checkpointing`, and reward functions under TRL.
 
 ## What was compared with the published code
 
